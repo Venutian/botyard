@@ -38,11 +38,18 @@ class Command(unittest.TestCase):
         self.assertEqual(cmd[-2:], ['sleep', '1'])
 
     def test_detached_scope_has_memory_swap_and_task_limits(self):
-        cmd = detach.scope_command(['sleep', '1'], pid=7, cgroup_file=cg(f'0::/{RUN}\n'), env={}, which=lambda n: '/usr/bin/' + n)
-        self.assertIn('-p', cmd)
-        self.assertIn('MemoryMax=', cmd)
-        self.assertIn('MemorySwapMax=2G', cmd)
-        self.assertIn('TasksMax=8192', cmd)
+        gb = 1024 ** 3
+        cmd = detach.scope_command(['sleep', '1'], pid=7, cgroup_file=cg(f'0::/{RUN}\n'), env={}, which=lambda n: '/usr/bin/' + n,
+                                   total_mem=32 * gb)
+        props = [cmd[i + 1] for i, a in enumerate(cmd[:cmd.index('--')]) if a == '-p']
+        self.assertEqual(props, [f'MemoryMax={16 * gb}', f'MemorySwapMax={2 * gb}', 'TasksMax=8192'])
+
+    def test_memory_cap_is_half_the_memory_and_never_below_4_gb(self):
+        gb = 1024 ** 3
+        self.assertEqual(detach.memory_max(32 * gb), 16 * gb)
+        self.assertEqual(detach.memory_max(4 * gb), 4 * gb)
+        self.assertEqual(detach.memory_max(0), 4 * gb)
+        self.assertGreater(detach.memory_max(), 0)
 
     def test_nothing_changes_outside_a_run_scope_or_once_moved_or_without_systemd(self):
         free = cg('0::/user.slice/user-1000.slice/session-2.scope\n')
