@@ -437,9 +437,11 @@ export function firstScreen(first, at, x = {}) {
           <ol class="pair-how">
             <li>Install the Botyard app on the phone (Android): the APK is on the <a href="${APP_PAGE}" target="_blank" rel="noopener">release page</a>.</li>
             <li>Point the phone's camera at this code and open the link it finds. The app opens and connects.</li>
+            <li>No camera to hand? Copy the link below to the phone and paste it on the app's first screen.</li>
             <li>The phone has to be on the same Wi-Fi as this computer, which it finds at <code>${esc(x.pairAt || '')}</code>.</li>
           </ol>
-          <p class="flag warn"><i></i><span>This code is a key to your yard. Close it once the phone is connected, and do not share a picture of it.</span></p>
+          <p class="pair-link"><label class="stack">Pairing link<input readonly value="${esc(x.pairLink || '')}" aria-label="Pairing link, to copy to the phone"></label></p>
+          <p class="flag warn"><i></i><span>This code pairs one phone, once, and runs out 10 minutes after it was made. Until then it lets a phone into your yard, so do not share a picture of it.</span></p>
         </div>
         <div class="acts"><button class="btn primary" data-act="first-pair-done">The phone is connected</button><button class="btn ghost" data-act="first-pair-hide">Hide the code</button></div>`
       : `<form class="fields" data-part="first-pair">

@@ -27,6 +27,8 @@ From this folder, with wrangler signed in to your account:
    with `https://`) and a `gate` of 64 hex characters (`openssl rand -hex 32`).
 5. `wrangler deploy`, then pipe the same gate into `wrangler secret put GATE`.
 6. To pair a phone that is away from home, `npm run pair -- --edge` puts this way in the pairing code,
-   so the phone can reach the door before it has ever been home (`--link` prints it as a link too).
+   so the phone can reach the door before it has ever been home. `--link` prints it as a link too, to
+   paste into **Pairing link** on the app's first screen. The code in it works once, for ten minutes,
+   and the app hands it in through this Worker (`POST /v1/pair`, with the gate) like any other request.
 
 `wrangler types` writes `worker-configuration.d.ts` for type checking: `tsc -p tsconfig.json`.

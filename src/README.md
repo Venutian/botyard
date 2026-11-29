@@ -6,11 +6,14 @@ bots is doing, lets you answer their questions, give them jobs, and change the s
 The app talks to one thing only: the phone door of a Botyard running on your own computer. It has no
 server of its own and no address built in. It learns your computer's address when you pair it, and
 any other way in (a tunnel, an edge address) from the door's `/v1/hello`. Keys and sign-ins stay on
-the computer; the phone holds one device key, in the system's secure storage.
+the computer; the phone holds one device key, in the system's secure storage. On plain HTTP (home Wi-Fi, a
+tunnel) the app signs its requests with that key instead of sending it.
 
 The code is in the folder above this one (`App.tsx`, `app.json`) and in this folder:
 
 - `api.ts`, `connection.ts`: every call to the door, and the ways to reach it
+- `pairLink.ts`, `sign.ts`, `door.ts`: reading a pairing link, signing a request on a way that is not HTTPS, and what every request carries
+- `read.ts`, `ownView.ts`: reading the door's answers so that a newer door cannot break the app
 - `screens/`: one file per screen
 - `ui/`, `theme/`, `mascot/`: the shared parts, the Plates look by day and night, and each bot's badge, drawn from its role and look
 - `preview.ts`: made-up sample data, used only by the web preview
@@ -33,8 +36,9 @@ To look at the design in a browser with sample data and no Botyard running:
 npm run web
 ```
 
-Pair the app from the computer Botyard runs on with `npm run pair`, which shows a code to scan. Or
-type the computer's address and the pairing token on the app's first screen.
+Pair the app from the computer Botyard runs on with `npm run pair`, which shows a code to scan. The
+code works once and runs out after ten minutes. With no camera to hand, `npm run pair -- --link`
+prints the same link as text: paste it into **Pairing link** on the app's first screen.
 
 Check the types with `npm run typecheck`.
 

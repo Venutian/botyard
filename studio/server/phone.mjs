@@ -8,6 +8,10 @@
  * It refuses to start without BOTYARD_PHONE_TOKEN, and it refuses any request that carries an
  * Origin header, because the app sends none and every browser does. That closes the door on a web
  * page reaching it from a browser on the same network, whatever token that page might guess.
+ *
+ * A phone gets in with its own key, sent as a bearer token, or, on a way that is not HTTPS, with a
+ * request signed with that key (lib/signed.mjs), so the key itself does not cross the network. The
+ * one path that needs neither is `POST /v1/pair`, where a pairing code is the proof (lib/pair-codes.mjs).
  */
 import { markCards, readCards, withCardState } from './lib/cards.mjs'
 import http from 'node:http'
@@ -50,6 +54,10 @@ import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { brainRoute } from './lib/brain.mjs'
+// The phone link: one-time pairing codes, signed requests, and the versions each side tells the other.
+import { codesFile, redeemCode } from './lib/pair-codes.mjs'
+import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
+import { FEATURES, appTooOld, serviceVersion } from './lib/app-versions.mjs'
 
 const MIN_TOKEN = 32
 const MAX_BODY = 16 * 1024
@@ -186,6 +194,8 @@ const phoneCompany = ({ name, about, code, members, invites }) => ({
 export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {} }) {
   const failures = new Map()
   const seen = new Map()
+  const nonces = nonceStore()
+  const codes = codesFile(devices)
   // Read and archived marks are added as each answer goes out, so a mark shows at once though the
   // summary itself is cached.
   const cards = path.join(guard, 'cards.json')
@@ -373,9 +383,37 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       return res.end(html)
     }
     if (req.headers.origin) return send(res, 403, { error: 'The phone door does not answer web pages' })
+    // An app older than the door can serve is told so before anything else, so it can say "update".
+    const old = appTooOld(req.headers['x-botyard-app'])
+    if (old) return send(res, 426, old)
     if (lockedOut(ip)) return send(res, 429, { error: 'Too many wrong tokens. Try again later' })
+    // A pairing code handed in for a key: the code is the proof, so this comes before any key is asked
+    // for. A wrong, used or run-out code counts as a wrong key does.
+    if (/^\/v1\/pair(?:\?|$)/.test(req.url || '')) {
+      if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' })
+      let asked
+      try { asked = await readBody(req) } catch (err) { return send(res, err.status || 400, { error: err.message }) }
+      const answer = redeemCode(codes, asked, { devices })
+      if (answer.wrong) failed(ip)
+      else failures.delete(ip)
+      return send(res, answer.status, answer.wrong ? answer.body : { ...answer.body, version: serviceVersion(), features: FEATURES })
+    }
     const key = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1]
-    const device = key ? findDevice(devices, key) : null
+    // A signed request carries no key: the device is the one whose kept hash made the signature.
+    const signed = !key && isSigned(req) ? checkSigned(req, { devices, nonces }) : null
+    if (signed?.refused) {
+      if (signed.counts) failed(ip)
+      return send(res, signed.refused.status, signed.refused.body)
+    }
+    if (signed) {
+      const whole = await signedBody(req, signed.bodyHash, /^\/v1\/chats\/[^/]+\/pictures(?:\?|$)/.test(req.url || '') ? MAX_ATTACH_BYTES : MAX_LONG_BODY)
+      if (whole.refused) {
+        if (whole.counts) failed(ip)
+        return send(res, whole.refused.status, whole.refused.body)
+      }
+      req = whole.req
+    }
+    const device = signed ? signed.device : key ? findDevice(devices, key) : null
     if (!device && (readDevices(devices).sharedRetired || !tokenMatches(req.headers.authorization, token))) {
       failed(ip)
       return send(res, 401, { error: 'Wrong or missing token' })
@@ -424,6 +462,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, {
           away: tunnel ? `${tunnel.address}:${port}` : null,
           edge: cloud ? { host: `https://${cloud.studio}`, gate: cloud.gate } : null,
+          version: serviceVersion(),
+          features: FEATURES,
         })
       }
       // ── shaping the studio: the crew editor, setup, the first run, projects, routines, documents ──
