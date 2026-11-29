@@ -50,6 +50,7 @@ export type Route =
   /** A page of the owner's own that has a phone view (screens/OwnPage.tsx). */
   | { name: 'own'; page: string; title: string }
   | { name: 'devices' }
+  | { name: 'card-rules' }
   | { name: 'new' }
   | { name: 'bot'; botId: string }
   | { name: 'bots' }

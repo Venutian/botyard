@@ -53,6 +53,7 @@ import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
 import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
+import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
 import { brainRoute } from './lib/brain.mjs'
 // The phone link: one-time pairing codes, signed requests, and the versions each side tells the other.
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
@@ -628,6 +629,16 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         if (body.action === 'take-back') return send(res, 200, await takeBackDefault({ jobId: body.jobId, cardId: body.cardId }, options))
         return send(res, 400, { error: 'Take back' })
       }
+      // Standing rules for cards, the same ones the map lists (lib/card-rules.mjs): the list, a rule tried on the
+      // last 30 days before it is saved (nothing is written), and a rule removed.
+      if (pathname === '/v1/card-rules' && req.method === 'GET') return send(res, 200, await rulesView(options))
+      if (pathname === '/v1/card-rules' && req.method === 'POST') {
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const body = await readBody(req)
+        if (body.action === 'try') return send(res, 200, await tryRule({ jobId: body.jobId, cardId: body.cardId, verb: body.verb, answers: body.answers, reason: body.reason, always: body.always }, options))
+        if (body.action === 'remove') return send(res, 200, await removeRule(String(body.id || ''), options))
+        return send(res, 400, { error: 'Try or remove' })
+      }
       // The answer tray beside Needs you, the same one the map holds (lib/tray.mjs).
       if (pathname === '/v1/tray' && req.method === 'GET') return send(res, 200, { items: readTray() })
       if (pathname === '/v1/tray/questions' && req.method === 'GET') return send(res, 200, await waitingQuestions({ job: q('job'), bot: q('bot') }, options))
@@ -648,6 +659,11 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (question && req.method === 'POST') {
         const [, jobId, questionId, verb] = question
         const body = await readBody(req)
+        // "Always for this kind": the answer is given and saved as a standing rule in one step (lib/card-rules.mjs).
+        if (body.always) {
+          if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+          return send(res, 200, await answerAlways({ jobId, cardId: questionId, verb, answers: body.answers, reason: body.reason, always: body.always }, options))
+        }
         if (verb === 'respond') return send(res, 200, await answerQuestion(jobId, questionId, body.answers, options))
         // A card that held a bot's call on the owner's own account: the yes sends it, the no tells the bot.
         if (verb === 'accept') { const out = await acceptQuestion(jobId, questionId, options); await settleHeld(questionId, 'accept', connectors.options).catch(() => null); return send(res, 200, out) }

@@ -15,6 +15,7 @@ import { BrainMap } from './brain-map.js'
 import { claudeChip } from './usage.js'
 import { isDecision, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
+import { alwaysHtml, rulesHtml, scopeFrom, tryHtml } from './card-rules-view.js'
 import { botStyle, learnColours } from './crew-colours.js'
 import { markdown } from './markdown.js'
 import { loadOwnPages, mountOwnPage, ownDock, ownName, ownTools } from './own-pages.js'
@@ -584,6 +585,7 @@ export class Studio {
         return card && this._markCards([card], { read: flag(el.dataset.read), archived: flag(el.dataset.archived) })
       }
       if (el.dataset.act === 'digest-take-back') return this._takeBack(el.dataset.job, el.dataset.cardId)
+      if (el.dataset.act === 'rule-remove') return this._removeRule(el.dataset.rule)
       if (el.dataset.act === 'cards-read') return this._markCards((this._cards || []).filter((c) => !c.read && !c.archived), { read: true })
       // Opening a card reads it.
       const opened = this._cards?.[Number(el.closest('.ask[data-card]')?.dataset.card)]
@@ -613,6 +615,8 @@ export class Studio {
   }
 
   _mountChat() {
+    // "Always for this kind" on a card, wherever the card is shown: a chat or a job's page.
+    this.root.addEventListener('click', (e) => { const el = e.target.closest('[data-always]'); if (el) this._always(el) })
     this.chat.addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]')?.dataset.act
       if (act === 'close') return this.closeChat()
@@ -892,7 +896,7 @@ export class Studio {
     const live = all.filter((a) => !a.archived)
     const archived = all.filter((a) => a.archived)
     this._alsoHtml = ''
-    if (!all.length) return digestHtml(this._digest) + '<div class="tray-slot" data-part="tray"></div>'
+    if (!all.length) return digestHtml(this._digest) + rulesHtml(this._rules) + '<div class="tray-slot" data-part="tray"></div>'
     const KIND = { approval: 'Wants your yes or no', question: 'Asks you', blocked: 'Blocked', review: 'To review', failed: 'Failed' }
     const card = (a) => {
       const n = all.indexOf(a)
@@ -932,7 +936,7 @@ export class Studio {
       const words = `<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span> ${esc(plainWords(a.title))}${a.times > 1 ? ` (${a.times} times)` : ''}`
       return open ? `<button type="button" class="also" data-card="${n}" ${open}>${words}</button>` : `<p class="also" data-card="${n}">${words}</p>`
     }).join('')
-    return digestHtml(this._digest) + '<div class="tray-slot" data-part="tray"></div>' + decide.map(card).join('')
+    return digestHtml(this._digest) + rulesHtml(this._rules) + '<div class="tray-slot" data-part="tray"></div>' + decide.map(card).join('')
       + (archived.length ? `<details class="archived-cards"><summary>Archived (${archived.length})</summary>${archived.map(card).join('')}</details>` : '')
   }
 
@@ -966,13 +970,65 @@ export class Studio {
     }
   }
 
+  /** Remove a standing rule: it answers nothing from now on; what it answered stays answered. */
+  async _removeRule(id) {
+    try {
+      this._rules = await call('/api/studio/card-rules', { action: 'remove', id })
+      this.actions.toast('Rule removed')
+      this._last.panel = null
+      this._putPanel()
+    } catch (err) {
+      this.actions.toast(err.message || 'The rule was not removed', 'err')
+    }
+  }
+
+  /**
+   * "Always for this kind" on a waiting card, in a chat or on a job. Try: the answer picked in the card and whose
+   * cards the rule is for go to the server, which says what the rule would have answered in the last 30 days;
+   * nothing is saved. Save: the same answer is sent and kept as a rule.
+   */
+  async _always(el) {
+    const cardEl = el.closest('[data-card]')
+    const inChat = this.chat.contains(el)
+    const card = (inChat ? this._chatCards : this._jobCards)?.get(cardEl?.dataset.card)
+    const jobId = inChat ? this._chatId : this._job?.id
+    const out = cardEl?.querySelector('[data-part="always-out"]')
+    if (!card || !jobId || !out || this._answering) return
+    if (el.dataset.always === 'cancel') { this._alwaysAsk = null; out.innerHTML = ''; return }
+    try {
+      if (el.dataset.always === 'try') {
+        const verb = el.dataset.as
+        const answers = verb === 'respond' ? answersFrom(cardEl, card.question.items) : undefined
+        if (verb === 'respond' && !answers) return this.actions.toast('Pick an answer first', 'err')
+        const ask = { jobId, cardId: card.id, verb, answers, always: scopeFrom(cardEl) }
+        out.innerHTML = tryHtml(await call('/api/studio/card-rules', { action: 'try', ...ask }))
+        this._alwaysAsk = ask
+        return
+      }
+      const ask = this._alwaysAsk
+      if (el.dataset.always !== 'save' || !ask || ask.cardId !== card.id) return
+      this._answering = true
+      await call('/api/studio/card', { chat: ask.jobId, card: ask.cardId, verb: ask.verb, answers: ask.answers, always: ask.always })
+      this._alwaysAsk = null
+      this.actions.toast('Answer sent. Rule saved')
+      this.actions.refresh()
+      this._loadNeeds()
+      if (inChat) this._loadChat()
+      else this.openJob(jobId)
+    } catch (err) {
+      this.actions.toast(err.message || 'The rule was not saved', 'err')
+    }
+    this._answering = false
+  }
+
   async _loadNeeds() {
     this._needsAt = Date.now()
     try {
       // The digest rides on the same read; a server without one simply shows none.
-      const [{ needs }, digest] = await Promise.all([call('/api/studio/needs'), call('/api/studio/digest').catch(() => null)])
+      const [{ needs }, digest, rules] = await Promise.all([call('/api/studio/needs'), call('/api/studio/digest').catch(() => null), call('/api/studio/card-rules').catch(() => null)])
       this._needs = needs
       this._digest = digest
+      this._rules = rules
       this._last.panel = null
       this._putPanel()
       this._putDock()
@@ -2579,9 +2635,9 @@ setView(view) {
 
   /** A card in the conversation: one still waiting can be answered here, a settled one says how it ended. */
   _card(card) {
-    const head = `<span class="from">${card.state === 'pending' ? 'Needs you' : card.state === 'done' ? 'Answered' : 'Withdrawn'} <time>${clock(card.at)}</time></span>`
+    const head = `<span class="from">${card.state === 'pending' ? 'Needs you' : card.state === 'done' ? (card.byRule ? 'Answered by your rule' : 'Answered') : 'Withdrawn'} <time>${clock(card.at)}</time></span>`
     if (card.state !== 'pending') {
-      return `<div class="card settled">${head}<p><b>${esc(card.title)}</b>${card.detail ? ` ${esc(card.detail)}` : ''}</p></div>`
+      return `<div class="card settled">${head}<p><b>${esc(card.title)}</b>${card.detail ? ` ${esc(card.detail)}` : ''}</p>${card.byRule ? `<p class="hint">${esc(card.byRule)}</p>` : ''}</div>`
     }
     if (card.kind === 'choice') {
       const items = card.question.items
@@ -2592,11 +2648,12 @@ setView(view) {
           <label class="other"><span><b>${item.options.length ? 'Other' : 'Your answer'}</b></span><textarea name="${esc(item.id)}::other" rows="2" placeholder="${item.options.length ? 'None of these? Write your own answer' : 'Write your answer'}"></textarea></label>
         </fieldset>`).join('')}
         <button class="btn primary" type="submit">Send answer</button>
+        ${alwaysHtml(card)}
       </form>`
     }
     if (card.kind === 'confirm') {
       return `<div class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${card.question.prompt ? `<p class="prompt">${esc(card.question.prompt)}</p>` : ''}
-        <div class="row"><button class="btn primary" data-verb="accept">${esc(card.question.accept)}</button><button class="btn ghost" data-verb="reject">${esc(card.question.reject)}</button></div></div>`
+        <div class="row"><button class="btn primary" data-verb="accept">${esc(card.question.accept)}</button><button class="btn ghost" data-verb="reject">${esc(card.question.reject)}</button></div>${alwaysHtml(card)}</div>`
     }
     // A bot asked for a service: it is connected on the Connectors page, and the card is settled here.
     if (card.kind === 'connect') {

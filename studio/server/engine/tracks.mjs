@@ -660,7 +660,7 @@ export function gateCard(version, step, row, trip, request, inputs) {
   const owner = held ? { ownerKind: 'must', mustWhy: 'You took back its default answer' } : final ? { ownerKind: 'must', mustWhy: next ? `Its yes starts "${lower(next.title)}", which cannot be undone` : 'Its yes finishes the request' } : { default: 'accept' }
   return {
     kind: 'request_confirmation', title: `Your call: ${[request.jobCode, request.title].filter(Boolean).join(' ')}`.slice(0, 500), summary: prompt.slice(0, 4000),
-    continuationPolicy: 'none', idempotencyKey: `trip-step:${row.id}`,
+    decisionKind: 'gate', continuationPolicy: 'none', idempotencyKey: `trip-step:${row.id}`,
     payload: { tripId: trip.id, stepId: step.id, rowId: row.id, prompt: prompt.slice(0, 4000), acceptLabel: yes.label, rejectLabel: no.label, yes, no, findings, ...owner },
   }
 }

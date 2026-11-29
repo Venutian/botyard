@@ -36,9 +36,10 @@ export type Usage = { provider: string; window: string; tokens: number; cachedTo
 export type Session = { title: string; harness: string; project: string };
 export type Comment = { id: string; from: string; text: string; at: string };
 export type QuestionItem = { id: string; prompt: string; multiple: boolean; required: boolean; options: { id: string; label: string; hint: string }[] };
+/** `rule` is there when the card may get a standing rule: the kind the rule would be for, in words. */
 export type Question =
-  | { id: string; kind: 'choice'; title: string; items: QuestionItem[] }
-  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string };
+  | { id: string; kind: 'choice'; title: string; items: QuestionItem[]; rule?: RuleOffer }
+  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer };
 export type Answer = { questionId: string; optionIds: string[]; otherText?: string };
 export type Proof = { id: string; name: string };
 export type Preview = { name: string; ok: boolean; commit: string; builtAt: string; errors: number; note: string; url: string };
@@ -168,7 +169,7 @@ export const SYSTEM = ['Botyard', 'Studio'];
 export type ChatPicture = { id: string; name: string; uri?: string };
 export type ChatMessage = { id: string; from: string; mine: boolean; note?: boolean; text: string; at: string; pictures?: ChatPicture[] };
 /** A card a bot put in a conversation. One still `pending` carries its `question` when the app can answer it; a `connect` card is finished on the Connectors page. */
-export type ChatCard = { service?: string; id: string; at: string; state: 'pending' | 'done' | 'cancelled'; kind: 'choice' | 'confirm' | 'connect' | 'other'; title: string; detail?: string; question?: Question; path?: string };
+export type ChatCard = { service?: string; id: string; at: string; state: 'pending' | 'done' | 'cancelled'; kind: 'choice' | 'confirm' | 'connect' | 'other'; title: string; detail?: string; question?: Question; path?: string; byRule?: string };
 export type ChatThread = { bot: Looked & { id: string; name: string; title: string }; chatId?: string; working: boolean; messages: ChatMessage[]; cards?: ChatCard[] };
 
 type Bridge = {
@@ -847,11 +848,39 @@ export type TrayHold = Omit<TrayItem, 'key' | 'heldAt' | 'error'>;
 // ── the decision digest: five cards at most, the owner's own first ───────────────────
 /** A card that waits: `must` is the owner's alone; `default` carries its answer and when that applies by itself. */
 export type DigestCard = { id: string; jobId: string; job: string; chat: boolean; botId: string; bot: string; title: string; question: string; kind: 'must' | 'default'; why: string; default: string; appliesAt: string | null; count: number; line: string; tripId?: string };
-/** An answer the engine applied by default, and whether it can still be taken back. */
-export type DigestApplied = { id: string; jobId: string; job: string; title: string; answer: string; appliedAt: string; reverseUntil: string; canReverse: boolean; line: string };
+/** An answer the engine applied by default or a standing rule gave (`by`, with the rule), and whether it can still be taken back. */
+export type DigestApplied = { id: string; jobId: string; job: string; title: string; answer: string; by: 'default' | 'rule'; rule?: { id: string; kind: string; line: string }; appliedAt: string; reverseUntil: string; canReverse: boolean; whyNot?: string; line: string };
 export type Digest = { cards: DigestCard[]; applied: DigestApplied[]; waiting: number; must: number; folded: number; more: number; notes: string; at: string };
 export const getDigest = (c: Connection) => call<Digest>(c, '/digest');
 export const takeBackDefault = (c: Connection, jobId: string, cardId: string) => call<Digest>(c, '/digest', 'POST', { action: 'take-back', jobId, cardId });
+
+// ── standing rules for cards: an answer given once for every later card of one kind ──
+/** The kinds a card may state. The first five are the owner's alone: no rule can be made for them. */
+export type CardKind = 'money' | 'release' | 'delete' | 'art' | 'signin' | 'merge' | 'send' | 'access' | 'choice' | 'gate' | 'other';
+export type RuleOffer = { kind: CardKind; words: string };
+/** The answer a rule gives: a yes or a no, what the card itself recommends, or the choice with this label. */
+export type RuleAnswer = { type: 'accept' } | { type: 'reject'; reason?: string } | { type: 'recommended' } | { type: 'option'; label: string };
+/** A rule as a screen shows it. `botId` and `projectId` are null for any; `line` says all of it; `used` says how often and when last. */
+export type CardRule = {
+  id: string; kind: CardKind; kindWords: string; botId: string | null; bot: string; projectId: string | null; project: string;
+  answer: RuleAnswer; answerWords: string; line: string; uses: number; lastUsedAt: string | null; createdAt: string | null; used: string;
+};
+export type CardRules = { rules: CardRule[]; kinds: { id: CardKind; words: string; rule: boolean }[] };
+/** Whose cards a rule is for: the bot and the project of the card it starts from, or any. */
+export type RuleScope = { bot: 'this' | 'any'; project: 'this' | 'any' };
+/** The answer a rule starts from: the card, the verb and what was answered. */
+export type RuleAsk = { jobId: string; cardId: string; verb: 'respond' | 'accept' | 'reject'; answers?: Answer[]; reason?: string; always: RuleScope };
+/** What a rule would have answered in the last `days` days: how many cards, and the newest few. Nothing was saved. */
+export type RuleTry = {
+  rule: Omit<CardRule, 'used'>; days: number; count: number; line: string;
+  cards: { id: string; jobId: string; job: string; title: string; askedAt: string; answer: string }[];
+};
+export const getCardRules = (c: Connection) => call<CardRules>(c, '/card-rules');
+export const tryCardRule = (c: Connection, ask: RuleAsk) => call<RuleTry>(c, '/card-rules', 'POST', { action: 'try', ...ask });
+export const removeCardRule = (c: Connection, id: string) => call<CardRules>(c, '/card-rules', 'POST', { action: 'remove', id });
+/** Answer a card and save the answer as a rule for its kind. Refused (403) for a card only the owner may answer. */
+export const answerAlways = (c: Connection, ask: RuleAsk) =>
+  call<{ ok: boolean; rule: CardRule | null }>(c, `/jobs/${ask.jobId}/questions/${ask.cardId}/${ask.verb}`, 'POST', { answers: ask.answers, reason: ask.reason, always: ask.always });
 
 export const getTray = (c: Connection) => call<{ items: TrayItem[] }>(c, '/tray');
 export const getTrayQuestions = (c: Connection, which: { job?: string; bot?: string }) =>
