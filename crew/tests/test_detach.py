@@ -37,6 +37,13 @@ class Command(unittest.TestCase):
         self.assertIn('--unit=botyard-detached-7.scope', cmd)
         self.assertEqual(cmd[-2:], ['sleep', '1'])
 
+    def test_detached_scope_has_memory_swap_and_task_limits(self):
+        cmd = detach.scope_command(['sleep', '1'], pid=7, cgroup_file=cg(f'0::/{RUN}\n'), env={}, which=lambda n: '/usr/bin/' + n)
+        self.assertIn('-p', cmd)
+        self.assertIn('MemoryMax=', cmd)
+        self.assertIn('MemorySwapMax=2G', cmd)
+        self.assertIn('TasksMax=8192', cmd)
+
     def test_nothing_changes_outside_a_run_scope_or_once_moved_or_without_systemd(self):
         free = cg('0::/user.slice/user-1000.slice/session-2.scope\n')
         w = lambda n: '/usr/bin/' + n

@@ -52,6 +52,6 @@ if [ "$BOTYARD_HOME_DIR" = "$HOME/.botyard" ]; then
   ln -sf "$crew/botyard-wait.py" "$HOME/.local/bin/botyard-wait"
   ln -sf "$crew/detach.py" "$HOME/.local/bin/botyard-detach"
 else
-  echo "Not linked: $HOME/.local/bin/botyard-wait (this studio's home is not the default one)."
+  echo "Not linked: $HOME/.local/bin/botyard-wait $HOME/.local/bin/botyard-detach (this studio's home is not the default one)."
 fi
 echo "The crew's scripts are in $crew."

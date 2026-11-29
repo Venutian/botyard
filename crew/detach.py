@@ -37,7 +37,9 @@ def scope_command(argv, pid=None, cgroup_file='/proc/self/cgroup', env=None, whi
         return None
     unit = f'botyard-detached-{pid or os.getpid()}.scope'
     return ['systemd-run', '--user', '--scope', '--quiet', '--collect', f'--unit={unit}', '--setenv=BOTYARD_DETACHED=1',
-            '--description=A detached job that outlives the run that started it', '--', *argv]
+            '--description=A detached job that outlives the run that started it',
+            '-p', 'MemoryMax=', '-p', 'MemorySwapMax=2G', '-p', 'TasksMax=8192',
+            '--', *argv]
 
 
 def leave_run_scope(argv):
