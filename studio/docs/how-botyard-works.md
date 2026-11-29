@@ -134,8 +134,12 @@ Settings are in `config/runs.json` in Botyard's home, all optional:
 
 ```json
 { "memoryGb": 12, "swapGb": 2, "tasks": 8192, "browsers": 8, "endGraceSec": 30, "maxRuns": 0,
-  "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] }, "bounded": true }
+  "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] },
+  "showTo": { "~/private": ["Name Of One Bot"] }, "bounded": true }
 ```
+
+`showTo` leaves a hidden place open to the bots named for it, by exact name: the one bot whose job
+needs it. A key is never opened this way.
 
 A bot's own settings may carry `limits` with the first five. Where there is no systemd (macOS,
 Windows, a container) a run starts as before and the engine's sweep of leftover programs

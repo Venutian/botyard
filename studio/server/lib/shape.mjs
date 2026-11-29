@@ -876,8 +876,10 @@ const helperRow = (j) => ({
   // Failures in a row, after how many it is switched off (0 never, null for a keeper), and why it is off.
   failing: Number(j.failing) || 0, offAfter: j.offAfter === null || j.offAfter === undefined ? null : Number(j.offAfter) || 0,
   offBy: ['failures', 'hand', 'file'].includes(j.offBy) ? j.offBy : '', offSince: Number(j.offSince) || null, offWhy: String(j.offWhy || '').slice(0, 300),
+  // A check looks and reports: what its last run found, which is not a failure.
+  check: Boolean(j.check), found: String(j.found || '').slice(0, 300),
 })
-const noticeRow = (n) => ({ at: Number(n?.at) || null, timer: String(n?.timer || ''), kind: n?.kind === 'switched-off' ? 'switched-off' : 'first-failure', text: String(n?.text || '').slice(0, 600) })
+const noticeRow = (n) => ({ at: Number(n?.at) || null, timer: String(n?.timer || ''), kind: ['switched-off', 'found'].includes(n?.kind) ? n.kind : 'first-failure', text: String(n?.text || '').slice(0, 600) })
 const helperView = (state) => ({
   available: true, state: state?.state === 'on' ? 'on' : 'off', why: String(state?.why || ''), jobs: (Array.isArray(state?.jobs) ? state.jobs : []).map(helperRow).filter((j) => j.name),
   notices: (Array.isArray(state?.notices) ? state.notices : []).slice(-10).map(noticeRow).filter((n) => n.timer),

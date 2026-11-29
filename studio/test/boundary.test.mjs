@@ -43,6 +43,12 @@ test('hidden: every key but the scripts\' own, plus what the owner lists for all
   assert.deepEqual(hiddenFor({ ...opts, settings, adapterType: 'claude_local' }), ['/d/keys/connectors.json', '/d/keys/engine-owner.key', '/h/bank'])
   assert.deepEqual(hiddenFor({ ...opts, settings, adapterType: 'opencode_local' }).slice(-2), ['/h/bank', '/h/notes/private'])
   assert.deepEqual(hiddenFor({ ...opts, settings: { hide: false } }), [], 'the owner can switch hiding off')
+  // A place can be left open to the bots named for it: the one bot whose job needs it, and nobody else.
+  const open = { ...settings, showTo: { '~/bank': ['Lead Bot'] } }
+  assert.ok(!hiddenFor({ ...opts, settings: open, adapterType: 'claude_local', agentName: 'Lead Bot' }).includes('/h/bank'))
+  assert.ok(hiddenFor({ ...opts, settings: open, adapterType: 'claude_local', agentName: 'Builder' }).includes('/h/bank'))
+  assert.ok(hiddenFor({ ...opts, settings: open, adapterType: 'claude_local', agentName: 'Lead Bot on Codex' }).includes('/h/bank'), 'a lane on another AI is another bot')
+  assert.ok(hiddenFor({ ...opts, settings: { showTo: { '/d/keys/engine-owner.key': ['Lead Bot'] } }, agentName: 'Lead Bot' }).includes('/d/keys/engine-owner.key'), 'a key is never opened this way')
   assert.deepEqual(hideWords(['/d/keys/a.key', '/h/bank'], { isDir: (p) => p === '/h/bank' }), ['--dev-bind', '/', '/', '--ro-bind', '/dev/null', '/d/keys/a.key', '--tmpfs', '/h/bank'])
 })
 

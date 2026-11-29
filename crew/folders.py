@@ -446,7 +446,7 @@ def wide(bot, policy, secrets, personal, result):
         probe = os.path.join(item['path'], 'x') if os.path.isdir(item['path']) else item['path']
         if policy.write(probe) is True:
             can_write.append(item)
-        if item['read'] is False:
+        if item['read'] is False and not reader(bot, item):
             seen = policy.read(probe)
             if seen is True:
                 can_read.append(item)
@@ -472,6 +472,13 @@ def wide(bot, policy, secrets, personal, result):
             result.gaps.append(f"{name}: {bot['adapter']} has no rule for reading, so the owner's personal notes are closed to it by brain.py's process check only")
 
 
+def reader(bot, item):
+    """Whether a folder nobody may read is open to this bot on purpose: it is one of the folder's `readers`, and it runs on Claude
+    (a lane on another AI is never a reader, whatever its bot's name)."""
+    slug = lambda name: re.sub(r'[^a-z0-9]+', '-', str(name).lower()).strip('-')
+    return bot['adapter'] == 'claude_local' and slug(bot['name']) in {slug(r) for r in item.get('readers') or []}
+
+
 def fix_wide(bot):
     if bot['adapter'] == 'opencode_local':
         return 'setup-bots.py writes the denials into its OpenCode config (skill_sets.protected_denials)'
@@ -489,18 +496,18 @@ class Result:
 
 # ── refused calls, in a run's log ───────────────────────────────────────────────────
 
-PATH = r"(/[^\s'\"`:()<>|]+)"
+PATH = r"(?<![\w~.])(/[^\s'\"`:()<>|\u2018\u2019]+)"
 PATTERNS = [
     ('external_directory', re.compile(r'permission requested: external_directory \(([^)]+)\)[^\n]*auto-rejecting', re.I)),
-    ('read-only', re.compile(r"Read-only file system:?\s*['\"]?" + PATH, re.I)),
-    ('read-only', re.compile(PATH + r"['\"]?:?\s+(?:[A-Za-z ]{0,40})?Read-only file system", re.I)),
+    ('read-only', re.compile(r"Read-only file system:?\s*['\"\u2018\u2019]?" + PATH, re.I)),
+    ('read-only', re.compile(PATH + r"['\"\u2018\u2019]?:?\s+(?:[A-Za-z ]{0,40})?Read-only file system", re.I)),
     ('writable-roots', re.compile(r'outside (?:the )?(?:sandbox(?:\'s)? )?writable roots[^\n]{0,80}?' + PATH, re.I)),
     ('writable-roots', re.compile(PATH + r'[^\n]{0,80}?(?:not (?:in|within)|outside) (?:the )?(?:sandbox(?:\'s)? )?writable roots', re.I)),
     ('mount', re.compile(r"(?:cannot|can't|unable to) mount[ `'\"]*" + PATH, re.I)),
     ('not-permitted', re.compile(r"Operation not permitted[^\n]{0,40}?" + PATH, re.I)),
-    ('not-permitted', re.compile(PATH + r"['\"]?:?\s+(?:\[Errno 1\]\s*)?Operation not permitted", re.I)),
-    ('denied', re.compile(r"Permission denied:?\s*['\"]?" + PATH, re.I)),
-    ('denied', re.compile(PATH + r"['\"]?:?\s+(?:\[Errno 13\]\s*)?Permission denied", re.I)),
+    ('not-permitted', re.compile(PATH + r"['\"\u2018\u2019]?:?\s+(?:\[Errno 1\]\s*)?Operation not permitted", re.I)),
+    ('denied', re.compile(r"Permission denied:?\s*['\"\u2018\u2019]?" + PATH, re.I)),
+    ('denied', re.compile(PATH + r"['\"\u2018\u2019]?:?\s+(?:\[Errno 13\]\s*)?Permission denied", re.I)),
 ]
 # The model's own words are not the tool's: a report that quotes "Read-only file system" is no refusal.
 PROSE_EVENTS = ('assistant', 'agent_message', 'reasoning', 'thinking')
@@ -509,6 +516,9 @@ TOOL_EVENTS = ('tool_result', 'tool_use', 'command_execution', 'tool')
 WORDS = re.compile(r'auto-rejecting|Read-only file system|writable roots|mount|Operation not permitted|Permission denied', re.I)
 # A path no bot's job has a say in: the package manager's lock, devices.
 NOISE = re.compile(r'^/(?:var/lib/dpkg|var/cache|proc|sys|dev)(?:/|$)')
+# What another program keeps to itself straight under the temporary folder (a `find /tmp` walks into each): no job's folder is one,
+# only a run's own scratch folder is.
+OTHERS_TMP = re.compile(r'^/(?:var/)?tmp/(?!botyard-run-)[^/]+$')
 
 
 def tool_texts(event, under=False):
@@ -565,7 +575,7 @@ def refused_in(text):
             for kind, rx in PATTERNS:
                 for m in rx.finditer(blob):
                     path = re.sub(r'/\*$', '', m.group(1)) if kind == 'external_directory' else m.group(1).rstrip('.,;)*').rstrip('/')
-                    if path.startswith('/') and not NOISE.match(path):
+                    if path.startswith('/') and not NOISE.match(path) and not (kind == 'denied' and OTHERS_TMP.match(path)):
                         out.append((kind, path))
     return out
 
@@ -604,6 +614,9 @@ def refusals(db, env=None, hours=6, now=None):
         spoke = db.execute('SELECT 1 FROM comments WHERE created_by_run_id = ? AND deleted_at IS NULL LIMIT 1', (rid,)).fetchone()
         silent = status == 'succeeded' and code in (0, None) and not said and not spoke and last
         for kind, path in sorted(set(found)):
+            # "Writable roots" are a sandbox's own words: in the log of a bot that has none, they are a document it read.
+            if kind == 'writable-roots' and adapters.get(agent) not in SANDBOXED:
+                continue
             out.append({'agent': names.get(agent, agent), 'adapter': adapters.get(agent, ''), 'run': rid, 'job': job, 'kind': kind, 'path': path, 'silent': silent, 'started': started})
     return out
 

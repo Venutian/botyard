@@ -497,6 +497,8 @@ def put(bot, existing, boss, dry=False):
     by_id = {a.get('id'): files.by_name(name) for name, a in existing.items()}
     path = f"{files.places.crew}/{bot['rulesFile']}.md"
     body = body_for(bot, path, existing, boss, dry)
+    if not dry:
+        make_room(bot)
     kept = []
     if agent:
         wins = changed_in_studio(base.get('settings'), crew_set.view(agent, by_id), crew_set.view(body, by_id))
@@ -693,6 +695,15 @@ def safe_folder():
             os.symlink(f'{skills}/{skill}', f'{mine}/{skill}')
 
 
+def make_room(bot):
+    """A bot whose file gives it a room of its own inside the crew's folder gets that folder made: a run cannot start in a folder that is
+    not there. A folder anywhere else (a project's) is the owner's to make."""
+    room = (bot.get('config') or {}).get('cwd') or ''
+    crew_folder = os.path.join(botyard_home.crew_dir(), '')
+    if room.startswith(crew_folder) and not os.path.isdir(room):
+        os.makedirs(room, exist_ok=True)
+
+
 def put_lane(bot, existing, boss, dry=False):
     """A free checker's lane on a paid AI: an agent of its own (fallback.py hands it checks the free models cannot take
     in time). It is made from the checker's file and follows it on every seed; nothing the owner changes in Botyard is
@@ -705,6 +716,7 @@ def put_lane(bot, existing, boss, dry=False):
         print(f"{bot['name']:15} {'would be updated' if agent else 'would be made'} ({bot['adapter']} {bot['config'].get('model')})")
         return None
     write(path, text)
+    make_room(bot)
     body = body_for(bot, path, existing, boss)
     answer = call('PATCH', f"/agents/{agent['id']}", body) if agent else call('POST', f'/companies/{botyard_home.studio_id()}/agents', body)
     state = seeded()

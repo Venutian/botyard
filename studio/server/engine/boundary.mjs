@@ -16,7 +16,7 @@
  * a rule the bot is asked to follow.
  *
  * Settings: `config/runs.json` in Botyard's home ({ memoryGb, swapGb, tasks, browsers, endGraceSec, maxRuns, hide,
- * hideFrom, bounded }), and `limits` in a bot's own settings for the first five. 0 means no limit.
+ * hideFrom, showTo, bounded }), and `limits` in a bot's own settings for the first five. 0 means no limit.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -95,9 +95,11 @@ const full = (place, home) => {
 /**
  * The places a run of this kind of bot must not see: every file in the keys folder but the scripts' own key (the
  * crew's launchers call the engine with it from inside a run), and what the owner's settings list (`hide` for every
- * bot, `hideFrom[<adapter type>]` for one kind). Places that are not there are left out.
+ * bot, `hideFrom[<adapter type>]` for one kind). `showTo[<place>]` names the bots a listed place stays open to: the one
+ * bot whose job needs it, by its exact name, so a lane of it on another AI is not one. A key is never opened this way.
+ * Places that are not there are left out.
  */
-export function hiddenFor({ dataDir, adapterType = '', settings = {}, home = os.homedir(), keep = ['engine-scripts.key'], exists = fs.existsSync, list = (d) => fs.readdirSync(d) } = {}) {
+export function hiddenFor({ dataDir, adapterType = '', agentName = '', settings = {}, home = os.homedir(), keep = ['engine-scripts.key'], exists = fs.existsSync, list = (d) => fs.readdirSync(d) } = {}) {
   if (settings.hide === false) return []
   const out = []
   const keys = dataDir ? path.join(dataDir, 'keys') : ''
@@ -107,9 +109,13 @@ export function hiddenFor({ dataDir, adapterType = '', settings = {}, home = os.
     for (const name of names.sort()) if (!keep.includes(name)) out.push(path.join(keys, name))
   }
   const listed = [...(Array.isArray(settings.hide) ? settings.hide : []), ...(Array.isArray(settings.hideFrom?.[adapterType]) ? settings.hideFrom[adapterType] : [])]
+  const open = new Set()
+  if (agentName && settings.showTo && typeof settings.showTo === 'object') {
+    for (const [place, names] of Object.entries(settings.showTo)) if (Array.isArray(names) && names.includes(agentName)) open.add(full(place, home))
+  }
   for (const place of listed) {
     const at = full(place, home)
-    if (at && exists(at) && !out.includes(at)) out.push(at)
+    if (at && exists(at) && !out.includes(at) && !open.has(at)) out.push(at)
   }
   return out
 }

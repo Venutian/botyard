@@ -13,6 +13,10 @@
  *     switched off with the last error as the reason, and one last notice is raised. Turning it on
  *     again starts the count over. A keeper is never switched off: its restarts wait longer each
  *     time, and it raises one notice when it keeps falling over.
+ *   - a timer marked `"check": true` is a script that looks and reports: exit code 1 means it ran
+ *     and found something, which is not a failure. Its last line is kept as what it found, one
+ *     notice is raised when a finding first appears, and it goes on running; it is never switched
+ *     off for finding something. Any other exit code, a crash or its time limit is a failure.
  *
  * A notice is kept in the state file (the last few, for any program to read) and handed to
  * `onNotice`, which the service wires to what the owner sees (lib/engine.mjs lists the ones still
@@ -149,6 +153,9 @@ export function readTimetable(file) {
       name, kind, what: String(entry.what || ''), command: entry.command, cwd: entry.cwd || '{repo}',
       envFile: entry.envFile || '', on: entry.on !== false, nice: Number(entry.nice) || 0, leaveChildren: entry.leaveChildren === true,
     }
+    if (entry.check !== undefined && typeof entry.check !== 'boolean') fail('"check" must be true or false')
+    if (entry.check && kind === 'keeper') fail('only a timer can be a check')
+    job.check = entry.check === true
     try {
       if (kind === 'keeper') {
         job.restartMs = entry.restart ? parseSpan(entry.restart) : KEEPER_RESTART_MS
@@ -238,7 +245,7 @@ function stillOurs(pid, mark) {
  * @param {object} [options.env]       what a job is told, on top of the service's own environment
  * @param {'on'|'off'|''} [options.force]  a state that overrides the saved one (for the service's own flag)
  * @param {string} [options.locked]  why nothing may run here (the sample yard): every helper is listed with its times and its last run, none is started, and no choice is changed
- * @param {(notice: { timer: string, kind: 'first-failure' | 'switched-off', text: string }) => void} [options.onNotice]  told of each notice as it is raised
+ * @param {(notice: { timer: string, kind: 'first-failure' | 'switched-off' | 'found', text: string }) => void} [options.onNotice]  told of each notice as it is raised
  */
 export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = {}, env = {}, force = '', locked = '', now = Date.now, spawn = nodeSpawn, log = console.log, onNotice = null, tickMs = TICK_MS } = {}) {
   let jobs = []
@@ -265,7 +272,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
 
   const fill = (text) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? vars[key] : whole))
   const save = () => {
-    saved.last = Object.fromEntries([...live].map(([name, s]) => [name, { lastStart: s.lastStart ?? null, lastEnd: s.lastEnd ?? null, lastOk: s.lastOk ?? null, lastError: s.lastError || '', failing: s.failing || 0, failingSince: s.failingSince ?? null }]))
+    saved.last = Object.fromEntries([...live].map(([name, s]) => [name, { lastStart: s.lastStart ?? null, lastEnd: s.lastEnd ?? null, lastOk: s.lastOk ?? null, lastError: s.lastError || '', failing: s.failing || 0, failingSince: s.failingSince ?? null, found: s.found || '' }]))
     try { writeJson(stateFile, saved) } catch (err) { log(`[timetable] could not save its state: ${err.message}`) }
   }
   const master = () => {
@@ -333,8 +340,13 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     try { process.kill(whole ? -s.pid : s.pid, signal) } catch { /* already gone */ }
   }
 
-  function finish(job, s, ok, error) {
+  function finish(job, s, ok, error, found = '') {
     const ended = now()
+    // What a check found is told once, when it first appears, and cleared by a run that finds nothing. A failed run says nothing either way.
+    if (job.check && ok) {
+      if (found && !s.found) raise(job, 'found', `The check ${job.name} found something: ${found}. It keeps running; this is said once until it comes back clean.`)
+      s.found = found
+    }
     s.running = false
     s.child = null
     s.pid = 0
@@ -347,7 +359,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     if (!ok) s.failures++
     try { fs.rmSync(pidFile(job), { force: true }) } catch { /* nothing to clear */ }
     try {
-      fs.appendFileSync(logFile(job), `--- ${new Date(ended).toISOString()} ${ok ? 'finished' : `failed: ${error}`} (${spanWords(Math.max(1000, Math.round((ended - s.lastStart) / 1000) * 1000))})\n`)
+      fs.appendFileSync(logFile(job), `--- ${new Date(ended).toISOString()} ${ok ? (found ? `finished, found: ${found}` : 'finished') : `failed: ${error}`} (${spanWords(Math.max(1000, Math.round((ended - s.lastStart) / 1000) * 1000))})\n`)
       trimLog(logFile(job))
     } catch { /* the log is a help, not a need */ }
     if (!ok && !s.stopping) log(`[timetable] ${job.name} failed: ${error}`)
@@ -422,6 +434,8 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
       if (s.stopping) return finish(job, s, true, '')
       if (job.kind === 'keeper') return finish(job, s, false, `It stopped${code ? ` with exit code ${code}` : signal ? ` on ${signal}` : ''}${lastLine(job)}`)
       if (code === 0) return finish(job, s, true, '')
+      // Exit code 1 is also how a script that crashed ends: a run that printed a crash's trace did not look, it broke.
+      if (job.check && code === 1 && !crashed(job)) return finish(job, s, true, '', lastLine(job).replace(/^: /, '') || 'it printed nothing')
       finish(job, s, false, `${signal ? `Ended by ${signal}` : `Exit code ${code}`}${lastLine(job)}`)
     }
     child.once('error', (err) => end(null, null, err))
@@ -434,6 +448,13 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     const lines = tail(logFile(job), 4096).split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('--- '))
     const line = lines.at(-1)
     return line ? `: ${line.slice(0, 300)}` : ''
+  }
+
+  /** Whether the run that just ended printed the trace of a crash (Python's, or Node's). */
+  function crashed(job) {
+    const text = tail(logFile(job), 16_384)
+    const run = text.slice(text.lastIndexOf(' started\n') + 1)
+    return /Traceback \(most recent call last\)|^\s+at .+:\d+:\d+\)?$/m.test(run)
   }
 
   function tick() {
@@ -485,6 +506,8 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
           runs: s.runs, failures: s.failures,
           // Failures in a row now; after how many a timer is switched off (0: never; keepers: null).
           failing: s.failing || 0, offAfter: job.kind === 'timer' ? job.offAfter : null,
+          // A check looks and reports: what its last run found ('' for nothing), which is not a failure.
+          check: job.check, found: job.check ? s.found || '' : '',
           // Why it is off: by hand, by the data file, or switched off after failures, with since when and the last error.
           offBy: off?.by || '', offSince: off?.since ?? null, offWhy: off?.why || '',
         }

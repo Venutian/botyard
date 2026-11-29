@@ -277,6 +277,23 @@ class Wide(Yard):
         self.assertEqual(perm['read'][f'{private}/*'], 'deny')
         self.assertEqual(perm['bash'][f'*{private}*'], 'deny', 'a run under OpenCode cannot cat it either')
 
+    def test_a_reader_on_claude_who_can_read_its_folder_is_not_a_fault_and_anyone_else_is(self):
+        private = os.path.join(self.d, 'private-money')
+        os.makedirs(private)
+        json.dump({'never': [{'path': private, 'read': False, 'why': "the owner's money", 'readers': ['Lead Bot']}]}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
+
+        def settings(name, bot):
+            path = os.path.join(skill_sets.OUT, f'{name}.claude.json')
+            json.dump({'permissions': {'deny': skill_sets.claude_denials(self.env, bot=bot)}}, open(path, 'w'))
+            return {'BOTYARD_BOT_SETTINGS': path}
+        self.agent('a1', 'Lead Bot', 'claude_local', self.room, settings('lead', 'Lead Bot'))
+        self.assertEqual(self.faults().faults, [], 'the folder is open to its reader on purpose')
+        # The same open settings on a bot that is not a reader is still a fault.
+        self.agent('a2', 'Builder', 'claude_local', self.room, settings('builder', 'Lead Bot'))
+        said = self.say(self.faults())
+        self.assertIn('Builder: can read what it must not', said)
+        self.assertNotIn('Lead Bot:', said)
+
     def test_what_no_config_can_close_is_a_gap_not_a_fault(self):
         self.agent('a1', 'Lead', 'codex_local', self.room, self.codex())
         got = self.faults()
@@ -330,6 +347,8 @@ class Refusals(Yard):
             ('stdout', json.dumps({'type': 'item.completed', 'item': {'type': 'command_execution', 'aggregated_output': "cat: /srv/locked/file: Permission denied"}})),
         ])
         self.add_run('r1', ref, summary='did something')
+        self.db.execute("UPDATE runs SET agent_id = 'a1' WHERE id = 'r1'")   # the Codex bot: "writable roots" are its sandbox's words
+        self.db.commit()
         found = {(r['kind'], r['path']) for r in folders.refusals(self.db, self.env)}
         self.assertEqual(found, {('external_directory', '/data/product'), ('read-only', '/yard/crew/focus.json'), ('read-only', '/yard/crew/x.log'),
                                  ('writable-roots', '/roots/outside'), ('mount', '/gone/repo'), ('not-permitted', '/etc/x'), ('denied', '/srv/locked/file')})
@@ -343,6 +362,31 @@ class Refusals(Yard):
         ])
         self.add_run('r2', ref)
         self.assertEqual(folders.refusals(self.db, self.env), [])
+
+    def test_a_document_that_quotes_a_refusal_and_other_programs_temp_folders_are_not_refusals(self):
+        self.good_yard()
+        out = lambda text: ('stdout', json.dumps({'type': 'item.completed', 'item': {'type': 'command_execution', 'aggregated_output': text}}))
+        ref = self.log('r7', [
+            # a rules file read by a bot, quoting what a sandbox once said about a path under the home folder
+            out('shipped with writes it refuses: "Read-only file system: ~/.yard/crew/focus.json", "outside writable roots"; two jobs sat Blocked'),
+            # `find /tmp` walks into folders other programs keep to themselves
+            out("find: \u2018/tmp/systemd-private-ea5e-bluetooth.service-mAdxuG\u2019: Permission denied\nfind: \u2018/tmp/some-daemon-1000\u2019: Permission denied"),
+        ])
+        self.add_run('r7', ref, summary='read the rules')
+        self.assertEqual(folders.refusals(self.db, self.env), [])
+        # A run's own scratch folder under the temporary folder still counts, and so does a curly-quoted path elsewhere.
+        ref = self.log('r8', [out("find: \u2018/tmp/botyard-run-x\u2019: Permission denied\nfind: \u2018/srv/locked\u2019: Permission denied")])
+        self.add_run('r8', ref, summary='looked')
+        self.assertEqual({(r['kind'], r['path']) for r in folders.refusals(self.db, self.env)}, {('denied', '/tmp/botyard-run-x'), ('denied', '/srv/locked')})
+
+    def test_writable_roots_is_a_sandbox_word_and_counts_only_for_a_bot_that_has_one(self):
+        self.good_yard()
+        text = ('stdout', json.dumps({'type': 'tool_result', 'content': 'cannot write to /roots/outside: outside writable roots'}))
+        self.add_run('r9', self.log('r9', [text]), summary='x')            # a2 runs under OpenCode: it has no writable roots
+        self.assertEqual(folders.refusals(self.db, self.env), [])
+        self.db.execute("UPDATE runs SET agent_id = 'a1' WHERE id = 'r9'")   # a1 is the Codex bot
+        self.db.commit()
+        self.assertEqual([(r['kind'], r['path']) for r in folders.refusals(self.db, self.env)], [('writable-roots', '/roots/outside')])
 
     def test_a_run_that_ended_with_exit_0_and_no_report_after_a_refusal_is_a_silent_success(self):
         self.good_yard()

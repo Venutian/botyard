@@ -354,6 +354,64 @@ test('a failing timer tells once, is switched off after its failures in a row, a
   assert.deepEqual(told, ['first-failure'])
 })
 
+test('a check that finds something is not a failing timer: it tells once, keeps running, and is never switched off', async () => {
+  const dir = temp()
+  const notices = []
+  const flag = path.join(dir, 'fault')
+  fs.writeFileSync(flag, 'x')
+  const body = `import fs from 'node:fs'; if (fs.existsSync(${JSON.stringify(flag)})) { console.log('folders: 2 fault(s)'); process.exit(1) } if (fs.existsSync(${JSON.stringify(flag + '-crash')})) { console.error('it broke'); process.exit(2) }`
+  const jobs = [{ name: 'looks', command: ['{node}', script(dir, 'looks.mjs', body)], every: '1h', offAfter: 2, check: true }]
+  const { table, job } = make(jobs, { dir, onNotice: (n) => notices.push(n) })
+  for (let i = 0; i < 4; i++) await runOnce(table, job, 'looks')
+  const found = job('looks')
+  assert.equal(found.check, true)
+  assert.equal(found.found, 'folders: 2 fault(s)')
+  assert.equal(found.lastOk, true, 'the check ran')
+  assert.equal(found.failing, 0)
+  assert.equal(found.on, true, 'four findings in a row, off after 2: still on')
+  assert.deepEqual(notices.map((n) => [n.timer, n.kind]), [['looks', 'found']], 'told once, not every hour')
+  assert.match(notices[0].text, /The check looks found something: folders: 2 fault\(s\)/)
+  // Kept across a restart, so the same finding is not told again.
+  const again = make(jobs, { dir, onNotice: (n) => notices.push(n) })
+  assert.equal(again.job('looks').found, 'folders: 2 fault(s)')
+  await runOnce(again.table, again.job, 'looks')
+  assert.equal(notices.length, 1)
+  // Clean again: nothing found; a new finding after that tells again.
+  fs.rmSync(flag)
+  await runOnce(again.table, again.job, 'looks')
+  assert.equal(again.job('looks').found, '')
+  fs.writeFileSync(flag, 'x')
+  await runOnce(again.table, again.job, 'looks')
+  assert.deepEqual(notices.map((n) => n.kind), ['found', 'found'])
+  // Any other exit is the check itself not working: that is a failure, counted and switched off as any timer's.
+  fs.rmSync(flag)
+  fs.writeFileSync(flag + '-crash', 'x')
+  await runOnce(again.table, again.job, 'looks')
+  await runOnce(again.table, again.job, 'looks')
+  assert.equal(again.job('looks').on, false)
+  assert.equal(again.job('looks').offBy, 'failures')
+})
+
+test('a check that crashes with exit code 1 is a failure, not a finding', async () => {
+  const dir = temp()
+  const notices = []
+  const body = `console.error('Traceback (most recent call last):\\n  File "x.py", line 3\\nKeyError: 1'); process.exit(1)`
+  const { table, job } = make([{ name: 'looks', command: ['{node}', script(dir, 'looks.mjs', body)], every: '1h', check: true }], { dir, onNotice: (n) => notices.push(n.kind) })
+  await runOnce(table, job, 'looks')
+  assert.equal(job('looks').lastOk, false)
+  assert.equal(job('looks').found, '')
+  assert.equal(job('looks').failing, 1)
+  assert.deepEqual(notices, ['first-failure'])
+})
+
+test('"check" is read from the data file: timers only, off unless said', () => {
+  const dir = temp()
+  const write = (jobs) => { const f = path.join(dir, `t${Math.random()}.json`); fs.writeFileSync(f, JSON.stringify({ jobs })); return f }
+  assert.equal(readTimetable(write([{ name: 'a', command: ['x'], every: '1m' }]))[0].check, false)
+  assert.equal(readTimetable(write([{ name: 'a', command: ['x'], every: '1m', check: true }]))[0].check, true)
+  assert.throws(() => readTimetable(write([{ name: 'a', kind: 'keeper', command: ['x'], check: true }])), /only a timer can be a check/)
+})
+
 test('a good run starts the count over, and offAfter 0 never switches a timer off', async () => {
   const dir = temp()
   const flag = path.join(dir, 'fail')

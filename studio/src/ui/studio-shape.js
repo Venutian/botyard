@@ -57,8 +57,8 @@ export function helpersTable(h) {
   const off = h.state !== 'on'
   const rows = h.jobs.map((j) => {
     const stopped = j.offBy === 'failures'
-    const state = !j.ready ? tag('dim', 'Not ready') : j.running ? tag('go', 'Running') : stopped ? tag('bad', 'Switched off') : !j.on || off ? tag('dim', 'Off') : j.lastAt && !j.lastOk ? tag('bad', 'Failed') : tag('done', 'On')
-    const last = j.lastAt ? `${esc(when(j.lastAt))}${j.lastOk ? '' : `<small class="warnish">${esc(j.lastError || 'It ended with an error')}</small>`}` : '<span class="dim">Not yet</span>'
+    const state = !j.ready ? tag('dim', 'Not ready') : j.running ? tag('go', 'Running') : stopped ? tag('bad', 'Switched off') : !j.on || off ? tag('dim', 'Off') : j.lastAt && !j.lastOk ? tag('bad', 'Failed') : j.found ? tag('warn', 'Found something') : tag('done', 'On')
+    const last = j.lastAt ? `${esc(when(j.lastAt))}${j.lastOk ? (j.found ? `<small class="warnish">${esc(j.found)}</small>` : '') : `<small class="warnish">${esc(j.lastError || 'It ended with an error')}</small>`}` : '<span class="dim">Not yet</span>'
     // A timer that fails tells once, then stops: say how far along that it is, in words.
     const streak = stopped
       ? `<small class="warnish">Switched off${j.offSince ? ` ${esc(when(j.offSince))}` : ''} after ${j.failing} failures in a row. Fix what the last error says, then turn it on again.</small>`

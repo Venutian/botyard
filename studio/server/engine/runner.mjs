@@ -401,7 +401,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     resultFile: path.join(runDir, 'result.json'), pidFile: path.join(runDir, 'pid.json'),
     timeoutSec: Number(config.timeoutSec) || DEFAULT_TIMEOUT_SEC, graceSec: Number(config.graceSec) || 15,
     // The run's boundary (boundary.mjs): what it may take, and what it must not see.
-    limits: limitsOf(settings, config.limits), hide: hiddenFor({ dataDir, adapterType: agent.adapterType, settings, home: runEnv.HOME }), bounded: settings.bounded !== false,
+    limits: limitsOf(settings, config.limits), hide: hiddenFor({ dataDir, adapterType: agent.adapterType, agentName: agent.name, settings, home: runEnv.HOME }), bounded: settings.bounded !== false,
     ...(bareOpenCode ? { refuseOn: FREE_REFUSED, refuseWhy: FREE_REFUSED_WHY } : {}),
   }
   const specFile = path.join(runDir, 'spec.json')

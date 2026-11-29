@@ -133,6 +133,7 @@
     {
       "name": "identity",
       "kind": "timer",
+      "check": true,
       "what": "Fails when the bots' sandbox gitconfig, the runner or a worktree would sign a commit with any address but the studio's own GitHub no-reply (a test's or a stranger's no-reply included). Uses no AI.",
       "command": [
         "{python}",
@@ -161,6 +162,7 @@
     {
       "name": "folder-check",
       "kind": "timer",
+      "check": true,
       "what": "Checks that every bot runs in a folder that exists, with access to exactly the folders its jobs need, and that no refused call goes unseen. Reports; never changes a config. Uses no AI.",
       "command": [
         "{python}",
