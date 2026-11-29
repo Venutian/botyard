@@ -873,8 +873,15 @@ const helperRow = (j) => ({
   name: String(j.name || ''), kind: j.kind === 'keeper' ? 'keeper' : 'timer', what: String(j.what || ''), when: String(j.when || ''),
   on: Boolean(j.on), ready: j.ready !== false, notReady: String(j.notReady || ''), running: Boolean(j.running),
   lastAt: Number(j.lastEnd || j.lastStart) || null, lastOk: j.lastOk !== false, lastError: String(j.lastError || '').slice(0, 300), nextAt: Number(j.nextAt) || null,
+  // Failures in a row, after how many it is switched off (0 never, null for a keeper), and why it is off.
+  failing: Number(j.failing) || 0, offAfter: j.offAfter === null || j.offAfter === undefined ? null : Number(j.offAfter) || 0,
+  offBy: ['failures', 'hand', 'file'].includes(j.offBy) ? j.offBy : '', offSince: Number(j.offSince) || null, offWhy: String(j.offWhy || '').slice(0, 300),
 })
-const helperView = (state) => ({ available: true, state: state?.state === 'on' ? 'on' : 'off', why: String(state?.why || ''), jobs: (Array.isArray(state?.jobs) ? state.jobs : []).map(helperRow).filter((j) => j.name) })
+const noticeRow = (n) => ({ at: Number(n?.at) || null, timer: String(n?.timer || ''), kind: n?.kind === 'switched-off' ? 'switched-off' : 'first-failure', text: String(n?.text || '').slice(0, 600) })
+const helperView = (state) => ({
+  available: true, state: state?.state === 'on' ? 'on' : 'off', why: String(state?.why || ''), jobs: (Array.isArray(state?.jobs) ? state.jobs : []).map(helperRow).filter((j) => j.name),
+  notices: (Array.isArray(state?.notices) ? state.notices : []).slice(-10).map(noticeRow).filter((n) => n.timer),
+})
 
 /** The crew's helper scripts as the service runs them: each one's last run, its next, and whether it is on. */
 export async function helperTimetable() {

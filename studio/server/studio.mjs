@@ -46,6 +46,8 @@ const BUILT = path.join(studioRoot(), 'dist')
 const page = builtPage(BUILT)
 /** The map's own paths outside /api/studio. A new one goes under /api/studio, which is always the map's. */
 const MAP_PATHS = new Set(['health', 'state'])
+/** The health checklist's two paths (lib/health.mjs); anything else under /api/health/ is still the engine's. */
+const HEALTH_PATHS = new Set(['/api/health/checks', '/api/health/check'])
 /** A bot's call to a connector: /api/mcp/<connector>/<the bot's pass>. The gateway in api.mjs answers it. */
 export const GATEWAY_PATH = /^\/api\/mcp\/[a-z0-9-]+\/[\w-]+$/
 const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle'])
@@ -58,7 +60,7 @@ export { fromThisComputer }
 /** Whose path is it: 'mine', 'map' or 'engine'. */
 export function whose(pathname) {
   if (MINE.has(pathname)) return 'mine'
-  if (GATEWAY_PATH.test(pathname)) return 'map'
+  if (GATEWAY_PATH.test(pathname) || HEALTH_PATHS.has(pathname)) return 'map'
   if (pathname === '/api/studio' || pathname.startsWith('/api/studio/')) return 'map'
   return MAP_PATHS.has(pathname.split('/')[2] || '') && pathname.split('/').length === 3 ? 'map' : 'engine'
 }
@@ -301,7 +303,10 @@ export async function createStudio({ env = process.env, demo = false, engine = t
 
   if (timetable) {
     await part('The timetable', async () => {
-      startTimetable({ ...(demo ? { locked: 'This is the sample yard: its helpers are listed with made-up times, and none of them runs here.' } : {}), env: engineUrl ? { BOTYARD_API_URL: engineUrl } : {}, log })
+      // A helper's notice is listed under "Needs you" (lib/engine.mjs reads it from the timetable's state):
+      // the kept list is dropped so the map shows it on its next look, not after the next job moves.
+      const onNotice = () => import('./lib/flow.mjs').then((flow) => flow.dropFlow()).catch(() => {})
+      startTimetable({ ...(demo ? { locked: 'This is the sample yard: its helpers are listed with made-up times, and none of them runs here.' } : {}), env: engineUrl ? { BOTYARD_API_URL: engineUrl } : {}, log, onNotice })
       closers.push(stopTimetable)
     })
   }

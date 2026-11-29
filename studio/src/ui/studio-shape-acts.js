@@ -8,7 +8,7 @@ import qrcode from 'qrcode-generator'
 import { diffHtml, editSummary, esc } from './studio-crew.js'
 import {
   aiDetail, botEditScreen, botForm, botNewScreen, changedFields, firstScreen, helpersTable, newBotFields, projectAddForm,
-  projectEditScreen, readBotForm, readWhen, rulesScreen, setupScreen,
+  healthList, projectEditScreen, readBotForm, readWhen, rulesScreen, setupScreen,
 } from './studio-shape.js'
 
 /** The pairing link as a code for the phone's camera, drawn here: the link holds a key and never leaves this page. */
@@ -327,9 +327,9 @@ export function shapeMethods({ call, STAGE }) {
       if (this.screen !== 'setup') this._openSheet('setup', 'Setup', 'What this studio needs to run, and how each stands', { wide: true })
       this._reopen = () => this.openSetup()
       const seq = ++this._sheetSeq
-      const d = await this._fill('setup', seq, () => Promise.all([call(`/api/studio/setup-rows${fresh ? '?fresh=1' : ''}`), call('/api/studio/first-run').catch(() => null)]), ([rows, first]) => {
+      const d = await this._fill('setup', seq, () => Promise.all([call(`/api/studio/setup-rows${fresh ? '?fresh=1' : ''}`), call('/api/studio/first-run').catch(() => null), call('/api/health/checks').catch(() => null)]), ([rows, first, health]) => {
         this._first = first || this._first
-        return setupScreen(rows, first, { open: this._setupOpen }) + this._archivedHtml(first)
+        return setupScreen(rows, first, { open: this._setupOpen, health }) + this._archivedHtml(first)
       })
       if (d) { this._setup = d[0]; this._ready = null }
     },
@@ -364,6 +364,20 @@ export function shapeMethods({ call, STAGE }) {
       } catch (err) {
         if (button) button.disabled = false
         this.actions.toast(err.message || 'That did not work', 'err')
+      }
+    },
+
+    /** "Check again" on what works now: every part is asked again, and the list drawn from the answers. */
+    async _healthCheck(button) {
+      if (button) button.disabled = true
+      try {
+        const h = await call('/api/health/check', {})
+        const el = this.deck.querySelector('[data-part="health"]')
+        if (el) el.outerHTML = healthList(h)
+        this.actions.toast('Checked')
+      } catch (err) {
+        if (button) button.disabled = false
+        this.actions.toast(err.message || 'The check did not finish', 'err')
       }
     },
 
@@ -713,6 +727,7 @@ export function shapeMethods({ call, STAGE }) {
       if (act === 'setup-start') { this._setupDo('start', id, el); return true }
       if (act === 'setup-forget') { this._confirmAsk('<b>Forget this key?</b> It is deleted from this computer. Bots that need it stop working until you paste one again.', 'Forget it', () => this._setupDo('forget', id)); return true }
       if (act === 'setup-check') { this._setupDo('check', '', el); return true }
+      if (act === 'health-check') { this._healthCheck(el); return true }
       if (act === 'helper') { this._helper(el.dataset.do, el.dataset.name, el); return true }
       if (act === 'first-open') { if (this._colOf('first')) { this._firstAt = el.dataset.step; this._last.first = null; this._putFirst(); this._firstNeeds() } else this.openFirst(el.dataset.step); return true }
       if (act === 'first-skip') { this._firstMark({ step: el.dataset.step, mark: 'skip' }); return true }

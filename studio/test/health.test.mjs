@@ -1,0 +1,214 @@
+/**
+ * Health from real probes: each row is found by asking the thing itself, nothing is green that was
+ * not asked, a probe that hangs or throws costs only its own row, and the answers are kept a while.
+ * Every probe here is handed fakes or a temp folder: nothing of this computer's own yard is asked.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import {
+  CORE, aiProbe, awayProbe, createHealth, diskProbe, doorProbe, edgeProbe, engineProbe, freeProbe, memoryProbe, readMeminfo, storeProbe, timetableProbe,
+} from '../server/lib/health.mjs'
+import { healthList, setupScreen } from '../src/ui/studio-shape.js'
+
+const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'studio-health-'))
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
+const probe = (id, out, extra = {}) => ({ id, title: id, run: async () => out, ...extra })
+const ready = (id) => probe(id, { id, title: id, state: 'ready', detail: 'fine', fix: 'never shown' }, { core: CORE.includes(id) })
+/** A small server that answers every request with one status, the way the door does without a key. */
+async function answering(status) {
+  const seen = []
+  const server = http.createServer((req, res) => { seen.push({ url: req.url, headers: req.headers }); res.writeHead(status); res.end('{}') })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return { port: server.address().port, seen, close: () => new Promise((resolve) => server.close(resolve)) }
+}
+
+test('a row is ready only when asked and answered; a probe that throws or hangs says so in its own row', async () => {
+  const h = createHealth({ probes: [
+    ready('engine'),
+    probe('later', { id: 'later', title: 'Later', state: 'not_checked', detail: 'Set up, not asked yet.', fix: 'Ask it.' }),
+    { id: 'boom', title: 'Boom', run: async () => { throw new Error('the disk said no') } },
+    { id: 'slow', title: 'Slow', ms: 50, run: () => new Promise(() => {}) },
+    probe('absent', null),
+    probe('many', [{ id: 'a', title: 'A', state: 'ready', detail: '' }, { id: 'b', title: 'B', state: 'needs_setup', detail: 'Missing.', fix: 'Install B.' }]),
+  ] })
+  const { rows, checkedAt, ready: whole } = await h.rows()
+  assert.ok(checkedAt > 0)
+  assert.equal(whole, false, 'the store and the timetable were never asked')
+  assert.deepEqual(rows.map((r) => [r.id, r.state]), [['engine', 'ready'], ['later', 'not_checked'], ['boom', 'needs_setup'], ['slow', 'needs_setup'], ['a', 'ready'], ['b', 'needs_setup']])
+  assert.equal(rows[0].fix, '', 'nothing to do for a row that works')
+  assert.equal(rows[0].checkedAt, checkedAt)
+  assert.equal(rows[1].checkedAt, null, 'a row not asked has no time it was asked')
+  assert.match(rows[2].detail, /The check failed: the disk said no/)
+  assert.ok(rows[2].fix)
+  assert.match(rows[3].detail, /No answer within 0 seconds/)
+  assert.deepEqual(Object.keys(rows[5]), ['id', 'title', 'state', 'detail', 'fix', 'checkedAt'])
+})
+
+test('the rows are kept a minute, "Check again" asks every probe again, and ready needs all three core parts', async () => {
+  let clock = 1_000_000
+  let asked = 0
+  const counted = { id: 'engine', title: 'Engine', core: true, run: async () => { asked++; return { id: 'engine', title: 'Engine', state: 'ready', detail: '' } } }
+  const h = createHealth({ probes: [counted, ready('store'), ready('timetable')], now: () => clock })
+  await h.rows()
+  await h.rows()
+  assert.equal(asked, 1)
+  clock += 61_000
+  await h.rows()
+  assert.equal(asked, 2)
+  assert.equal((await h.check()).ready, true)
+  assert.equal(asked, 3)
+  assert.equal(await h.ready(), true)
+  const broken = createHealth({ probes: [ready('engine'), probe('store', { id: 'store', title: 'Store', state: 'needs_setup', detail: 'No store.' }, { core: true }), ready('timetable')] })
+  assert.equal(await broken.ready(), false)
+  // `ready` never makes a poller wait on a slow part: it answers false and keeps asking behind.
+  const hung = createHealth({ probes: [{ id: 'engine', core: true, run: () => new Promise(() => {}) }, ready('store'), ready('timetable')] })
+  const started = Date.now()
+  assert.equal(await hung.ready({ waitMs: 50 }), false)
+  assert.ok(Date.now() - started < 1000)
+})
+
+test('the engine is asked its own health question', async () => {
+  const at = (answer) => engineProbe({ base: () => 'http://engine.test', fetcher: async (url) => { assert.equal(url, 'http://engine.test/api/health'); return answer() } }).run()
+  assert.equal((await at(() => json({ status: 'ok', setUp: true }))).state, 'ready')
+  const sick = await at(() => json({ error: 'x' }, 500))
+  assert.equal(sick.state, 'needs_setup')
+  assert.match(sick.detail, /answered 500/)
+  const gone = await at(() => { throw new Error('refused') })
+  assert.match(gone.detail, /Nothing answers at http:\/\/engine\.test/)
+  assert.match(gone.fix, /Start Botyard again/)
+})
+
+test('the store is opened read only and asked a trivial question', async () => {
+  const dir = temp()
+  const file = path.join(dir, 'studio.db')
+  assert.equal((await storeProbe({ file: () => file }).run()).state, 'needs_setup', 'no store yet')
+  const db = new DatabaseSync(file)
+  db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('schema_version', '7')")
+  db.close()
+  const good = await storeProbe({ file: () => file }).run()
+  assert.equal(good.state, 'ready')
+  assert.match(good.detail, /schema 7/)
+  fs.writeFileSync(path.join(dir, 'broken.db'), 'this is not a database, it only has the name of one')
+  const bad = await storeProbe({ file: () => path.join(dir, 'broken.db') }).run()
+  assert.equal(bad.state, 'needs_setup')
+  assert.match(bad.detail, /It does not answer/)
+})
+
+test('the timetable is ticking when its last tick is recent and it is on', async () => {
+  const now = 10_000_000
+  const at = (state) => timetableProbe({ state: async () => state, now: () => now }).run()
+  assert.equal((await at({ state: 'on', tickedAt: now - 4000, tickMs: 5000, jobs: [] })).state, 'ready')
+  const stalled = await at({ state: 'on', tickedAt: now - 10 * 60_000, tickMs: 5000, jobs: [] })
+  assert.equal(stalled.state, 'needs_setup')
+  assert.match(stalled.detail, /last tick was 10 minutes ago/)
+  assert.equal((await at({ state: 'off', why: 'Turned off here.', tickedAt: now - 1000, jobs: [] })).state, 'needs_setup')
+  assert.equal((await at({ state: 'off', why: 'Helpers are off in this copy.', jobs: [] })).state, 'needs_setup')
+  assert.equal((await at({ state: 'off', locked: true, why: 'The sample yard.', tickedAt: now, jobs: [] })).state, 'not_checked')
+  assert.match((await at({ state: 'on', tickedAt: now, jobs: [{ name: 'backup', offBy: 'failures' }] })).detail, /Switched off after failures: backup/)
+})
+
+test('the phone\'s door is asked on this computer, and its refusal without a key is an answer', async () => {
+  assert.equal((await doorProbe({ settings: () => ({}) }).run()).state, 'needs_setup', 'no phone paired')
+  const door = await answering(401)
+  try {
+    const open = await doorProbe({ settings: () => ({ BOTYARD_PHONE_TOKEN: 'x', BOTYARD_PHONE_PORT: String(door.port) }) }).run()
+    assert.equal(open.state, 'ready')
+    assert.equal(door.seen[0].url, '/v1/hello')
+  } finally { await door.close() }
+  const shut = await doorProbe({ settings: () => ({ BOTYARD_PHONE_TOKEN: 'x', BOTYARD_PHONE_PORT: String(door.port) }) }).run()
+  assert.equal(shut.state, 'needs_setup')
+  assert.match(shut.detail, /Nothing answers on port/)
+})
+
+test('the Cloudflare way is checked only where edge.json is, and must reach the door\'s gate', async () => {
+  const dir = temp()
+  const file = path.join(dir, 'edge.json')
+  assert.equal(await edgeProbe({ file: () => file }).run(), null, 'not set up: no row')
+  fs.writeFileSync(file, JSON.stringify({ studio: 'https://studio.example.org' }))
+  assert.equal((await edgeProbe({ file: () => file }).run()).state, 'needs_setup')
+  const gate = 'a'.repeat(64)
+  fs.writeFileSync(file, JSON.stringify({ studio: 'studio.example.org', play: 'play.example.org', gate }))
+  const asked = []
+  const at = (status) => edgeProbe({ file: () => file, fetcher: async (url, init) => { asked.push({ url, gate: init.headers['x-botyard-gate'] }); return new Response('', { status }) } }).run()
+  assert.equal((await at(401)).state, 'ready')
+  assert.deepEqual(asked[0], { url: 'https://studio.example.org/v1/hello', gate })
+  assert.match((await at(404)).fix, /wrangler secret put GATE/)
+  assert.match((await at(530)).detail, /could not reach this computer/)
+})
+
+test('the WireGuard way is checked only where it is set up: the tunnel up and the door answering on it', async () => {
+  assert.equal(await awayProbe({ read: () => null }).run(), null)
+  const tunnel = { address: '127.0.0.1', port: 51820, endpoint: '203.0.113.3', changed: false, up: true }
+  assert.equal((await awayProbe({ read: () => ({ ...tunnel, up: false }), platform: 'linux' }).run()).state, 'needs_setup')
+  assert.match((await awayProbe({ read: () => ({ ...tunnel, changed: true }), platform: 'linux' }).run()).fix, /Endpoint to 203\.0\.113\.3:51820/)
+  const door = await answering(401)
+  try {
+    assert.equal((await awayProbe({ read: () => tunnel, port: () => door.port, platform: 'linux' }).run()).state, 'ready')
+  } finally { await door.close() }
+  assert.equal((await awayProbe({ read: () => tunnel, port: () => door.port, platform: 'linux' }).run()).state, 'needs_setup')
+})
+
+test('each AI tool comes from the Setup page\'s own probes; one that cannot say whether it is signed in is not checked', async () => {
+  const items = [
+    { id: 'opencode', name: 'OpenCode', group: 'ai', state: 'ok', detail: 'Found.' },
+    { id: 'claude', name: 'Claude', group: 'ai', state: 'signed-out', detail: 'Not signed in.' },
+    { id: 'codex', name: 'Codex', group: 'ai', state: 'missing', detail: 'Not installed.' },
+    { id: 'antigravity', name: 'Antigravity', group: 'ai', state: 'unknown', detail: 'Cannot tell.' },
+    { id: 'git', name: 'Git', group: 'needed', state: 'ok', detail: '' },
+  ]
+  const rows = await aiProbe({ state: async () => ({ items }) }).run()
+  assert.deepEqual(rows.map((r) => [r.id, r.state]), [['ai-opencode', 'ready'], ['ai-claude', 'needs_setup'], ['ai-codex', 'needs_setup'], ['ai-antigravity', 'not_checked']])
+  assert.match(rows[1].fix, /Sign in/)
+})
+
+test('free models are ready only when one answered in the last day', async () => {
+  const now = 2_000_000_000
+  const at = (free, extra = {}) => freeProbe({ read: async () => ({ free, ...extra }), now: () => now }).run()
+  assert.equal((await at([{ state: 'answering', checkedAt: now - 600 }, { state: 'aside' }])).state, 'ready')
+  assert.equal((await at([{ state: 'answering', checkedAt: now - 3 * 86_400 }])).state, 'not_checked')
+  assert.equal((await at([{ state: 'unchecked' }])).state, 'not_checked')
+  assert.equal((await at([{ state: 'aside' }, { state: 'aside' }])).state, 'needs_setup')
+  assert.match((await at([], { freeListError: 'The free model list is not on this machine' })).detail, /not on this machine/)
+})
+
+test('disk space, memory and swap are read from the computer, and only on Linux for memory', async () => {
+  const dir = temp()
+  const statfs = (bavail) => () => ({ bavail, bsize: 4096, blocks: 1e8 })
+  assert.equal((await diskProbe({ folder: () => dir, statfs: statfs(1e8 / 2) }).run()).state, 'ready')
+  const full = await diskProbe({ folder: () => path.join(dir, 'not', 'made', 'yet'), statfs: statfs(100_000) }).run()
+  assert.equal(full.state, 'needs_setup')
+  assert.match(full.detail, /MB left of/)
+  const info = (available, swapFree) => `MemTotal:       16000000 kB\nMemFree:  100000 kB\nMemAvailable:   ${available} kB\nSwapTotal:       8000000 kB\nSwapFree:       ${swapFree} kB\n`
+  assert.equal(readMeminfo(info(1, 2)).SwapTotal, 8000000 * 1024)
+  const easy = await memoryProbe({ platform: 'linux', read: () => info(8000000, 7900000) }).run()
+  assert.deepEqual(easy.map((r) => [r.id, r.state]), [['memory', 'ready'], ['swap', 'ready']])
+  const tight = await memoryProbe({ platform: 'linux', read: () => info(300000, 1000000) }).run()
+  assert.deepEqual(tight.map((r) => [r.id, r.state]), [['memory', 'needs_setup'], ['swap', 'needs_setup']])
+  assert.match(tight[1].detail, /6\.7 GB of 7\.6 GB swap in use/)
+  assert.deepEqual((await memoryProbe({ platform: 'darwin' }).run()).map((r) => r.state), ['not_checked', 'not_checked'])
+})
+
+test('the Setup page shows the checklist first, in three plain states, with the fix and "Check again"', () => {
+  const h = { ready: false, checkedAt: Date.now(), rows: [
+    { id: 'engine', title: 'The engine', state: 'ready', detail: 'It answers.', fix: '', checkedAt: 1 },
+    { id: 'door', title: 'The phone\'s door', state: 'needs_setup', detail: 'Nothing answers on port 5288.', fix: 'Restart Botyard.', checkedAt: 1 },
+    { id: 'ai-x', title: 'X', state: 'not_checked', detail: 'Cannot tell.', fix: 'Run a bot on it once.', checkedAt: null },
+  ] }
+  const html = healthList(h)
+  assert.match(html, /<h3>What works now<\/h3>/)
+  assert.match(html, /<span class="state go">Works<\/span>/)
+  assert.match(html, /<span class="state warn">Needs a fix<\/span>/)
+  assert.match(html, /<span class="state dim">Not checked<\/span>/)
+  assert.match(html, /<small class="fix">Restart Botyard\.<\/small>/)
+  assert.match(html, /1 needs a fix/)
+  assert.match(html, /data-act="health-check">Check again</)
+  assert.match(healthList(null), /Checking…/)
+  const page = setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, { health: h })
+  assert.ok(page.indexOf('What works now') < page.indexOf('Ready.'), 'the checklist is at the top')
+  assert.doesNotMatch(setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, {}), /What works now/)
+})
