@@ -26,6 +26,7 @@ import { applyDefaults } from './digest.mjs'
 import { openStore } from './store.mjs'
 import { convertBookedRuns } from './run-usage.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
+import { unitSweeper } from './boundary.mjs'
 import { ensureStudio } from './studio.mjs'
 
 const TICK_MS = 5000
@@ -128,6 +129,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   let ticking = false
   const sweepState = {}
   const sweepLeftovers = leftoverSweeper()
+  const sweepUnits = unitSweeper()
   let stopped = false
   /** One turn of the engine's own work: routines whose time has come, runs that ended, wakes that may start. */
   const turn = async ({ bots = true } = {}) => {
@@ -146,6 +148,10 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       // Tracks move after the runs are booked, so a step whose job just ended is read on this same turn.
       for (const stuck of (await tickTracks(store, { dataDir: dir })).stuck) log(`[engine] trip ${stuck.id} is stuck: ${stuck.reason}`)
       // Programs ended runs left running (leftovers.mjs): stopped ten minutes after their run.
+      // A run's scope its keeper did not end, and browsers past a run's limit (boundary.mjs).
+      const units = runs ? await sweepUnits(store, { dataDir: dir }) : { ended: [], closed: [] }
+      if (units.ended.length) log(`[engine] ended the scope of ${units.ended.length} run(s) that were over: ${units.ended.join(', ')}`)
+      if (units.closed.length) log(`[engine] closed ${units.closed.length} browser(s) past a run's limit`)
       const left = runs ? sweepLeftovers(store) : []
       if (left.length) log(`[engine] stopped ${left.length} program(s) that ended runs left running: ${[...new Set(left.map((l) => l.what))].join(', ')}`)
       const swept = dailyBlockedSweep(store, sweepState)

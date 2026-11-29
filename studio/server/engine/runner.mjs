@@ -23,6 +23,7 @@ import { lastPrinted, ownShare } from './run-usage.mjs'
 import { addComment, patchJob } from './write.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
+import { hiddenFor, limitsOf, maxRunsOf, runSettings } from './boundary.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
 const run = promisify(execFile)
@@ -393,10 +394,13 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
   }
   for (const key of Object.keys(runEnv)) if (runEnv[key] === undefined) delete runEnv[key]
 
+  const settings = runSettings(dataDir)
   const spec = {
     runId, command, args, cwd, env: runEnv, promptFile, logFile,
     resultFile: path.join(runDir, 'result.json'), pidFile: path.join(runDir, 'pid.json'),
     timeoutSec: Number(config.timeoutSec) || DEFAULT_TIMEOUT_SEC, graceSec: Number(config.graceSec) || 15,
+    // The run's boundary (boundary.mjs): what it may take, and what it must not see.
+    limits: limitsOf(settings, config.limits), hide: hiddenFor({ dataDir, adapterType: agent.adapterType, settings, home: runEnv.HOME }), bounded: settings.bounded !== false,
     ...(bareOpenCode ? { refuseOn: FREE_REFUSED, refuseWhy: FREE_REFUSED_WHY } : {}),
   }
   const specFile = path.join(runDir, 'spec.json')
@@ -539,6 +543,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
   }
   // The owner's conversation with a bot goes first: a message from the owner is not left behind the bot's queued
   // jobs (18 Nov: a question waited eleven minutes behind four crew jobs). Otherwise, oldest first.
+  const most = maxRunsOf(runSettings(dataDir))
   const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued' ORDER BY requested_at")
     .map((wake) => ({ wake, job: store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '') }))
     .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)))
@@ -555,6 +560,8 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
       continue
     }
     if (held.wait) continue
+    // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
+    if (most > 0 && !job?.conversationAgentId && liveRuns(store, '1 = 1').length >= most) { report.waiting = (report.waiting || 0) + 1; continue }
     try {
       report.started.push(await startRun(store, wake, { dataDir, apiUrl, io, now, env }))
     } catch (err) {
