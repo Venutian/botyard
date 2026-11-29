@@ -431,9 +431,13 @@ export async function apiMiddleware(req, res, next) {
       }
       return await ownPagesRequest(req, res, url, { demo: process.env.BOTYARD_DEMO === '1', runHelper })
     }
+    // Health from real probes (lib/health.mjs). The plain answer stays 200 for whatever polls it; `ready` says the three core parts answered.
     if (url.pathname === '/api/health' && req.method === 'GET') {
-      return send(res, 200, { service: 'botyard', workspace: path.resolve(here, '..'), page: pageBuild(path.resolve(here, '..', 'dist')) })
+      const { health } = await import('./lib/health.mjs')
+      return send(res, 200, { service: 'botyard', workspace: path.resolve(here, '..'), page: pageBuild(path.resolve(here, '..', 'dist')), ready: await health().ready() })
     }
+    if (url.pathname === '/api/health/checks' && req.method === 'GET') return send(res, 200, await (await import('./lib/health.mjs')).health().rows())
+    if (url.pathname === '/api/health/check' && req.method === 'POST') return send(res, 200, await (await import('./lib/health.mjs')).health().check())
     if (url.pathname === '/api/state' && req.method === 'GET') return send(res, 200, saved.read())
     if (url.pathname === '/api/state' && req.method === 'PUT') {
       const out = await saved.save(await readJsonBody(req))

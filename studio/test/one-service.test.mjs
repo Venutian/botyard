@@ -47,7 +47,7 @@ test('each path under /api has one owner', () => {
   for (const near of ['/api/mcp', '/api/mcp/github', '/api/mcp/github/pass/extra', '/api/mcp/Github/pass', '/api/mcp//pass']) assert.equal(whose(near), 'engine', near)
   assert.equal(whose('/api/studio/setup'), 'mine')
   assert.equal(whose('/api/studio/timetable'), 'mine')
-  for (const map of ['/api/studio', '/api/studio/jobs', '/api/studio/setup-rows', '/api/health', '/api/state']) assert.equal(whose(map), 'map', map)
+  for (const map of ['/api/studio', '/api/studio/jobs', '/api/studio/setup-rows', '/api/health', '/api/health/checks', '/api/health/check', '/api/state']) assert.equal(whose(map), 'map', map)
   for (const engine of ['/api/companies', '/api/companies/1/issues', '/api/agents/me', '/api/issues/1', '/api/health/extra', '/api/studios', '/api/']) assert.equal(whose(engine), 'engine', engine)
 })
 
@@ -130,6 +130,28 @@ test('one process is the whole of Botyard', { skip: built ? false : 'the map is 
     assert.ok(await until(async () => (await get(one.at + '/api/studio/timetable')).body.jobs[0].lastOk === true))
     assert.match((await get(one.at + '/api/studio/timetable?log=hello')).body.log, new RegExp(`helper told: ${one.engine}\n`))
     assert.equal((await get(one.at + '/api/studio/timetable?log=nobody')).status, 404)
+  })
+
+  await t.test('health is asked of the parts themselves: the engine, the store and the timetable of this process', async () => {
+    const plain = await get(one.at + '/api/health')
+    assert.equal(plain.status, 200)
+    assert.equal(plain.body.service, 'botyard')
+    assert.equal(plain.body.workspace, studio)
+    assert.ok(await until(async () => (await get(one.at + '/api/health')).body.ready === true, 10000), 'ready once the three core parts answered')
+    const checks = await get(one.at + '/api/health/checks')
+    assert.equal(checks.status, 200)
+    const state = Object.fromEntries(checks.body.rows.map((r) => [r.id, r.state]))
+    assert.deepEqual([state.engine, state.store, state.timetable, state.door], ['ready', 'ready', 'ready', 'ready'])
+    assert.ok(!('edge' in state) && !('wireguard' in state), 'neither away way is set up in a new home')
+    assert.ok(checks.body.rows.every((r) => ['ready', 'needs_setup', 'not_checked'].includes(r.state) && r.title && (r.state === 'ready' || r.fix || r.state === 'not_checked')))
+    assert.equal((await post(one.at + '/api/health/check', {}, { Origin: 'https://evil.example' })).status, 403)
+    const again = await post(one.at + '/api/health/check', {}, { Origin: one.at })
+    assert.equal(again.status, 200)
+    assert.ok(again.body.checkedAt >= checks.body.checkedAt)
+    const door = await get(`http://127.0.0.1:${one.ports.BOTYARD_PHONE_PORT}/v1/health`, { Authorization: `Bearer ${token}` })
+    assert.equal(door.status, 200)
+    assert.equal(door.body.rows.find((r) => r.id === 'engine').state, 'ready')
+    assert.equal((await get(`http://127.0.0.1:${one.ports.BOTYARD_PHONE_PORT}/v1/health`)).status, 401)
   })
 
   await t.test('everything the yard owns is in its home folder', () => {

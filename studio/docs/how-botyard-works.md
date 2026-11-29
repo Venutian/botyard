@@ -17,7 +17,8 @@ computer. Starting it and using it is in the [README](../README.md).
 Who answers a path under `/api` on the people port:
 
 1. `/api/studio/setup` and `/api/studio/timetable`: `studio.mjs` itself (`lib/setup.mjs`, `lib/timetable.mjs`).
-2. `/api/studio`, `/api/studio/...` and the map's two own paths (`health`, `state`): the map's API.
+2. `/api/studio`, `/api/studio/...` and the map's own paths (`health`, `health/checks`,
+   `health/check`, `state`): the map's API.
 3. Anything else: the engine, and only when the call started on this computer. That means a loopback
    socket, no header a tunnel or proxy adds, and this computer's own name in `Host` and `Origin`.
    Everyone else is told nothing is there. The engine's own port asks the same (`lib/local-call.mjs`),
@@ -106,6 +107,21 @@ listed in `$BOTYARD_HOME/crew/own/timetable.json` in the same shape, where `{own
 that folder. An own job with the name of one of the tree's replaces it. A mistake in the own file is
 said on the timetable page and never stops the helpers that came with Botyard. A helper is told
 `BOTYARD_API_URL`, and uses no AI.
+
+## Health
+
+`lib/health.mjs` asks each part whether it works, instead of reading a setting that says it should:
+the engine, the store (opened read only, one trivial query), the timetable (the age of its last
+tick), the phone's door on this computer, the Cloudflare way where `config/edge.json` is (a request
+to its address must reach the door's gate), the WireGuard way where it is set up, each AI tool the
+Setup page knows, the free models (one answered in the last day), disk space in the home folder, and
+memory and swap (Linux). Each row is `ready`, `needs_setup` with a `fix` sentence, or `not_checked`:
+set up, but not asked whether it works. Nothing is green that was not asked.
+
+The rows are kept a minute: `GET /api/health/checks` reads them, `POST /api/health/check` asks every
+part again (the Setup page's "Check again"), and the phone reads them at `GET /v1/health`.
+`GET /api/health` keeps its fields and status 200, and adds `ready`: true only when the engine, the
+store and the timetable are ready. It never waits more than half a second for that.
 
 ## The Pace control
 

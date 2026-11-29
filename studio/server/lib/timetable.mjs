@@ -259,6 +259,8 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   const live = new Map(jobs.map((job) => [job.name, { running: false, child: null, pid: 0, foreign: false, nextAt: null, runs: 0, failures: 0, failing: 0, failingSince: null, quick: 0, stopping: false, ...(saved.last[job.name] || {}) }]))
   let timer = null
   let startedAt = 0
+  /** When the clock was last looked at: the health checks say the timetable is ticking from this. */
+  let tickedAt = null
   fs.mkdirSync(logDir, { recursive: true })
 
   const fill = (text) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? vars[key] : whole))
@@ -435,6 +437,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   }
 
   function tick() {
+    tickedAt = now()
     const { state } = master()
     for (const job of jobs) {
       const s = live.get(job.name)
@@ -466,7 +469,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   function view() {
     const { state, why } = master()
     return {
-      state, why,
+      state, why, tickedAt, tickMs, locked: Boolean(locked),
       jobs: jobs.map((job) => {
         const s = live.get(job.name)
         const missing = notReady(job)

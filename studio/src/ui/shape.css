@@ -126,6 +126,10 @@
 .hud.studio .setup-row .key-form .btn { width: auto; height: 39px; padding: 0 14px; }
 .hud.studio .setup-row .key-form .hint { grid-column: 1 / -1; margin: 0; }
 .hud.studio .acts .checked { align-self: center; font-size: 12px; }
+/* What works now: a fix to make is said in full under its row, in the colour of its state. */
+.hud.studio .health-row.needs_setup { border-color: color-mix(in srgb, var(--amber) 55%, var(--edge)); }
+.hud.studio .health-row .what small.fix { color: var(--text); }
+.hud.studio .health-row .what small.fix::before { content: 'To do: '; font-weight: 700; color: var(--amber); }
 @container (max-width: 560px) {
   .hud.studio .setup-row { grid-template-columns: 1fr auto; }
   .hud.studio .setup-row .do { grid-column: 1 / -1; justify-content: flex-start; min-width: 0; }

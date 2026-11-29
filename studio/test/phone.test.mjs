@@ -13,6 +13,7 @@ import { signPlay } from '../server/lib/edge.mjs'
 import { waitingCount } from '../server/lib/cards.mjs'
 import { phoneHandler, startPhoneDoor, tokenMatches } from '../server/phone.mjs'
 import { startTimetable, stopTimetable, timetableAct, timetableState } from '../server/lib/timetable.mjs'
+import { createHealth, useHealth } from '../server/lib/health.mjs'
 
 const TOKEN = 'a'.repeat(40)
 const JOB = '11111111-2222-4333-8444-555555555555'
@@ -777,6 +778,21 @@ test('a helper switched off after its failures is listed under what needs you, u
     await stopTimetable()
     if (before === undefined) delete process.env.BOTYARD_HOME; else process.env.BOTYARD_HOME = before
   }
+})
+
+test('the phone reads the health checklist, with the door\'s key, and cannot force a check', async () => {
+  useHealth(createHealth({ probes: [{ id: 'engine', title: 'The engine', core: true, run: async () => ({ id: 'engine', title: 'The engine', state: 'ready', detail: 'It answers.' }) }] }))
+  try {
+    await withDoor(async (ask) => {
+      const { status, body } = await ask('/v1/health')
+      assert.equal(status, 200)
+      assert.deepEqual(body.rows.map((r) => [r.id, r.state, r.detail]), [['engine', 'ready', 'It answers.']])
+      assert.equal(body.ready, false, 'the store and the timetable were not asked')
+      assert.equal((await ask('/v1/health', { token: 'wrong' })).status, 401)
+      assert.equal((await ask('/v1/health', { method: 'POST', body: {} })).status, 404)
+      assert.equal((await ask('/v1/health/check', { method: 'POST', body: {} })).status, 404)
+    })
+  } finally { useHealth(null) }
 })
 
 const TUNNEL = { address: '10.88.0.1', phone: '10.88.0.2', port: 51820, interface: 'acme-test', endpoint: '203.0.113.3', phoneEndpoint: '203.0.113.3' }

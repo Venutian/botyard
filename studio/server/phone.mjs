@@ -461,6 +461,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (pathname === '/v1/setup' && get) return send(res, 200, await setupState({ fresh: searchParams.get('fresh') === '1', remote: true }))
       if (pathname === '/v1/setup' && post) return send(res, 200, await setupAct(await readBody(req), { remote: true }))
       if (pathname === '/v1/helpers' && get) return send(res, 200, await helperTimetable())
+      // What works and what needs setting up, from real probes (lib/health.mjs): read only from the phone.
+      if (pathname === '/v1/health' && get) return send(res, 200, await (await import('./lib/health.mjs')).health().rows())
       // The PC load, as the owner: the phone's key is the owner's, and the change is logged as made from the phone.
       if (pathname === '/v1/throttle' && process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
       if (pathname === '/v1/throttle' && get) return send(res, 200, await throttleState(throttle))
