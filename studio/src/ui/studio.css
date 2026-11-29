@@ -772,7 +772,8 @@
 :is(.studio-chat, .studio-sheet) .card .always { margin-top: 8px; font-size: 12px; }
 :is(.studio-chat, .studio-sheet) .card .always summary { cursor: pointer; color: var(--muted); }
 :is(.studio-chat, .studio-sheet) .card .always[open] summary { color: var(--text); margin-bottom: 6px; }
-:is(.studio-chat, .studio-sheet) .card .always .row { flex-wrap: wrap; align-items: center; margin-top: 6px; }
+:is(.studio-chat, .studio-sheet) .card .always .row { flex-wrap: wrap; align-items: center; justify-content: flex-start; margin-top: 6px; }
+:is(.studio-chat, .studio-sheet) .card .always .row > * { flex: 0 0 auto; width: auto; }
 :is(.studio-chat, .studio-sheet) .card .always select { font: inherit; color: var(--text); background: var(--raise); border: 1px solid var(--line-strong); border-radius: 6px; padding: 2px 4px; }
 :is(.studio-chat, .studio-sheet) .card .always-try { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
 :is(.studio-chat, .studio-sheet) .card .always-try p { margin: 0 0 4px; }
@@ -990,6 +991,7 @@
 .col-a .rules { margin: 0 0 12px; }
 .col-a .rules summary { cursor: pointer; font-weight: 600; margin: 0 0 6px; }
 .col-a .rules .hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+.col-a .rules .digest-card { box-sizing: border-box; width: 100%; margin-left: 0; margin-right: 0; }
 .col-a .rules .digest-card small { color: var(--muted); }
 
 /* What waits on the owner's word, at the top of Needs you. */
