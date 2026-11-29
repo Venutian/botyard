@@ -37,6 +37,9 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
 3. The bot's AI tool is started in that folder by a small **keeper** process of its own. The keeper
    outlives the engine: restarting Botyard never stops a bot in the middle of its work, and the
    engine books the run when it comes back.
+   On Linux the tool is started inside a boundary of its own (a systemd scope,
+   `botyard-run-<run id>.scope`): whatever it starts stays inside however it detaches, and when the
+   tool ends everything still there is stopped. See "A run's boundary" below.
 4. The run is told who and where it is through variables:
 
    | Variable | |
@@ -107,6 +110,50 @@ listed in `$BOTYARD_HOME/crew/own/timetable.json` in the same shape, where `{own
 that folder. An own job with the name of one of the tree's replaces it. A mistake in the own file is
 said on the timetable page and never stops the helpers that came with Botyard. A helper is told
 `BOTYARD_API_URL`, and uses no AI.
+
+## A run's boundary
+
+A bot's tool starts servers, headless browsers and workers, and some of them leave its process
+group and outlive it. `engine/boundary.mjs` gives each run one place that holds all of it.
+
+- **What stops.** The scope is a control group, so a program cannot leave it. When the tool exits,
+  what it left gets a short grace (`endGraceSec`, 30 seconds) and is then stopped; a run cut at its
+  time limit or cancelled is stopped at once. If the run's keeper itself was killed, the engine ends
+  the scope on a later turn. A run's result says how many programs were still there.
+- **What it may take.** Each run has its own memory limit (half the computer's memory unless set),
+  swap limit (2 GB) and task limit (8192). A run that goes past its memory is stopped by the
+  system; the rest of the computer is not slowed by it.
+- **Browsers.** A run keeps at most eight browsers open; past that the oldest is closed.
+- **What it cannot see.** With bubblewrap installed, the files in the keys folder (all but the
+  scripts' own key) and the places you list read as empty inside the run. This is the system
+  refusing, not a rule the bot is asked to follow.
+- **How many at once.** `maxRuns` holds the whole crew to that many runs; a chat with the owner is
+  never held by it. 0, the default, leaves only each bot's own limit.
+
+Settings are in `config/runs.json` in Botyard's home, all optional:
+
+```json
+{ "memoryGb": 12, "swapGb": 2, "tasks": 8192, "browsers": 8, "endGraceSec": 30, "maxRuns": 0,
+  "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] }, "bounded": true }
+```
+
+A bot's own settings may carry `limits` with the first five. Where there is no systemd (macOS,
+Windows, a container) a run starts as before and the engine's sweep of leftover programs
+(`engine/leftovers.mjs`) is the only clean-up; the run's result then says why it had no boundary.
+
+## The record
+
+Every change the engine makes is written down as it is made, with who made it. `engine/record.mjs`
+reads those rows as one list and says for each what started it: the owner, a bot, a script, a helper
+on the timetable, or the engine itself. A run's start is written with what woke it.
+
+- `GET /api/companies/<id>/record?hours=24&unwatched=1&by=bot&limit=100` — newest first;
+  `unwatched=1` leaves out what the owner did, which is the list to read after time away.
+- `POST /api/companies/<id>/record` `{ "action": "mend", "what": "...", "by": "<script>", "job": "<code>" }`
+  — a line a script adds. Only `mend`, `note` and the helper notices are taken from outside, so the
+  record cannot be made to say a card was answered when it was not.
+
+Rows are only added, never changed.
 
 ## Health
 

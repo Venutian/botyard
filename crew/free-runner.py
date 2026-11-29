@@ -655,6 +655,24 @@ def list_again(bots, run=subprocess.run, now=None):
     return bots.keep_tool_models([line.strip() for line in out.stdout.splitlines() if '/' in line and ' ' not in line.strip()], now=now)
 
 
+def skipped_for_bot(env=None, read=None):
+    """The free models this bot's runs do not use, from `free-skip.json` in the state folder:
+    `{"<bot id>": ["provider/model", ...], "*": [...]}`. A studio writes it from its own measurements (a model that
+    does a bot's kind of work badly). Missing or unreadable: none."""
+    env = os.environ if env is None else env
+    try:
+        got = (read or (lambda: json.load(open(botyard_home.state('free-skip.json'), encoding='utf8'))))()
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(got, dict):
+        return set()
+    out = set()
+    for key in ('*', env.get('BOTYARD_BOT_ID', '')):
+        if key and isinstance(got.get(key), list):
+            out |= {str(m) for m in got[key]}
+    return out
+
+
 def pick(bots, avoid_family=None):
     """The best strong free model no other builder run is on, of a family none of them uses where one is
     left; then any strong one; then any that is not set aside. A check takes a model of another family
@@ -663,6 +681,9 @@ def pick(bots, avoid_family=None):
     families = {bots.free_family(m) for m in used} | {avoid_family} | NEVER
     aside = bots.free_aside()
     rows = [(m, f, t) for m, f, t in bots.free_list() if m not in aside]
+    # A model this bot is told not to use is left out, unless that would leave it with no model at all.
+    skip = skipped_for_bot()
+    rows = [r for r in rows if r[0] not in skip] or rows
     rested = resting()
     awake = [r for r in rows if provider_of(r[0]) not in rested]
     rows = awake or rows
