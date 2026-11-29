@@ -218,7 +218,7 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
     const swapTotal = m.SwapTotal || 0
     const swapUsed = Math.max(0, swapTotal - (m.SwapFree || 0))
     const lowMemory = available < GB && available / total < 0.1
-    const heavySwap = swapTotal > 0 && swapUsed >= 512 * 1024 ** 2 && swapUsed / swapTotal >= 0.5
+    const heavySwap = swapTotal > 0 && swapUsed >= 512 * 1024 ** 2 && swapUsed / swapTotal >= 0.85
     const slow = 'Close heavy programs, run fewer jobs at once (a bot\'s Jobs at once), or set the Pace lower.'
     return [
       row('memory', 'Memory available', lowMemory ? 'needs_setup' : 'ready', `${size(available)} available of ${size(total)}.`, slow),

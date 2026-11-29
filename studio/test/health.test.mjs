@@ -187,6 +187,9 @@ test('disk space, memory and swap are read from the computer, and only on Linux 
   assert.equal(readMeminfo(info(1, 2)).SwapTotal, 8000000 * 1024)
   const easy = await memoryProbe({ platform: 'linux', read: () => info(8000000, 7900000) }).run()
   assert.deepEqual(easy.map((r) => [r.id, r.state]), [['memory', 'ready'], ['swap', 'ready']])
+  // Swap half used with memory to spare is pages nobody asked back (29 Nov 2026: 11.6 of 20 GB, 11 GB free): not a fault.
+  const parked = await memoryProbe({ platform: 'linux', read: () => info(8000000, 3400000) }).run()
+  assert.deepEqual(parked.map((r) => [r.id, r.state]), [['memory', 'ready'], ['swap', 'ready']])
   const tight = await memoryProbe({ platform: 'linux', read: () => info(300000, 1000000) }).run()
   assert.deepEqual(tight.map((r) => [r.id, r.state]), [['memory', 'needs_setup'], ['swap', 'needs_setup']])
   assert.match(tight[1].detail, /6\.7 GB of 7\.6 GB swap in use/)
