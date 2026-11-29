@@ -19,6 +19,22 @@ import shutil
 import sys
 
 RUN_SCOPE = re.compile(r'/botyard-run-[^/]*\.scope(/|$)')
+GB = 1024 ** 3
+SWAP_MAX = 2 * GB  # the same defaults a run's own scope gets (studio/server/engine/boundary.mjs)
+TASKS_MAX = 8192
+
+
+def total_memory():
+    try:
+        return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+    except (ValueError, OSError):
+        return 0
+
+
+def memory_max(total=None):
+    """Half the memory, at least 4 GB, in bytes: the default a run's scope gets, so a detached job cannot starve the machine."""
+    total = total_memory() if total is None else total
+    return max(4, total // GB // 2) * GB
 
 
 def in_run_scope(cgroup_file='/proc/self/cgroup'):
@@ -29,7 +45,7 @@ def in_run_scope(cgroup_file='/proc/self/cgroup'):
         return False
 
 
-def scope_command(argv, pid=None, cgroup_file='/proc/self/cgroup', env=None, which=shutil.which):
+def scope_command(argv, pid=None, cgroup_file='/proc/self/cgroup', env=None, which=shutil.which, total_mem=None):
     """The command that runs argv in a scope of its own, or None when it is not needed (not in a run scope, already left it)
     or cannot be done (no systemd-run)."""
     env = os.environ if env is None else env
@@ -37,7 +53,9 @@ def scope_command(argv, pid=None, cgroup_file='/proc/self/cgroup', env=None, whi
         return None
     unit = f'botyard-detached-{pid or os.getpid()}.scope'
     return ['systemd-run', '--user', '--scope', '--quiet', '--collect', f'--unit={unit}', '--setenv=BOTYARD_DETACHED=1',
-            '--description=A detached job that outlives the run that started it', '--', *argv]
+            '--description=A detached job that outlives the run that started it',
+            '-p', f'MemoryMax={memory_max(total_mem)}', '-p', f'MemorySwapMax={SWAP_MAX}', '-p', f'TasksMax={TASKS_MAX}',
+            '--', *argv]
 
 
 def leave_run_scope(argv):
