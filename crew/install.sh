@@ -46,10 +46,11 @@ if [ -n "$copy" ]; then
 else
   rm -f "$crew/.repo"
 fi
-# The one command a bot calls by name. A studio whose home was chosen by hand (a second studio, a
+# The commands a bot calls by name (botyard-wait, botyard-detach). A studio whose home was chosen by hand (a second studio, a
 # trial) leaves the computer's own command alone.
 if [ "$BOTYARD_HOME_DIR" = "$HOME/.botyard" ]; then
   ln -sf "$crew/botyard-wait.py" "$HOME/.local/bin/botyard-wait"
+  ln -sf "$crew/detach.py" "$HOME/.local/bin/botyard-detach"
 else
   echo "Not linked: $HOME/.local/bin/botyard-wait (this studio's home is not the default one)."
 fi
