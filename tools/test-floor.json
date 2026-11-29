@@ -1,0 +1,5 @@
+{
+  "how": "The fewest tests each suite must pass (node tools/test-floor.mjs). Set a little under the real counts, so a test file that stops loading fails CI. After adding tests, raise the number to a little under the new count; lower it only when tests were taken out on purpose, and say why in the commit.",
+  "studio": 735,
+  "crew": 400
+}

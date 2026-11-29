@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -17,6 +17,7 @@ import { clock } from '../ui/time';
 import { DESCRIBE } from '../ui/describe';
 import { Button, Chips, Field, GlassButton, Group, Label, Segmented, plainField, Title, Txt, useTap, Words } from '../ui/kit';
 import { Small, useAct } from '../ui/form';
+import { AlwaysFor } from '../ui/Always';
 import { ago, Line, plural, seconds, Tag, tokens } from '../ui/page';
 import { RunLine } from './Crew';
 
@@ -369,11 +370,17 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
             ) : null}
             {job.run && !job.run.live && job.run.status === 'cancelled' && !closed ? <Txt size={14} color={t.ink2}>Stopped. Comment below to start it again.</Txt> : null}
 
-            {job.questions.map((question) => (question.kind === 'choice' ? (
-              <ChoiceCard key={question.id} question={question} busy={acting} onAnswer={(answers) => act(() => answerQuestion(connection, id, question.id, answers))} />
-            ) : (
-              <ConfirmCard key={question.id} question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} />
-            )))}
+            {job.questions.map((question) => (
+              <Fragment key={question.id}>
+                {question.kind === 'choice' ? (
+                  <ChoiceCard question={question} busy={acting} onAnswer={(answers) => act(() => answerQuestion(connection, id, question.id, answers))} />
+                ) : (
+                  <ConfirmCard question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} />
+                )}
+                {/* "Always for this kind": the answer saved as a standing rule, after a look at what it would have answered. */}
+                <AlwaysFor question={question} connection={connection} jobId={id} busy={acting} onSaved={() => act(async () => undefined)} />
+              </Fragment>
+            ))}
 
             {job.previews.map((preview) => (preview.ok ? (
               <View key={preview.name} style={[styles.play, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }]}>

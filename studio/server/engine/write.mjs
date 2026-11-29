@@ -7,7 +7,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { ownerOnly } from './caller.mjs'
-import { askText, ownerOf } from './card-kind.mjs'
+import { DECISION_KINDS, askText, isCardKind, kindId, ownerOf } from './card-kind.mjs'
+import { answerByRule, ruleFromAnswer, ruleView, saveRule } from './card-rules.mjs'
 
 export class Refused extends Error {
   constructor(status, message) {
@@ -269,6 +270,10 @@ export function createCard(store, jobId, body = {}, { now = Date.now(), actor } 
   if (!CARD_KINDS.has(body.kind)) throw new Refused(400, 'A card is ask_user_questions or request_confirmation')
   const sent = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : {}
   let payload = sent
+  // What the card is about, said by whoever opens it (card-kind.mjs). A kind that is not on the list is refused,
+  // so a slip of the pen is seen by the bot that made it and not read as "other".
+  const stated = kindId(body.decisionKind ?? sent.decisionKind)
+  if (stated && !isCardKind(stated)) throw new Refused(400, `A card's kind is one of: ${DECISION_KINDS.map(([id]) => id).join(', ')}`)
   if (body.kind === 'ask_user_questions') {
     // The owner answers what is on the card: a card with nothing to choose from is refused before it reaches them.
     const questions = questionsOf(sent)
@@ -296,18 +301,23 @@ export function createCard(store, jobId, body = {}, { now = Date.now(), actor } 
     createdByAgentId: actor?.agent || null, createdByUserId: actor?.agent ? null : actor?.user || 'local-board', sourceRunId: actor?.run || null,
     addresseeUserId: 'local-board', payload, result: null,
     resolvedByUserId: null, resolvedByAgentId: null, resolvedAt: null, createdAt: iso(now), updatedAt: iso(now),
-    asked: 1, ...(body.ownerKind === 'must' ? { ownerKind: 'must', mustWhy: text(body.mustWhy, 200) } : {}),
+    asked: 1, ...(stated ? { decisionKind: stated } : {}), ...(body.ownerKind === 'must' ? { ownerKind: 'must', mustWhy: text(body.mustWhy, 200) } : {}),
   }
-  // Its kind (must or default), the default answer and when that applies: card-kind.mjs.
+  // Must or default, what it is about, the default answer and when that applies: card-kind.mjs.
   card.owner = ownerOf(card, now)
   store.put('cards', card, { position })
   note(store, 'issue.interaction_created', { type: 'issue', id: job.id }, actor, { kind: card.kind }, now)
-  return card
+  // A standing rule of the owner's that matches answers it at once (card-rules.mjs).
+  return answerByRule(store, card, job, { now }) || card
 }
 
 const SETTLED = { accept: 'accepted', reject: 'rejected', respond: 'answered', withdraw: 'cancelled', cancel: 'cancelled' }
 
-/** The owner answers a card, or the bot that asked takes it back. An answer wakes the bot that has the job. */
+/**
+ * The owner answers a card, or the bot that asked takes it back. An answer wakes the bot that has the job.
+ * With `always` (`{ bot: 'this' | 'any', project: 'this' | 'any' }`, or true for this bot in this project) the
+ * answer is also saved as a standing rule for the card's kind, and the answer comes back with `madeRule`.
+ */
 export function settleCard(store, jobId, cardId, verb, body = {}, { now = Date.now(), actor } = {}) {
   const job = jobOr404(store, jobId)
   const card = store.object('SELECT raw FROM cards WHERE id = ? AND job_id = ?', cardId, job.id)
@@ -318,6 +328,8 @@ export function settleCard(store, jobId, cardId, verb, body = {}, { now = Date.n
   if (!takenBack) ownerOnly(actor, 'answers a card')
   if (verb === 'respond' && !(Array.isArray(body.answers) && body.answers.length)) throw new Refused(400, 'Answer the question first')
   if (verb === 'accept' && card.kind !== 'request_confirmation') throw new Refused(400, 'This card is a question: answer it')
+  // "Always for this kind": the rule is checked before anything is written, so a refused rule leaves the card waiting.
+  const always = !takenBack && body.always ? ruleFromAnswer(store, card, job, verb, body, body.always === true ? {} : body.always) : null
   const position = store.row('SELECT position FROM cards WHERE id = ?', card.id).position
   const result = verb === 'respond' ? { answers: body.answers } : verb === 'reject' ? { outcome: 'rejected', reason: text(body.reason, 4000) || null } : verb === 'accept' ? { outcome: 'accepted' } : { outcome: 'withdrawn' }
   const settled = { ...card, status: SETTLED[verb], result, resolvedAt: iso(now), updatedAt: iso(now), resolvedByUserId: actor?.agent ? null : actor?.user || 'local-board', resolvedByAgentId: actor?.agent || null }
@@ -326,6 +338,7 @@ export function settleCard(store, jobId, cardId, verb, body = {}, { now = Date.n
   if (!takenBack && card.continuationPolicy !== 'none' && job.assigneeAgentId && !['done', 'cancelled'].includes(job.status)) {
     wake(store, job.assigneeAgentId, { issueId: job.id, source: 'automation', reason: 'card_answered', payload: { interactionId: card.id } }, { now, actor })
   }
+  if (always) return { ...settled, madeRule: ruleView(store, saveRule(store, always, { now, actor, fromCardId: card.id })) }
   return settled
 }
 

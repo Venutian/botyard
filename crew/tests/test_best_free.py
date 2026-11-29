@@ -66,6 +66,26 @@ class Pick(unittest.TestCase):
         os.environ.pop('BOTYARD_FREE_TIER', None)
         self.assertEqual(runner.pick(self.bots), 'a/big')
 
+    def test_a_model_this_bot_is_told_to_skip_is_not_taken_unless_it_is_the_only_one(self):
+        os.environ['BOTYARD_FREE_TIER'] = 'best'
+        real = runner.skipped_for_bot
+        try:
+            runner.skipped_for_bot = lambda: {'b/steady'}
+            self.assertNotEqual(runner.pick(self.bots), 'b/steady')
+            runner.skipped_for_bot = lambda: {m for m, _, _ in ROWS}
+            self.assertEqual(runner.pick(self.bots), 'b/steady', 'skipping every model would leave none: the list is as it was')
+        finally:
+            runner.skipped_for_bot = real
+
+    def test_the_skip_list_is_read_for_this_bot_and_for_every_bot_and_a_bad_file_is_no_list(self):
+        got = {'*': ['x/all'], 'bot-1': ['y/mine'], 'bot-2': ['z/other']}
+        self.assertEqual(runner.skipped_for_bot(env={'BOTYARD_BOT_ID': 'bot-1'}, read=lambda: got), {'x/all', 'y/mine'})
+        self.assertEqual(runner.skipped_for_bot(env={}, read=lambda: got), {'x/all'})
+        self.assertEqual(runner.skipped_for_bot(env={}, read=lambda: ['not', 'a', 'map']), set())
+        def gone():
+            raise OSError('no file')
+        self.assertEqual(runner.skipped_for_bot(env={}, read=gone), set())
+
 
 class Config(Studio):
     def test_a_bot_file_asks_for_the_best_free_model(self):

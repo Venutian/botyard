@@ -1,0 +1,241 @@
+/**
+ * A run's boundary: one place that holds everything a run starts, so the run's end stops all of it.
+ *
+ * A bot's tool starts servers, headless browsers and workers that leave its process group and outlive it. Finding them
+ * afterwards by a variable in their environment (leftovers.mjs) misses the ones that drop it, and nothing limited what
+ * they could take: on 28 Nov 2026 about 300 headless browsers left by runs of the week before held 10 GB of swap and
+ * the whole service answered too slowly to use.
+ *
+ * On Linux with systemd, each run's tool is started in a scope of its own (`botyard-run-<run id>.scope`). A scope is a
+ * control group: every process the tool starts is in it however it detaches, the group has a memory limit, a swap limit
+ * and a task limit of its own, and stopping the scope stops everything in it at once. Where systemd is not there (macOS,
+ * Windows, a container), the run starts as before and leftovers.mjs is the only clean-up.
+ *
+ * The same start can keep named files and folders out of the run's sight (the keys folder, and whatever the owner
+ * lists), with bubblewrap when it is installed: inside the run those places are empty. This is the system refusing, not
+ * a rule the bot is asked to follow.
+ *
+ * Settings: `config/runs.json` in Botyard's home ({ memoryGb, swapGb, tasks, browsers, endGraceSec, maxRuns, hide,
+ * hideFrom, bounded }), and `limits` in a bot's own settings for the first five. 0 means no limit.
+ */
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const GB = 1024 ** 3
+export const UNIT_PREFIX = 'botyard-run-'
+export const unitOf = (runId) => `${UNIT_PREFIX}${String(runId).replace(/[^A-Za-z0-9_.-]/g, '')}.scope`
+export const runOfUnit = (unit) => (String(unit).startsWith(UNIT_PREFIX) && String(unit).endsWith('.scope') ? String(unit).slice(UNIT_PREFIX.length, -'.scope'.length) : '')
+
+/** What a run may take when nothing says otherwise. Half the memory, a little swap: a run that needs more is stopped, not the computer. */
+export const DEFAULTS = { swapGb: 2, tasks: 8192, browsers: 8, endGraceSec: 30, maxRuns: 0 }
+
+const number = (value, fallback) => (value === undefined || value === null || value === '' || !Number.isFinite(Number(value)) || Number(value) < 0 ? fallback : Number(value))
+
+/** The file the owner sets limits in, read fresh each time (it is small and rarely there). */
+export function runSettings(dataDir, { read = (f) => fs.readFileSync(f, 'utf8') } = {}) {
+  if (!dataDir) return {}
+  try {
+    const got = JSON.parse(read(path.join(dataDir, 'config', 'runs.json')))
+    return got && typeof got === 'object' && !Array.isArray(got) ? got : {}
+  } catch { return {} }
+}
+
+/**
+ * The limits of one run: the bot's own, else the owner's file, else the defaults.
+ * @returns {{ memoryMax: number, swapMax: number, tasksMax: number, browsers: number, endGraceSec: number }} bytes and counts; 0 is no limit
+ */
+export function limitsOf(settings = {}, own = {}, { totalMem = os.totalmem() } = {}) {
+  const pick = (name, fallback) => number(own?.[name], number(settings?.[name], fallback))
+  const memoryGb = pick('memoryGb', Math.max(4, Math.floor(totalMem / GB / 2)))
+  return {
+    memoryMax: Math.round(memoryGb * GB),
+    swapMax: Math.round(pick('swapGb', DEFAULTS.swapGb) * GB),
+    tasksMax: Math.round(pick('tasks', DEFAULTS.tasks)),
+    browsers: Math.round(pick('browsers', DEFAULTS.browsers)),
+    endGraceSec: pick('endGraceSec', DEFAULTS.endGraceSec),
+  }
+}
+
+/** The most runs at once across every bot (0: only each bot's own limit applies). */
+export const maxRunsOf = (settings = {}) => Math.round(number(settings?.maxRuns, DEFAULTS.maxRuns))
+
+const onPath = (name, env = process.env) => {
+  for (const dir of String(env.PATH || '/usr/local/bin:/usr/bin:/bin').split(':').filter(Boolean)) {
+    try { if (fs.statSync(path.join(dir, name)).isFile()) return path.join(dir, name) } catch { /* not here */ }
+  }
+  return ''
+}
+
+/**
+ * Whether a scope can be made here: Linux, systemd-run on the PATH, and a user manager that makes one when asked.
+ * The asking is the only real proof (a container has the program and no manager), so it is tried once, with `true`.
+ */
+export function canBound({ platform = process.platform, env = process.env, find = onPath, run = spawnSync } = {}) {
+  if (platform !== 'linux') return { ok: false, why: 'Scopes are a Linux (systemd) feature' }
+  if (!find('systemd-run', env) || !find('systemctl', env)) return { ok: false, why: 'systemd-run is not on this computer' }
+  try {
+    const got = run('systemd-run', ['--user', '--scope', '--quiet', '--collect', '--', 'true'], { env, stdio: 'ignore', timeout: 8000 })
+    return got.status === 0 ? { ok: true, why: '' } : { ok: false, why: 'This computer\'s user manager did not make a scope' }
+  } catch (err) {
+    return { ok: false, why: `systemd-run could not be started: ${err.message}` }
+  }
+}
+
+/** `~/x` and plain paths, as full paths; nothing else. */
+const full = (place, home) => {
+  const text = String(place || '').trim()
+  if (!text) return ''
+  if (text === '~') return home
+  if (text.startsWith('~/')) return path.join(home, text.slice(2))
+  return path.isAbsolute(text) ? path.normalize(text) : ''
+}
+
+/**
+ * The places a run of this kind of bot must not see: every file in the keys folder but the scripts' own key (the
+ * crew's launchers call the engine with it from inside a run), and what the owner's settings list (`hide` for every
+ * bot, `hideFrom[<adapter type>]` for one kind). Places that are not there are left out.
+ */
+export function hiddenFor({ dataDir, adapterType = '', settings = {}, home = os.homedir(), keep = ['engine-scripts.key'], exists = fs.existsSync, list = (d) => fs.readdirSync(d) } = {}) {
+  if (settings.hide === false) return []
+  const out = []
+  const keys = dataDir ? path.join(dataDir, 'keys') : ''
+  if (keys && exists(keys)) {
+    let names = []
+    try { names = list(keys) } catch { names = [] }
+    for (const name of names.sort()) if (!keep.includes(name)) out.push(path.join(keys, name))
+  }
+  const listed = [...(Array.isArray(settings.hide) ? settings.hide : []), ...(Array.isArray(settings.hideFrom?.[adapterType]) ? settings.hideFrom[adapterType] : [])]
+  for (const place of listed) {
+    const at = full(place, home)
+    if (at && exists(at) && !out.includes(at)) out.push(at)
+  }
+  return out
+}
+
+/** bubblewrap's words that leave everything as it is except the hidden places: a folder reads as empty, a file as nothing. */
+export function hideWords(places, { isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } } } = {}) {
+  const words = ['--dev-bind', '/', '/']
+  for (const place of places) words.push(...(isDir(place) ? ['--tmpfs', place] : ['--ro-bind', '/dev/null', place]))
+  return words
+}
+
+/**
+ * The command that starts a run's tool inside its boundary.
+ * @param can what canBound said; @param limits from limitsOf; @param hide full paths from hiddenFor
+ * @returns {{ command, args, unit, hidden }} `unit` is '' when no scope is made, `hidden` the places really hidden
+ */
+export function bounded(command, args, { runId, limits = {}, hide = [], can = { ok: false }, bwrap = onPath('bwrap'), isDir } = {}) {
+  let cmd = command
+  let words = [...args]
+  let hidden = []
+  if (hide.length && bwrap && can.ok) {
+    words = [...hideWords(hide, { isDir }), '--', cmd, ...words]
+    cmd = bwrap
+    hidden = [...hide]
+  }
+  if (!can.ok) return { command: cmd, args: words, unit: '', hidden }
+  const unit = unitOf(runId)
+  const props = []
+  if (limits.memoryMax > 0) props.push('-p', `MemoryMax=${limits.memoryMax}`)
+  if (limits.swapMax > 0 || limits.swapMax === 0) props.push('-p', `MemorySwapMax=${limits.swapMax > 0 ? limits.swapMax : 'infinity'}`)
+  if (limits.tasksMax > 0) props.push('-p', `TasksMax=${limits.tasksMax}`)
+  return { command: 'systemd-run', args: ['--user', '--scope', '--quiet', '--collect', `--unit=${unit}`, '--description=A Botyard run and everything it started', ...props, '--', cmd, ...words], unit, hidden }
+}
+
+const quiet = (cmd, words, { env = process.env, timeout = 15_000 } = {}) => new Promise((resolve) => {
+  let out = ''
+  try {
+    const child = spawn(cmd, words, { env, stdio: ['ignore', 'pipe', 'ignore'] })
+    const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch { /* gone */ } }, timeout)
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (c) => { out += c })
+    child.on('error', () => { clearTimeout(timer); resolve({ ok: false, out }) })
+    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, out }) })
+  } catch { resolve({ ok: false, out }) }
+})
+
+/** Signal everything in a run's scope. A scope that is gone already is no error. */
+export const signalUnit = (unit, signal = 'SIGTERM', { run = quiet } = {}) => (unit ? run('systemctl', ['--user', 'kill', `--signal=${signal}`, unit]) : Promise.resolve({ ok: true, out: '' }))
+
+/** The process ids in a run's scope now ([] when it is gone). */
+export async function unitPids(unit, { run = quiet, read = (f) => fs.readFileSync(f, 'utf8') } = {}) {
+  const got = await run('systemctl', ['--user', 'show', '-p', 'ControlGroup', '--value', unit])
+  const group = got.out.trim()
+  if (!got.ok || !group) return []
+  try { return read(path.join('/sys/fs/cgroup', group, 'cgroup.procs')).split('\n').map(Number).filter(Boolean) } catch { return [] }
+}
+
+/**
+ * End a run's scope: ask everything in it to stop, wait, then kill what is left. The scope removes itself when empty.
+ * @returns how many processes were still in it when asked
+ */
+export async function endUnit(unit, { waitMs = 5000, run = quiet, read, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  if (!unit) return 0
+  const left = await unitPids(unit, { run, read })
+  if (!left.length) return 0
+  await signalUnit(unit, 'SIGTERM', { run })
+  await sleep(waitMs)
+  if ((await unitPids(unit, { run, read })).length) await signalUnit(unit, 'SIGKILL', { run })
+  return left.length
+}
+
+/** Every run scope there is now: [{ unit, runId }]. */
+export async function listUnits({ run = quiet } = {}) {
+  const got = await run('systemctl', ['--user', 'list-units', '--type=scope', '--all', '--plain', '--no-legend', `${UNIT_PREFIX}*`])
+  if (!got.ok) return []
+  return got.out.split('\n').map((line) => line.trim().split(/\s+/)[0]).filter((unit) => runOfUnit(unit)).map((unit) => ({ unit, runId: runOfUnit(unit) }))
+}
+
+/** A browser's own main process (not one of its helpers, which carry --type=). */
+const BROWSER = /^(chrome|chromium|chromium-browser|google-chrome(-stable)?|brave|brave-browser(-stable)?|msedge|microsoft-edge(-stable)?|headless_shell|chrome-headless-shell|firefox|firefox-bin)$/
+export const isBrowserMain = (cmd = []) => BROWSER.test(path.basename(String(cmd[0] || ''))) && !cmd.some((word) => String(word).startsWith('--type=') || word === '-contentproc')
+
+/**
+ * The browsers a run has open beyond its limit, oldest first: the ones to close. A run that opens a browser for each
+ * check and never closes one keeps only its newest `most`.
+ * @param processes Map of pid → { pid, cmd, startTicks } (lib/heavy.mjs readAll)
+ */
+export function browsersOver(pids, processes, most) {
+  if (!(most > 0)) return []
+  const mains = pids.map((pid) => processes.get(pid)).filter((p) => p && isBrowserMain(p.cmd)).sort((a, b) => a.startTicks - b.startTicks || a.pid - b.pid)
+  return mains.slice(0, Math.max(0, mains.length - most))
+}
+
+export const GONE_AFTER_MS = 2 * 60_000
+export const SWEEP_EVERY_MS = 60_000
+
+/**
+ * The engine's turn calls this (at most once a minute): scopes of runs that ended and whose keeper did not end them
+ * (it was killed, or the computer restarted the service mid-run) are ended, and a live run with more browsers open
+ * than its limit has its oldest closed. A scope whose run the store does not know is left alone.
+ * @returns {{ ended: string[], closed: { runId, pid }[] }}
+ */
+export function unitSweeper({ every = SWEEP_EVERY_MS, platform = process.platform } = {}) {
+  let last = 0
+  return async (store, { now = Date.now(), dataDir, list = listUnits, end = endUnit, pidsOf = unitPids, processes, kill = process.kill.bind(process), settings } = {}) => {
+    const report = { ended: [], closed: [] }
+    if (platform !== 'linux' || now - last < every) return report
+    last = now
+    const units = await list()
+    if (!units.length) return report
+    const most = limitsOf(settings || runSettings(dataDir)).browsers
+    let all = processes
+    for (const { unit, runId } of units) {
+      const row = store.row('SELECT status, finished_at FROM runs WHERE id = ?', runId)
+      if (!row) continue
+      if (!['running', 'queued'].includes(row.status)) {
+        const at = Date.parse(row.finished_at || '') || 0
+        if (now - at >= GONE_AFTER_MS) { await end(unit); report.ended.push(runId) }
+        continue
+      }
+      const pids = await pidsOf(unit)
+      if (!all) all = (await import('../lib/heavy.mjs')).readAll()
+      for (const p of browsersOver(pids, all, most)) {
+        try { kill(p.pid, 'SIGTERM'); report.closed.push({ runId, pid: p.pid }) } catch { /* gone already */ }
+      }
+    }
+    return report
+  }
+}

@@ -56,13 +56,18 @@ export function helpersTable(h) {
   if (!h.jobs.length) return `<p class="none">${esc(h.why || 'This studio has no helpers.')}</p>`
   const off = h.state !== 'on'
   const rows = h.jobs.map((j) => {
-    const state = !j.ready ? tag('dim', 'Not ready') : j.running ? tag('go', 'Running') : !j.on || off ? tag('dim', 'Off') : j.lastAt && !j.lastOk ? tag('bad', 'Failed') : tag('done', 'On')
+    const stopped = j.offBy === 'failures'
+    const state = !j.ready ? tag('dim', 'Not ready') : j.running ? tag('go', 'Running') : stopped ? tag('bad', 'Switched off') : !j.on || off ? tag('dim', 'Off') : j.lastAt && !j.lastOk ? tag('bad', 'Failed') : tag('done', 'On')
     const last = j.lastAt ? `${esc(when(j.lastAt))}${j.lastOk ? '' : `<small class="warnish">${esc(j.lastError || 'It ended with an error')}</small>`}` : '<span class="dim">Not yet</span>'
+    // A timer that fails tells once, then stops: say how far along that it is, in words.
+    const streak = stopped
+      ? `<small class="warnish">Switched off${j.offSince ? ` ${esc(when(j.offSince))}` : ''} after ${j.failing} failures in a row. Fix what the last error says, then turn it on again.</small>`
+      : j.failing > 1 && j.on ? `<small class="warnish">Failed ${j.failing} times in a row.${j.offAfter ? ` It is switched off after ${j.offAfter}.` : ''}</small>` : ''
     return `<tr><td><b>${esc(j.name)}</b><small>${esc(j.what)}</small>${j.notReady ? `<small class="warnish">${esc(j.notReady)}</small>` : ''}</td>
-      <td>${state}<small>${esc(j.when)}</small></td>
+      <td>${state}<small>${esc(j.when)}</small>${streak}</td>
       <td class="t opt">${last}</td>
       <td class="t opt">${j.nextAt && j.on && !off ? esc(when(j.nextAt)) : ''}</td>
-      <td class="n nowrap"><button class="btn ghost" data-act="helper" data-do="run" data-name="${esc(j.name)}" aria-label="Run ${esc(j.name)} now" ${j.running || !j.ready ? 'disabled' : ''}>Run now</button><button class="btn ghost" data-act="helper" data-do="${j.on ? 'off' : 'on'}" data-name="${esc(j.name)}" aria-label="${j.on ? 'Turn off' : 'Turn on'} ${esc(j.name)}">${j.on ? 'Turn off' : 'Turn on'}</button></td></tr>`
+      <td class="n nowrap"><button class="btn ghost" data-act="helper" data-do="run" data-name="${esc(j.name)}" aria-label="Run ${esc(j.name)} now" ${j.running || !j.ready ? 'disabled' : ''}>Run now</button><button class="btn ghost" data-act="helper" data-do="${j.on ? 'off' : 'on'}" data-name="${esc(j.name)}" aria-label="${j.on ? 'Turn off' : stopped ? 'Turn on again' : 'Turn on'} ${esc(j.name)}">${j.on ? 'Turn off' : stopped ? 'Turn on again' : 'Turn on'}</button></td></tr>`
   }).join('')
   return `${off ? `<p class="flag warn"><i></i><span>The helper timetable is off${h.why ? `: ${esc(h.why)}` : '.'} “Run now” still works.</span></p>` : ''}
     <div class="acts"><button class="btn" data-act="helper" data-do="${off ? 'on' : 'off'}">${off ? 'Turn the timetable on' : 'Turn the whole timetable off'}</button></div>
@@ -307,10 +312,32 @@ const stuck = (title, tips) => `<details class="first-stuck"><summary>${esc(titl
 /** A warning when no AI tool is ready: no bot can run until one is. */
 const noAi = (setup) => (setup?.available && !setup.ready ? `<p class="flag warn"><i></i><span>${esc(setup.summary)} Until one is ready, no bot can run. <button class="link" type="button" data-act="first-open" data-step="setup">Go to Connect an AI</button></span></p>` : '')
 
-/** The Setup page: how the studio stands in a sentence, its rows, then the rest of setting up. */
+/** The three states of a health row, in words: only what was asked just now and answered says it works. */
+const HEALTH_WORDS = { ready: ['go', 'Works'], needs_setup: ['warn', 'Needs a fix'], not_checked: ['dim', 'Not checked'] }
+
+/**
+ * What works now, from real probes (GET /api/health/checks): one row per part, its state, what was
+ * found and, where it needs a fix, what to do. "Check again" asks every part again.
+ */
+export function healthList(h) {
+  if (!h) return '<section class="setup-group health" data-part="health"><h3>What works now</h3><p class="none">Checking…</p></section>'
+  const rows = (h.rows || []).map((r) => {
+    const [tone, words] = HEALTH_WORDS[r.state] || HEALTH_WORDS.not_checked
+    return `<div class="setup-row health-row ${esc(r.state)}" data-health="${esc(r.id)}">
+      <div class="what"><b>${esc(r.title)}</b>${r.detail ? `<span>${esc(r.detail)}</span>` : ''}${r.fix ? `<small class="fix">${esc(r.fix)}</small>` : ''}</div>
+      ${tag(tone, words)}<span></span></div>`
+  }).join('')
+  const fixes = (h.rows || []).filter((r) => r.state === 'needs_setup').length
+  return `<section class="setup-group health" data-part="health"><h3>What works now</h3>
+    <p class="hint">Each part is asked whether it works. ${fixes ? `${fixes} need${fixes === 1 ? 's' : ''} a fix: what to do is under each.` : 'Nothing needs a fix.'} “Not checked” is set up, but not asked yet.</p>
+    ${rows}
+    <div class="acts"><button class="btn ghost" data-act="health-check">Check again</button>${h.checkedAt ? `<span class="dim checked">Checked ${esc(when(h.checkedAt))}</span>` : ''}</div></section>`
+}
+
+/** The Setup page: what works now, how the studio stands in a sentence, its rows, then the rest of setting up. */
 export function setupScreen(d, first, opts) {
   const left = (first?.left || [])
-  return `${d?.available ? `<p class="flag ${d.ready ? 'good' : 'warn'}"><i></i><span>${esc(d.summary)}</span></p>` : ''}
+  return `${opts && 'health' in opts ? healthList(opts.health) : ''}${d?.available ? `<p class="flag ${d.ready ? 'good' : 'warn'}"><i></i><span>${esc(d.summary)}</span></p>` : ''}
     ${left.length ? `<section class="setup-group pick-up"><h3>Still to do from the first run</h3>
       ${left.map((s) => `<div class="setup-row"><div class="what"><b>${STEP_NAMES[s]}</b></div><span></span><div class="do"><button class="btn" data-act="first-open" data-step="${s}">Do it now</button></div></div>`).join('')}</section>` : ''}
     ${setupRows(d, opts)}
@@ -410,9 +437,11 @@ export function firstScreen(first, at, x = {}) {
           <ol class="pair-how">
             <li>Install the Botyard app on the phone (Android): the APK is on the <a href="${APP_PAGE}" target="_blank" rel="noopener">release page</a>.</li>
             <li>Point the phone's camera at this code and open the link it finds. The app opens and connects.</li>
+            <li>No camera to hand? Copy the link below to the phone and paste it on the app's first screen.</li>
             <li>The phone has to be on the same Wi-Fi as this computer, which it finds at <code>${esc(x.pairAt || '')}</code>.</li>
           </ol>
-          <p class="flag warn"><i></i><span>This code is a key to your yard. Close it once the phone is connected, and do not share a picture of it.</span></p>
+          <p class="pair-link"><label class="stack">Pairing link<input readonly value="${esc(x.pairLink || '')}" aria-label="Pairing link, to copy to the phone"></label></p>
+          <p class="flag warn"><i></i><span>This code pairs one phone, once, and runs out 10 minutes after it was made. Until then it lets a phone into your yard, so do not share a picture of it.</span></p>
         </div>
         <div class="acts"><button class="btn primary" data-act="first-pair-done">The phone is connected</button><button class="btn ghost" data-act="first-pair-hide">Hide the code</button></div>`
       : `<form class="fields" data-part="first-pair">

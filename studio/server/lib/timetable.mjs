@@ -7,7 +7,16 @@
  *   - a job never overlaps itself, not even across a restart of the service (a pid file per job);
  *   - a run has a time limit, and is stopped when it passes it;
  *   - what a run printed goes to `runLogs()/timetable/<name>.log`, trimmed so it never grows;
- *   - a failure is written to the service's log and shown on the page, with the run's last line.
+ *   - a failure is written to the service's log and shown on the page, with the run's last line;
+ *   - a timer that fails tells once, then stops: the first failure after a good run raises a notice,
+ *     and after `offAfter` failures in a row (10 unless the job says, 0 for never) the timer is
+ *     switched off with the last error as the reason, and one last notice is raised. Turning it on
+ *     again starts the count over. A keeper is never switched off: its restarts wait longer each
+ *     time, and it raises one notice when it keeps falling over.
+ *
+ * A notice is kept in the state file (the last few, for any program to read) and handed to
+ * `onNotice`, which the service wires to what the owner sees (lib/engine.mjs lists the ones still
+ * true under "Needs you").
  *
  * The whole timetable is `on` or `off`, and so is each job; that choice is kept in
  * `home()/timetable-state.json`.
@@ -33,6 +42,12 @@ const KEEPER_MAX_WAIT_MS = 5 * 60_000
 /** A keeper that stays up this long had a real run: the wait before its next start goes back to the shortest. */
 const KEEPER_SETTLED_MS = 60_000
 const DEFAULT_LIMIT_MS = 10 * 60_000
+/** Failures in a row after which a timer is switched off, unless its entry says `offAfter`. */
+export const DEFAULT_OFF_AFTER = 10
+/** Falls in a row, each within a minute of its start, after which a keeper raises its notice. */
+const KEEPER_NOTICE_FALLS = 3
+/** How many notices the state file keeps. */
+const NOTICES_KEPT = 20
 const NAME = /^[a-z][a-z0-9-]{0,39}$/
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 const DAY_NAMES = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays']
@@ -148,6 +163,8 @@ export function readTimetable(file) {
           job.catchUp = entry.catchUp === true
         }
         job.limitMs = entry.limit ? parseSpan(entry.limit) : DEFAULT_LIMIT_MS
+        if (entry.offAfter !== undefined && !(Number.isInteger(entry.offAfter) && entry.offAfter >= 0)) fail('"offAfter" must be a whole number of failures (0 for never)')
+        job.offAfter = entry.offAfter ?? DEFAULT_OFF_AFTER
       }
     } catch (err) {
       if (String(err.message).startsWith('Timetable job')) throw err
@@ -221,8 +238,9 @@ function stillOurs(pid, mark) {
  * @param {object} [options.env]       what a job is told, on top of the service's own environment
  * @param {'on'|'off'|''} [options.force]  a state that overrides the saved one (for the service's own flag)
  * @param {string} [options.locked]  why nothing may run here (the sample yard): every helper is listed with its times and its last run, none is started, and no choice is changed
+ * @param {(notice: { timer: string, kind: 'first-failure' | 'switched-off', text: string }) => void} [options.onNotice]  told of each notice as it is raised
  */
-export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = {}, env = {}, force = '', locked = '', now = Date.now, spawn = nodeSpawn, log = console.log, tickMs = TICK_MS } = {}) {
+export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = {}, env = {}, force = '', locked = '', now = Date.now, spawn = nodeSpawn, log = console.log, onNotice = null, tickMs = TICK_MS } = {}) {
   let jobs = []
   let problem = ''
   try { jobs = readTimetable(file) } catch (err) { problem = err.code === 'ENOENT' ? 'There is no timetable file' : `The timetable file could not be read: ${err.message}` }
@@ -237,14 +255,17 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   const saved = readJson(stateFile, {})
   saved.jobs ||= {}
   saved.last ||= {}
-  const live = new Map(jobs.map((job) => [job.name, { running: false, child: null, pid: 0, foreign: false, nextAt: null, runs: 0, failures: 0, quick: 0, stopping: false, ...(saved.last[job.name] || {}) }]))
+  if (!Array.isArray(saved.notices)) saved.notices = []
+  const live = new Map(jobs.map((job) => [job.name, { running: false, child: null, pid: 0, foreign: false, nextAt: null, runs: 0, failures: 0, failing: 0, failingSince: null, quick: 0, stopping: false, ...(saved.last[job.name] || {}) }]))
   let timer = null
   let startedAt = 0
+  /** When the clock was last looked at: the health checks say the timetable is ticking from this. */
+  let tickedAt = null
   fs.mkdirSync(logDir, { recursive: true })
 
   const fill = (text) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? vars[key] : whole))
   const save = () => {
-    saved.last = Object.fromEntries([...live].map(([name, s]) => [name, { lastStart: s.lastStart ?? null, lastEnd: s.lastEnd ?? null, lastOk: s.lastOk ?? null, lastError: s.lastError || '' }]))
+    saved.last = Object.fromEntries([...live].map(([name, s]) => [name, { lastStart: s.lastStart ?? null, lastEnd: s.lastEnd ?? null, lastOk: s.lastOk ?? null, lastError: s.lastError || '', failing: s.failing || 0, failingSince: s.failingSince ?? null }]))
     try { writeJson(stateFile, saved) } catch (err) { log(`[timetable] could not save its state: ${err.message}`) }
   }
   const master = () => {
@@ -255,6 +276,33 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     return { state: 'on', why: ownProblem }
   }
   const isOn = (job) => saved.jobs[job.name]?.on ?? job.on
+
+  /** Tell the owner once: kept in the state file, written to the log, handed to `onNotice`. */
+  function raise(job, kind, text) {
+    saved.notices = [...saved.notices, { at: now(), timer: job.name, kind, text }].slice(-NOTICES_KEPT)
+    log(`[timetable] notice: ${text}`)
+    try { onNotice?.({ timer: job.name, kind, text }) } catch (err) { log(`[timetable] the notice could not be passed on: ${err.message}`) }
+  }
+
+  /** Count a run's result: a good run starts the count over; failures in a row tell once, then switch a timer off. */
+  function count(job, s, ok, error, ended) {
+    if (s.stopping) return
+    if (job.kind === 'keeper') {
+      s.failing = ok ? 0 : s.quick
+      if (s.quick === KEEPER_NOTICE_FALLS) raise(job, 'first-failure', `The helper ${job.name} keeps stopping: it stopped ${KEEPER_NOTICE_FALLS} times in a row within a minute of starting. It is started again, each time after a longer wait. Last: ${error}`)
+      return
+    }
+    if (ok) { s.failing = 0; s.failingSince = null; return }
+    s.failing += 1
+    if (s.failing === 1) s.failingSince = ended
+    if (job.offAfter > 0 && s.failing >= job.offAfter && isOn(job)) {
+      saved.jobs[job.name] = { on: false, by: 'failures', since: ended, why: error }
+      s.nextAt = null
+      raise(job, 'switched-off', `The helper ${job.name} failed ${s.failing} times in a row and is switched off. Last error: ${error}. Fix it, then turn it on again in the helper list.`)
+    } else if (s.failing === 1) {
+      raise(job, 'first-failure', `The helper ${job.name} failed: ${error}. It is tried again on its times${job.offAfter > 0 ? `, and switched off after ${job.offAfter} failures in a row` : ''}.`)
+    }
+  }
   const pidFile = (job) => path.join(logDir, `${job.name}.pid`)
   const logFile = (job) => path.join(logDir, `${job.name}.log`)
 
@@ -310,6 +358,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     } else {
       schedule(job, s, ended)
     }
+    count(job, s, ok, error, ended)
     s.stopping = false
     save()
   }
@@ -388,6 +437,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   }
 
   function tick() {
+    tickedAt = now()
     const { state } = master()
     for (const job of jobs) {
       const s = live.get(job.name)
@@ -419,11 +469,13 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   function view() {
     const { state, why } = master()
     return {
-      state, why,
+      state, why, tickedAt, tickMs, locked: Boolean(locked),
       jobs: jobs.map((job) => {
         const s = live.get(job.name)
         const missing = notReady(job)
         const on = isOn(job)
+        const choice = saved.jobs[job.name] || {}
+        const off = on ? null : { by: choice.by === 'failures' ? 'failures' : choice.by === 'hand' ? 'hand' : 'file', since: choice.since ?? null, why: choice.by === 'failures' ? String(choice.why || '') : '' }
         return {
           name: job.name, kind: job.kind, what: job.what, own: job.own, when: whenWords(job), ...(job.kind === 'timer' ? { limit: spanWords(job.limitMs) } : {}),
           on, ready: !missing, notReady: missing, running: s.running,
@@ -431,8 +483,13 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
           // A locked list still says when each helper would next run: that is what the list is for.
           nextAt: (locked ? on : state === 'on' && on && !missing && timer) && !s.running ? s.nextAt : null,
           runs: s.runs, failures: s.failures,
+          // Failures in a row now; after how many a timer is switched off (0: never; keepers: null).
+          failing: s.failing || 0, offAfter: job.kind === 'timer' ? job.offAfter : null,
+          // Why it is off: by hand, by the data file, or switched off after failures, with since when and the last error.
+          offBy: off?.by || '', offSince: off?.since ?? null, offWhy: off?.why || '',
         }
       }),
+      notices: saved.notices.slice(-NOTICES_KEPT),
     }
   }
 
@@ -460,6 +517,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     },
     tick,
     state: view,
+    needs: () => needsOf(saved),
     logOf(name) {
       const job = jobs.find((entry) => entry.name === name)
       return job ? { name, log: tail(logFile(job), LOG_SHOWN) } : null
@@ -472,8 +530,10 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
       if (name && !job) return [404, { error: `The timetable has no helper called ${name.slice(0, 60)}` }]
       if (action === 'on' || action === 'off') {
         if (job) {
-          saved.jobs[job.name] = { on: action === 'on' }
+          saved.jobs[job.name] = action === 'on' ? { on: true } : { on: false, by: 'hand', since: now() }
           const s = live.get(job.name)
+          // Turned on again: the failures in a row start over, and the next failure tells again.
+          if (action === 'on') { s.failing = 0; s.failingSince = null }
           if (action === 'off' && job.kind === 'keeper' && s.running) { s.stopping = true; kill(job, s, 'SIGTERM') }
           if (action === 'on' && !s.running) { if (job.kind === 'keeper') s.nextAt = now(); else if (s.nextAt === null || s.nextAt < now()) schedule(job, s) }
         } else {
@@ -528,6 +588,38 @@ export function timetableAct(body) {
   if (!current) return [409, { error: NONE.why }]
   return current.act(body)
 }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const atWords = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())} on ${d.getDate()} ${MONTHS[d.getMonth()]}` }
+
+/**
+ * The notices that are still true, as "Needs you" items: a timer switched off after its failures,
+ * while it stays off; a first failure, while the timer is still failing. `saved` is the state file's
+ * content. The time is in the title, so archiving one card leaves the next time it happens shown.
+ */
+export function needsOf(saved) {
+  const notices = Array.isArray(saved?.notices) ? saved.notices : []
+  const latest = new Map()
+  for (const notice of notices) if (notice?.timer && notice.at) latest.set(notice.timer, notice)
+  const out = []
+  for (const notice of latest.values()) {
+    const choice = saved.jobs?.[notice.timer] || {}
+    const last = saved.last?.[notice.timer] || {}
+    const off = choice.on === false && choice.by === 'failures'
+    if (notice.kind === 'switched-off' && off) out.push({ kind: 'failed', id: '', title: `The helper ${notice.timer} was switched off at ${atWords(notice.at)}`, detail: String(notice.text || '') })
+    if (notice.kind === 'first-failure' && !off && Number(last.failing) > 0) out.push({ kind: 'failed', id: '', title: `The helper ${notice.timer} failed at ${atWords(notice.at)}`, detail: String(notice.text || '') })
+  }
+  return out
+}
+
+/**
+ * The helpers' notices for "Needs you": from this process's timetable, or from a state file another
+ * program names. A process with no timetable (a test, the phone's door on its own) has none.
+ */
+export function helperNeeds({ stateFile = '' } = {}) {
+  if (stateFile) return needsOf(readJson(stateFile, {}))
+  return current ? current.needs() : []
+}
+
 /** For the service on its way down, and for tests. */
 export async function stopTimetable() {
   const mine = current

@@ -553,7 +553,7 @@ export function engineCards() {
       const runs = await call(`/companies/${await companyId()}/live-runs`)
       const job = (runs || []).find((r) => r.agentId === bot && r.issueId)?.issueId
       if (!job) return null
-      const card = await call(`/issues/${job}/interactions`, { method: 'POST', body: { kind: 'request_confirmation', title, continuationPolicy: 'none', payload: { prompt, acceptLabel: 'Yes, send it', rejectLabel: 'No' } } })
+      const card = await call(`/issues/${job}/interactions`, { method: 'POST', body: { kind: 'request_confirmation', title, decisionKind: 'send', ownerKind: 'must', mustWhy: 'It uses your own account', continuationPolicy: 'none', payload: { prompt, acceptLabel: 'Yes, send it', rejectLabel: 'No' } } })
       return { job, card: card.id }
     },
     async tell(job, text) {

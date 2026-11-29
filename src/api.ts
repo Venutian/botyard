@@ -3,6 +3,15 @@ import { AppState, Platform } from 'react-native';
 import { normalizeHost, pickWay, ways, unreachable } from './connection';
 import type { Edge, Route, Way } from './connection';
 import { readView, viewPath } from './ownView';
+// The phone link: what each request carries (door.ts), pairing links (pairLink.ts), tolerant readers (read.ts).
+import { doorHeaders, doorPath, pairAnswer, pairAsk, refusalOf, signs, tooOld } from './door';
+import type { Held, Refusal } from './door';
+import { NOT_A_LINK, connectProblem, parsePairLink } from './pairLink';
+import { MANAGER_LISTS, SUMMARY_LISTS, readChat, readHello, withLists } from './read';
+import type { HelloAnswer, NeedsKind } from './read';
+import { fromBase64, sha256Hex } from './sign';
+
+export type { Refusal } from './door';
 
 export { normalizeHost, wayLabel, ways, unreachable } from './connection';
 export type { Edge, Route, Way } from './connection';
@@ -10,7 +19,7 @@ export type { Edge, Route, Way } from './connection';
  * `host` is the PC on home Wi-Fi. `away` is the same PC through the WireGuard tunnel, and `edge`
  * through Cloudflare, once each is set up. The PC tells the app both.
  */
-export type Connection = { host: string; token: string; deviceId?: string; away?: string; edge?: Edge };
+export type Connection = { host: string; token: string; deviceId?: string; away?: string; edge?: Edge; /** What the door said it can do (its hello); not set until it has said. */ features?: string[] };
 
 /** The job a bot holds in its studio. The app tells bots apart by this, never by their names. */
 export type BotRole = 'lead' | 'builder' | 'checker' | 'reviewer' | 'ruler' | 'researcher' | 'general';
@@ -21,15 +30,16 @@ export type Looked = { role?: BotRole; look?: Look };
 export type Bot = Looked & { id: string; name: string; title: string; status: string; model: string; spentCents: number };
 export type Job = { id: string; ref: string; title: string; status: string; bot: string; project: string; projectId: string; priority: string; updatedAt: string };
 /** `botId` is set on a question a bot asked in its chat: the card opens in that chat (the lead's) or on its page (anyone else's). */
-export type NeedsYou = { kind: 'approval' | 'question' | 'blocked' | 'review' | 'failed'; id: string; title: string; detail: string; botId?: string; asks?: { id: string; title: string }[]; key?: string; read?: boolean; archived?: boolean };
+export type NeedsYou = { /** `other` is a kind this app has no word for yet. */ kind: NeedsKind; id: string; title: string; detail: string; botId?: string; asks?: { id: string; title: string }[]; key?: string; read?: boolean; archived?: boolean };
 export type Project = { id: string; name: string };
 export type Usage = { provider: string; window: string; tokens: number; cachedTokens: number };
 export type Session = { title: string; harness: string; project: string };
 export type Comment = { id: string; from: string; text: string; at: string };
 export type QuestionItem = { id: string; prompt: string; multiple: boolean; required: boolean; options: { id: string; label: string; hint: string }[] };
+/** `rule` is there when the card may get a standing rule: the kind the rule would be for, in words. */
 export type Question =
-  | { id: string; kind: 'choice'; title: string; items: QuestionItem[] }
-  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string };
+  | { id: string; kind: 'choice'; title: string; items: QuestionItem[]; rule?: RuleOffer }
+  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer };
 export type Answer = { questionId: string; optionIds: string[]; otherText?: string };
 export type Proof = { id: string; name: string };
 export type Preview = { name: string; ok: boolean; commit: string; builtAt: string; errors: number; note: string; url: string };
@@ -159,7 +169,7 @@ export const SYSTEM = ['Botyard', 'Studio'];
 export type ChatPicture = { id: string; name: string; uri?: string };
 export type ChatMessage = { id: string; from: string; mine: boolean; note?: boolean; text: string; at: string; pictures?: ChatPicture[] };
 /** A card a bot put in a conversation. One still `pending` carries its `question` when the app can answer it; a `connect` card is finished on the Connectors page. */
-export type ChatCard = { service?: string; id: string; at: string; state: 'pending' | 'done' | 'cancelled'; kind: 'choice' | 'confirm' | 'connect' | 'other'; title: string; detail?: string; question?: Question; path?: string };
+export type ChatCard = { service?: string; id: string; at: string; state: 'pending' | 'done' | 'cancelled'; kind: 'choice' | 'confirm' | 'connect' | 'other'; title: string; detail?: string; question?: Question; path?: string; byRule?: string };
 export type ChatThread = { bot: Looked & { id: string; name: string; title: string }; chatId?: string; working: boolean; messages: ChatMessage[]; cards?: ChatCard[] };
 
 type Bridge = {
@@ -184,28 +194,34 @@ const ROUTE_TTL_MS = 60_000;
 class Unreachable extends Error {}
 
 /** A refusal in the door's own words. `canInit` is set when the door offers to start git in the folder that was named. */
-export type Refusal = Error & { canInit?: boolean };
 const refusal = (data: { error?: string; canInit?: boolean } | null | undefined, fallback: string): Refusal =>
   Object.assign(new Error(data?.error || fallback), data?.canInit === true ? { canInit: true } : {});
 
 /** One request one way. Only a request that never got an answer counts as unreachable. */
-async function request<T>(way: Route, token: string, path: string, method: string, body: unknown, limit: number): Promise<T> {
+async function request<T>(way: Route, c: Held, path: string, method: string, body: unknown, limit: number): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), limit);
   try {
     let res: Response;
+    // The body as text once, so what is signed is what is sent.
+    const sent = body === undefined ? undefined : JSON.stringify(body);
     try {
-      res = await fetch(`${way.base}/v1${path}`, {
+      res = await fetch(`${way.base}${doorPath(path)}`, {
         method,
-        headers: { ...way.headers, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { ...doorHeaders(way, c, { method, path, body: sent }), 'Content-Type': 'application/json' },
+        body: sent,
         signal: controller.signal,
       });
     } catch (err) {
       throw new Unreachable(err instanceof Error && err.name === 'AbortError' ? 'The studio did not answer in time' : 'Cannot reach the studio');
     }
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw refusal(data, `The studio answered ${res.status}`);
+    if (!res.ok) {
+      const no = refusalOf(res.status, data);
+      // The door no longer answers an app this old: the whole app shows "Update the app" instead of errors.
+      if (res.status === 426 && no.code === 'app-too-old') tooOld.set(true);
+      throw no;
+    }
     return data as T;
   } finally {
     clearTimeout(timer);
@@ -232,7 +248,7 @@ function route(c: Connection, fresh = false): Promise<Route> {
   const hit = routes.get(key);
   if (!fresh && hit && Date.now() - hit.at < ROUTE_TTL_MS) return hit.found;
   // Any answer at all, even a refusal, means the door is there that way.
-  const knock = (way: Route) => request(way, c.token, '/hello', 'GET', undefined, KNOCK_MS).then(() => way, (err) => {
+  const knock = (way: Route) => request(way, c, '/hello', 'GET', undefined, KNOCK_MS).then(() => way, (err) => {
     if (err instanceof Unreachable) throw err;
     return way;
   });
@@ -285,13 +301,13 @@ async function call<T>(connection: Connection, path: string, method = 'GET', bod
     throw new Error(unreachable(connection));
   }
   try {
-    return await request<T>(way, connection.token, path, method, body, TIME_LIMIT_MS);
+    return await request<T>(way, connection, path, method, body, TIME_LIMIT_MS);
   } catch (err) {
     if (!(err instanceof Unreachable)) throw err;
     routes.delete(routeKey(connection));
     // The network may have changed under the app. Reading is safe to repeat another way; a change is not.
     const next = method === 'GET' && ways(connection).length > 1 ? await route(connection).catch(() => way) : way;
-    if (next.base !== way.base) return request<T>(next, connection.token, path, method, body, TIME_LIMIT_MS).catch((again) => {
+    if (next.base !== way.base) return request<T>(next, connection, path, method, body, TIME_LIMIT_MS).catch((again) => {
       throw again instanceof Unreachable ? new Error(unreachable(connection)) : again;
     });
     throw new Error(err.message === 'Cannot reach the studio' ? unreachable(connection) : err.message);
@@ -299,10 +315,77 @@ async function call<T>(connection: Connection, path: string, method = 'GET', bod
 }
 
 /** Asks the door the other ways to reach it, so the app works away from home with nothing typed in. */
-export const hello = (c: Connection) => call<{ away: string | null; edge?: Edge | null }>(c, '/hello');
+export async function hello(c: Connection): Promise<HelloAnswer> {
+  // An app paired before the door read signatures does not know yet whether it does. It asks once
+  // signed, so that on a door that does, the key is not sent readable even this once; an older door
+  // refuses that, and is then asked with the key as before.
+  if (Platform.OS !== 'web' && c.features === undefined && c.deviceId) {
+    try {
+      return readHello(await call(asIfSigning(c), '/hello'));
+    } catch {
+      // Asked again below, the old way.
+    }
+  }
+  return readHello(await call(c, '/hello'));
+}
+const asIfSigning = (c: Connection): Connection => ({ ...c, features: ['signed-requests'] });
 
-export const getSummary = (c: Connection) => call<Summary>(c, '/summary');
-export const getManager = (c: Connection) => call<Manager>(c, '/manager');
+export const getSummary = async (c: Connection) => withLists<Summary>(await call(c, '/summary'), SUMMARY_LISTS);
+export const getManager = async (c: Connection) => withLists<Manager>(await call(c, '/manager'), MANAGER_LISTS);
+
+// ── pairing: from a link (scanned or pasted), or by hand on home Wi-Fi ───────────────────
+
+/**
+ * Hands a pairing code in at the door for this phone's own key, over home Wi-Fi or, when the link
+ * carries it, the way in from away from home. The code is used up by the first way that answers.
+ */
+async function pairWithCode(link: { host: string; code: string; edge?: Edge }): Promise<Connection> {
+  const base = { host: link.host, edge: link.edge };
+  let held: Required<Held> | null = null;
+  let said: Error | null = null;
+  const knock = async (way: Route) => {
+    const asked = pairAsk(link.code);
+    try {
+      held = pairAnswer(link.code, asked.nonce, await request(way, { token: '' }, '/pair', 'POST', asked, TIME_LIMIT_MS));
+      return way;
+    } catch (err) {
+      if (!(err instanceof Unreachable)) said = err as Error;
+      throw err;
+    }
+  };
+  try {
+    await pickWay(ways(base), knock);
+  } catch {
+    throw said ?? new Error(unreachable(base));
+  }
+  return { host: link.host, ...(link.edge ? { edge: link.edge } : {}), ...(held as unknown as Required<Held>) };
+}
+
+/** Connecting by hand on home Wi-Fi: the PC's address and a token, tried once before it is kept. */
+export async function connectByHand(host: string, token: string): Promise<Connection> {
+  const connection = { host: host.trim(), token: token.trim() };
+  try {
+    await getSummary(connection);
+  } catch (err) {
+    throw new Error(connectProblem(connection.host, err as Refusal));
+  }
+  return connection;
+}
+
+/**
+ * The connection a pairing link makes: the whole `botyard://connect?...` text, opened from the
+ * camera or pasted. A link with a code is exchanged for a key; an older link holds the key itself.
+ * `check` asks the door once before saying yes, for a link typed or pasted by hand.
+ */
+export async function connectFromLink(text: string | null, { check = true } = {}): Promise<Connection> {
+  const link = parsePairLink(text);
+  if (!link) throw new Error(NOT_A_LINK);
+  if (link.kind === 'code') return pairWithCode(link);
+  const { kind: _kind, ...connection } = link;
+  if (!check || Platform.OS === 'web') return connection;
+  const said = await hello(connection);
+  return { ...connection, features: said.features };
+}
 
 export type FlowWindow = 'now' | '24h' | '7d';
 export type FlowKind = 'order' | 'brief' | 'report' | 'check' | 'verdict' | 'ask' | 'ruling' | 'idea' | 'approval' | 'start' | 'card' | 'notice' | 'wait';
@@ -391,11 +474,39 @@ export const getChanges = (c: Connection, id: string) => call<Changes>(c, `/jobs
 
 export const getFaces = (c: Connection) => call<{ faces: Record<string, string> }>(c, '/faces');
 
+type PictureSource = { uri: string; headers?: Record<string, string> };
+const PICTURE_TTL_MS = 60 * 60 * 1000;
+const pictures = new Map<string, { at: number; found: Promise<PictureSource | null> }>();
+
+/**
+ * Where the phone loads one of the door's pictures from. Over HTTPS the picture loader sends the key
+ * itself. On a way where requests are signed it cannot: a signature is good once and a loader may ask
+ * twice, so the app fetches the picture with one signed request into its cache folder and shows the file.
+ */
+async function pictureSource(c: Connection, path: string): Promise<PictureSource | null> {
+  // An image has nowhere to show an error, so it falls back to the first way and simply fails to load.
+  const way = await route(c).catch(() => ways(c)[0]);
+  const uri = `${way.base}${doorPath(path)}`;
+  if (!signs(way, c)) return { uri, headers: doorHeaders(way, c, { method: 'GET', path }) };
+  const kept = pictures.get(uri);
+  if (kept && Date.now() - kept.at < PICTURE_TTL_MS) return kept.found;
+  const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+  const file = `${FileSystem.cacheDirectory}door-${sha256Hex(uri).slice(0, 32)}`;
+  const found = FileSystem.downloadAsync(uri, file, { headers: doorHeaders(way, c, { method: 'GET', path }) })
+    .then((got): PictureSource | null => (got.status === 200 ? { uri: got.uri } : null))
+    .catch(() => null)
+    .then((source) => {
+      if (!source) pictures.delete(uri);
+      return source;
+    });
+  pictures.set(uri, { at: Date.now(), found });
+  return found;
+}
+
 /** Where to load a bot's portrait from, the same picture the map shows; null where it cannot be shown. */
 export async function faceSource(c: Connection, name: string) {
   if (Platform.OS !== 'web') {
-    const way = await route(c).catch(() => ways(c)[0]);
-    return { uri: `${way.base}/v1/faces/${encodeURIComponent(name)}`, headers: { ...way.headers, Authorization: `Bearer ${c.token}` } };
+    return pictureSource(c, `/faces/${encodeURIComponent(name)}`);
   }
   const door = bridge();
   const uri = door ? await door.image(`/faces/${encodeURIComponent(name)}`) : null;
@@ -405,9 +516,7 @@ export async function faceSource(c: Connection, name: string) {
 /** Where to load a screenshot from. On a phone the image loader sends the token itself. */
 export async function proofSource(c: Connection, id: string) {
   if (Platform.OS !== 'web') {
-    // An image has nowhere to show an error, so it falls back to the first way and simply fails to load.
-    const way = await route(c).catch(() => ways(c)[0]);
-    return { uri: `${way.base}/v1/proof/${id}`, headers: { ...way.headers, Authorization: `Bearer ${c.token}` } };
+    return pictureSource(c, `/proof/${id}`);
   }
   const door = bridge();
   const uri = door ? await door.image(`/proof/${id}`) : require('./preview').sampleImage;
@@ -422,7 +531,7 @@ export const acceptQuestion = (c: Connection, job: string, id: string) => call(c
 export const rejectQuestion = (c: Connection, job: string, id: string, reason?: string) => call(c, `/jobs/${job}/questions/${id}/reject`, 'POST', { reason });
 export const addComment = (c: Connection, id: string, text: string) => call(c, `/jobs/${id}/comments`, 'POST', { text });
 export const getChats = (c: Connection) => call<{ bots: ChatBot[]; error?: string }>(c, '/chats');
-export const getChat = (c: Connection, botId: string) => call<ChatThread>(c, `/chats/${botId}`);
+export const getChat = async (c: Connection, botId: string) => readChat<ChatThread>(await call(c, `/chats/${botId}`));
 export const sendChat = (c: Connection, botId: string, text: string, requestId: string, pictures: string[] = []) =>
   call(c, `/chats/${botId}/messages`, 'POST', { text, requestId, ...(pictures.length ? { pictures } : {}) });
 
@@ -451,10 +560,12 @@ export async function uploadChatPicture(c: Connection, botId: string, picture: P
   const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
   let res: { status: number; body: string };
   try {
-    res = await FileSystem.uploadAsync(`${way.base}/v1${path}`, picture.uri, {
+    // A signed request names the hash of its body, so on such a way the file is read once to hash it.
+    const bodyHash = signs(way, c) ? sha256Hex(fromBase64(await FileSystem.readAsStringAsync(picture.uri, { encoding: FileSystem.EncodingType.Base64 }))) : undefined;
+    res = await FileSystem.uploadAsync(`${way.base}${doorPath(path)}`, picture.uri, {
       httpMethod: 'POST',
       uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: { ...way.headers, Authorization: `Bearer ${c.token}`, 'Content-Type': picture.type },
+      headers: { ...doorHeaders(way, c, { method: 'POST', path, bodyHash }), 'Content-Type': picture.type },
     });
   } catch {
     routes.delete(routeKey(c));
@@ -462,7 +573,7 @@ export async function uploadChatPicture(c: Connection, botId: string, picture: P
   }
   let data: { id?: string; name?: string; error?: string } | null = null;
   try { data = JSON.parse(res.body); } catch { /* not JSON */ }
-  if (res.status < 200 || res.status >= 300 || !data?.id) throw refusal(data, `The studio answered ${res.status}`);
+  if (res.status < 200 || res.status >= 300 || !data?.id) throw refusalOf(res.status, data);
   return { id: data.id, name: data.name || picture.name };
 }
 
@@ -737,11 +848,39 @@ export type TrayHold = Omit<TrayItem, 'key' | 'heldAt' | 'error'>;
 // ── the decision digest: five cards at most, the owner's own first ───────────────────
 /** A card that waits: `must` is the owner's alone; `default` carries its answer and when that applies by itself. */
 export type DigestCard = { id: string; jobId: string; job: string; chat: boolean; botId: string; bot: string; title: string; question: string; kind: 'must' | 'default'; why: string; default: string; appliesAt: string | null; count: number; line: string; tripId?: string };
-/** An answer the engine applied by default, and whether it can still be taken back. */
-export type DigestApplied = { id: string; jobId: string; job: string; title: string; answer: string; appliedAt: string; reverseUntil: string; canReverse: boolean; line: string };
+/** An answer the engine applied by default or a standing rule gave (`by`, with the rule), and whether it can still be taken back. */
+export type DigestApplied = { id: string; jobId: string; job: string; title: string; answer: string; by: 'default' | 'rule'; rule?: { id: string; kind: string; line: string }; appliedAt: string; reverseUntil: string; canReverse: boolean; whyNot?: string; line: string };
 export type Digest = { cards: DigestCard[]; applied: DigestApplied[]; waiting: number; must: number; folded: number; more: number; notes: string; at: string };
 export const getDigest = (c: Connection) => call<Digest>(c, '/digest');
 export const takeBackDefault = (c: Connection, jobId: string, cardId: string) => call<Digest>(c, '/digest', 'POST', { action: 'take-back', jobId, cardId });
+
+// ── standing rules for cards: an answer given once for every later card of one kind ──
+/** The kinds a card may state. The first five are the owner's alone: no rule can be made for them. */
+export type CardKind = 'money' | 'release' | 'delete' | 'art' | 'signin' | 'merge' | 'send' | 'access' | 'choice' | 'gate' | 'other';
+export type RuleOffer = { kind: CardKind; words: string };
+/** The answer a rule gives: a yes or a no, what the card itself recommends, or the choice with this label. */
+export type RuleAnswer = { type: 'accept' } | { type: 'reject'; reason?: string } | { type: 'recommended' } | { type: 'option'; label: string };
+/** A rule as a screen shows it. `botId` and `projectId` are null for any; `line` says all of it; `used` says how often and when last. */
+export type CardRule = {
+  id: string; kind: CardKind; kindWords: string; botId: string | null; bot: string; projectId: string | null; project: string;
+  answer: RuleAnswer; answerWords: string; line: string; uses: number; lastUsedAt: string | null; createdAt: string | null; used: string;
+};
+export type CardRules = { rules: CardRule[]; kinds: { id: CardKind; words: string; rule: boolean }[] };
+/** Whose cards a rule is for: the bot and the project of the card it starts from, or any. */
+export type RuleScope = { bot: 'this' | 'any'; project: 'this' | 'any' };
+/** The answer a rule starts from: the card, the verb and what was answered. */
+export type RuleAsk = { jobId: string; cardId: string; verb: 'respond' | 'accept' | 'reject'; answers?: Answer[]; reason?: string; always: RuleScope };
+/** What a rule would have answered in the last `days` days: how many cards, and the newest few. Nothing was saved. */
+export type RuleTry = {
+  rule: Omit<CardRule, 'used'>; days: number; count: number; line: string;
+  cards: { id: string; jobId: string; job: string; title: string; askedAt: string; answer: string }[];
+};
+export const getCardRules = (c: Connection) => call<CardRules>(c, '/card-rules');
+export const tryCardRule = (c: Connection, ask: RuleAsk) => call<RuleTry>(c, '/card-rules', 'POST', { action: 'try', ...ask });
+export const removeCardRule = (c: Connection, id: string) => call<CardRules>(c, '/card-rules', 'POST', { action: 'remove', id });
+/** Answer a card and save the answer as a rule for its kind. Refused (403) for a card only the owner may answer. */
+export const answerAlways = (c: Connection, ask: RuleAsk) =>
+  call<{ ok: boolean; rule: CardRule | null }>(c, `/jobs/${ask.jobId}/questions/${ask.cardId}/${ask.verb}`, 'POST', { answers: ask.answers, reason: ask.reason, always: ask.always });
 
 export const getTray = (c: Connection) => call<{ items: TrayItem[] }>(c, '/tray');
 export const getTrayQuestions = (c: Connection, which: { job?: string; bot?: string }) =>

@@ -11,6 +11,7 @@ import { instructionsBundle, instructionsDiff, instructionsFile, instructionsHis
 import { blockers, inbox, jobContext, products, settings } from './extras.mjs'
 import { jobCounts } from './read.mjs'
 import { Refused } from './write.mjs'
+import { record } from './record.mjs'
 
 const HOUR = 3_600_000
 const PACE_HOLD = /Held by the free pace/i
@@ -211,6 +212,8 @@ const PATHS = [
   [`/companies/${one}/org`, (s, p) => org(s, p[0])],
   [`/companies/${one}/search`, (s, p, q) => search(s, p[0], q)],
   [`/companies/${one}/job-counts`, (s, p, q) => { company(s, p[0]); return jobCounts(s, p[0], q) }],
+  // What happened and what started it (record.mjs).
+  [`/companies/${one}/record`, (s, p, q, c) => { company(s, p[0]); return record(s, p[0], q, c) }],
   [`/companies/${one}/timeline`, (s, p, q, c) => timeline(s, p[0], c)],
   [`/companies/${one}/artifacts`, (s, p, q) => artifacts(s, p[0], q)],
   [`/companies/${one}/members`, (s, p) => members(s, p[0])],

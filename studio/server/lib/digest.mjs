@@ -1,7 +1,7 @@
 /**
  * The owner's decision digest as the page and the phone show it (docs/digest.md): at most five cards, the ones
  * only the owner may answer first, each default card with its answer and when that answer applies by itself,
- * and the answers already applied by default that can still be taken back. The engine decides all of it; this
+ * and the answers already applied by default, or given by a standing rule, that can still be taken back. The engine decides all of it; this
  * only adds the short words a screen prints.
  */
 import { EngineError, call, companyId } from './engine.mjs'
@@ -28,7 +28,9 @@ export function cardLine(card, now = Date.now()) {
 /** The engine's digest with the words a screen prints. */
 export function shapeDigest(raw = {}, now = Date.now()) {
   const cards = (raw.cards || []).map((c) => ({ ...c, line: cardLine(c, now) }))
-  const applied = (raw.applied || []).map((a) => ({ ...a, line: a.canReverse ? `Applied by default: ${a.answer}. Take back ${untilWords(a.reverseUntil, now).replace(/^in /, 'within ')}.` : `Applied by default: ${a.answer}. ${a.whyNot || 'It can no longer be taken back'}.` }))
+  // What answered it is said first: a standing rule of the owner's (and which), or the card's own default.
+  const how = (a) => (a.by === 'rule' ? `Answered by your rule (${a.rule?.line || 'a standing rule'}): ${a.answer}.` : `Applied by default: ${a.answer}.`)
+  const applied = (raw.applied || []).map((a) => ({ ...a, line: a.canReverse ? `${how(a)} Take back ${untilWords(a.reverseUntil, now).replace(/^in /, 'within ')}.` : `${how(a)} ${a.whyNot || 'It can no longer be taken back'}.` }))
   const folded = Number(raw.folded) || 0
   const more = Number(raw.more) || 0
   const notes = [folded ? `${folded} repeat${folded === 1 ? '' : 's'} folded in` : '', more ? `${more} more below` : ''].filter(Boolean).join(', ')

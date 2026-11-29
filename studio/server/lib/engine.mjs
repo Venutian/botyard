@@ -24,10 +24,12 @@ export const ALL_JOBS = 'limit=100000'
 const TIME_LIMIT_MS = 10_000
 
 import { ownerKeyHeaders } from '../engine/caller.mjs'
+import { kindWords, ruleKindOf } from '../engine/card-kind.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
 import { keysDir } from './home.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
+import { helperNeeds } from './timetable.mjs'
 
 export const MAX_TITLE = 200
 export const MAX_TEXT = 8000
@@ -320,7 +322,8 @@ export async function studioSummary(options) {
     company: company.name,
     bots: agents.map((a) => botView(a, liveAgents, looks)),
     projects: projects.map((p) => ({ id: p.id, name: p.name })),
-    needsYou: [...inChats, ...asked],
+    // A helper that failed or was switched off after its failures is said here too (lib/timetable.mjs).
+    needsYou: [...inChats, ...asked, ...helperNeeds()],
     // Running means a run is going on the job (or it started in the last quarter hour): the engine keeps some
     // jobs in progress after their run ends, and those are counted apart as stalled.
     running: byNewest.filter((i) => RUNNING.has(i.status) && going(i)).map(view),
@@ -385,6 +388,12 @@ const textOf = (comment) => withRefs((comment.body || '').replace(SCRIPT_MARK, '
 /** A question with nothing to pick from: the owner answers it in their own words. */
 const OWN_WORDS = Object.freeze({ id: 'answer', prompt: '', multiple: false, required: true, options: [] })
 
+/** What "Always for this kind" would make a rule for, on a card that may get one: `{ rule: { kind, words } }`. */
+function ruleOffer(interaction) {
+  const kind = ruleKindOf(interaction)
+  return kind ? { rule: { kind, words: kindWords(kind) } } : {}
+}
+
 export function questionView(interaction) {
   const { id, kind, title, payload } = interaction
   if (kind === 'ask_user_questions') {
@@ -392,6 +401,7 @@ export function questionView(interaction) {
     return {
       id,
       kind: 'choice',
+      ...ruleOffer(interaction),
       title: title || payload?.title || 'A bot has a question',
       // A bot can ask without giving any choice; the card must still have somewhere to answer.
       items: !asked.length ? [{ ...OWN_WORDS }] : asked.map((q) => ({
@@ -407,6 +417,7 @@ export function questionView(interaction) {
     return {
       id,
       kind: 'confirm',
+      ...ruleOffer(interaction),
       title: title || 'A bot wants a yes or no',
       // A card that keeps its words in its summary still says them: a yes or no is never asked blind.
       prompt: payload?.prompt || interaction.summary || '',
@@ -443,6 +454,8 @@ function cardView(interaction, chat) {
     return {
       ...base, kind: question.kind, title: question.title,
       ...(state === 'pending' ? { question } : { detail: state === 'done' ? answerOf(interaction) : result?.reason || '' }),
+      // A standing rule of the owner's answered it (lib/card-rules.mjs): the card says which.
+      ...(state === 'done' && interaction.answeredByRule ? { byRule: interaction.answeredByRule.line || 'A standing rule' } : {}),
     }
   }
   const service = payload?.serviceName || ''

@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createTimetable, findCommand, nextAt, parseAt, parseSpan, readEnvFile, readTimetable, spanWords, timetableAct, timetableState, trimLog, withOwn } from '../server/lib/timetable.mjs'
+import { DEFAULT_OFF_AFTER, createTimetable, findCommand, helperNeeds, nextAt, parseAt, parseSpan, readEnvFile, readTimetable, spanWords, timetableAct, timetableState, trimLog, withOwn } from '../server/lib/timetable.mjs'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'studio-timetable-'))
@@ -301,4 +301,144 @@ test('with no timetable in this process, the page is told so', () => {
   assert.equal(timetableState().state, 'off')
   assert.deepEqual(timetableState().jobs, [])
   assert.equal(timetableAct({ action: 'on' })[0], 409)
+})
+
+// ── a timer that fails tells once, then stops ──────────────────────────────────────
+
+/** Run a job by hand and wait for its end. */
+const runOnce = async (table, job, name) => {
+  assert.equal(table.act({ action: 'run', name })[0], 200)
+  assert.ok(await until(() => !job(name).running))
+}
+
+test('a failing timer tells once, is switched off after its failures in a row, and that is kept', async () => {
+  const dir = temp()
+  const notices = []
+  const jobs = [{ name: 'broken', command: ['{node}', script(dir, 'broken.mjs', 'console.error("the store is locked"); process.exit(2)')], every: '1h', offAfter: 3 }]
+  const { table, job, lines } = make(jobs, { dir, onNotice: (n) => notices.push(n) })
+  await runOnce(table, job, 'broken')
+  assert.equal(job('broken').failing, 1)
+  assert.deepEqual(notices.map((n) => [n.timer, n.kind]), [['broken', 'first-failure']])
+  assert.match(notices[0].text, /broken failed: Exit code 2: the store is locked/)
+  assert.ok(lines.some((line) => line.includes('[timetable] notice: The helper broken failed')))
+  await runOnce(table, job, 'broken')
+  assert.equal(notices.length, 1, 'the second failure in a row says nothing new')
+  assert.equal(job('broken').on, true)
+  await runOnce(table, job, 'broken')
+  const off = job('broken')
+  assert.equal(off.failing, 3)
+  assert.equal(off.on, false)
+  assert.equal(off.offBy, 'failures')
+  assert.ok(off.offSince > Date.now() - 60_000)
+  assert.equal(off.offWhy, 'Exit code 2: the store is locked')
+  assert.equal(off.nextAt, null)
+  assert.deepEqual(notices.map((n) => n.kind), ['first-failure', 'switched-off'])
+  assert.match(notices[1].text, /failed 3 times in a row and is switched off\. Last error: Exit code 2: the store is locked/)
+  // Switched off means not run: the clock comes round and nothing starts.
+  table.tick()
+  assert.equal(job('broken').running, false)
+  // Kept across a restart of the service, with the notices for other programs to read.
+  const again = make(jobs, { dir })
+  assert.equal(again.job('broken').on, false)
+  assert.equal(again.job('broken').offBy, 'failures')
+  assert.equal(again.job('broken').failing, 3)
+  assert.deepEqual(again.table.state().notices.map((n) => [n.timer, n.kind]), [['broken', 'first-failure'], ['broken', 'switched-off']])
+  // Turned on again: the count starts over, and the next failure tells again.
+  again.table.act({ action: 'on', name: 'broken' })
+  assert.equal(again.job('broken').on, true)
+  assert.equal(again.job('broken').failing, 0)
+  assert.equal(again.job('broken').offBy, '')
+  const told = []
+  const third = make(jobs, { dir, onNotice: (n) => told.push(n.kind) })
+  await runOnce(third.table, third.job, 'broken')
+  assert.deepEqual(told, ['first-failure'])
+})
+
+test('a good run starts the count over, and offAfter 0 never switches a timer off', async () => {
+  const dir = temp()
+  const flag = path.join(dir, 'fail')
+  const notices = []
+  const body = `import fs from 'node:fs'; process.exit(fs.existsSync(${JSON.stringify(flag)}) ? 1 : 0)`
+  const { table, job } = make([{ name: 'flaky', command: ['{node}', script(dir, 'flaky.mjs', body)], every: '1h', offAfter: 0 }], { dir, onNotice: (n) => notices.push(n.kind) })
+  fs.writeFileSync(flag, '')
+  for (let n = 0; n < 4; n++) await runOnce(table, job, 'flaky')
+  assert.equal(job('flaky').failing, 4)
+  assert.equal(job('flaky').on, true)
+  assert.equal(job('flaky').offAfter, 0)
+  assert.deepEqual(notices, ['first-failure'])
+  fs.rmSync(flag)
+  await runOnce(table, job, 'flaky')
+  assert.equal(job('flaky').failing, 0)
+  fs.writeFileSync(flag, '')
+  await runOnce(table, job, 'flaky')
+  assert.deepEqual(notices, ['first-failure', 'first-failure'], 'the first failure after a good run tells again')
+})
+
+test('a timer turned off by hand says so, and is not taken for one switched off after failures', () => {
+  const { table, job } = make([{ name: 'a', command: ['{node}', '-e', '0'], every: '1m' }, { name: 'b', command: ['{node}', '-e', '0'], every: '1m', on: false }])
+  table.act({ action: 'off', name: 'a' })
+  assert.equal(job('a').offBy, 'hand')
+  assert.ok(job('a').offSince)
+  assert.equal(job('b').offBy, 'file')
+  assert.equal(job('a').offWhy, '')
+})
+
+test('offAfter is read from the data file: 10 unless said, a whole number, never on a keeper', () => {
+  const dir = temp()
+  const write = (jobs) => { fs.writeFileSync(path.join(dir, 't.json'), JSON.stringify({ jobs })); return path.join(dir, 't.json') }
+  assert.equal(DEFAULT_OFF_AFTER, 10)
+  assert.equal(readTimetable(write([{ name: 'a', command: ['x'], every: '1m' }]))[0].offAfter, 10)
+  assert.equal(readTimetable(write([{ name: 'a', command: ['x'], every: '1m', offAfter: 0 }]))[0].offAfter, 0)
+  assert.throws(() => readTimetable(write([{ name: 'a', command: ['x'], every: '1m', offAfter: -1 }])), /job a: "offAfter" must be a whole number/)
+  assert.throws(() => readTimetable(write([{ name: 'a', command: ['x'], every: '1m', offAfter: '3' }])), /"offAfter" must be a whole number/)
+  assert.equal(readTimetable(write([{ name: 'k', kind: 'keeper', command: ['x'], offAfter: 1 }]))[0].offAfter, undefined)
+})
+
+test('a keeper that keeps falling over is never switched off, and tells once', async () => {
+  const dir = temp()
+  let clock = Date.now()
+  const notices = []
+  const { table, job } = make([{ name: 'server', kind: 'keeper', restart: '1s', offAfter: 1, command: ['{node}', script(dir, 'falls.mjs', 'process.exit(4)')] }], { dir, now: () => clock, onNotice: (n) => notices.push(n) })
+  table.act({ action: 'on', name: 'server' })
+  for (let fall = 1; fall <= 5; fall++) {
+    clock += 10 * 60_000
+    table.tick()
+    assert.ok(await until(() => !job('server').running), `fall ${fall}`)
+    // Each fall is within a minute of its start by this clock.
+    assert.equal(job('server').on, true)
+  }
+  assert.equal(job('server').offBy, '')
+  assert.equal(job('server').offAfter, null)
+  assert.equal(job('server').failing, 5)
+  assert.deepEqual(notices.map((n) => n.kind), ['first-failure'])
+  assert.match(notices[0].text, /server keeps stopping: it stopped 3 times in a row/)
+  await table.stop()
+})
+
+test('the notices still true are listed for "Needs you", from the state file alone', async () => {
+  const dir = temp()
+  const stateFile = path.join(dir, 'state.json')
+  assert.deepEqual(helperNeeds({ stateFile }), [], 'no state file: nothing to say')
+  const jobs = [
+    { name: 'broken', command: ['{node}', script(dir, 'broken.mjs', 'process.exit(1)')], every: '1h', offAfter: 2 },
+    { name: 'shaky', command: ['{node}', script(dir, 'shaky.mjs', 'process.exit(1)')], every: '1h' },
+  ]
+  const { table, job } = make(jobs, { dir })
+  await runOnce(table, job, 'broken')
+  await runOnce(table, job, 'broken')
+  await runOnce(table, job, 'shaky')
+  const needs = helperNeeds({ stateFile })
+  assert.equal(needs.length, 2)
+  assert.ok(needs.every((n) => n.kind === 'failed' && n.id === ''))
+  assert.match(needs[0].title, /^The helper broken was switched off at \d\d:\d\d on \d+ \w{3}$/)
+  assert.match(needs[0].detail, /failed 2 times in a row and is switched off/)
+  assert.match(needs[1].title, /^The helper shaky failed at /)
+  // The running timetable gives the same list from what it holds.
+  assert.deepEqual(table.needs(), needs)
+  // Turned on again, the switched-off one is no longer news; a good run ends the other.
+  table.act({ action: 'on', name: 'broken' })
+  assert.deepEqual(helperNeeds({ stateFile }).map((n) => n.title.split(' ')[2]), ['shaky'])
+  assert.deepEqual(table.needs().map((n) => n.title.split(' ')[2]), ['shaky'])
+  // A process with no timetable of its own has nothing to add.
+  assert.deepEqual(helperNeeds(), [])
 })

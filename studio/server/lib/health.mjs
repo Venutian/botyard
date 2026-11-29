@@ -1,0 +1,300 @@
+/**
+ * Health from real probes: a checklist of what Botyard needs to work, each row found by asking the
+ * thing itself, not by reading a setting that says it should work.
+ *
+ * A row is `{ id, title, state, detail, fix, checkedAt }`, its state one of:
+ *
+ *   ready         asked just now, and it answered as it should
+ *   needs_setup   not there, not set up, or asked and it did not answer: `fix` says what to do
+ *   not_checked   set up, but nobody has asked whether it works (or this computer cannot tell)
+ *
+ * Nothing is shown green that was not probed. Each probe is a function handed in, run with a time
+ * limit, so a test gives its own and a probe that hangs only costs its own row. The rows are kept a
+ * minute; "Check again" asks every probe again at once. `ready` (for `GET /api/health`) is true only
+ * when the engine, the store and the timetable are ready.
+ *
+ *   GET  /api/health/checks   the rows        POST /api/health/check   every probe again
+ *   GET  /v1/health           the same rows, for the phone's door (read only)
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { awayFile, readAway } from './away.mjs'
+import { edgeFile, readEdge } from './edge.mjs'
+import { engineBase } from './engine.mjs'
+import { dataDir, places } from './home.mjs'
+import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
+import { storeFile } from '../engine/names.mjs'
+
+export const STATES = ['ready', 'needs_setup', 'not_checked']
+/** The rows `ready` is made of: without these three nothing in Botyard moves. */
+export const CORE = ['engine', 'store', 'timetable']
+const KEEP_MS = 60_000
+const PROBE_MS = 5_000
+const CORE_KEEP_MS = 15_000
+const GB = 1024 ** 3
+
+const row = (id, title, state, detail, fix = '') => ({ id, title, state, detail, fix: state === 'ready' ? '' : fix })
+const flat = (text, most = 300) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, most)
+const ago = (ms) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} seconds ago` : ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} minutes ago` : `${Math.round(ms / 3_600_000)} hours ago`)
+const size = (bytes) => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)
+
+/** A fetch with its own time limit; resolves to the status, or 0 when nothing answered. */
+async function statusOf(url, { fetcher = fetch, headers = {}, ms = PROBE_MS } = {}) {
+  try {
+    const res = await fetcher(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(ms) })
+    await res.arrayBuffer().catch(() => null)
+    return res.status
+  } catch { return 0 }
+}
+
+// ── the probes ──────────────────────────────────────────────────────────────────────
+
+/** The engine answers its own health question on this computer. */
+export const engineProbe = ({ base = () => engineBase(), fetcher = fetch } = {}) => ({
+  id: 'engine', title: 'The engine', core: true,
+  run: async () => {
+    const fix = 'Start Botyard again (npm start, or restart the service). If it still does not answer, the service\'s log says why on a line that starts with [botyard].'
+    let res
+    try { res = await fetcher(`${base()}/api/health`, { signal: AbortSignal.timeout(PROBE_MS) }) } catch { return row('engine', 'The engine', 'needs_setup', `Nothing answers at ${base()}.`, fix) }
+    const body = await res.json().catch(() => null)
+    if (res.status !== 200 || body?.status !== 'ok') return row('engine', 'The engine', 'needs_setup', `It answered ${res.status}, not ok.`, fix)
+    return row('engine', 'The engine', 'ready', body.setUp ? 'It answers, and the studio is set up.' : 'It answers. The studio has not been named yet.')
+  },
+})
+
+/** The store opens and answers a trivial question, read only, beside the engine's own connection. */
+export const storeProbe = ({ file = () => storeFile(dataDir()) } = {}) => ({
+  id: 'store', title: 'The store', core: true,
+  run: async () => {
+    const where = file()
+    if (!fs.existsSync(where)) return row('store', 'The store', 'needs_setup', 'There is no store yet.', 'Start Botyard once: the engine makes the store when it first starts.')
+    const { DatabaseSync } = await import('node:sqlite')
+    let db
+    try {
+      db = new DatabaseSync(where, { readOnly: true })
+      db.exec('PRAGMA busy_timeout = 2000')
+      const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value
+      return row('store', 'The store', 'ready', `It opens and answers${version ? ` (schema ${version})` : ''}.`)
+    } catch (err) {
+      return row('store', 'The store', 'needs_setup', `It does not answer: ${flat(err.message, 200)}`, 'Stop Botyard, make sure the disk is not full and the home folder is yours to write, then start it again. The store is studio.db in the home folder.')
+    } finally { try { db?.close() } catch { /* already closed */ } }
+  },
+})
+
+/** The timetable looks at its clock: the age of its last tick says whether it does. */
+export const timetableProbe = ({ state = async () => (await import('./timetable.mjs')).timetableState(), now = Date.now } = {}) => ({
+  id: 'timetable', title: 'The helper timetable', core: true,
+  run: async () => {
+    const t = await state()
+    const title = 'The helper timetable'
+    if (t?.locked) return row('timetable', title, 'not_checked', t.why || 'Listed only: nothing runs in this copy.')
+    if (!t?.tickedAt) return row('timetable', title, 'needs_setup', t?.why || 'The timetable has not ticked yet.', 'Start Botyard with npm start: the helpers run inside the service.')
+    const age = now() - t.tickedAt
+    const off = (t.jobs || []).filter((j) => j.offBy === 'failures').map((j) => j.name)
+    const switched = off.length ? ` Switched off after failures: ${off.join(', ')}.` : ''
+    if (age > Math.max(3 * (t.tickMs || 5000), 30_000)) return row('timetable', title, 'needs_setup', `Its last tick was ${ago(age)}.`, 'Restart Botyard: the timetable stopped looking at its clock.')
+    if (t.state !== 'on') return row('timetable', title, 'needs_setup', `It ticks (${ago(age)}), but it is turned off: no helper runs on its times. ${flat(t.why, 200)}`.trim(), 'Turn the timetable on under Routines, Helpers.')
+    return row('timetable', title, 'ready', `It ticks: the last ${ago(age)}.${switched}`)
+  },
+})
+
+const LOOPBACK = (host) => (!host || host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '[::1]' : host.includes(':') ? `[${host}]` : host)
+
+/** The phone's door answers on this computer: with no key it says 401, which is an answer. */
+export const doorProbe = ({ settings = () => ({ ...readDoor(doorFile()), ...pick(process.env, ['BOTYARD_PHONE_TOKEN', 'BOTYARD_PHONE_PORT', 'BOTYARD_PHONE_HOST']) }), fetcher = fetch } = {}) => ({
+  id: 'door', title: 'The phone\'s door',
+  run: async () => {
+    const title = 'The phone\'s door'
+    const own = settings()
+    if (!own.BOTYARD_PHONE_TOKEN) return row('door', title, 'needs_setup', 'No phone has been paired with this yard yet.', 'Pair a phone: in the map, Setup, then Pair a phone (or npm run pair).')
+    const port = Number(own.BOTYARD_PHONE_PORT) || DOOR_PORT
+    const status = await statusOf(`http://${LOOPBACK(own.BOTYARD_PHONE_HOST)}:${port}/v1/hello`, { fetcher })
+    if (status === 401 || status === 200) return row('door', title, 'ready', `It answers on port ${port}.`)
+    return row('door', title, 'needs_setup', status ? `It answered ${status} on port ${port}.` : `Nothing answers on port ${port}.`, `Restart Botyard. If port ${port} is taken by another program, set BOTYARD_PHONE_PORT to a free one.`)
+  },
+})
+const pick = (env, names) => Object.fromEntries(names.filter((name) => env[name]).map((name) => [name, env[name]]))
+
+/** The Cloudflare way, only where edge.json is there: a request to its address must reach the door's gate. */
+export const edgeProbe = ({ file = () => edgeFile(), fetcher = fetch } = {}) => ({
+  id: 'edge', title: 'Away from home through Cloudflare',
+  run: async () => {
+    const title = 'Away from home through Cloudflare'
+    const where = file()
+    if (!fs.existsSync(where)) return null
+    const edge = readEdge(where)
+    if (!edge) return row('edge', title, 'needs_setup', 'config/edge.json is there but not complete.', 'Give studio and play as the two names (like studio.example.org, without https://) and gate as 64 hex characters (edge/README.md).')
+    // With the gate and no key, the door's own refusal (401) is the proof the request came all the way.
+    const status = await statusOf(`https://${edge.studio}/v1/hello`, { fetcher, headers: { 'x-botyard-gate': edge.gate }, ms: 8000 })
+    if (status === 401 || status === 200) return row('edge', title, 'ready', `A request to ${edge.studio} reached the phone's door.`)
+    if (status === 404) return row('edge', title, 'needs_setup', `${edge.studio} answered, but the request stopped at Cloudflare.`, 'Put the same gate in the Worker: pipe it into wrangler secret put GATE, then wrangler deploy (edge/README.md).')
+    if (status >= 500) return row('edge', title, 'needs_setup', `Cloudflare answered ${status}: it could not reach this computer.`, 'Check the helper edge under Routines, Helpers: it keeps the tunnel running and needs config/edge-tunnel.env.')
+    return row('edge', title, 'needs_setup', status ? `${edge.studio} answered ${status}.` : `Nothing answers at ${edge.studio}.`, 'Check that the name points at the Worker in Cloudflare (wrangler.json) and that this computer is online.')
+  },
+})
+
+/** The WireGuard way, only where it is set up: the tunnel is up and the door answers on its address. */
+export const awayProbe = ({ read = () => readAway(awayFile()), port = () => Number(process.env.BOTYARD_PHONE_PORT) || Number(readDoor(doorFile()).BOTYARD_PHONE_PORT) || DOOR_PORT, platform = process.platform, fetcher = fetch } = {}) => ({
+  id: 'wireguard', title: 'Away from home through WireGuard',
+  run: async () => {
+    const title = 'Away from home through WireGuard'
+    const away = read()
+    if (!away) return null
+    if (platform === 'linux' && !away.up) return row('wireguard', title, 'needs_setup', 'The tunnel is down on this computer.', 'Bring it up again: node tools/away.mjs on this computer sets it up and starts it.')
+    if (away.changed) return row('wireguard', title, 'needs_setup', 'Your home internet address changed, and the phone\'s tunnel still points at the old one.', `In the WireGuard app, edit this studio's tunnel and set Endpoint to ${away.endpoint}:${away.port}.`)
+    const status = await statusOf(`http://${away.address}:${port()}/v1/hello`, { fetcher })
+    if (status === 401 || status === 200) return row('wireguard', title, 'ready', `The door answers on the tunnel address ${away.address}.`)
+    return row('wireguard', title, 'needs_setup', `The door does not answer on the tunnel address ${away.address}.`, 'Let the door listen there too: set BOTYARD_PHONE_HOST to 0.0.0.0 in config/phone.env and restart Botyard.')
+  },
+})
+
+const AI_FIX = { missing: 'Install it with the button on the Setup page below, or leave it: it is only needed for bots on it.', 'signed-out': 'Sign in with the button on the Setup page below.' }
+/** Each AI tool the Setup page knows, from the same probes (lib/setup.mjs): installed, and signed in where the tool can say. */
+export const aiProbe = ({ state = async () => (await import('./setup.mjs')).setupState() } = {}) => ({
+  id: 'ai', title: 'The AI tools', ms: 15_000,
+  run: async () => (await state()).items.filter((item) => item.group === 'ai').map((item) => {
+    const id = `ai-${item.id}`
+    if (item.state === 'ok') return row(id, item.name, 'ready', flat(item.detail))
+    // Installed, but the tool cannot tell whether it is signed in: a bot's first run will say.
+    if (item.state === 'unknown') return row(id, item.name, 'not_checked', flat(item.detail), 'Run a bot on it once: its run says whether the sign-in works.')
+    return row(id, item.name, 'needs_setup', flat(item.detail), AI_FIX[item.state] || AI_FIX.missing)
+  }),
+})
+
+/** Free models: one answered recently, by what the crew's own scripts keep (lib/models.mjs). */
+export const freeProbe = ({ read = async () => (await import('./models.mjs')).readModels({ agents: async () => [] }), now = () => Math.floor(Date.now() / 1000) } = {}) => ({
+  id: 'free', title: 'Free models',
+  run: async () => {
+    const title = 'Free models'
+    const models = await read()
+    const rows = models.free || []
+    if (!rows.length) return row('free', title, 'not_checked', models.freeListError || 'No free model is listed on this computer.', 'Add the starter crew from the first run: it brings the list of free models.')
+    const answering = rows.filter((r) => r.state === 'answering' && r.checkedAt)
+    const newest = Math.max(0, ...answering.map((r) => r.checkedAt))
+    if (newest && now() - newest < 24 * 3600) return row('free', title, 'ready', `${answering.filter((r) => now() - r.checkedAt < 24 * 3600).length} answered in the last day, the newest ${ago((now() - newest) * 1000)}.`)
+    if (rows.every((r) => r.state === 'aside')) return row('free', title, 'needs_setup', 'Every free model is set aside: none answered when last asked.', 'Wait for the next try (each is tried again by itself), or paste a key for another free provider on this page.')
+    return row('free', title, 'not_checked', newest ? `None answered in the last day; the last answer was ${ago((now() - newest) * 1000)}. No free run has asked one since.` : 'No free model has been asked yet.', 'Run a bot on free models once: the crew\'s scripts note which model answered.')
+  },
+})
+
+/** Disk space left where the home folder is. */
+export const diskProbe = ({ folder = () => places().home, statfs = (dir) => fs.statfsSync(dir) } = {}) => ({
+  id: 'disk', title: 'Disk space',
+  run: async () => {
+    const title = 'Disk space'
+    let dir = folder()
+    while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir)
+    const s = statfs(dir)
+    const free = Number(s.bavail) * Number(s.bsize)
+    const total = Number(s.blocks) * Number(s.bsize)
+    const words = `${size(free)} left of ${size(total)} on the disk Botyard's home is on.`
+    if (free < 2 * GB || (total && free / total < 0.03)) return row('disk', title, 'needs_setup', words, 'Free some space: runs/ and run-logs/ in the home folder hold old runs, and projects/ holds fetched projects.')
+    return row('disk', title, 'ready', words)
+  },
+})
+
+/** /proc/meminfo as numbers of bytes. */
+export function readMeminfo(text) {
+  const out = {}
+  for (const line of String(text).split('\n')) {
+    const m = /^(\w+):\s+(\d+)\s*kB/.exec(line)
+    if (m) out[m[1]] = Number(m[2]) * 1024
+  }
+  return out
+}
+
+/** Memory available and swap in use, on Linux from /proc/meminfo; elsewhere not checked. */
+export const memoryProbe = ({ platform = process.platform, read = () => fs.readFileSync('/proc/meminfo', 'utf8') } = {}) => ({
+  id: 'memory', title: 'Memory available',
+  run: async () => {
+    if (platform !== 'linux') return [
+      row('memory', 'Memory available', 'not_checked', 'Only read on Linux.', ''),
+      row('swap', 'Swap in use', 'not_checked', 'Only read on Linux.', ''),
+    ]
+    const m = readMeminfo(read())
+    const total = m.MemTotal || os.totalmem()
+    const available = m.MemAvailable ?? m.MemFree ?? 0
+    const swapTotal = m.SwapTotal || 0
+    const swapUsed = Math.max(0, swapTotal - (m.SwapFree || 0))
+    const lowMemory = available < GB && available / total < 0.1
+    const heavySwap = swapTotal > 0 && swapUsed >= 512 * 1024 ** 2 && swapUsed / swapTotal >= 0.5
+    const slow = 'Close heavy programs, run fewer jobs at once (a bot\'s Jobs at once), or set the Pace lower.'
+    return [
+      row('memory', 'Memory available', lowMemory ? 'needs_setup' : 'ready', `${size(available)} available of ${size(total)}.`, slow),
+      row('swap', 'Swap in use', heavySwap ? 'needs_setup' : 'ready', swapTotal ? `${size(swapUsed)} of ${size(swapTotal)} swap in use.` : 'This computer has no swap.', slow),
+    ]
+  },
+})
+
+/** Every probe, in the order the checklist shows them. */
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), diskProbe(), memoryProbe()]
+
+// ── running them ────────────────────────────────────────────────────────────────────
+
+/** One probe, with its time limit: a probe that throws or hangs is a row that says so. */
+async function runProbe(probe, at) {
+  const ms = probe.ms || PROBE_MS
+  let timer
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve('late'), ms); timer.unref?.() })
+  let out
+  try {
+    out = await Promise.race([Promise.resolve().then(() => probe.run()), late])
+  } catch (err) {
+    out = row(probe.id, probe.title || probe.id, 'needs_setup', `The check failed: ${flat(err?.message || err, 200)}`, 'Check again. If it fails again, the service\'s log may say more.')
+  } finally { clearTimeout(timer) }
+  if (out === 'late') out = row(probe.id, probe.title || probe.id, 'needs_setup', `No answer within ${Math.round(ms / 1000)} seconds.`, 'Check again. A check that keeps taking this long points at what is slow.')
+  const rows = (Array.isArray(out) ? out : out ? [out] : []).filter((r) => r && STATES.includes(r.state))
+  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' ? null : at }))
+}
+
+/**
+ * A checklist over these probes. `rows()` is the kept list (asked again once a minute old),
+ * `check()` asks every probe now, `ready()` answers fast from the three core rows.
+ */
+export function createHealth({ probes = defaultProbes(), keepMs = KEEP_MS, now = Date.now } = {}) {
+  let kept = null
+  let running = null
+  let core = null
+  let coreRunning = null
+  const all = () => {
+    if (running) return running
+    const at = now()
+    running = Promise.all(probes.map((probe) => runProbe(probe, at))).then((lists) => {
+      const rows = lists.flat()
+      kept = { at, rows }
+      core = { at, ready: coreReady(rows) }
+      return kept
+    }).finally(() => { running = null })
+    return running
+  }
+  const coreReady = (rows) => CORE.every((id) => rows.some((r) => r.id === id && r.state === 'ready'))
+  const view = (k) => ({ ready: coreReady(k.rows), checkedAt: k.at, rows: k.rows })
+  return {
+    async rows() {
+      if (!kept || now() - kept.at > keepMs) await all()
+      return view(kept)
+    },
+    async check() { await (running || Promise.resolve()); return view(await all()) },
+    /** True only when the engine, the store and the timetable answered: kept briefly, never waits long. */
+    async ready({ waitMs = 500 } = {}) {
+      if (!core || now() - core.at > CORE_KEEP_MS) {
+        if (!coreRunning) {
+          const at = now()
+          coreRunning = Promise.all(probes.filter((p) => p.core).map((p) => runProbe(p, at)))
+            .then((lists) => { core = { at, ready: coreReady(lists.flat()) } })
+            .finally(() => { coreRunning = null })
+        }
+        let timer
+        await Promise.race([coreRunning, new Promise((resolve) => { timer = setTimeout(resolve, waitMs); timer.unref?.() })])
+        clearTimeout(timer)
+      }
+      return core ? core.ready : false
+    },
+  }
+}
+
+let current = null
+/** This process's checklist, made on first use; a test hands in its own. */
+export const health = () => (current ||= createHealth())
+export function useHealth(made) { current = made }

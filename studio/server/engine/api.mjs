@@ -26,8 +26,10 @@ import { TRACK_WRITES, readTracks } from './tracks.mjs'
 import { SIGNAL_WRITES, readSignals } from './signals.mjs'
 import { DIGEST_WRITES, readDigest } from './digest.mjs'
 import { MARK_WRITES, readMarks } from './marks.mjs'
+import { RULE_WRITES, readRules } from './card-rules.mjs'
 import { Refused, addComment, createCard, createJob, openChat, patchJob, patchProject, putAgent, resetSessions, putDocument, restoreDocument, setPaused, settleCard, wake } from './write.mjs'
 import { runLogsDir } from './names.mjs'
+import { addLine } from './record.mjs'
 
 const one = '([^/]+)'
 const route = (method, pattern, act) => [method, new RegExp(`^${pattern}$`), act]
@@ -50,6 +52,8 @@ const WRITES = [
   route('PATCH', `/projects/${one}`, (s, p, b, c) => [200, patchProject(s, p[0], b, c)]),
   route('POST', `/agents/${one}/runtime-state/reset-session`, (s, p, b, c) => [200, resetSessions(s, p[0], c)]),
   route('POST', `/routines/${one}/run`, (s, p, b, c) => [200, runRoutine(s, p[0], c)]),
+  // A line a script or the timetable adds to the record (record.mjs).
+  route('POST', `/companies/${one}/record`, (s, p, b, c) => [201, addLine(s, p[0], b, c)]),
   // The studio itself.
   route('POST', '/companies', (s, p, b, c) => [201, createCompany(s, b, c)]),
   route('PATCH', `/companies/${one}`, (s, p, b, c) => [200, patchCompany(s, p[0], b, c)]),
@@ -96,6 +100,8 @@ const WRITES = [
   ...DIGEST_WRITES,
   // Reviews: the owner's marks on a piece of work, sent as one message (marks.mjs).
   ...MARK_WRITES,
+  // Standing rules for cards: a draft tried on the last 30 days, and a rule removed (card-rules.mjs).
+  ...RULE_WRITES,
 ]
 
 /** A run's log, a piece at a time, as `{ content, nextOffset }`. */
@@ -175,6 +181,8 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
       if (signals) return signals
       const digested = readDigest(store, where, ctx)
       if (digested) return digested
+      const rules = readRules(store, where)
+      if (rules) return rules
       const marked = readMarks(store, where, Object.fromEntries(at.searchParams))
       if (marked) return marked
       const extra = more(store, where, Object.fromEntries(at.searchParams), ctx)

@@ -17,7 +17,8 @@ computer. Starting it and using it is in the [README](../README.md).
 Who answers a path under `/api` on the people port:
 
 1. `/api/studio/setup` and `/api/studio/timetable`: `studio.mjs` itself (`lib/setup.mjs`, `lib/timetable.mjs`).
-2. `/api/studio`, `/api/studio/...` and the map's two own paths (`health`, `state`): the map's API.
+2. `/api/studio`, `/api/studio/...` and the map's own paths (`health`, `health/checks`,
+   `health/check`, `state`): the map's API.
 3. Anything else: the engine, and only when the call started on this computer. That means a loopback
    socket, no header a tunnel or proxy adds, and this computer's own name in `Host` and `Origin`.
    Everyone else is told nothing is there. The engine's own port asks the same (`lib/local-call.mjs`),
@@ -36,6 +37,9 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
 3. The bot's AI tool is started in that folder by a small **keeper** process of its own. The keeper
    outlives the engine: restarting Botyard never stops a bot in the middle of its work, and the
    engine books the run when it comes back.
+   On Linux the tool is started inside a boundary of its own (a systemd scope,
+   `botyard-run-<run id>.scope`): whatever it starts stays inside however it detaches, and when the
+   tool ends everything still there is stopped. See "A run's boundary" below.
 4. The run is told who and where it is through variables:
 
    | Variable | |
@@ -93,13 +97,78 @@ that is kept running. For every job the service guarantees:
 - never two of itself at once, also across a restart (a pid file beside its log);
 - a time limit, after which it is stopped;
 - its output in `run-logs/timetable/<name>.log`, kept short;
-- a failure shown on the map with the run's last line.
+- a failure shown on the map with the run's last line;
+- a timer that fails tells once, then stops: the first failure after a good run is listed under
+  "Needs you", and after `offAfter` failures in a row (10 unless the entry says; `0` means never)
+  the timer is switched off, with since when and the last error, and listed once more. "Turn on
+  again" in the helper list starts the count over. A keeper is never switched off: it waits longer
+  before each restart, and is listed once when it keeps stopping within a minute of its start. The
+  last notices are kept in `timetable-state.json` for any other program to read.
 
 A yard adds helpers of its own without touching the tree: scripts in `$BOTYARD_HOME/crew/own/`,
 listed in `$BOTYARD_HOME/crew/own/timetable.json` in the same shape, where `{own}` in a command is
 that folder. An own job with the name of one of the tree's replaces it. A mistake in the own file is
 said on the timetable page and never stops the helpers that came with Botyard. A helper is told
 `BOTYARD_API_URL`, and uses no AI.
+
+## A run's boundary
+
+A bot's tool starts servers, headless browsers and workers, and some of them leave its process
+group and outlive it. `engine/boundary.mjs` gives each run one place that holds all of it.
+
+- **What stops.** The scope is a control group, so a program cannot leave it. When the tool exits,
+  what it left gets a short grace (`endGraceSec`, 30 seconds) and is then stopped; a run cut at its
+  time limit or cancelled is stopped at once. If the run's keeper itself was killed, the engine ends
+  the scope on a later turn. A run's result says how many programs were still there.
+- **What it may take.** Each run has its own memory limit (half the computer's memory unless set),
+  swap limit (2 GB) and task limit (8192). A run that goes past its memory is stopped by the
+  system; the rest of the computer is not slowed by it.
+- **Browsers.** A run keeps at most eight browsers open; past that the oldest is closed.
+- **What it cannot see.** With bubblewrap installed, the files in the keys folder (all but the
+  scripts' own key) and the places you list read as empty inside the run. This is the system
+  refusing, not a rule the bot is asked to follow.
+- **How many at once.** `maxRuns` holds the whole crew to that many runs; a chat with the owner is
+  never held by it. 0, the default, leaves only each bot's own limit.
+
+Settings are in `config/runs.json` in Botyard's home, all optional:
+
+```json
+{ "memoryGb": 12, "swapGb": 2, "tasks": 8192, "browsers": 8, "endGraceSec": 30, "maxRuns": 0,
+  "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] }, "bounded": true }
+```
+
+A bot's own settings may carry `limits` with the first five. Where there is no systemd (macOS,
+Windows, a container) a run starts as before and the engine's sweep of leftover programs
+(`engine/leftovers.mjs`) is the only clean-up; the run's result then says why it had no boundary.
+
+## The record
+
+Every change the engine makes is written down as it is made, with who made it. `engine/record.mjs`
+reads those rows as one list and says for each what started it: the owner, a bot, a script, a helper
+on the timetable, or the engine itself. A run's start is written with what woke it.
+
+- `GET /api/companies/<id>/record?hours=24&unwatched=1&by=bot&limit=100` — newest first;
+  `unwatched=1` leaves out what the owner did, which is the list to read after time away.
+- `POST /api/companies/<id>/record` `{ "action": "mend", "what": "...", "by": "<script>", "job": "<code>" }`
+  — a line a script adds. Only `mend`, `note` and the helper notices are taken from outside, so the
+  record cannot be made to say a card was answered when it was not.
+
+Rows are only added, never changed.
+
+## Health
+
+`lib/health.mjs` asks each part whether it works, instead of reading a setting that says it should:
+the engine, the store (opened read only, one trivial query), the timetable (the age of its last
+tick), the phone's door on this computer, the Cloudflare way where `config/edge.json` is (a request
+to its address must reach the door's gate), the WireGuard way where it is set up, each AI tool the
+Setup page knows, the free models (one answered in the last day), disk space in the home folder, and
+memory and swap (Linux). Each row is `ready`, `needs_setup` with a `fix` sentence, or `not_checked`:
+set up, but not asked whether it works. Nothing is green that was not asked.
+
+The rows are kept a minute: `GET /api/health/checks` reads them, `POST /api/health/check` asks every
+part again (the Setup page's "Check again"), and the phone reads them at `GET /v1/health`.
+`GET /api/health` keeps its fields and status 200, and adds `ready`: true only when the engine, the
+store and the timetable are ready. It never waits more than half a second for that.
 
 ## The Pace control
 

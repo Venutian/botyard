@@ -52,15 +52,21 @@ jobs:
           echo "path=$path" >> "$GITHUB_OUTPUT"
       - name: The service's tests
         working-directory: studio
+        # bash with pipefail: a failing test still fails the step through tee.
+        shell: bash
         env:
           BOTYARD_BROWSER: ${{ steps.browser.outputs.path }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
-          npm test
+          npm test 2>&1 | tee "$RUNNER_TEMP/studio-tests.txt"
       - name: The helper scripts' tests
         working-directory: crew
-        run: python3 -m unittest discover -s tests
+        shell: bash
+        run: python3 -m unittest discover -s tests 2>&1 | tee "$RUNNER_TEMP/crew-tests.txt"
+      - name: No test dropped out unseen
+        # Fewer tests than the floor in tools/test-floor.json means a test file stopped loading.
+        run: node tools/test-floor.mjs --studio "$RUNNER_TEMP/studio-tests.txt" --crew "$RUNNER_TEMP/crew-tests.txt"
       - name: The phone app's tests
         run: |
           npm ci --no-audit --no-fund

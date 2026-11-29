@@ -1,9 +1,10 @@
 /**
  * One key per device, so a lost phone can be cut off alone.
  *
- * Only a hash of each key is kept here, so this file cannot be used to get in. It lives beside the
- * door's own settings and has nothing to do with any agent's files: this is the door's keyring, not
- * Floor's office data.
+ * Only a hash of each key is kept here, never the key. The hash is also what a phone signs its
+ * requests with on a way that is not HTTPS (lib/signed.mjs), so this file is kept as closely as a
+ * key: readable by its owner alone. It lives beside the door's own settings and has nothing to do
+ * with any agent's files: this is the door's keyring, not Floor's office data.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
