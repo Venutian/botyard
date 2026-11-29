@@ -125,7 +125,7 @@ export function NeedsYouCard({ item, connection, onDone, onOpen, onMark }: { ite
       }
     });
   };
-  const tag = { approval: 'Approval', question: 'Question for you', blocked: 'Blocked', review: 'Ready to review', failed: 'Failed' }[item.kind];
+  const tag = { approval: 'Approval', question: 'Question for you', blocked: 'Blocked', review: 'Ready to review', failed: 'Failed', other: 'For you' }[item.kind];
   const tone = item.kind === 'failed' || item.kind === 'blocked' ? t.bad : item.kind === 'question' ? t.accentText : t.warn;
   return (
     <Pressable

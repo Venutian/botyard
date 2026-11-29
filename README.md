@@ -172,6 +172,33 @@ A first pairing from the terminal makes the door's settings, so start Botyard ag
 the door opens. The phone has to be on the same Wi-Fi as the computer, and the computer's firewall
 has to let port 5288 in. Each phone's key can be taken away again on the map.
 
+**The pairing code works once.** The code on the screen is a link, `botyard://connect?host=...&code=...`.
+It pairs one phone, once, and runs out ten minutes after it was made. The app hands it in at the
+door (`POST /v1/pair`) and gets a key of its own back; neither the code nor the key is sent readable,
+even on plain Wi-Fi. A code that is wrong, used or run out is refused with the reason, and repeated
+bad tries are locked out for five minutes.
+
+**No camera to hand? Paste the link.** The map shows the link under the code, and
+`npm run pair -- --link` prints it. Copy it to the phone and paste it into **Pairing link** on the
+app's first screen. That works from anywhere the link's addresses reach, including away from home
+(`npm run pair -- --edge --link`, below). The two fields under it, **PC address** and **Token**, are
+for home Wi-Fi only. For an app from before pairing codes, `npm run pair -- --key` makes a link with
+a permanent key in it, as every link was until now.
+
+**What is signed.** On home Wi-Fi and through the WireGuard tunnel the app talks plain HTTP, so it
+does not send its key there. It signs each request instead: the device's id, the time, a number used
+once, and an HMAC-SHA256 over the method, the path, the time, that number and a hash of the body,
+keyed with the SHA-256 of the key. The door keeps exactly that SHA-256 of each key, so it checks the
+signature without knowing the key. A signature is good for five minutes either side of the
+computer's clock and only once; if the phone's clock is further off, the app says that the two clocks
+disagree. Over HTTPS (the Cloudflare way) the app sends the key as before. What a signature does not
+do is hide what is said: on plain HTTP someone on the same network can still read the traffic, only
+not get in with it. The door still accepts a plain key on every way, so an older app keeps working.
+
+**Versions.** The app says its version on every request, and the door's `GET /v1/hello` says the
+service's version and what it can do, by name. The app decides what to show from those names. An app
+older than the door can serve gets one **Update the app** screen instead of errors.
+
 **Away from home.** On your home network pairing is all it needs. From elsewhere there are two ways,
 and the app keeps whichever answers first:
 

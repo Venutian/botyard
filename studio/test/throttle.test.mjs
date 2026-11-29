@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { botRunOf } from '../server/engine/caller.mjs'
 import { aboutLevels, LEVELS, readShow, stateLine, throttleAct, throttleState, throttleTool } from '../server/lib/throttle.mjs'
 import { CONFIRM, throttleHtml, throttleLayerHtml } from '../src/ui/throttle.js'
+import { pairOpen, pairRequest } from '../../src/sign.ts'
 
 const studio = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) }) })
@@ -231,7 +232,10 @@ test('the page port: the owner sets the level, a bot\'s run, a pass or a script 
   // The phone's door: the owner's paired phone sets it; no key, no way in; a bot's run with a key is refused.
   const pair = await fetchFrom({}, `http://127.0.0.1:${ports.PORT}/api/studio/pair`, post({ name: 'Test phone', host: '127.0.0.1' }))
   if (!ownerIsHere) return
-  const key = new URL(pair.body.link.replace('botyard:', 'http:')).searchParams.get('token')
+  // The link carries a pairing code; the phone hands it in at the door for its key.
+  const code = new URL(pair.body.link.replace('botyard:', 'http:')).searchParams.get('code')
+  const asked = pairRequest(code)
+  const { key } = pairOpen(code, asked.nonce, (await fetchFrom({}, `http://127.0.0.1:${ports.BOTYARD_PHONE_PORT}/v1/pair`, post(asked))).body)
   const door = `http://127.0.0.1:${ports.BOTYARD_PHONE_PORT}/v1/throttle`
   assert.equal((await fetchFrom({}, door, post({ level: 'walk' }))).status, 401)
   const phone = await fetchFrom({}, door, post({ level: 'walk' }, { Authorization: `Bearer ${key}` }))

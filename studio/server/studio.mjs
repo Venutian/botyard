@@ -81,8 +81,9 @@ function readBody(req) {
 
 /**
  * Pairing a phone, for the person at this computer: GET says whether the door is open and where,
- * POST `{ name }` makes a key for one more phone, opens the door if it was closed, and gives back the
- * link for the phone's camera. The link holds the key, so it is only ever sent to this computer.
+ * POST `{ name }` makes a pairing code for one more phone, opens the door if it was closed, and gives
+ * back the link for the phone's camera. The code in the link pairs one phone, once, within ten
+ * minutes, and until then it lets a phone in, so the link is only ever sent to this computer.
  */
 async function pairing(req, res, door) {
   if (req.method === 'GET') {

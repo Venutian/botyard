@@ -1,9 +1,12 @@
 import { StatusBar } from 'expo-status-bar';
 import * as SecureStore from 'expo-secure-store';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Animated, AppState, BackHandler, Easing, Linking, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { claimDevice, Connection, faceSource, getFaces, getFirstRun, hello, onPC } from './src/api';
+import { claimDevice, connectFromLink, Connection, faceSource, getFaces, getFirstRun, hello, onPC } from './src/api';
+import { tooOld } from './src/door';
+import { holdsLink } from './src/pairLink';
+import { UpdateScreen } from './src/screens/Update';
 import { setSharedFaces } from './src/mascot/look';
 import { ChatBot } from './src/api';
 import { Crew, leadOf, Nav, Route, Tab, useCrew } from './src/crew';
@@ -71,17 +74,6 @@ const secure = {
   set: (value: string) => (WEB ? Promise.resolve() : SecureStore.setItemAsync(CONNECTION_KEY, value)),
   clear: () => (WEB ? Promise.resolve() : SecureStore.deleteItemAsync(CONNECTION_KEY)),
 };
-
-function parseLink(url: string | null): Connection | null {
-  const match = url?.match(/^botyard:\/\/connect\?(.+)$/);
-  if (!match) return null;
-  const params = Object.fromEntries(match[1].split('&').map((p) => p.split('=').map(decodeURIComponent)));
-  if (!params.host || !params.token) return null;
-  // A link made with `npm run pair -- --edge` also carries Cloudflare's way in, so a phone can pair from
-  // away from home. It is taken only over HTTPS with a well-formed gate, as the PC's own hello is.
-  const edge = /^https:\/\/[a-z0-9.-]+$/.test(params.edge || '') && /^[0-9a-f]{64}$/.test(params.gate || '') ? { host: params.edge, gate: params.gate } : undefined;
-  return { host: params.host, token: params.token, deviceId: params.device, away: params.away, edge };
-}
 
 const TABS: { id: Tab; name: string; icon: IconName }[] = [
   { id: 'home', name: 'Now', icon: 'home' },
@@ -298,6 +290,10 @@ function Root() {
   // The newest connection, so answers that arrive late change it rather than an older copy.
   const latest = useRef<Connection | null>(null);
   const claimed = useRef<string | null>(null);
+  // What went wrong with a pairing link opened from outside the app, said on the first screen.
+  const [problem, setProblem] = useState('');
+  // Set when the PC's Botyard no longer answers an app this old: one screen says so, instead of errors.
+  const outdated = useSyncExternalStore(tooOld.subscribe, tooOld.get, tooOld.get);
 
   const remember = useCallback(async (next: Connection) => {
     latest.current = next;
@@ -317,22 +313,25 @@ function Root() {
   }, []);
 
   useEffect(() => {
+    // A pairing link (src/pairLink.ts) opened from the camera: a code in it is handed in for a key.
+    const pair = (url: string | null) => connectFromLink(url, { check: false }).then(async (paired) => {
+      setProblem('');
+      await remember(paired);
+      return true;
+    }, (err: Error) => {
+      // A link that was already used is no reason to say anything to a phone that is paired.
+      if (!latest.current) setProblem(err.message);
+      return false;
+    });
     (async () => {
-      const paired = parseLink(await Linking.getInitialURL());
-      if (paired) {
-        await remember(paired);
-      } else {
-        const saved = await secure.get();
-        if (saved) {
-          latest.current = JSON.parse(saved);
-          setConnection(latest.current);
-        }
-      }
+      const saved = await secure.get();
+      if (saved) latest.current = JSON.parse(saved);
+      const url = await Linking.getInitialURL();
+      if (!holdsLink(url) || !(await pair(url))) setConnection(latest.current);
       setReady(true);
     })();
     const subscription = Linking.addEventListener('url', ({ url }) => {
-      const paired = parseLink(url);
-      if (paired) remember(paired);
+      if (holdsLink(url)) pair(url);
     });
     return () => subscription.remove();
   }, [remember]);
@@ -353,13 +352,14 @@ function Root() {
   useEffect(() => {
     if (WEB || !connection) return;
     let heard = false;
-    const ask = () => hello(connection).then(({ away, edge }) => {
+    const ask = () => hello(connection).then(({ away, edge, features }) => {
       heard = true;
       // The edge only over HTTPS, so the key never crosses the internet readable.
       const cloud = edge && /^https:\/\/[a-z0-9.-]+$/.test(edge.host) && /^[0-9a-f]{64}$/.test(edge.gate) ? edge : undefined;
       const current = latest.current;
-      if ((away ?? undefined) !== current?.away || JSON.stringify(cloud) !== JSON.stringify(current?.edge)) {
-        amend({ away: away ?? undefined, edge: cloud });
+      // What the door can do is kept with the connection: the app signs its requests on home Wi-Fi once the door reads signatures.
+      if ((away ?? undefined) !== current?.away || JSON.stringify(cloud) !== JSON.stringify(current?.edge) || JSON.stringify(features) !== JSON.stringify(current?.features)) {
+        amend({ away: away ?? undefined, edge: cloud, features });
       }
     }).catch(() => undefined);
     ask();
@@ -379,7 +379,7 @@ function Root() {
 
   return (
     <View style={[styles.fill, { backgroundColor: t.app }]}>
-      {!ready ? <View style={styles.center}><ActivityIndicator color={t.accent} /></View> : connection ? <Studio connection={connection} onForget={forget} /> : <ConnectScreen onConnect={remember} />}
+      {!ready ? <View style={styles.center}><ActivityIndicator color={t.accent} /></View> : outdated ? <UpdateScreen onAgain={() => tooOld.set(false)} /> : connection ? <Studio connection={connection} onForget={forget} /> : <ConnectScreen onConnect={remember} problem={problem} />}
     </View>
   );
 }

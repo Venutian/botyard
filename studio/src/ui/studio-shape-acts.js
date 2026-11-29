@@ -469,6 +469,7 @@ export function shapeMethods({ call, STAGE }) {
         const host = form.elements.host?.value || ''
         const paired = await post('/api/studio/pair', { name: form.elements.name.value.trim(), ...(host ? { host } : {}) })
         this._pairQr = qrSvg(paired.link)
+        this._pairLink = paired.link
         this._pairAt = `${paired.host}:${paired.port}`
         if (!paired.open) this.actions.toast(`The code is made, but the door did not open: ${paired.why || 'see the log'}`, 'err')
         this._pair = await call('/api/studio/pair').catch(() => this._pair)
@@ -490,7 +491,7 @@ export function shapeMethods({ call, STAGE }) {
       const body = col.el.querySelector('.sheet-body')
       // A form being filled in is not drawn over by the map's own poll.
       const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select')
-      const html = firstScreen(first, this._firstAt, { setup: this._setup, open: this._setupOpen, templates: this._botNew?.templates, line, stage: line ? STAGE[line.stage] : null, pair: this._pair, pairQr: this._pairQr, pairAt: this._pairAt })
+      const html = firstScreen(first, this._firstAt, { setup: this._setup, open: this._setupOpen, templates: this._botNew?.templates, line, stage: line ? STAGE[line.stage] : null, pair: this._pair, pairQr: this._pairQr, pairAt: this._pairAt, pairLink: this._pairLink })
       if (this._last.first === html || (typing && !error && this._last.firstAt === this._firstAt)) return
       this._last.first = html
       this._last.firstAt = this._firstAt
@@ -721,8 +722,8 @@ export function shapeMethods({ call, STAGE }) {
       if (act === 'first-close') { this._pairQr = ''; call('/api/studio/first-run', { mark: 'close' }).catch(() => {}); this._closeCol(this.cols.a); return true }
       if (act === 'first-starter') { this._firstStarter(el); return true }
       if (act === 'first-chat') { this.openChat(id); setTimeout(() => this._firstRefresh(), 8000); return true }
-      if (act === 'first-pair-hide') { this._pairQr = ''; this._last.first = null; this._putFirst(); return true }
-      if (act === 'first-pair-done') { this._pairQr = ''; this._firstRefresh({ advance: true }); return true }
+      if (act === 'first-pair-hide') { this._pairQr = ''; this._pairLink = ''; this._last.first = null; this._putFirst(); return true }
+      if (act === 'first-pair-done') { this._pairQr = ''; this._pairLink = ''; this._firstRefresh({ advance: true }); return true }
       if (act === 'project-new') { this._beside(() => this.openProjectNew()); return true }
       if (act === 'project-init') { this._addProject(el.closest('form'), { init: true }); return true }
       if (act === 'project-edit') return go(() => this.openProjectEdit(el.dataset.project))
