@@ -18,7 +18,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { ownerOnly } from './caller.mjs'
-import { DECISION_KINDS, OWNER_KINDS, REVERSE_FOR_MS, decisionOf, defaultOf, isCardKind, isOwnerKind, kindId } from './card-kind.mjs'
+import { DECISION_KINDS, OWNER_KINDS, REVERSE_FOR_MS, decisionOf, defaultOf, isCardKind, isOwnerKind, kindId, kindWords } from './card-kind.mjs'
 import { Refused, note, settleCard } from './write.mjs'
 
 /** How far back a draft rule is tried before it is saved. */
@@ -34,7 +34,6 @@ const iso = (now) => new Date(now).toISOString()
 const flat = (value, most = 200) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, most)
 /** A choice's label as two cards are compared by: the same words, with or without "(recommended)". */
 const plain = (label) => flat(label).toLowerCase().replace(/\s*\(recommended\)/g, '').trim()
-const kindWords = (kind) => DECISION_KINDS.find(([id]) => id === kind)?.[1] || kind
 const positionOf = (store, id) => store.row('SELECT position FROM cards WHERE id = ?', id).position
 
 /** Who asked and for which project: what a rule is matched on besides the card's kind. */

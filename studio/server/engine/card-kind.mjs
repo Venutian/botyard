@@ -143,6 +143,19 @@ export function decisionOf(card = {}) {
 }
 
 /**
+ * The kind a standing rule for this card would be for, or '' when no rule may answer it: it is about one of the
+ * five, or the card (or the engine) says it waits for the owner's own answer.
+ */
+export function ruleKindOf(card = {}) {
+  if (card.ownerKind === 'must' || card.payload?.ownerKind === 'must') return ''
+  const { decision } = decisionOf(card)
+  return isOwnerKind(decision) ? '' : decision
+}
+
+/** The words a page shows for a kind. */
+export const kindWords = (kind) => DECISION_KINDS.find(([id]) => id === kind)?.[1] || String(kind || '')
+
+/**
  * A card's kind and why. `must` wins every doubt: the card (or the engine, for a gate) says so, it states or its
  * words name one of the five things, or there is no default to apply.
  */

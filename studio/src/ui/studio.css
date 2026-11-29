@@ -768,6 +768,16 @@
 :is(.studio-chat, .studio-sheet) .card.settled { border-color: var(--line-strong); color: var(--muted); padding-bottom: 10px; }
 :is(.studio-chat, .studio-sheet) .card.settled .from { color: var(--dim); }
 :is(.studio-chat, .studio-sheet) .card.settled b { color: var(--text); font-weight: 600; }
+/* "Always for this kind" on a waiting card: closed until asked for, then whose cards and the try (card-rules-view.js). */
+:is(.studio-chat, .studio-sheet) .card .always { margin-top: 8px; font-size: 12px; }
+:is(.studio-chat, .studio-sheet) .card .always summary { cursor: pointer; color: var(--muted); }
+:is(.studio-chat, .studio-sheet) .card .always[open] summary { color: var(--text); margin-bottom: 6px; }
+:is(.studio-chat, .studio-sheet) .card .always .row { flex-wrap: wrap; align-items: center; margin-top: 6px; }
+:is(.studio-chat, .studio-sheet) .card .always select { font: inherit; color: var(--text); background: var(--raise); border: 1px solid var(--line-strong); border-radius: 6px; padding: 2px 4px; }
+:is(.studio-chat, .studio-sheet) .card .always-try { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
+:is(.studio-chat, .studio-sheet) .card .always-try p { margin: 0 0 4px; }
+:is(.studio-chat, .studio-sheet) .card .always-try ul { margin: 0 0 6px; padding-left: 18px; }
+:is(.studio-chat, .studio-sheet) .card .always-try small { color: var(--muted); }
 
 .studio-chat > form {
   display: flex;
@@ -976,6 +986,11 @@
 .col-a .digest button.digest-card { cursor: pointer; }
 .col-a .digest button.digest-card:hover { border-color: var(--accent); }
 .col-a .digest .digest-card small { color: var(--muted); }
+/* Standing rules under the digest: folded until opened, each rule a card with Remove. */
+.col-a .rules { margin: 0 0 12px; }
+.col-a .rules summary { cursor: pointer; font-weight: 600; margin: 0 0 6px; }
+.col-a .rules .hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+.col-a .rules .digest-card small { color: var(--muted); }
 
 /* What waits on the owner's word, at the top of Needs you. */
 .col-a .ask {

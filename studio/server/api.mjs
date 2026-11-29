@@ -30,6 +30,7 @@ import { crewFlow, dropFlow, needsList, withWeek } from './lib/flow.mjs'
 import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
+import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
 import { guidedChange } from './lib/chapters.mjs'
 import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
@@ -106,6 +107,8 @@ async function studioRoute(req, res, url) {
     if (await brainRoute(req, res, { pathname: url.pathname, query: url.searchParams, base: '/api/studio/brain', send, readBody: (r) => readJsonBody(r, 300 * 1024), local: fromThisMachine(req), botBehind })) return
     // The decision digest at the top of Needs you: five cards at most, the owner's own first (lib/digest.mjs).
     if (url.pathname === '/api/studio/digest' && read) return send(res, 200, await digestView())
+    // Standing rules for cards: the owner's answers that are given to every later card of one kind (lib/card-rules.mjs).
+    if (url.pathname === '/api/studio/card-rules' && read) return send(res, 200, await rulesView())
     if (url.pathname === '/api/studio/needs' && read) return send(res, 200, { needs: withCardState(await needsNow()) })
     // The crew map: who tells whom, from the store (lib/flow.mjs).
     if (url.pathname === '/api/studio/flow' && read) return send(res, 200, await crewFlow({ window: url.searchParams.get('window') || '24h', needs: async () => withCardState(await needsNow()) }))
@@ -237,6 +240,12 @@ async function studioRoute(req, res, url) {
       if (body.action === 'take-back') return changed(res, 200, await takeBackDefault({ jobId: body.jobId, cardId: body.cardId }))
       return send(res, 400, { error: 'Take back' })
     }
+    // A rule tried on the last 30 days before it is saved (nothing is written), and a rule removed.
+    if (url.pathname === '/api/studio/card-rules' && req.method === 'POST') {
+      if (body.action === 'try') return send(res, 200, await tryRule({ jobId: body.jobId, cardId: body.cardId, verb: body.verb, answers: body.answers, reason: body.reason, always: body.always }))
+      if (body.action === 'remove') return changed(res, 200, await removeRule(String(body.id || '')))
+      return send(res, 400, { error: 'Try or remove' })
+    }
     if (url.pathname === '/api/studio/tray' && req.method === 'POST') {
       if (body.action === 'hold') return send(res, 200, holdItem(body.item || {}))
       if (body.action === 'drop') return send(res, 200, dropItem(String(body.key || '')))
@@ -283,6 +292,8 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/skill' && req.method === 'POST' && body.action === 'save') return send(res, 200, await saveSkillFile(String(body.id || ''), { path: body.path, content: body.content }))
     // A card a bot put in a conversation, answered where it is shown.
     if (url.pathname === '/api/studio/card' && req.method === 'POST') {
+      // "Always for this kind": the answer is given and saved as a standing rule in one step (lib/card-rules.mjs).
+      if (body.always) return changed(res, 200, await answerAlways({ jobId: body.chat, cardId: body.card, verb: body.verb, answers: body.answers, reason: body.reason, always: body.always }))
       if (body.verb === 'respond') return send(res, 200, await answerQuestion(body.chat, body.card, body.answers))
       // A card that held a bot's call on the owner's own account: the yes sends it, the no tells the bot.
       if (body.verb === 'accept') { const out = await acceptQuestion(body.chat, body.card); await settleHeld(body.card, 'accept').catch(() => null); return send(res, 200, out) }
