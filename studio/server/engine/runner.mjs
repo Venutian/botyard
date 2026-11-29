@@ -23,6 +23,7 @@ import { lastPrinted, ownShare } from './run-usage.mjs'
 import { addComment, patchJob } from './write.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
+import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings } from './boundary.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
@@ -421,6 +422,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id)
     if (fresh.status === 'todo' || fresh.status === 'backlog') store.put('jobs', { ...fresh, status: 'in_progress', startedAt: fresh.startedAt || iso(now), updatedAt: iso(now) })
     store.put('agents', { ...store.object('SELECT raw FROM agents WHERE id = ?', agent.id), lastHeartbeatAt: iso(now) })
+    noteRunStart(store, made, wake, now)
   })
   io.startKeeper(specFile)
   return made
