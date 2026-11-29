@@ -5,10 +5,10 @@
 
 Why: the engine starts each run's tool in a systemd scope (botyard-run-<run id>.scope, studio/server/engine/boundary.mjs) and,
 when the tool ends, stops everything still in it, however it was detached (setsid, nohup, &). A probe or sim started that
-way is gone with its waiters, its block files and its done file (NGE-4096 and NGE-4118: every log stopped at "ngen-heavy:
-waiting", nothing ran). This moves the command into a scope of its own under the user manager (ngen-detached-<pid>.scope),
-outside the run's, then runs it. A script given here (a probe.sh that queues its own ngen-heavy steps and touches a done
-file) is whole in that scope. ngen-heavy does the same for itself. Outside a run's scope, or without systemd-run, it just
+way is gone with its waiters, its block files and its done file (an earlier run's probes all stopped at a queued
+heavy-job wrapper's "waiting" line and nothing ran). This moves the command into a scope of its own under the user manager
+(botyard-detached-<pid>.scope), outside the run's, then runs it. A script given here (a probe.sh that queues its own
+heavy-job steps and touches a done file) is whole in that scope. A heavy-job wrapper can do the same for itself. Outside a run's scope, or without systemd-run, it just
 runs the command.
 
     botyard-detach --check     prints "run scope" or "free" for this process: free means the end of the run leaves it alone
@@ -35,7 +35,7 @@ def scope_command(argv, pid=None, cgroup_file='/proc/self/cgroup', env=None, whi
     env = os.environ if env is None else env
     if env.get('BOTYARD_DETACHED') or not in_run_scope(cgroup_file) or not which('systemd-run'):
         return None
-    unit = f'ngen-detached-{pid or os.getpid()}.scope'
+    unit = f'botyard-detached-{pid or os.getpid()}.scope'
     return ['systemd-run', '--user', '--scope', '--quiet', '--collect', f'--unit={unit}', '--setenv=BOTYARD_DETACHED=1',
             '--description=A detached job that outlives the run that started it', '--', *argv]
 

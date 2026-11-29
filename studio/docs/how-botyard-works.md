@@ -123,7 +123,7 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
 - **Work meant to outlive the run.** Detaching (`setsid`, `nohup`, `&`) does not leave the scope: a heavy probe started
   that way is stopped with the run, waiters, block files and done file included (NGE-4096, NGE-4118). A job that must
   outlive its run is started with `botyard-detach CMD...` (`crew/detach.py`), which moves it into a scope of its own under
-  the user manager; the crew's `ngen-heavy` and `ngen-detach` do the same. The run then registers `botyard-wait` on the
+  the user manager; a crew's own heavy-job wrapper can do the same. The run then registers `botyard-wait` on the
   job's done file and ends; the wait wakes it. Before ending, the run must see one unit running, not only queued waiters.
 - **What it may take.** Each run has its own memory limit (half the computer's memory unless set),
   swap limit (2 GB) and task limit (8192). A run that goes past its memory is stopped by the

@@ -34,7 +34,7 @@ class Command(unittest.TestCase):
     def test_a_process_in_a_run_scope_is_moved_to_a_scope_of_its_own(self):
         cmd = detach.scope_command(['sleep', '1'], pid=7, cgroup_file=cg(f'0::/{RUN}\n'), env={}, which=lambda n: '/usr/bin/' + n)
         self.assertEqual(cmd[:3], ['systemd-run', '--user', '--scope'])
-        self.assertIn('--unit=ngen-detached-7.scope', cmd)
+        self.assertIn('--unit=botyard-detached-7.scope', cmd)
         self.assertEqual(cmd[-2:], ['sleep', '1'])
 
     def test_nothing_changes_outside_a_run_scope_or_once_moved_or_without_systemd(self):
