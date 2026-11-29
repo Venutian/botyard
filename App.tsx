@@ -26,6 +26,7 @@ import { TrayScreen } from './src/screens/Tray';
 import { ReviewsScreen } from './src/screens/Reviews';
 import { HomeScreen } from './src/screens/Home';
 import { DevicesScreen } from './src/screens/Devices';
+import { CardRulesScreen } from './src/screens/CardRules';
 import { RoutinesScreen } from './src/screens/Routines';
 import { TracksScreen } from './src/screens/Tracks';
 import { LaunchScreen } from './src/screens/Launch';
@@ -159,6 +160,7 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'engramNote' ? <EngramNoteScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
       {route.name === 'own' ? <OwnPageScreen key={route.page} page={route.page} title={route.title} connection={connection} nav={nav} /> : null}
       {route.name === 'devices' ? <DevicesScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'card-rules' ? <CardRulesScreen connection={connection} nav={nav} /> : null}
       {route.name === 'new' ? <NewJobScreen connection={connection} crew={crew} nav={nav} /> : null}
       {route.name === 'bot' ? <BotScreen key={route.botId} botId={route.botId} connection={connection} crew={crew} nav={nav} /> : null}
       {route.name === 'botEdit' ? <BotEditScreen key={route.botId} botId={route.botId} connection={connection} nav={nav} /> : null}

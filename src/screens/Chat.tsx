@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,6 +15,7 @@ import { DESCRIBE } from '../ui/describe';
 import { Button, GlassButton, plainField, Txt, useTap } from '../ui/kit';
 import { Wallpaper } from '../ui/Wallpaper';
 import { ChoiceCard, ConfirmCard } from './Job';
+import { AlwaysFor } from '../ui/Always';
 import { CAN_TALK, speak, stopSpeaking, useDictation } from '../voice';
 
 /** A bot usually answers within seconds, so a conversation checks far more often than the rest. */
@@ -28,21 +29,22 @@ const isCard = (item?: Item): item is ChatCard => Boolean(item && 'state' in ite
 const side = (m?: Item) => (m ? (isCard(m) ? 'card' : m.note || SYSTEM.includes(m.from) ? 'note' : m.mine ? 'mine' : 'bot') : null);
 
 /** A card a bot put in the conversation, where it was asked: answered here when the app can, otherwise it says where. */
-function CardRow({ card, busy, onAnswer, onConnect }: { card: ChatCard; busy: boolean; onAnswer: (verb: 'respond' | 'accept' | 'reject', answers?: Answer[]) => void; onConnect: (connected: boolean | 'open') => void }) {
+function CardRow({ card, busy, onAnswer, onConnect, always }: { card: ChatCard; busy: boolean; onAnswer: (verb: 'respond' | 'accept' | 'reject', answers?: Answer[]) => void; onConnect: (connected: boolean | 'open') => void; always?: ReactNode }) {
   const { t } = useLook();
   if (card.state === 'pending' && card.question?.kind === 'choice') {
-    return <View style={styles.card}><ChoiceCard question={card.question} busy={busy} onAnswer={(answers) => onAnswer('respond', answers)} /></View>;
+    return <View style={styles.card}><ChoiceCard question={card.question} busy={busy} onAnswer={(answers) => onAnswer('respond', answers)} />{always}</View>;
   }
   if (card.state === 'pending' && card.question?.kind === 'confirm') {
-    return <View style={styles.card}><ConfirmCard question={card.question} busy={busy} onAccept={() => onAnswer('accept')} onReject={() => onAnswer('reject')} /></View>;
+    return <View style={styles.card}><ConfirmCard question={card.question} busy={busy} onAccept={() => onAnswer('accept')} onReject={() => onAnswer('reject')} />{always}</View>;
   }
   const pending = card.state === 'pending';
   const asksService = pending && card.kind === 'connect';
   return (
     <View style={[styles.card, styles.cardBox, { backgroundColor: t.card, borderColor: pending ? (t.plates ? t.ink : t.accent) : t.line, borderWidth: t.hair, borderRadius: t.r.card }]}>
-      <Txt size={12} weight={700} color={pending ? t.accentText : t.ink3}>{pending ? 'Needs you' : card.state === 'done' ? 'Answered' : 'Withdrawn'}</Txt>
+      <Txt size={12} weight={700} color={pending ? t.accentText : t.ink3}>{pending ? 'Needs you' : card.state === 'done' ? (card.byRule ? 'Answered by your rule' : 'Answered') : 'Withdrawn'}</Txt>
       <Txt size={15} weight={600}>{card.title}</Txt>
       {card.detail ? <Txt size={14} color={t.ink2}>{card.detail}</Txt> : null}
+      {card.byRule ? <Txt size={13} color={t.ink3}>{card.byRule}</Txt> : null}
       {asksService ? <Txt size={13} color={t.ink2}>Connect it under Connectors (a new service is added on the PC) and choose who may use it. Then say so here, and the bot carries on.</Txt> : null}
       {pending && !asksService ? <Txt size={13} color={t.ink2}>Answer it in a message below.</Txt> : null}
       {asksService ? (
@@ -185,6 +187,9 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
     }
     setAnswering(false);
   };
+  /** "Always for this kind" under a waiting card: the answer saved as a standing rule (ui/Always.tsx). */
+  const alwaysFor = (card: ChatCard) => (card.state === 'pending' && card.question && thread?.chatId
+    ? <AlwaysFor question={card.question} connection={connection} jobId={thread.chatId} busy={answering} onSaved={load} /> : null);
   /** A bot asked for a service: open Connectors, or settle the card (connected, or no). */
   const connect = async (card: ChatCard, how: boolean | 'open') => {
     if (how === 'open') return nav.push({ name: 'connectors' });
@@ -227,7 +232,7 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
               </Pressable>
             );
           }
-          if (isCard(item)) return <CardRow card={item} busy={answering} onAnswer={(verb, answers) => answer(item, verb, answers)} onConnect={(how) => connect(item, how)} />;
+          if (isCard(item)) return <CardRow card={item} busy={answering} onAnswer={(verb, answers) => answer(item, verb, answers)} onConnect={(how) => connect(item, how)} always={alwaysFor(item)} />;
           const mine = side(item);
           const fresh = known.current ? !known.current.has(item.id) : false;
           const bubble = item.text || !item.pictures?.length
@@ -279,7 +284,7 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
           </Pressable>
           {!folded ? (
             <ScrollView style={styles.waitingList} keyboardShouldPersistTaps="handled">
-              {waiting.map((card) => <CardRow key={card.id} card={card} busy={answering} onAnswer={(verb, answers) => answer(card, verb, answers)} onConnect={(how) => connect(card, how)} />)}
+              {waiting.map((card) => <CardRow key={card.id} card={card} busy={answering} onAnswer={(verb, answers) => answer(card, verb, answers)} onConnect={(how) => connect(card, how)} always={alwaysFor(card)} />)}
             </ScrollView>
           ) : null}
         </View>

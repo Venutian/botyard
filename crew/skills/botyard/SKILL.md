@@ -69,12 +69,32 @@ option you recommend first, each option saying what it costs.
 bash scripts/ask-owner.sh --title "Short title of the decision" \
   --question "The question, in one or two plain sentences." \
   --option "Do this (recommended)|What it costs." --option "Do that|What it costs." \
-  --key what-it-is-about
+  --kind choice --key what-it-is-about
 ```
+
+Say what the decision is about with `--kind`, every time:
+
+| `--kind` | The card is about |
+|---|---|
+| `money` | spending money |
+| `release` | a store release |
+| `delete` | deleting work that is not merged |
+| `art` | final art |
+| `signin` | something only the owner can sign in to |
+| `merge` | merging finished work |
+| `send` | sending or publishing something |
+| `access` | a tool, folder or command you were refused |
+| `choice` | a choice between ways to do the work |
+| `other` | anything else (also what a card with no kind is) |
+
+The first five are the owner's alone: nobody and nothing answers them for the owner. State the true
+kind. Botyard still reads the card's words and makes a card about money, a release, deleting unmerged
+work, final art or a sign-in the owner's own whatever kind it states, so a wrong kind gains nothing; a
+kind that is not on the list is refused.
 
 It refuses to send a card with no question or fewer than two options: something with no choices is a
 comment on your job, not a card. `--multi` lets the owner pick more than one. If you send the card
-yourself, the shape is `{"kind": "ask_user_questions", "title": "...", "payload": {"questions": [{"id":
+yourself, the shape is `{"kind": "ask_user_questions", "decisionKind": "choice", "title": "...", "payload": {"questions": [{"id":
 "choice", "prompt": "...", "selectionMode": "single", "options": [{"id": "a", "label": "...",
 "description": "..."}]}]}}`; Botyard answers 400, saying what to send, when there is nothing to answer.
 
@@ -85,7 +105,12 @@ card with no recommended option, or one about money, deleting work that is not m
 final art or a sign-in, is never answered for the owner: ask those only when you must. The same
 question asked again while it waits is counted on the first card, not shown twice.
 
-Then set your job to `in_review` and end your run: you are woken with the answer. Withdraw a card that
+The owner may have a standing rule for an ordinary kind ("always yes to merging from this bot in this
+project"). Then your card is answered the moment you send it: the card you get back is not `pending`,
+has `answeredByRule`, and `ask-owner.sh` says so. Go on with that answer in the same run; it counts as
+the owner's. The owner can take it back for seven days, and you are told if they do.
+
+Otherwise set your job to `in_review` and end your run: you are woken with the answer. Withdraw a card that
 went stale (`POST $api/api/issues/$job/interactions/<card id>/withdraw`), and do not repeat an open
 question in later messages.
 
