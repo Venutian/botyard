@@ -6,6 +6,10 @@
  *   default  everything else. It carries the answer the bot would choose, and the engine applies that answer
  *            by itself when the card has waited a day (digest.mjs)
  *
+ * What a card is about is its stated kind (`decisionKind`, one of DECISION_KINDS), said by whoever opens the card.
+ * Five of them are always the owner's: money, release, delete, art and signin. The card's words are still read,
+ * but only as a safety net: they can raise a card to one of the five, and never lower a card that states one.
+ *
  * Nothing here reads the store, so the code that writes cards and the code that reads them share it.
  */
 
@@ -32,7 +36,45 @@ export const MUST_TOPICS = [
   ['sign-in', SIGN_IN, 'It needs your sign-in'],
 ]
 
+/** The five kinds only the owner answers: no default is applied to them and no standing rule can be made for them. */
+export const OWNER_KINDS = ['money', 'release', 'delete', 'art', 'signin']
+
+/**
+ * Every kind a card may state, each with the words a page shows for it. The ordinary ones are what cards are
+ * used for: a yes to merge finished work, a call or a post held for the owner's yes, a tool, folder or command
+ * a bot was refused, a choice between ways to do the work, and a track's gate. `other` is everything else.
+ */
+export const DECISION_KINDS = [
+  ['money', 'Spending money'],
+  ['release', 'A store release'],
+  ['delete', 'Deleting work that is not merged'],
+  ['art', 'Final art'],
+  ['signin', 'A sign-in'],
+  ['merge', 'Merging finished work'],
+  ['send', 'Sending or publishing'],
+  ['access', 'A tool, folder or command a bot may use'],
+  ['choice', 'A choice between ways to do the work'],
+  ['gate', 'A step of a track that waits for a yes'],
+  ['other', 'Anything else'],
+]
+const KIND_IDS = new Set(DECISION_KINDS.map(([id]) => id))
+/** A word-guessed topic as the kind it raises a card to. */
+const KIND_OF_TOPIC = { 'sign-in': 'signin' }
+const TOPIC_OF_KIND = { signin: 'sign-in' }
+
 const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+
+/** A kind as it is written down: lower case, "sign-in" and "sign in" read as signin. '' when nothing was said. */
+export const kindId = (value) => flat(value).toLowerCase().replace(/[\s_-]+/g, '')
+/** Whether a kind is one of the list. */
+export const isCardKind = (value) => KIND_IDS.has(value)
+export const isOwnerKind = (value) => OWNER_KINDS.includes(value)
+
+/** The kind the card states, or '' when it states none (or one that is not on the list). */
+export function statedKind(card = {}) {
+  const said = kindId(card.decisionKind ?? card.payload?.decisionKind)
+  return KIND_IDS.has(said) ? said : ''
+}
 
 /** Everything a card asks, as one line of text: its title, its question and what can be chosen. */
 export function cardText(card = {}) {
@@ -89,26 +131,43 @@ export function defaultOf(card = {}) {
 }
 
 /**
- * A card's kind and why. `must` wins every doubt: the card (or the engine, for a gate) says so, its words name one
- * of the five things, or there is no default to apply.
+ * What a card is about: the kind it states, unless that is an ordinary one and its words name one of the five
+ * things only the owner decides. Then the words win (`raised`), so a card can be raised and never lowered.
+ */
+export function decisionOf(card = {}) {
+  const stated = statedKind(card)
+  if (isOwnerKind(stated)) return { decision: stated, stated, raised: false }
+  const text = cardText(card).toLowerCase()
+  for (const [topic, pattern] of MUST_TOPICS) if (pattern.test(text)) return { decision: KIND_OF_TOPIC[topic] || topic, stated, raised: true }
+  return { decision: stated || 'other', stated, raised: false }
+}
+
+/**
+ * A card's kind and why. `must` wins every doubt: the card (or the engine, for a gate) says so, it states or its
+ * words name one of the five things, or there is no default to apply.
  */
 export function kindOf(card = {}) {
   const payload = card.payload || {}
   if (card.ownerKind === 'must' || payload.ownerKind === 'must') return { kind: 'must', topic: 'said', why: flat(payload.mustWhy || card.mustWhy).slice(0, 200) || 'It waits for your own answer' }
-  const text = cardText(card).toLowerCase()
-  for (const [topic, pattern, why] of MUST_TOPICS) if (pattern.test(text)) return { kind: 'must', topic, why }
+  const { decision } = decisionOf(card)
+  if (isOwnerKind(decision)) {
+    const topic = TOPIC_OF_KIND[decision] || decision
+    return { kind: 'must', topic, why: MUST_TOPICS.find(([id]) => id === topic)[2] }
+  }
   const choice = defaultOf(card)
   if (!choice) return { kind: 'must', topic: 'no-default', why: 'It names no default answer' }
   return { kind: 'default', topic: '', why: '', default: choice }
 }
 
 /**
- * What the engine keeps on a card about the owner's decision: its kind, why, the default and when it applies.
+ * What the engine keeps on a card about the owner's decision: must or default, why, what it is about
+ * (`decision`, one of DECISION_KINDS), the default and when it applies.
  * The clock starts at `now`: when the card is made, when its question changes, or when a card made before this
  * existed is first seen.
  */
 export function ownerOf(card, now) {
   const found = kindOf(card)
-  if (found.kind === 'must') return { kind: 'must', topic: found.topic, why: found.why, default: null, applyAt: null, since: new Date(now).toISOString() }
-  return { kind: 'default', topic: '', why: '', default: found.default, applyAt: new Date(now + DEFAULT_AFTER_MS).toISOString(), since: new Date(now).toISOString() }
+  const { decision } = decisionOf(card)
+  if (found.kind === 'must') return { kind: 'must', topic: found.topic, why: found.why, decision, default: null, applyAt: null, since: new Date(now).toISOString() }
+  return { kind: 'default', topic: '', why: '', decision, default: found.default, applyAt: new Date(now + DEFAULT_AFTER_MS).toISOString(), since: new Date(now).toISOString() }
 }

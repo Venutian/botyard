@@ -7,6 +7,8 @@
  * back: the question is open again, waits for the owner alone, and the bot is told. A `must` card is never
  * answered by the engine.
  *
+ * An answer a standing rule gave (card-rules.mjs) is listed and taken back the same way, and says which rule.
+ *
  * The digest is what the PC page and the phone show first: at most five cards, `must` first, each with its
  * default and when it applies. Cards that ask the same thing (one job asking again, or one request asking the
  * same question from several of its jobs) are one card with a count.
@@ -106,6 +108,7 @@ export function reverseDefault(store, jobId, cardId, { now = Date.now(), actor }
   const why = reversible(store, card, job, now)
   if (why) throw new Refused(409, why)
   const was = card.owner.default?.label || ''
+  const tookBack = card.owner.rule ? 'You took back the answer a rule gave' : 'You took back its default answer'
   const owner = { ...card.owner, reversedAt: iso(now), reversedAnswer: was }
   if (card.payload?.tripId) {
     // The applied card stays as the record; the gate asks again on a card of its own, for the owner alone.
@@ -115,10 +118,12 @@ export function reverseDefault(store, jobId, cardId, { now = Date.now(), actor }
     rerunTrip(store, trip.id, { step: card.payload.stepId, findings: card.payload.findings || '' }, { now, actor })
   } else {
     store.put('cards', {
-      ...card, status: 'pending', result: null, resolvedAt: null, resolvedBy: null, updatedAt: iso(now), ownerKind: 'must', mustWhy: 'You took back its default answer',
-      owner: { ...owner, kind: 'must', topic: 'said', why: 'You took back its default answer', applyAt: null, appliedAt: null, reverseUntil: null },
+      ...card, status: 'pending', result: null, resolvedAt: null, resolvedBy: null, resolvedByUserId: null, updatedAt: iso(now), ownerKind: 'must', mustWhy: tookBack,
+      // The card is the owner's to answer now: it no longer says a rule answered it; what was taken back is in `owner`.
+      answeredByRule: null,
+      owner: { ...owner, kind: 'must', topic: 'said', why: tookBack, applyAt: null, appliedAt: null, reverseUntil: null, rule: null, ...(card.owner.rule ? { reversedRule: card.owner.rule } : {}) },
     }, { position: positionOf(store, card.id) })
-    addComment(store, job.id, { body: `The owner took back the answer that was applied by default to "${flat(card.title, 200) || 'your card'}"${was ? ` (${was})` : ''}. Stop acting on it, undo what you can of it, and wait for the owner's own answer on that card.` }, { now, actor })
+    addComment(store, job.id, { body: `The owner took back the answer that ${card.owner.rule ? 'a standing rule gave' : 'was applied by default'} to "${flat(card.title, 200) || 'your card'}"${was ? ` (${was})` : ''}. Stop acting on it, undo what you can of it, and wait for the owner's own answer on that card.` }, { now, actor })
   }
   note(store, 'issue.interaction_default_reversed', { type: 'issue', id: job.id }, actor, { kind: card.kind, cardId: card.id, answer: was }, now)
   return store.object('SELECT raw FROM cards WHERE id = ?', card.id)
@@ -165,7 +170,8 @@ export function digest(store, companyId, { now = Date.now() } = {}) {
     .map((c) => {
       const job = jobOf(store, c.issueId)
       const why = reversible(store, c, job, now)
-      return { id: c.id, jobId: c.issueId, job: job?.conversationAgentId ? '' : job?.identifier || '', title: flat(c.title, 200) || 'A card', answer: c.owner.default?.label || '', appliedAt: c.owner.appliedAt, reverseUntil: c.owner.reverseUntil, canReverse: !why, ...(why ? { whyNot: why } : {}) }
+      // `by` says what answered it: a standing rule of the owner's (with the rule), or the card's own default.
+      return { id: c.id, jobId: c.issueId, job: job?.conversationAgentId ? '' : job?.identifier || '', title: flat(c.title, 200) || 'A card', answer: c.owner.default?.label || '', by: c.owner.rule ? 'rule' : 'default', ...(c.owner.rule ? { rule: c.owner.rule } : {}), appliedAt: c.owner.appliedAt, reverseUntil: c.owner.reverseUntil, canReverse: !why, ...(why ? { whyNot: why } : {}) }
     })
   return {
     cards: cards.slice(0, DIGEST_CARDS), waiting: cards.length, more: Math.max(0, cards.length - DIGEST_CARDS),
