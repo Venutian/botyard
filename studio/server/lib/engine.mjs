@@ -28,6 +28,7 @@ import { guardFolder, readGuard } from './guard.mjs'
 import { keysDir } from './home.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
+import { helperNeeds } from './timetable.mjs'
 
 export const MAX_TITLE = 200
 export const MAX_TEXT = 8000
@@ -320,7 +321,8 @@ export async function studioSummary(options) {
     company: company.name,
     bots: agents.map((a) => botView(a, liveAgents, looks)),
     projects: projects.map((p) => ({ id: p.id, name: p.name })),
-    needsYou: [...inChats, ...asked],
+    // A helper that failed or was switched off after its failures is said here too (lib/timetable.mjs).
+    needsYou: [...inChats, ...asked, ...helperNeeds()],
     // Running means a run is going on the job (or it started in the last quarter hour): the engine keeps some
     // jobs in progress after their run ends, and those are counted apart as stalled.
     running: byNewest.filter((i) => RUNNING.has(i.status) && going(i)).map(view),

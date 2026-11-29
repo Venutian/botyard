@@ -12,6 +12,7 @@ import { noteArrival, readAway } from '../server/lib/away.mjs'
 import { signPlay } from '../server/lib/edge.mjs'
 import { waitingCount } from '../server/lib/cards.mjs'
 import { phoneHandler, startPhoneDoor, tokenMatches } from '../server/phone.mjs'
+import { startTimetable, stopTimetable, timetableAct, timetableState } from '../server/lib/timetable.mjs'
 
 const TOKEN = 'a'.repeat(40)
 const JOB = '11111111-2222-4333-8444-555555555555'
@@ -750,6 +751,32 @@ test('the day report covers finished jobs and tokens', async () => {
     assert.equal(typeof report.finishedCount, 'number')
     assert.ok(Array.isArray(report.tokens))
   })
+})
+
+test('a helper switched off after its failures is listed under what needs you, until it is turned on again', async () => {
+  const yard = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-door-helper-'))
+  const before = process.env.BOTYARD_HOME
+  process.env.BOTYARD_HOME = yard
+  fs.writeFileSync(path.join(yard, 'broken.mjs'), 'console.error("no answer from the store"); process.exit(1)')
+  fs.writeFileSync(path.join(yard, 'timetable.json'), JSON.stringify({ jobs: [{ name: 'broken', what: 'Fails on purpose', command: ['{node}', path.join(yard, 'broken.mjs')], every: '1h', offAfter: 1 }] }))
+  try {
+    startTimetable({ file: path.join(yard, 'timetable.json'), force: 'on', log: () => {} })
+    assert.equal(timetableAct({ action: 'run', name: 'broken' })[0], 200)
+    const end = Date.now() + 8000
+    while (timetableState().jobs[0].running && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20))
+    await withDoor(async (ask) => {
+      const helper = (await ask('/v1/summary')).body.needsYou.find((item) => /^The helper broken was switched off/.test(item.title))
+      assert.equal(helper.kind, 'failed')
+      assert.match(helper.detail, /Last error: Exit code 1: no answer from the store/)
+    })
+    timetableAct({ action: 'on', name: 'broken' })
+    await withDoor(async (ask) => {
+      assert.ok(!(await ask('/v1/summary')).body.needsYou.some((item) => /helper broken/.test(item.title)))
+    })
+  } finally {
+    await stopTimetable()
+    if (before === undefined) delete process.env.BOTYARD_HOME; else process.env.BOTYARD_HOME = before
+  }
 })
 
 const TUNNEL = { address: '10.88.0.1', phone: '10.88.0.2', port: 51820, interface: 'acme-test', endpoint: '203.0.113.3', phoneEndpoint: '203.0.113.3' }

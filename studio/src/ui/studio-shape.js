@@ -56,13 +56,18 @@ export function helpersTable(h) {
   if (!h.jobs.length) return `<p class="none">${esc(h.why || 'This studio has no helpers.')}</p>`
   const off = h.state !== 'on'
   const rows = h.jobs.map((j) => {
-    const state = !j.ready ? tag('dim', 'Not ready') : j.running ? tag('go', 'Running') : !j.on || off ? tag('dim', 'Off') : j.lastAt && !j.lastOk ? tag('bad', 'Failed') : tag('done', 'On')
+    const stopped = j.offBy === 'failures'
+    const state = !j.ready ? tag('dim', 'Not ready') : j.running ? tag('go', 'Running') : stopped ? tag('bad', 'Switched off') : !j.on || off ? tag('dim', 'Off') : j.lastAt && !j.lastOk ? tag('bad', 'Failed') : tag('done', 'On')
     const last = j.lastAt ? `${esc(when(j.lastAt))}${j.lastOk ? '' : `<small class="warnish">${esc(j.lastError || 'It ended with an error')}</small>`}` : '<span class="dim">Not yet</span>'
+    // A timer that fails tells once, then stops: say how far along that it is, in words.
+    const streak = stopped
+      ? `<small class="warnish">Switched off${j.offSince ? ` ${esc(when(j.offSince))}` : ''} after ${j.failing} failures in a row. Fix what the last error says, then turn it on again.</small>`
+      : j.failing > 1 && j.on ? `<small class="warnish">Failed ${j.failing} times in a row.${j.offAfter ? ` It is switched off after ${j.offAfter}.` : ''}</small>` : ''
     return `<tr><td><b>${esc(j.name)}</b><small>${esc(j.what)}</small>${j.notReady ? `<small class="warnish">${esc(j.notReady)}</small>` : ''}</td>
-      <td>${state}<small>${esc(j.when)}</small></td>
+      <td>${state}<small>${esc(j.when)}</small>${streak}</td>
       <td class="t opt">${last}</td>
       <td class="t opt">${j.nextAt && j.on && !off ? esc(when(j.nextAt)) : ''}</td>
-      <td class="n nowrap"><button class="btn ghost" data-act="helper" data-do="run" data-name="${esc(j.name)}" aria-label="Run ${esc(j.name)} now" ${j.running || !j.ready ? 'disabled' : ''}>Run now</button><button class="btn ghost" data-act="helper" data-do="${j.on ? 'off' : 'on'}" data-name="${esc(j.name)}" aria-label="${j.on ? 'Turn off' : 'Turn on'} ${esc(j.name)}">${j.on ? 'Turn off' : 'Turn on'}</button></td></tr>`
+      <td class="n nowrap"><button class="btn ghost" data-act="helper" data-do="run" data-name="${esc(j.name)}" aria-label="Run ${esc(j.name)} now" ${j.running || !j.ready ? 'disabled' : ''}>Run now</button><button class="btn ghost" data-act="helper" data-do="${j.on ? 'off' : 'on'}" data-name="${esc(j.name)}" aria-label="${j.on ? 'Turn off' : stopped ? 'Turn on again' : 'Turn on'} ${esc(j.name)}">${j.on ? 'Turn off' : stopped ? 'Turn on again' : 'Turn on'}</button></td></tr>`
   }).join('')
   return `${off ? `<p class="flag warn"><i></i><span>The helper timetable is off${h.why ? `: ${esc(h.why)}` : '.'} “Run now” still works.</span></p>` : ''}
     <div class="acts"><button class="btn" data-act="helper" data-do="${off ? 'on' : 'off'}">${off ? 'Turn the timetable on' : 'Turn the whole timetable off'}</button></div>

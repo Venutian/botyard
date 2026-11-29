@@ -93,7 +93,13 @@ that is kept running. For every job the service guarantees:
 - never two of itself at once, also across a restart (a pid file beside its log);
 - a time limit, after which it is stopped;
 - its output in `run-logs/timetable/<name>.log`, kept short;
-- a failure shown on the map with the run's last line.
+- a failure shown on the map with the run's last line;
+- a timer that fails tells once, then stops: the first failure after a good run is listed under
+  "Needs you", and after `offAfter` failures in a row (10 unless the entry says; `0` means never)
+  the timer is switched off, with since when and the last error, and listed once more. "Turn on
+  again" in the helper list starts the count over. A keeper is never switched off: it waits longer
+  before each restart, and is listed once when it keeps stopping within a minute of its start. The
+  last notices are kept in `timetable-state.json` for any other program to read.
 
 A yard adds helpers of its own without touching the tree: scripts in `$BOTYARD_HOME/crew/own/`,
 listed in `$BOTYARD_HOME/crew/own/timetable.json` in the same shape, where `{own}` in a command is

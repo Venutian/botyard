@@ -301,7 +301,10 @@ export async function createStudio({ env = process.env, demo = false, engine = t
 
   if (timetable) {
     await part('The timetable', async () => {
-      startTimetable({ ...(demo ? { locked: 'This is the sample yard: its helpers are listed with made-up times, and none of them runs here.' } : {}), env: engineUrl ? { BOTYARD_API_URL: engineUrl } : {}, log })
+      // A helper's notice is listed under "Needs you" (lib/engine.mjs reads it from the timetable's state):
+      // the kept list is dropped so the map shows it on its next look, not after the next job moves.
+      const onNotice = () => import('./lib/flow.mjs').then((flow) => flow.dropFlow()).catch(() => {})
+      startTimetable({ ...(demo ? { locked: 'This is the sample yard: its helpers are listed with made-up times, and none of them runs here.' } : {}), env: engineUrl ? { BOTYARD_API_URL: engineUrl } : {}, log, onNotice })
       closers.push(stopTimetable)
     })
   }
