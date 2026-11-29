@@ -986,6 +986,12 @@ export function baseOf(store, tripId, stepId) {
   const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? ORDER BY created_at DESC, try_number DESC', tripId, stepId)
   for (const row of tries) if (row.snapshot?.verdict === 'pass' && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
   for (const row of tries) if (['failed', 'stale'].includes(row.status) && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
+  // A round that stopped before it made a commit leaves none: the next round goes on from the commit that round
+  // was itself told to start from, never from the main line.
+  for (const row of tries) {
+    const job = row.jobId && store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
+    if (job?.startFrom) return job.startFrom
+  }
   return ''
 }
 

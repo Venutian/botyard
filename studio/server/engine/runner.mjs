@@ -129,13 +129,13 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
     cwd = worktreeDir(root, name)
     branch = name
     // A job told which commit to start from (a fix round goes on from the build's own commit) has its
-    // branch cut there. A commit this repository does not have cannot be started from: the branch is cut
-    // from the main line and the bot is told, so it never builds on the wrong code without knowing.
+    // branch cut there. A commit this repository does not have cannot be started from, and the run does
+    // not start: a round on the main line instead would build (and be judged) on the wrong code.
     let from = 'HEAD'
     if (job.startFrom) {
       const there = await io.git(root, ['rev-parse', '--verify', '--quiet', `${job.startFrom}^{commit}`]).then(() => true, () => false)
-      if (there) from = job.startFrom
-      else missedStart = job.startFrom
+      if (!there) throw new FolderGone(`This job must start from ${job.startFrom}, but this repository has no such commit. The run did not start: it would have been cut from the main line.`)
+      from = job.startFrom
     }
     baseRef = await io.git(root, ['rev-parse', '--short', from]).catch(() => '')
     if (!fs.existsSync(cwd)) {

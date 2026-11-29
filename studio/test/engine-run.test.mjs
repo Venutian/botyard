@@ -12,7 +12,7 @@ import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
 import { wakePrompt } from '../server/engine/prompt.mjs'
-import { botEnv, cancelRun, tick, whoHolds } from '../server/engine/runner.mjs'
+import { botEnv, cancelRun, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
 import { Refused, addComment, createCard, createJob, patchJob, putDocument, setPaused, settleCard, wake, openChat } from '../server/engine/write.mjs'
 
 const COMPANY = 'co-1'
@@ -399,13 +399,10 @@ test('a job told a commit to start from has its branch cut there, not from the m
   const second = await until(s, () => s.store.objects('SELECT raw FROM runs WHERE job_id = ?', next.id).find((r) => r.status !== 'running'))
   assert.equal(execFileSync('git', ['-C', second.contextSnapshot.cwd, 'rev-parse', 'HEAD']).toString().trim(), built)
 
-  // A commit this repository does not have: the run still starts, from the main line, and the bot is told so.
+  // A commit this repository does not have: the run does not start, and no worktree is cut from the main line.
   const lost = createJob(s.store, COMPANY, { title: 'From a commit that is not here', projectId: 'p-game', assigneeAgentId: 'bot-builder', baseRef: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' })
-  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
-  await tick(s.store, s.opts())
-  const third = await until(s, () => s.store.objects('SELECT raw FROM runs WHERE job_id = ?', lost.id).find((r) => r.status !== 'running'))
-  assert.equal(execFileSync('git', ['-C', third.contextSnapshot.cwd, 'rev-parse', 'HEAD']).toString().trim(), git('rev-parse', 'main'))
-  assert.match(promptOf(third), /start from deadbeef[0-9a-f]+, but this repository has no such commit/)
+  await assert.rejects(() => workspaceFor(s.store, lost), /no such commit/)
+  assert.ok(!s.store.row('SELECT id FROM workspaces WHERE job_id = ?', lost.id))
   // A job with nothing said starts from the main line as always; and a name git would read as an option is refused.
   assert.equal(createJob(s.store, COMPANY, { title: 'Plain' }).startFrom, null)
   assert.throws(() => createJob(s.store, COMPANY, { title: 'Bad', baseRef: '--upload-pack=x' }), (err) => err instanceof Refused && err.status === 400)
@@ -571,4 +568,13 @@ test('the owner\'s message to a bot goes ahead of the jobs queued for it', async
   const runs = s.store.objects('SELECT raw FROM runs ORDER BY created_at')
   assert.equal(runs[1].issueId, chat.id, 'the chat runs before the queued jobs')
   await until(s, () => s.store.rows('SELECT id FROM runs').length >= 4 && !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 20000)
+})
+
+test('a round that left no commit passes on the commit it was told to start from, not the main line', async () => {
+  const { baseOf } = await import('../server/engine/tracks.mjs')
+  const store = openStore(':memory:')
+  const named = '54accf29aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  store.put('jobs', { id: 'j1', startFrom: named })
+  store.put('trip_steps', { id: 's1', tripId: 't1', stepId: 'build', tryNumber: 2, status: 'failed', jobId: 'j1', snapshot: { verdict: 'fail', leaves: {} }, createdAt: new Date().toISOString() })
+  assert.equal(baseOf(store, 't1', 'build'), named)
 })
