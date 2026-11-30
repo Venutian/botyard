@@ -161,7 +161,8 @@ def main():
     here = set(models)
     # What the tool lists now is what every script may offer a bot until the next listing.
     bots.keep_tool_models(models)
-    found = [row for row in bots.read_json(bots.FREE_FOUND, []) if row[0] in here]
+    # A model stays only while it is listed and still counts as free (a provider that starts charging drops out).
+    found = [row for row in bots.read_json(bots.FREE_FOUND, []) if row[0] in here and is_free(row[0])]
     tried = {m: t for m, t in bots.read_json(TRIED, {}).items() if time.time() - t < RETRY_AFTER}
     known = {m for m, _, _ in bots.FREE} | {row[0] for row in found}
     cores = {core(m) for m in known}
