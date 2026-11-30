@@ -298,10 +298,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done","ses
     for (const kept of ['guard.txt', 'guard-said.txt']) fs.rmSync(path.join(s.dir, kept), { force: true })
     fs.rmSync(path.join(s.work, '.git'), { recursive: true, force: true })
     const done = await s.runOn(bot, await s.ok('POST', `/api/companies/${s.id}/issues`, { title, projectId: s.project.id, assigneeAgentId: bot.id }))
-    console.log('=== guard.txt ===')
-    console.log(s.note('guard.txt'))
-    console.log('=== guard-said.txt ===')
-    console.log(s.note('guard-said.txt'))
     assert.equal(done.status, 'succeeded', done.error || '')
     return Object.fromEntries(s.note('guard.txt').trim().split('\n').map((line) => line.split(/ -> |: /)))
   }
