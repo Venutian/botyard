@@ -38,10 +38,16 @@ No bot can push, merge, publish, send mail or spend money: each of those comes t
    **Projects from GitHub:** `crew/github-projects.py` (daily on the timetable, and the Projects page's
    "Sync from GitHub" button, which lists first and adds on your click) turns repos that look like projects
    into backlog projects by the rules in `crew/github-project-rules.json`. It never writes to GitHub and never clones.
-5. **The check ends `VERDICT: PASS` or `VERDICT: FAIL`.** A pass goes to the Lead, who tells you what is
-   ready and asks on a card whether to merge. A fail goes back to the same builder once, from its own
-   commit, with the blocking items; a second fail goes to the Lead, who hands it to a stronger builder
-   or puts the options to you. Only blocking items are work; notes go into the next brief.
+5. **The check ends `VERDICT: PASS` or `VERDICT: FAIL`.** The checker lists what it finds and never
+   changes the work. A finding blocks only with its proof: a failing test, or the command it ran and
+   what that printed (`crew/findings.py`). A fail with no proven item is read as notes and goes on like
+   a pass. A pass goes to the Lead, who tells you what is ready and asks on a card whether to merge. A
+   proven fail goes back to the same job (`crew/send_back.py`): the same builder, branch and folder,
+   with the blocking items on it, so a bot whose tool keeps sessions carries on where it was. After
+   three round trips it goes to the Lead, who hands it to a stronger builder or puts the options to
+   you. Only blocking items are work; notes go into the next brief. Every verdict is counted per pairing
+   of builder and checker AI family, with the blocks later overturned, in the crew folder's
+   `check-pairs.json`.
 6. **A big call becomes a ruling**: a job titled `Ruling: ...` for the Ruler, answered with `RULING`,
    `WHY`, `COSTS`, `NEXT`. While the Ruler is off, the same decision comes to you as a card.
 

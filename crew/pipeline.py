@@ -8,10 +8,13 @@ plain things, each at most once per job:
    COMMIT lines; a build that kept something in the project gets a job "Check LH-12: <title>": for the
    checker when a free model built it, for the reviewer when another AI did and the reviewer is on.
    A build that kept nothing (CHANGE: NONE) gets no check: its report goes to the lead.
-2. A finished check is acted on. VERDICT: PASS goes to the lead, who tells the owner what is ready.
-   VERDICT: FAIL goes back to the same builder once, as "Fix 1 of <title>", from its own commit with
-   the check's blocking items; a second FAIL goes to the lead, who gives it to a stronger builder or
-   puts it to the owner.
+2. A finished check is acted on (findings.py). VERDICT: PASS goes to the lead, who tells the owner
+   what is ready. A finding blocks only with its proof (a failing test, or the command and what it
+   printed): a FAIL with no proven item is read as notes and goes on like a pass. A proven FAIL goes
+   back to the same job (send_back.py): the same builder, branch and folder, with the check's blocking
+   items on it, so a bot whose tool keeps sessions carries on where it was. After SEND_BACKS round
+   trips it goes to the lead, who gives it to a stronger builder or puts it to the owner. Each verdict
+   is counted per pairing of builder and checker family, with the blocks later overturned.
 3. A job left in progress with no run for half an hour is woken again (at most three times, an hour
    apart), then the lead is told. A job the engine gave up on is told to the lead at once.
 4. A finished ruling goes to the lead, with its RULING line.
@@ -37,14 +40,17 @@ import uuid
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import botyard_home  # noqa: E402
+import findings  # noqa: E402
+import send_back  # noqa: E402
 
 API = botyard_home.api()
 STATE = botyard_home.state('pipeline.json')
 CHECK = 'Check '
 RULING = 'Ruling: '
-FIX = re.compile(r'^Fix (\d+) of ')
 # How many times a failed build goes back to its builder before the lead decides.
-FIX_ROUNDS = 1
+SEND_BACKS = send_back.MOST
+PAIRS = botyard_home.state('check-pairs.json')
+ROUND = re.compile(r'^Check \S+ \(round (\d+)\):')
 OUTCOME = re.compile(r'^\W*OUTCOME:\W*(MET|NOT MET|REPORT ONLY)\b', re.I | re.M)
 CHANGE = re.compile(r'^\W*CHANGE:\W*(NONE|SMALL|LARGE)\b', re.I | re.M)
 # What free-runner.py writes on a check that had only the build's own model family to run on.
@@ -179,49 +185,57 @@ def tell_lead(crew, company, job, by_id, text, key):
     print(f"told the lead: {text.splitlines()[0][:110]}")
 
 
-def open_check(crew, company, build, report, commit):
+def open_check(crew, company, build, report, commit, round_no=1):
     who = crew.checker_for(build)
     if not who:
         return False
     model = built_on(build, company, crew.by_id.get(build.get('assigneeAgentId'))) if crew.free(build.get('assigneeAgentId')) else None
+    named = f"{build['identifier']} (round {round_no})" if round_no > 1 else build['identifier']
     write('POST', f'/companies/{company}/issues', {
-        'title': f"{CHECK}{build['identifier']}: {build['title']}"[:190], 'status': 'todo', 'priority': build.get('priority') or 'medium',
+        'title': f"{CHECK}{named}: {build['title']}"[:190], 'status': 'todo', 'priority': build.get('priority') or 'medium',
         'projectId': build.get('projectId'), 'parentId': build['id'], 'assigneeAgentId': who,
         'description': (
             f"Check {build['identifier']}, made by {crew.name(build.get('assigneeAgentId'))}. Its last commit is {commit}.\n\n"
             f"THE BUILDER'S REPORT\n{report[:2500]}\n\nTHE BRIEF\n{(build.get('description') or '')[:6000]}\n\n"
-            "List BLOCKING and NOTES, and end with one line: VERDICT: PASS or VERDICT: FAIL."
+            + (f"This is round {round_no}: the job was sent back to its builder after an earlier check, and its thread "
+               "says what failed then.\n\n" if round_no > 1 else '')
+            + findings.ASK
             + (f"\n\n<!-- built-on: {model} -->" if model else '')),
     })
     print(f"opened the check of {build['identifier']} for {crew.name(who)}")
     return True
 
 
-def open_fix(crew, company, build, check, verdict, commit, rounds):
-    brief = (build.get('description') or '').split('\n\nFIX ROUND ')[0]
-    title = FIX.sub('', build['title'])
-    write('POST', f'/companies/{company}/issues', {
-        'title': f"Fix {rounds + 1} of {title}"[:190], 'status': 'todo', 'priority': build.get('priority') or 'medium',
-        'projectId': build.get('projectId'), 'assigneeAgentId': build['assigneeAgentId'],
-        **({'parentId': build['parentId']} if build.get('parentId') else {}),
-        'executionWorkspacePreference': 'isolated_workspace',
-        'executionWorkspaceSettings': {'mode': 'isolated_workspace', 'workspaceStrategy': {'type': 'git_worktree', 'baseRef': commit}},
-        'description': (f"{brief}\n\nFIX ROUND {rounds + 1}\nThis continues {build['identifier']}, whose last commit is {commit}: "
-                        f"start from it (if git log does not show it, run: git checkout -B \"$(git branch --show-current)\" {commit}). "
-                        f"A check failed it. Fix every BLOCKING item below and prove each one fixed; keep what already works. "
-                        f"The check's verdict ({check['identifier']}):\n\n{verdict[:3500]}"),
-    })
-    print(f"sent {build['identifier']} back to {crew.name(build['assigneeAgentId'])}, fix round {rounds + 1}")
+def family_of(crew, agent_id, model=None):
+    """The AI family of a bot's work, for the pairing a check is counted under."""
+    agent = crew.by_id.get(agent_id) or {}
+    model = model or (agent.get('adapterConfig') or {}).get('model') or ''
+    try:
+        free_family = crew_files().free_family
+    except Exception:  # noqa: BLE001  (no crew files to read a free model's family from)
+        free_family = None
+    return findings.family(agent.get('adapterType') or '', model, free_family)
 
 
 def builds(crew, company, jobs, by_id, state):
     """Step 1: each finished build goes to its check, or its report to the lead."""
-    checked = {j.get('parentId') for j in jobs if (j.get('title') or '').startswith(CHECK)}
+    # A build is checked once per round: a job sent back is checked again once its builder closes it again.
+    checked = {}
+    for j in jobs:
+        if (j.get('title') or '').startswith(CHECK) and j.get('parentId'):
+            found = ROUND.match(j.get('title') or '')
+            checked[j['parentId']] = max(checked.get(j['parentId'], 0), int(found.group(1)) if found else 1)
     for job in jobs:
         title = job.get('title') or ''
         if (job['status'] != 'done' or job.get('assigneeAgentId') not in crew.builders or title.startswith((CHECK, RULING))
-                or job['id'] in state['builds'] or job['id'] in checked):
+                or job['id'] in state['builds']):
             continue
+        round_no = 1
+        if job['id'] in checked:
+            round_no = send_back.rounds(call('GET', f"/issues/{job['id']}/comments")) + 1
+            if round_no <= checked[job['id']]:
+                state['builds'][job['id']] = int(time.time())
+                continue
         report = report_of(job['id'])
         outcome, change, commit = kept(report)
         if not outcome:
@@ -231,7 +245,7 @@ def builds(crew, company, jobs, by_id, state):
         elif change == 'NONE' or not commit:
             tell_lead(crew, company, job, by_id, f"{job['identifier']} ({title}) finished with nothing kept in the project "
                       f"(OUTCOME: {outcome}), so it needs no check. Its report:\n\n{report[:2500]}", f"report-{job['id']}")
-        elif not open_check(crew, company, job, report, commit):
+        elif not open_check(crew, company, job, report, commit, round_no):
             tell_lead(crew, company, job, by_id, f"{job['identifier']} ({title}) is built (commit {commit}) but no bot that checks "
                       "is on, so it is unchecked. Tell the owner what is ready and that nobody checked it.", f"unchecked-{job['id']}")
         state['builds'][job['id']] = int(time.time())
@@ -247,24 +261,45 @@ def checks(crew, company, jobs, by_id, state):
             state['checks'][check['id']] = int(time.time())
             continue
         verdict_text = report_of(check['id'])
-        verdict = (last(VERDICT, verdict_text) or '').upper()
+        found = findings.read(verdict_text)
+        verdict = found.effective
         commit = kept(report_of(build['id']))[2]
-        rounds = int((FIX.findall(build.get('title') or '') or ['0'])[0])
-        if verdict == 'PASS':
+        comments = call('GET', f"/issues/{build['id']}/comments")
+        rounds = send_back.rounds(comments)
+        pair = findings.direction(family_of(crew, build.get('assigneeAgentId'), built_on(build, company)),
+                                  family_of(crew, check.get('assigneeAgentId')))['pair']
+        if verdict and not DRY:
+            ledger = findings.Ledger(PAIRS)
+            ledger.verdict(pair, found, check['id'])
+            blocked = state['blocked'].get(build['id'])
+            if blocked and verdict in ('pass', 'notes'):
+                # The block before this one is overturned when this check passes the very commit it blocked.
+                if findings.false_block(blocked.get('commit'), commit, verdict):
+                    ledger.overturned(blocked.get('pair') or pair, blocked.get('check') or check['id'])
+                state['blocked'].pop(build['id'], None)
+        if verdict in ('pass', 'notes'):
             tell_lead(crew, company, build, by_id, f"{build['identifier']} ({build['title']}) passed its check ({check['identifier']}, by "
                       f"{crew.name(check.get('assigneeAgentId'))}). Its commit is {commit}. Tell the owner what is ready and on which "
                       f"branch, and ask on a card whether to merge it."
+                      + (f" {found.why()}" if verdict == 'notes' else '')
                       + (" The check ran on the same model family as the build, because no other answered: it is a second look, not an "
                          "independent check. Say that to the owner with the result, or have it checked again by another bot." if same_family(check['id']) else '')
                       + f" The check's notes, for the next brief on this code:\n\n{verdict_text[:1500]}",
                       f"pass-{check['id']}")
-        elif verdict == 'FAIL' and rounds < FIX_ROUNDS and commit and crew.on(build.get('assigneeAgentId')):
-            open_fix(crew, company, build, check, verdict_text, commit, rounds)
-        elif verdict == 'FAIL':
+        elif verdict == 'fail' and commit and crew.on(build.get('assigneeAgentId')) and rounds < SEND_BACKS:
+            proven = '\n\n'.join(found.proven) or verdict_text
+            why = (f"{check['identifier']} by {crew.name(check.get('assigneeAgentId'))}, blocking items with their proof:\n\n{proven}"
+                   + (f"\n\nNotes (not blocking):\n" + '\n'.join(found.unproven + found.notes) if found.unproven or found.notes else ''))
+            if not DRY:
+                send_back.send(call, build, 'check', why, comments=comments, most=SEND_BACKS, commit=commit, sign=SIGN)
+                state['builds'].pop(build['id'], None)
+                state['blocked'][build['id']] = {'commit': commit, 'pair': pair, 'check': check['id']}
+            print(f"sent {build['identifier']} back to {crew.name(build['assigneeAgentId'])}, round {rounds + 1} of {SEND_BACKS}")
+        elif verdict == 'fail':
             tell_lead(crew, company, build, by_id, f"{build['identifier']} ({build['title']}) failed its check"
-                      f"{' after ' + str(rounds) + ' fix round' + ('s' if rounds > 1 else '') if rounds else ''}. Do not send it back to "
-                      f"{crew.name(build.get('assigneeAgentId'))}: give it to a stronger builder from commit {commit or 'its branch'}, "
-                      f"or put the options to the owner. The verdict:\n\n{verdict_text[:3000]}", f"fail-{check['id']}")
+                      f"{' after ' + str(rounds) + ' round trip' + ('s' if rounds > 1 else '') + ' back to its builder' if rounds else ''}. "
+                      f"Do not send it back to {crew.name(build.get('assigneeAgentId'))} again: give it to a stronger builder from commit "
+                      f"{commit or 'its branch'}, or put the options to the owner. The verdict:\n\n{verdict_text[:3000]}", f"fail-{check['id']}")
         else:
             tell_lead(crew, company, build, by_id, f"The check of {build['identifier']} ({check['identifier']}) was closed without a "
                       f"VERDICT line. Read it and decide.\n\n{verdict_text[:1500]}", f"no-verdict-{check['id']}")
@@ -340,7 +375,7 @@ def one_pass(bots=None):
     crew = Crew(bots, call('GET', f'/companies/{company}/agents'))
     jobs = call('GET', f'/companies/{company}/issues?limit=100000')
     by_id = {j['id']: j for j in jobs}
-    state = {'builds': {}, 'checks': {}, 'rulings': {}, 'stuck': {}, 'woken': {}, **read_state()}
+    state = {'builds': {}, 'checks': {}, 'rulings': {}, 'stuck': {}, 'woken': {}, 'blocked': {}, **read_state()}
     first = not os.path.exists(STATE)
     if first:
         # A studio that had work before this script: what finished over an hour ago is not sent to a check now.
@@ -353,7 +388,7 @@ def one_pass(bots=None):
     rulings(crew, company, jobs, by_id, state)
     stuck(crew, company, jobs, by_id, state)
     # Only jobs the engine still lists are remembered.
-    for kind in ('builds', 'checks', 'rulings', 'stuck', 'woken'):
+    for kind in ('builds', 'checks', 'rulings', 'stuck', 'woken', 'blocked'):
         state[kind] = {k: v for k, v in state[kind].items() if k in by_id}
     if not DRY:
         with open(STATE + '.tmp', 'w', encoding='utf8') as f:

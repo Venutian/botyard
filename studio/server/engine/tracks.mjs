@@ -19,6 +19,7 @@ import { promisify } from 'node:util'
 import { ownerOnly, ownerOrScript } from './caller.mjs'
 import { askText, ownerOf } from './card-kind.mjs'
 import { Refused, addComment, createCard, createJob, note, patchJob, settleCard } from './write.mjs'
+import { readFindings } from './findings.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -500,10 +501,12 @@ export function verdictOf(text) {
 }
 
 /** Cost of the given jobs' bot runs: dollars where the tool said them, and tokens. */
-export function costOfJobs(store, jobIds) {
+export function costOfJobs(store, jobIds, { from = '', to = '' } = {}) {
   const out = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, runs: 0 }
   for (const id of jobIds.filter(Boolean)) {
-    for (const run of store.rows('SELECT usage_json FROM runs WHERE job_id = ?', id)) {
+    for (const run of store.rows('SELECT usage_json, started_at FROM runs WHERE job_id = ?', id)) {
+      // A window: the runs of one round on a job that was sent back (a run with no start time counts in the first).
+      if ((from && !(run.started_at && run.started_at >= from)) || (to && run.started_at && run.started_at >= to)) continue
       let usage = {}
       try { usage = JSON.parse(run.usage_json || '{}') || {} } catch { /* none kept */ }
       out.usd += Number(usage.costUsd) || 0
@@ -522,7 +525,13 @@ const ZERO = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, ru
 
 /** One try of a step, as it costs: its bot job's runs (read now, so a run booked late counts), or what its script said. */
 export function costOfRow(store, row) {
-  if (row.jobId) return costOfJobs(store, [row.jobId])
+  if (row.jobId) {
+    // A job sent back holds several rounds: each try counts the runs from its own start to the next try's on that job.
+    const sharers = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND job_id = ? ORDER BY created_at, try_number', row.tripId, row.jobId)
+    if (sharers.length < 2) return costOfJobs(store, [row.jobId])
+    const at = sharers.findIndex((r) => r.id === row.id)
+    return costOfJobs(store, [row.jobId], { from: at > 0 ? row.startedAt || '' : '', to: sharers[at + 1]?.startedAt || '' })
+  }
   if (row.childTripId) return costOfTrip(store, row.childTripId)
   return { ...ZERO, usd: Number(row.snapshot?.costUsd) || 0 }
 }
@@ -559,6 +568,15 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     const named = pick(step.bot) || pick(step.orBot)
     const bot = named && botOf(store, request.companyId, named)
     if (!bot) return { stuck: `Step "${step.id}" asks for a bot called "${named || step.bot}", and there is none` }
+    // Work sent back goes to the job it was built on: the same bot, branch and folder, with what failed on it, so a
+    // bot whose tool keeps sessions carries on where it was. Only a step that makes the work (it leaves a commit) is
+    // sent back so; a new job is made when there is none to go back to.
+    const earlier = row.try > 1 && inputs.findings && (step.leaves || []).includes('commit') ? ownerJob(store, trip.id, step.id, bot.id, String(inputs.base || '')) : null
+    if (earlier) {
+      const said = `Sent back to you, round ${row.try}: a later step failed. Carry on in this same job, on this same branch and folder${inputs.base ? `, from commit ${String(inputs.base).slice(0, 40)}` : ''}. Fix each blocking item below and prove each one fixed; keep what already works. If an item is wrong, do not change code for it: write NO CHANGE NEEDED: <item> and the evidence. Close the job again with your closing lines.\n\n## Findings from the last check: fix these\n${words(inputs.findings, VALUE_CHARS)}${inputs.note ? `\n\n## The owner's note\n${words(inputs.note, VALUE_CHARS)}` : ''}\n\n<!-- botyard-send-back: ${row.try - 1} ${step.id} -->`
+      patchJob(store, earlier.id, { status: 'todo', comment: said }, { now, actor: ENGINE })
+      return { ...row, status: 'working', jobId: earlier.id, jobCode: earlier.identifier, botId: bot.id, sentBack: true, startedAt: iso(now) }
+    }
     const job = createJob(store, request.companyId, {
       title: `${request.title} · ${step.title}${row.try > 1 ? ` (round ${row.try})` : ''}`.slice(0, 500), description: `${botJobText(step, inputs)}\n\n${TRACK_MARK} ${trip.id}/${step.id}/${row.try}`,
       projectId: request.projectId, parentId: request.jobId, assigneeAgentId: bot.id, status: 'todo',
@@ -604,6 +622,28 @@ async function startStep(store, trip, request, version, step, row, values, { dat
   if (missing.length) return { stuck: `Step "${step.id}" runs "${step.track}", which needs ${missing.join(', ')}` }
   const child = makeTrip(store, request, inner, innerVersion, { parentTripId: trip.id, parentStepRowId: row.id, inputs, now })
   return { ...row, status: 'working', childTripId: child.id, startedAt: iso(now) }
+}
+
+/**
+ * The job an earlier try of this step was built on, to send the work back to: made by the same bot, closed (done or
+ * blocked, never cancelled), its folder still on the disk, and holding the commit the round goes on from (a round
+ * told to start from another commit, by the owner at a gate, gets a job of its own cut from it). Null when there is
+ * none, and a new job is made.
+ */
+function ownerJob(store, tripId, stepId, botId, base = '') {
+  const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND job_id IS NOT NULL ORDER BY created_at DESC, try_number DESC', tripId, stepId)
+  const same = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
+  for (const tried of tries) {
+    if (tried.botId !== botId || !tried.jobId) continue
+    const job = store.object('SELECT raw FROM jobs WHERE id = ?', tried.jobId)
+    if (!job || !['done', 'blocked'].includes(job.status)) return null
+    const left = commitIn(tried.snapshot?.leaves?.commit) || ''
+    if (base && !same(base, left) && !same(base, job.startFrom || '')) return null
+    const place = store.object('SELECT raw FROM workspaces WHERE id = ? OR job_id = ? ORDER BY updated_at DESC LIMIT 1', job.executionWorkspaceId || '', job.id)
+    if (place?.cwd && !fs.existsSync(place.cwd)) return null
+    return job
+  }
+  return null
 }
 
 const lower = (title) => (title ? title.charAt(0).toLowerCase() + title.slice(1) : '')
@@ -864,11 +904,14 @@ async function pollStep(store, step, row, { io, now }) {
       // A run that was held (a pace or a limit) did not end well: that job is waiting its turn, and is left alone.
       const live = store.row("SELECT id FROM runs WHERE job_id = ? AND status IN ('running', 'queued') LIMIT 1", job.id)
       const last = live ? null : store.row('SELECT status, finished_at AS at FROM runs WHERE job_id = ? ORDER BY COALESCE(finished_at, started_at) DESC LIMIT 1', job.id)
-      const idle = last?.status === 'succeeded' && last.at ? now - Date.parse(last.at) : 0
+      // A job sent back for another round is idle from when it was sent back, not from its last round's run.
+      const idle = last?.status === 'succeeded' && last.at ? now - Math.max(Date.parse(last.at), Date.parse(row.startedAt) || 0) : 0
       if (idle >= LEFT_OPEN_MS) return { verdict: 'fail', leaves: {}, findings: `The bot's last run on ${job.identifier} ended ${Math.round(idle / 3_600_000)} hours ago without closing the job: no OUTCOME was left` }
       return null
     }
-    const docs = new Map(store.rows('SELECT jd.key AS key, d.body AS body FROM job_documents jd JOIN documents d ON d.id = jd.document_id WHERE jd.job_id = ?', job.id).map((d) => [d.key, d.body]))
+    // On a job sent back, what the round before left is not this round's answer: only documents written since count.
+    const docs = new Map(store.rows('SELECT jd.key AS key, d.body AS body, d.updated_at AS at FROM job_documents jd JOIN documents d ON d.id = jd.document_id WHERE jd.job_id = ?', job.id)
+      .filter((d) => !row.sentBack || !d.at || d.at >= row.startedAt).map((d) => [d.key, d.body]))
     const last = store.objects('SELECT raw FROM comments WHERE job_id = ? AND author_agent_id = ? ORDER BY position DESC LIMIT 1', job.id, job.assigneeAgentId || '')[0]
     const left = botLeft(docs, last?.body)
     // The verdict: a PASS or FAIL it said, or else its report's OUTCOME (MET or NOT MET), or else a closed job passes
@@ -876,12 +919,20 @@ async function pollStep(store, step, row, { io, now }) {
     const said = left('verdict') || left('outcome')
     const read = said ? verdictOf(said) || 'fail' : step.ruling || step.leaves.includes('verdict') ? 'fail' : 'pass'
     // ASK OWNER and STOP are a ruler's answers; from any other step they are a fail.
-    const verdict = ['ask', 'stop'].includes(read) && !step.ruling ? 'fail' : read
+    let verdict = ['ask', 'stop'].includes(read) && !step.ruling ? 'fail' : read
+    // A check's finding blocks only with its proof (findings.mjs): a FAIL that proves none of its items is read as notes.
+    // Only a FAIL the bot itself said (its verdict document or VERDICT line) is read so; a check that said no verdict
+    // stays a fail, and the track's fail line decides.
+    const saidFail = isCheck(step) && read === 'fail' && left('verdict') !== undefined && verdictOf(left('verdict')) === 'fail'
+    const checked = saidFail ? String(docs.get('verdict') || last?.body || '') : ''
+    const found = checked ? readFindings(/^\W*VERDICT:\W*FAIL\b/im.test(checked) ? checked : `VERDICT: FAIL\n${checked}`) : null
+    if (found?.effective === 'notes') verdict = 'pass'
     const leaves = {}
     for (const name of step.leaves) { const value = left(name); if (value !== undefined && value !== '') leaves[name] = words(value, VALUE_CHARS) }
     // A report line often says more than the commit (`COMMIT: 1f7431e on its-branch`): the commit is its id.
     if (leaves.commit !== undefined) leaves.commit = commitIn(leaves.commit) || leaves.commit
     if (said) leaves.verdict = words(said, VALUE_CHARS)
+    if (found?.effective === 'notes') leaves.notes = words(`${found.why}\n\n${checked}`, VALUE_CHARS)
     if (last?.body && step.leaves.includes('report') && !leaves.report) leaves.report = words(last.body, VALUE_CHARS)
     const place = store.object('SELECT raw FROM workspaces WHERE id = ? OR job_id = ? ORDER BY updated_at DESC LIMIT 1', job.executionWorkspaceId || '', job.id)
     if (place?.cwd && !leaves.workdir) leaves.workdir = place.cwd
@@ -895,7 +946,7 @@ async function pollStep(store, step, row, { io, now }) {
     if (missing.length) return { verdict: 'fail', leaves, findings: `The step's job ${job.identifier} closed but did not leave ${missing.join(', ')}` }
     // A ruling's waiver is its own line, in its verdict or its last words: kept with the try, never as a value of the trip.
     const waiver = step.ruling ? waiverIn(docs.get('waiver') ? `WAIVER: ${docs.get('waiver')}` : '') || waiverIn(docs.get('verdict')) || waiverIn(last?.body) : ''
-    return { verdict, leaves, findings: verdict === 'fail' ? words(docs.get('verdict') || last?.body || said || `The job ${job.identifier} closed without a verdict`, VALUE_CHARS) : '', ...(waiver ? { waiver } : {}) }
+    return { verdict, leaves, findings: verdict === 'fail' ? words(docs.get('verdict') || last?.body || said || `The job ${job.identifier} closed without a verdict`, VALUE_CHARS) : '', ...(waiver ? { waiver } : {}), ...(found?.effective === 'notes' ? { demoted: found.why } : {}) }
   }
   if (step.kind === 'script') {
     const result = readJson(path.join(row.folder, 'result.json'))
@@ -1070,8 +1121,9 @@ function finish(store, trip, request, now) {
   putRequest(store, { ...request, status: 'done', finishedAt: iso(now) }, now)
   // Earlier rounds of a step that makes a commit were replaced by the round that landed: their jobs are closed as
   // superseded, so a "done, not in main" measure does not list them. Their branches are left as they are.
+  const kept = new Set(rowsOf(store, trip.id).filter((r) => r.status !== 'stale' && r.jobId).map((r) => r.jobId))
   for (const row of rowsOf(store, trip.id)) {
-    if (row.status !== 'stale' || !row.jobId) continue
+    if (row.status !== 'stale' || !row.jobId || kept.has(row.jobId)) continue
     const step = versionOf(store, trip.trackId, trip.version)?.steps.find((s) => s.id === row.stepId)
     const old = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!step?.leaves.includes('commit') || old?.status !== 'done') continue
@@ -1141,7 +1193,7 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'working') {
     const result = await pollStep(store, step, row, ctx)
     if (!result) return false
-    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}) }
+    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
     putRow(store, row, now)
     if (step.onlyFor === 'public') recordReview(store, request, trip, step, row, now)
@@ -1194,6 +1246,8 @@ export function settleLeftovers(store, { now = Date.now() } = {}) {
   for (const row of ended) {
     const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!job || ['done', 'cancelled'].includes(job.status)) continue
+    // A job sent back for another round is at work again under a newer try: it is not left over.
+    if (store.row("SELECT id FROM trip_steps WHERE job_id = ? AND status IN ('working', 'waiting') LIMIT 1", job.id)) continue
     const why = row.status === 'passed' ? 'its round passed' : row.status === 'stale' ? 'the work went back to an earlier step' : `its round ended NOT MET${row.snapshot?.findings ? `: ${words(String(row.snapshot.findings).split('\n')[0], 300)}` : ''}`
     addComment(store, job.id, { body: `Closed by the track: ${why}. The track goes on in a later round or step; this job holds nothing more to do.` }, { now, actor: ENGINE, quiet: true })
     patchJob(store, job.id, { status: 'cancelled' }, { now, actor: ENGINE })

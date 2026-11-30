@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { startEngine } from '../server/engine/main.mjs'
 import { fillSampleYard } from '../tools/sample-yard.mjs'
+import { readRework } from '../server/lib/crew.mjs'
 import { EDGE_KINDS, WINDOWS, authorOf, buildFlow, changeStamp, crewFlow, dropFlow, keptAnswer, needsList, outcomeOf, weekStartOf, withWeek } from '../server/lib/flow.mjs'
 import { waitingCount as serverCount } from '../server/lib/cards.mjs'
 import { studioSummary } from '../server/lib/engine.mjs'
@@ -252,4 +253,18 @@ test('"Now" holds only the work in hand: jobs a bot is on, what was said on them
     for (const m of e.messages) if (m.job && jobs.has(m.job.id)) assert.equal(jobs.get(m.job.id).status, 'in_progress', `${e.id}: ${m.job.title} is in hand`)
   }
   assert.ok(now.edges.some((e) => e.kind === 'card'), 'the cards that wait are there')
+})
+
+test('merged without rework from rework.json reaches the bot on the map, its sentence and the Crew sheet', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-rework-'))
+  fs.writeFileSync(path.join(dir, 'rework.json'), JSON.stringify({ days: 7, bots: { Builder: { merged: 4, firstTry: 3, reworked: 1, roundTrips: 2, share: 0.75 }, Bad: 'x' } }))
+  const read = readRework(dir)
+  assert.deepEqual(read, { Builder: { merged: 4, firstTry: 3, reworked: 1, roundTrips: 2, share: 0.75 } })
+  assert.deepEqual(readRework(path.join(dir, 'none')), {})
+  const flow = buildFlow({ agents: [{ id: 'b1', name: 'Builder', adapterType: 'opencode_local', status: 'idle', adapterConfig: { model: 'm' } }, { id: 'b2', name: 'Other', adapterType: 'opencode_local', status: 'idle', adapterConfig: {} }], rework: read, now: Date.parse('2026-11-30T12:00:00Z') })
+  const node = flow.nodes.find((n) => n.id === 'b1')
+  assert.deepEqual(node.firstTry, { merged: 4, first: 3 })
+  assert.equal(flow.nodes.find((n) => n.id === 'b2').firstTry, undefined, 'nothing said for a bot with nothing merged')
+  assert.match(nodeSentence(node, flow.nodes), /3 of 4 merged without rework\./)
+  assert.deepEqual(withWeek({ bots: [{ id: 'b1', name: 'Builder' }] }, flow).bots[0].firstTry, { merged: 4, first: 3 })
 })

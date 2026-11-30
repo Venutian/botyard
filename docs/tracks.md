@@ -44,7 +44,14 @@ step's snapshot. A later step reads the newest value of each name.
 
 - A line goes `from` one step `to` another, `on` pass, fail or always.
 - A **back-line** goes to an earlier step on a fail. It hands over the failing step's findings,
-  and has `rounds`: how many times it may be taken in one trip. Past its rounds the trip takes its
+  and has `rounds`: how many times it may be taken in one trip. When the earlier step makes the work (it
+  leaves a `commit`), the work goes back to the job that step was built on: the same bot, branch and
+  folder, with the findings written on it, so a bot whose tool keeps sessions carries on where it was. A
+  new job is made only when that job is gone, was cancelled, or the round must start from another commit.
+- **A check blocks only with proof.** A check step's FAIL holds only when one of its blocking items
+  carries a failing test or the command it ran and what that printed (`engine/findings.mjs`, the same rule
+  as `crew/findings.py`). A FAIL that proves nothing is read as notes: the step passes, and the notes are
+  kept with its try (`notes`) for the next brief. Past its rounds the trip takes its
   `then` step instead, which must be a gate or a ruling step (a bot asked to decide).
 - **A track cannot end on a fail with nothing after it.** Every step that can fail has a fail line;
   a track that breaks this is refused when it is saved.

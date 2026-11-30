@@ -56,7 +56,7 @@ export function botsScreen(list, live, face) {
       <td><span class="state ${stateClass(b)}">${doing}</span></td>
       <td class="opt"><span>${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}</span><small>${esc(b.why)}</small></td>
       <td class="n">${b.claudeShare === null || b.claudeShare === undefined ? '<span class="dim">Not on Claude</span>' : `<b>${pct(b.claudeShare)}</b>`}</td>
-      <td class="n">${b.met || b.notMet ? `<span class="${b.notMet > b.met ? 'bad' : ''}">${b.met} met, ${b.notMet} not met</span>` : '<span class="dim">None yet</span>'}</td>
+      <td class="n">${b.met || b.notMet ? `<span class="${b.notMet > b.met ? 'bad' : ''}">${b.met} met, ${b.notMet} not met</span>` : '<span class="dim">None yet</span>'}${b.firstTry?.merged ? `<small>${b.firstTry.first} of ${b.firstTry.merged} merged without rework</small>` : ''}</td>
       <td class="n wk opt">${tokens(b.weekTokensAll ?? b.tokensWeek)}</td>
       <td class="opt">${wasteCell(b.waste)}</td>
     </tr>`

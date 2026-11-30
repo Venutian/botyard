@@ -40,11 +40,13 @@ class Engine:
         return job
 
     def report(self, job, text, status='done'):
-        self.comments.setdefault(job['id'], []).append({'body': text, 'authorAgentId': job['assigneeAgentId'], 'createdAt': f'{len(self.comments):04}'})
+        thread = self.comments.setdefault(job['id'], [])
+        thread.append({'body': text, 'authorAgentId': job['assigneeAgentId'], 'createdAt': f'9{len(thread):04}'})
         job['status'] = status
 
     def said_to_lead(self):
-        return [c['body'] for comments in self.comments.values() for c in comments if 'botyard-script: pipeline' in c['body']]
+        return [c['body'] for comments in self.comments.values() for c in comments
+                if 'botyard-script: pipeline' in c['body'] and 'botyard-send-back' not in c['body']]
 
     def call(self, method, path, body=None):
         if method == 'GET' and path.endswith('/agents'):
@@ -65,12 +67,19 @@ class Engine:
             if not any(c.get('clientRequestId') == body.get('clientRequestId') for c in thread):
                 thread.append({**body, 'createdAt': 'x'})
             return {}
+        if method == 'PATCH' and path.startswith('/issues/'):
+            job = self.jobs[path.split('/')[2]]
+            if body.get('comment'):
+                self.comments.setdefault(job['id'], []).append({'body': body['comment'], 'createdAt': f'9{len(self.comments.get(job["id"], [])):04}'})
+            job.update({k: v for k, v in body.items() if k != 'comment'})
+            return job
         if method == 'POST' and path.endswith('/wakeup'):
             self.wakes.append((path.split('/')[2], body['payload']['issueId']))
             return {}
         raise AssertionError(f'unexpected call {method} {path}')
 
 
+PROVEN_FAIL = 'BLOCKING\n1. it prints yesterday.\n   RUN: python3 hello.py\n   GOT: 1999-12-31\nVERDICT: FAIL'
 BUILT = 'hello.py prints the date.\n\nOUTCOME: MET\nCHANGE: SMALL\nCOMMIT: 0123456789abcdef0123456789abcdef01234567 LH-2-hello'
 
 
@@ -80,6 +89,7 @@ class Pipeline(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         pipeline.call = self.engine.call
         pipeline.STATE = os.path.join(self.dir, 'pipeline.json')
+        pipeline.PAIRS = os.path.join(self.dir, 'check-pairs.json')
         pipeline.DRY = False
         pipeline.botyard_home.studio_id = lambda env=None: 'studio-1'
         self.addCleanup(setattr, pipeline, 'DRY', False)
@@ -125,26 +135,56 @@ class Pipeline(unittest.TestCase):
         self.go()
         self.assertEqual(self.titled(f"Check {again['identifier']}")[0]['assigneeAgentId'], 'checker')
 
-    def test_a_failed_check_goes_back_to_the_builder_once_then_to_the_lead(self):
+    def test_a_proven_fail_goes_back_to_the_same_job_three_times_then_to_the_lead(self):
         self.engine.report(self.build, BUILT)
         self.go()
-        self.engine.report(self.titled('Check ')[0], 'BLOCKING: it prints yesterday.\nVERDICT: FAIL')
+        for n in (1, 2, 3):
+            check = self.titled('Check ')[-1]
+            self.assertEqual(check['title'], f"Check LH-2{' (round ' + str(n) + ')' if n > 1 else ''}: Lighthouse: a hello script")
+            self.engine.report(check, PROVEN_FAIL)
+            self.go()
+            self.go()
+            self.assertEqual(self.titled('Fix '), [], 'no new job is opened for a fix')
+            self.assertEqual((self.build['status'], self.build['assigneeAgentId']), ('todo', 'builder'), 'the same job goes back to its builder')
+            sent = self.engine.comments[self.build['id']][-1]['body']
+            self.assertIn(f'round {n} of 3', sent)
+            self.assertIn('it prints yesterday', sent)
+            self.assertIn('0123456789abcdef', sent, "it carries on from the build's commit")
+            self.assertEqual(self.engine.said_to_lead(), [])
+            self.engine.report(self.build, BUILT)
+            self.go()
+        self.assertEqual(len(self.titled('Check ')), 4, 'each round is checked again')
+        self.engine.report(self.titled('Check ')[-1], PROVEN_FAIL)
         self.go()
         self.go()
-        (fix,) = self.titled('Fix ')
-        self.assertEqual((fix['title'], fix['assigneeAgentId'], fix['parentId']), ('Fix 1 of Lighthouse: a hello script', 'builder', self.plan['id']))
-        self.assertIn('it prints yesterday', fix['description'])
-        self.assertIn('0123456789abcdef', fix['description'], 'it starts from the build\'s commit')
-        self.assertEqual(self.engine.said_to_lead(), [])
-        self.engine.report(fix, BUILT)
-        self.go()
-        self.engine.report(self.titled('Check LH-4')[0], 'BLOCKING: still yesterday.\nVERDICT: FAIL')
-        self.go()
-        self.go()
-        self.assertEqual(len(self.titled('Fix ')), 1, 'never a second round by script')
+        self.assertEqual(self.build['status'], 'done', 'not sent back a fourth time')
         (told,) = self.engine.said_to_lead()
-        self.assertIn('failed its check after 1 fix round', told)
+        self.assertIn('failed its check after 3 round trips', told)
         self.assertIn('Do not send it back to Builder', told)
+
+    def test_a_fail_with_no_proof_is_read_as_notes_and_goes_on_like_a_pass(self):
+        self.engine.report(self.build, BUILT)
+        self.go()
+        self.engine.report(self.titled('Check ')[0], 'BLOCKING\n1. I suspect it prints yesterday.\nVERDICT: FAIL')
+        self.go()
+        self.assertEqual(self.build['status'], 'done')
+        (told,) = self.engine.said_to_lead()
+        self.assertIn('passed its check', told)
+        self.assertIn('none of its 1 blocking item(s) carried a failing test or a reproduction', told)
+        pairs = pipeline.findings.Ledger(pipeline.PAIRS).rows()
+        self.assertEqual([(r['pair'], r['checks'], r['demoted'], r['blocks']) for r in pairs], [('free>free', 1, 1, 0)])
+
+    def test_a_block_the_next_check_passes_with_no_change_is_counted_as_overturned(self):
+        self.engine.report(self.build, BUILT)
+        self.go()
+        self.engine.report(self.titled('Check ')[0], PROVEN_FAIL)
+        self.go()
+        self.engine.report(self.build, 'NO CHANGE NEEDED: 1, it prints today.\n\n' + BUILT)
+        self.go()
+        self.engine.report(self.titled('Check ')[-1], 'BLOCKING\nnone\nVERDICT: PASS')
+        self.go()
+        (row,) = pipeline.findings.Ledger(pipeline.PAIRS).rows()
+        self.assertEqual((row['checks'], row['blocks'], row['passes'], row['overturned']), (2, 1, 1, 1))
 
     def test_a_build_that_kept_nothing_or_said_nothing_gets_no_check_and_the_lead_is_told(self):
         self.engine.report(self.build, 'Measured it: 40 ms.\n\nOUTCOME: REPORT ONLY\nCHANGE: NONE\nCOMMIT: none')

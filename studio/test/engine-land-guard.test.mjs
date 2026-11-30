@@ -15,6 +15,8 @@ import { BUILD_TRACK, coversReview, landGuard, rerunTrip, saveTrack, startReques
 const OWNER = { user: 'local-board' }
 const T0 = Date.parse('2026-11-25T09:00:00Z')
 const LAND = 'node "$BOTYARD_TRACK_TOOLS/land.mjs"'
+// A check's FAIL blocks only with its proof (findings.mjs): these checks carry the command and what it printed.
+const PROOF = '\nRUN: node test/lamp.test.mjs\nGOT: 1 failed: test/lamp.test.mjs'
 
 /** Build, check, ruling, scored review (public work only), land. The ruling's pass goes straight to land. */
 const GUARDED = {
@@ -75,7 +77,7 @@ test('a trip whose check failed cannot land on a ruling\'s plain PASS: it is ref
   const y = yard(['src/lamp.mjs'])
   await y.tick()
   await y.says('build', { commit: 'aaa1111' })
-  await y.says('check', { verdict: 'VERDICT: FAIL. The lamp does not light.' })
+  await y.says('check', { verdict: 'VERDICT: FAIL. The lamp does not light.' + PROOF })
   await y.says('rule', { verdict: 'VERDICT: PASS. Good enough.' })
   assert.deepEqual(y.landed, [], 'nothing was merged')
   const trip = y.trip()
@@ -99,7 +101,7 @@ test('a waived one can land: the ruling says WAIVER in a line of its own, and th
   const y = yard(['src/lamp.mjs'])
   await y.tick()
   await y.says('build', { commit: 'aaa1111' })
-  await y.says('check', { verdict: 'VERDICT: FAIL. The lamp flickers once on start.' })
+  await y.says('check', { verdict: 'VERDICT: FAIL. The lamp flickers once on start.' + PROOF })
   await y.says('rule', { verdict: 'VERDICT: PASS\n\nWAIVER: the check; the flicker is in the test rig, not the lamp.' })
   assert.deepEqual(y.landed, ['aaa1111'])
   const trip = y.trip()
@@ -119,7 +121,7 @@ test('a refused trip lands once the ruling waives it; a ruling that never does l
   const y = yard(['src/lamp.mjs'])
   await y.tick()
   await y.says('build', { commit: 'aaa1111' })
-  await y.says('check', { verdict: 'FAIL: wrong colour' })
+  await y.says('check', { verdict: 'FAIL: wrong colour' + PROOF })
   await y.says('rule', { verdict: 'PASS' })
   await y.says('rule', { verdict: 'PASS\nWAIVER: the check, the colour is as the brief says' })
   assert.deepEqual(y.landed, ['aaa1111'])
@@ -128,7 +130,7 @@ test('a refused trip lands once the ruling waives it; a ruling that never does l
   const z = yard(['src/lamp.mjs'])
   await z.tick()
   await z.says('build', { commit: 'aaa1111' })
-  await z.says('check', { verdict: 'FAIL: wrong colour' })
+  await z.says('check', { verdict: 'FAIL: wrong colour' + PROOF })
   for (let round = 0; round < 5; round++) await z.says('rule', { verdict: 'PASS' })
   assert.deepEqual(z.landed, [])
   assert.equal(z.trip().status, 'stuck')
@@ -140,7 +142,7 @@ test('a public trip without a review row cannot land: the review starts by itsel
   const y = yard(['site/index.html'])
   await y.tick()
   await y.says('build', { commit: 'aaa1111' })
-  await y.says('check', { verdict: 'FAIL: the footer link is dead' })
+  await y.says('check', { verdict: 'FAIL: the footer link is dead' + PROOF })
   // The ruling waives the check and sends it to land, past the review step.
   await y.says('rule', { verdict: 'PASS\nWAIVER: the check, the dead link is on a page that is going away' })
   assert.deepEqual(y.landed, [], 'not merged: the public will see it and nobody scored it')

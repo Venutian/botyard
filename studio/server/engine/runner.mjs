@@ -25,6 +25,7 @@ import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings } from './boundary.mjs'
+import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
 const run = promisify(execFile)
@@ -292,7 +293,7 @@ export function spinning(store, job) {
   return true
 }
 
-function hold(store, wake, agent, job) {
+function hold(store, wake, agent, job, ctx = {}) {
   if (!agent) return { skip: 'That bot no longer exists' }
   if (agent.status === 'terminated') return { skip: 'That bot was removed' }
   if (!canRun(agent)) return { skip: `Botyard's engine cannot start a ${agent.adapterType} bot yet` }
@@ -304,6 +305,9 @@ function hold(store, wake, agent, job) {
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
   if (liveRuns(store, 'job_id = ?', job.id).length) return { wait: 'A run is already going on this job' }
   if (liveRuns(store, 'agent_id = ?', agent.id).length >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
+  // A budget pauses the work instead of only saying so (watch.mjs): the wake waits until the reason is gone.
+  const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
+  if (over) return { wait: over.why, budget: over }
   return {}
 }
 
@@ -456,9 +460,10 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const agent = store.object('SELECT raw FROM agents WHERE id = ?', made.agentId) || {}
   const log = readLog(path.join(runLogsDir(dataDir), made.logRef || ''))
   const read = readOutput(agent.adapterType, log.lines)
-  const status = result.cancelled ? 'cancelled' : result.timedOut ? 'timed_out' : result.exitCode === 0 && !read.failed ? 'succeeded' : 'failed'
+  const status = made.quietStop ? 'cancelled' : result.cancelled ? 'cancelled' : result.timedOut ? 'timed_out' : result.exitCode === 0 && !read.failed ? 'succeeded' : 'failed'
   const held = /Held by the free pace/i.test(log.stderr)
   const why = status === 'succeeded' ? null
+    : made.quietStop ? `Stopped: no sign of life for ${made.quietStop.minutes} minutes (no output, no work on the processor)`
     : result.cancelled ? 'Cancelled'
       : result.timedOut ? 'It was stopped at its time limit'
         : read.why || result.error || (log.stderr.trim().split('\n').at(-1) || '').slice(0, 400) || (result.lost ? 'Its keeper stopped without leaving a result' : `The tool ended with code ${result.exitCode}`)
@@ -468,7 +473,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const usage = ownShare(agent.adapterType, reported, made.sessionIdBefore ? lastPrinted(store, made.agentId, made.sessionIdBefore, made.createdAt) : null)
   const done = {
     ...made, status, finishedAt: result.finishedAt || iso(now), exitCode: result.exitCode ?? null, signal: result.signal || null,
-    error: why, errorCode: status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : 'adapter_failed') : null,
+    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
     logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: log.stderr, updatedAt: iso(now),
   }
@@ -491,6 +496,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   })
   dropToken(store, made.id)
   answerInChat(store, made, job, status, read.said, now)
+  if (made.quietStop) afterQuietStop(store, made, job, now)
   // A run that failed because the session it was to carry on is gone is tried once more from a fresh one.
   if (status === 'failed' && made.sessionIdBefore && !read.session && sessionIsGone(`${why}\n${log.stderr}\n${log.stdout}`) && job && !['done', 'cancelled'].includes(job.status)) {
     store.tx(() => {
@@ -503,6 +509,33 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     })
   }
   return done
+}
+
+/**
+ * A run stopped for being quiet is started again once on the same job (same folder, same session); a second quiet
+ * stop on the job within a day blocks it with the reason, so the lead gives it to another bot or decides.
+ */
+function afterQuietStop(store, made, job, now) {
+  if (!job || ['done', 'cancelled', 'blocked'].includes(job.status)) return
+  const actor = { user: 'engine:runs' }
+  if (quietStopsOn(store, job.id, now) <= 1) {
+    addComment(store, job.id, { body: `${made.error}. Started again once on this job, in the same folder and session.` }, { now, actor, quiet: true })
+    store.put('wakes', {
+      id: randomUUID(), companyId: made.companyId, agentId: made.agentId, source: 'automation', reason: 'restart_quiet_run', status: 'queued', coalescedCount: 0,
+      payload: { issueId: job.id, quietRunId: made.id }, requestedByActorType: 'system', requestedByActorId: 'engine',
+      runId: null, requestedAt: iso(now), claimedAt: null, finishedAt: null, error: null, createdAt: iso(now), updatedAt: iso(now),
+    })
+    return
+  }
+  addComment(store, job.id, { body: `${made.error}, the second time on this job today. Not started again: blocked so the lead gives it to another bot or decides. Set it to todo to try once more.` }, { now, actor, quiet: true })
+  patchJob(store, job.id, { status: 'blocked' }, { now, actor })
+}
+
+/** A job held by a budget says so once per reason, and says nothing more until the reason changes or is gone. */
+function noteBudget(store, job, over, now) {
+  if (!job || job.budgetHold?.kind === over.kind) return
+  addComment(store, job.id, { body: `${over.why} It starts by itself when that is no longer so; the limits are in config/runs.json ("budgets").` }, { now, actor: { user: 'engine:runs' }, quiet: true })
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', job.id), budgetHold: { kind: over.kind, why: over.why, at: iso(now) } })
 }
 
 /**
@@ -543,15 +576,22 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     }
     report.finished.push(finishRun(store, made, result, { dataDir, now }))
   }
+  const settings = runSettings(dataDir)
+  // A run with no sign of life for the quiet minutes is stopped; its booking on a later turn starts it again once.
+  for (const { run: quiet, quietMinutes } of quietRuns(store, { dataDir, settings, now, io })) {
+    if (!cancelRun(store, quiet.id, { dataDir, io })) continue
+    store.put('runs', { ...quiet, quietStop: { at: iso(now), minutes: quietMinutes }, updatedAt: iso(now) })
+    ;(report.quiet ||= []).push(quiet.id)
+  }
   // The owner's conversation with a bot goes first: a message from the owner is not left behind the bot's queued
   // jobs (18 Nov: a question waited eleven minutes behind four crew jobs). Otherwise, oldest first.
-  const most = maxRunsOf(runSettings(dataDir))
+  const most = maxRunsOf(settings)
   const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued' ORDER BY requested_at")
     .map((wake) => ({ wake, job: store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '') }))
     .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)))
   for (const { wake, job } of queued) {
     const agent = store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId)
-    const held = hold(store, wake, agent, job)
+    const held = hold(store, wake, agent, job, { dataDir, settings, now })
     if (held.skip) { store.put('wakes', { ...wake, status: 'skipped', error: held.skip, finishedAt: iso(now), updatedAt: iso(now) }); report.skipped.push({ id: wake.id, why: held.skip }); continue }
     if (held.spin) {
       // The job is stopped, with the reason where its step (or its owner) reads it, instead of running a fifth time.
@@ -561,9 +601,11 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
       report.skipped.push({ id: wake.id, why: held.spin })
       continue
     }
+    if (held.budget) { noteBudget(store, job, held.budget, now); (report.held ||= []).push({ id: wake.id, why: held.budget.why }) }
     if (held.wait) continue
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
     if (most > 0 && !job?.conversationAgentId && liveRuns(store, '1 = 1').length >= most) { report.waiting = (report.waiting || 0) + 1; continue }
+    if (job?.budgetHold) { const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id); delete fresh.budgetHold; store.put('jobs', fresh) }
     try {
       report.started.push(await startRun(store, wake, { dataDir, apiUrl, io, now, env }))
     } catch (err) {

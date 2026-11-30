@@ -134,13 +134,24 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   refusing, not a rule the bot is asked to follow.
 - **How many at once.** `maxRuns` holds the whole crew to that many runs; a chat with the owner is
   never held by it. 0, the default, leaves only each bot's own limit.
+- **Budgets** (`engine/watch.mjs`). A wake does not start a run while its work is over budget: the paid
+  AIs' tokens (input and output, cached input not counted) for the job, for the track request it is part
+  of, and for the bot over the last `botHours`. Runs still going count as far as their logs go, so the
+  stop does not wait for a long run to end. Free models are never held. At Sprint (the pace the token
+  guard writes into `config/guard-state.json`) the bot limit is lifted, as Sprint lifts the weekly Claude
+  cap; the job and track limits stay. The job says why once, the crew's health lists it, and it starts by
+  itself when the reason is gone. The defaults are well above a heavy day; 0 turns a limit off.
+- **Quiet runs.** A run is alive while its log grows or its programs use the processor. One with no sign
+  of life for `quietMinutes` (45) is stopped and started again once on the same job, folder and session; a
+  second quiet stop on the job within a day blocks the job with the reason, for the lead. 0 turns it off.
 
 Settings are in `config/runs.json` in Botyard's home, all optional:
 
 ```json
 { "memoryGb": 12, "swapGb": 2, "tasks": 8192, "browsers": 8, "endGraceSec": 30, "maxRuns": 0,
   "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] },
-  "showTo": { "~/private": ["Name Of One Bot"] }, "bounded": true }
+  "showTo": { "~/private": ["Name Of One Bot"] }, "bounded": true, "quietMinutes": 45,
+  "budgets": { "job": 20000000, "track": 60000000, "bot": 50000000, "botHours": 24, "liftAt": ["sprint"] } }
 ```
 
 `showTo` leaves a hidden place open to the bots named for it, by exact name: the one bot whose job

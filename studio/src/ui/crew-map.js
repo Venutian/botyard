@@ -65,7 +65,8 @@ export function nodeSentence(node, nodes) {
   const copies = node.copies?.length > 1 ? ` On ${node.on}, one of ${node.copies.length} copies.` : ''
   const share = node.week?.share === null || node.week?.share === undefined ? '' : ` ${pct(node.week.share)} of the Claude week.`
   const met = node.met || node.notMet ? ` ${node.met} met, ${node.notMet} not met this week.` : ''
-  return `${node.name}, ${node.roleName.toLowerCase()}, ${node.model}.${copies} ${STATUS[node.status] || node.status}. ${job} Answers to ${boss ? (boss.kind === 'owner' ? 'you' : boss.name) : 'nobody'}. ${plural(node.runsToday, 'run')} today.${share}${met}`
+  const first = node.firstTry?.merged ? ` ${node.firstTry.first} of ${node.firstTry.merged} merged without rework.` : ''
+  return `${node.name}, ${node.roleName.toLowerCase()}, ${node.model}.${copies} ${STATUS[node.status] || node.status}. ${job} Answers to ${boss ? (boss.kind === 'owner' ? 'you' : boss.name) : 'nobody'}. ${plural(node.runsToday, 'run')} today.${share}${met}${first}`
 }
 
 /** A line, said in one sentence. */
