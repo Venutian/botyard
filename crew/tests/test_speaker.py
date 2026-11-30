@@ -150,6 +150,16 @@ class TheOwnersMusicComesFirst(unittest.TestCase):
         self.assertFalse(sp.busy(self.cast(None)))
         self.assertFalse(sp.busy(self.cast('E8C28D3C')))
 
+    def player(self, title, state):
+        return types.SimpleNamespace(status=types.SimpleNamespace(app_id='CC1AD845'),
+                                     media_controller=types.SimpleNamespace(status=types.SimpleNamespace(title=title, player_state=state)))
+
+    def test_the_plain_player_is_busy_only_with_someone_elses_sound(self):
+        self.assertTrue(sp.busy(self.player('A podcast', 'PLAYING')))
+        self.assertTrue(sp.busy(self.player('A podcast', 'PAUSED')))
+        self.assertFalse(sp.busy(self.player('Botyard', 'PLAYING')))  # our own, left from a stopped run
+        self.assertFalse(sp.busy(self.player('', 'IDLE')))
+
     def test_a_busy_speaker_is_not_spoken_over(self):
         conf = dict(sp.DEFAULTS, speaker='Kitchen')
         played = []

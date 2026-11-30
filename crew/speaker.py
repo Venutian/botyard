@@ -283,7 +283,9 @@ def serve_once(path, host, seconds=SERVE_FOR_S):
 
     server = ThreadingHTTPServer((host, 0), One)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    threading.Timer(seconds, server.shutdown).start()
+    stop = threading.Timer(seconds, server.shutdown)
+    stop.daemon = True  # never keeps the process alive after the sound is said
+    stop.start()
     return f'http://{host}:{server.server_address[1]}/{token}.wav'
 
 
@@ -313,9 +315,23 @@ def connect(target, timeout=12):
         browser.stop_discovery()
 
 
+MEDIA_RECEIVER = 'CC1AD845'
+TITLE = 'Botyard'
+
+
 def busy(cast):
-    """Something of the owner's is on the speaker: an app other than the idle screen."""
-    return cast.status is not None and cast.status.app_id not in IDLE_APPS
+    """Something of the owner's is on the speaker: an app other than the idle screen. The plain media player
+    counts as free only when it holds nothing, or only Botyard's own sound (a run that stopped half-way)."""
+    if cast.status is None or cast.status.app_id in IDLE_APPS:
+        return False
+    if cast.status.app_id != MEDIA_RECEIVER:
+        return True
+    media = getattr(cast, 'media_controller', None)
+    status = getattr(media, 'status', None)
+    if status is None:
+        return False
+    ours = (status.title or '') == TITLE
+    return not ours and status.player_state in ('PLAYING', 'BUFFERING', 'PAUSED')
 
 
 def play(cast, url, volume, log=print):
@@ -323,7 +339,7 @@ def play(cast, url, volume, log=print):
     mc = cast.media_controller
     before = cast.status.volume_level if cast.status else None
     cast.set_volume(volume)
-    mc.play_media(url, 'audio/wav', title='Botyard')
+    mc.play_media(url, 'audio/wav', title=TITLE)
     mc.block_until_active(timeout=10)
     started = time.time()
     playing_seen = False
@@ -335,7 +351,7 @@ def play(cast, url, volume, log=print):
         elif playing_seen and state in ('IDLE', ''):
             break
         # Someone cast something over us: theirs wins, we leave it be.
-        if cast.status and cast.status.app_id not in IDLE_APPS | {'CC1AD845'}:
+        if cast.status and cast.status.app_id not in IDLE_APPS | {MEDIA_RECEIVER}:
             log('speaker: something else started on the speaker; leaving it')
             return True
     try:
