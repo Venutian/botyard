@@ -30,7 +30,7 @@ import { crewLooks, roleOf } from './looks.mjs'
 import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
 import { readCrewFiles, kindOf, workName } from './manager.mjs'
-import { readRested } from './crew.mjs'
+import { readRested, readRework } from './crew.mjs'
 import { waitingCount } from './cards.mjs'
 import { call, companyId, crewOf, orElse, plainTitle, refOf, withRefs } from './engine.mjs'
 
@@ -136,7 +136,7 @@ export function buildFlow(input) {
   }, on)
 }
 
-function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], live = [], runs = [], comments = new Map(), needs = [], blockers = new Map(), costs = { week: [], weekStart: 0 }, guard = {}, rested = {}, window = '24h', now = Date.now() }, copyOn) {
+function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], live = [], runs = [], comments = new Map(), needs = [], blockers = new Map(), costs = { week: [], weekStart: 0 }, guard = {}, rested = {}, rework = {}, window = '24h', now = Date.now() }, copyOn) {
   const span = WINDOWS[window] ? window : '24h'
   // A chat with a bot is a job of its own in the engine, listed apart from the work.
   const known = new Set(jobs.map((i) => i.id))
@@ -381,6 +381,8 @@ function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], liv
       week: { tokens: own, share: claude && claudeWeek ? own / claudeWeek : claude ? 0 : null },
       met: tally.get(agent.id)?.met || 0,
       notMet: tally.get(agent.id)?.notMet || 0,
+      // Merged without rework (crew/rework.py): of the work it built that reached main, how much needed no round trip back.
+      ...(rework[agent.name]?.merged ? { firstTry: { merged: rework[agent.name].merged, first: rework[agent.name].firstTry } } : {}),
     })
   }
   for (const [id, s] of [...scripts].sort((a, b) => b[1].count - a[1].count)) nodes.push({ id, kind: 'script', name: s.name, role: 'script', roleName: 'Script', notices: s.count, last: s.last })
@@ -538,7 +540,7 @@ export async function crewFlow({ window = '24h', needs, folder = crewFolder(), n
     ])
     return buildFlow({
       agents, issues, chats, projects: projects.filter((p) => !p.archivedAt), live, runs, comments, needs: cards, blockers,
-      costs: { week, weekStart }, guard: options.guard || readGuard(guardFolder()), rested: options.rested || readRested(folder, at), window: span, now: at,
+      costs: { week, weekStart }, guard: options.guard || readGuard(guardFolder()), rested: options.rested || readRested(folder, at), rework: options.rework || readRework(folder), window: span, now: at,
     })
   })
 }
@@ -553,7 +555,7 @@ export function withWeek(list, flow) {
     ...list,
     bots: (list?.bots || []).map((b) => {
       const n = nodes.get(b.id)
-      return n ? { ...b, claudeShare: n.week?.share ?? null, weekTokensAll: n.week?.tokens || 0, met: n.met, notMet: n.notMet } : b
+      return n ? { ...b, claudeShare: n.week?.share ?? null, weekTokensAll: n.week?.tokens || 0, met: n.met, notMet: n.notMet, ...(n.firstTry ? { firstTry: n.firstTry } : {}) } : b
     }),
     weekKnown: Boolean(flow),
   }

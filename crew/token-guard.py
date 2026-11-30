@@ -9,10 +9,15 @@ itself, so a bot the owner paused by hand stays paused.
 
 The engine books each run with its own share of a resumed session (studio/server/engine/run-usage.mjs),
 so the runs are added up as they are.
+
+It also writes the pace in force (Sprint, Run, Jog, Walk, Crawl, Stop, from the yard's pace tool named in
+config/pc-load.json) into its state file, where the engine's budgets read it: at Sprint the per-bot budget
+is lifted, as Sprint lifts the weekly Claude cap (studio/server/engine/watch.mjs).
 """
 import importlib.util
 import json
 import os
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -87,6 +92,28 @@ def pace(reading, now=None, ceiling=WEEK_CEILING, floor=1):
     with open(PACE, 'w') as f:
         json.dump(state, f)
     return state
+
+
+LEVELS = ('sprint', 'run', 'jog', 'walk', 'crawl', 'stop')
+OLD_NAMES = {'max': 'sprint', 'turbo': 'sprint', 'none': 'run', 'light': 'jog', 'medium': 'walk', 'heavy': 'crawl', 'full': 'stop', 'pause': 'stop'}
+
+
+def pace_level(settings_file=None, run=subprocess.run):
+    """The pace in force now, as the yard's pace tool says it (`show --json`, its `now`), or '' with no tool."""
+    try:
+        with open(settings_file or f'{FOLDER}/pc-load.json') as f:
+            tool = str(json.load(f).get('tool') or '').strip()
+    except (OSError, ValueError, AttributeError):
+        return ''
+    if not tool or not os.path.isabs(tool) or not os.access(tool, os.X_OK):
+        return ''
+    try:
+        shown = json.loads(run([tool, 'show', '--json'], capture_output=True, text=True, timeout=15).stdout or '{}')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ''
+    level = str(shown.get('now') or '').strip().lower() if isinstance(shown, dict) else ''
+    level = OLD_NAMES.get(level, level)
+    return level if level in LEVELS else ''
 
 
 def call(method, path, body=None):
@@ -186,7 +213,7 @@ def main():
         print('resumed', len(paused), 'bots')
         paused = []
     with open(STATE, 'w') as f:
-        json.dump({'tripped': bool(paused), 'used': used, 'paused': paused, 'claudeWeek': week, 'why': why}, f)
+        json.dump({'tripped': bool(paused), 'used': used, 'paused': paused, 'claudeWeek': week, 'why': why, 'pace': pace_level()}, f)
 
 
 if __name__ == '__main__':

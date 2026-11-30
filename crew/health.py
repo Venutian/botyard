@@ -18,13 +18,32 @@ def load(file):
     return module
 
 
+def paused_by_budget(jobs=None):
+    """Open jobs a budget holds (studio/server/engine/watch.mjs), each with its reason: work that waits is said."""
+    if jobs is None:
+        import json
+        import urllib.request
+        import botyard_home
+        studio = botyard_home.studio_id()
+        if not studio:
+            return []
+        try:
+            with urllib.request.urlopen(f'{botyard_home.api()}/companies/{studio}/issues?limit=100000', timeout=30) as res:
+                jobs = json.loads(res.read() or b'[]')
+        except OSError:
+            return []
+    return [f"{j.get('identifier')} {(j.get('title') or '')[:60]}: {(j.get('budgetHold') or {}).get('why')}"
+            for j in jobs if j.get('budgetHold') and j.get('status') in ('todo', 'in_progress', 'blocked')]
+
+
 CHECKS = {'identity': lambda: load('identity-check.py').faults(repos=[os.path.dirname(HERE)]),
           'connectors': lambda: load('connectors-check.py').faults(),
           'not-in-main': lambda: load('not-in-main.py').faults(),
           'open-work': lambda: load('open-work-check.py').faults(),
           'notes-backup': lambda: load('brain-backup-check.py').faults(),
           'folders': lambda: load('folder-check.py').faults(),
-          'main-checkouts': lambda: load('main-checkout.py').faults(dry=True)}
+          'main-checkouts': lambda: load('main-checkout.py').faults(dry=True),
+          'paused': lambda: paused_by_budget()}
 
 
 def main():

@@ -53,6 +53,10 @@ function botDoes(store, jobId, docs, now) {
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', jobId)
   store.put('jobs', { ...job, status: 'done' })
 }
+// A check's FAIL blocks only with its proof (findings.mjs): the test's checks carry the command and what it printed.
+const PROOF = '\nRUN: node test/lamp.test.mjs\nGOT: 1 failed: test/lamp.test.mjs'
+// What a job was told: its description, and what was written on it since (a round sent back is a comment on the same job).
+const saidOn = (store, jobId) => [store.object('SELECT raw FROM jobs WHERE id = ?', jobId)?.description || '', ...store.objects('SELECT raw FROM comments WHERE job_id = ? ORDER BY position', jobId).map((c) => c.body)].join('\n')
 const workingJob = (store, tripId, stepId) => store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status = 'working'", tripId, stepId)[0]?.jobId
 
 const CREW = {
@@ -150,15 +154,19 @@ test('a request moves along its track: a failed check goes back with its finding
   const check1 = workingJob(store, tripId, 'check')
   assert.ok(check1)
   store.put('runs', { id: 'r2', companyId: 'co', agentId: 'c1', issueId: check1, status: 'succeeded', usageJson: { costUsd: 0.5 } })
-  botDoes(store, check1, { verdict: 'FAIL: the lamp does not turn' }, T0)
+  botDoes(store, check1, { verdict: 'FAIL: the lamp does not turn' + PROOF }, T0)
   await tick(3)
   // Back to build, round 1, with the findings and the commit it continues.
   const build2 = workingJob(store, tripId, 'build')
   const job2 = store.object('SELECT raw FROM jobs WHERE id = ?', build2)
-  assert.match(job2.description, /the lamp does not turn/)
-  assert.match(job2.description, /Start from commit aaa1111/)
-  assert.equal(job2.startFrom, 'aaa1111')
-  assert.match(job2.title, /round 2/)
+  // The work goes back to the job it was built on: the same bot, branch and folder, with the findings on it.
+  assert.equal(build2, build1)
+  assert.equal(job2.status, 'todo')
+  assert.match(saidOn(store, build2), /Sent back to you, round 2/)
+  assert.match(saidOn(store, build2), /the lamp does not turn/)
+  assert.match(saidOn(store, build2), /from commit aaa1111/)
+  const wakes = store.objects("SELECT raw FROM wakes WHERE agent_id = 'b1'").filter((w) => w.payload.issueId === build1)
+  assert.ok(wakes.length + wakes.reduce((n, w) => n + (w.coalescedCount || 0), 0) >= 2, 'its bot is woken on it again')
   let view = tripView(store, tripId)
   assert.deepEqual(view.rounds, { 'check>build': 1 })
   assert.equal(view.steps.find((s) => s.id === 'build').tries.length, 2)
@@ -169,15 +177,15 @@ test('a request moves along its track: a failed check goes back with its finding
   testsPass = false
   await tick(4)
   assert.deepEqual(tripView(store, tripId).rounds, { 'check>build': 1, 'tests>build': 1 })
-  assert.match(store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build')).description, /3 failed/)
+  assert.match(saidOn(store, workingJob(store, tripId, 'build')), /3 failed/)
   testsPass = true
   botDoes(store, workingJob(store, tripId, 'build'), { commit: 'ccc3333' }, T0)
   await tick(5)
-  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL again' }, T0)
+  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL again' + PROOF }, T0)
   await tick(6)
   botDoes(store, workingJob(store, tripId, 'build'), { commit: 'ddd4444' }, T0)
   await tick(7)
-  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL a third time' }, T0)
+  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL a third time' + PROOF }, T0)
   await tick(8)
   // Two rounds back from the check are used: the gate decides, and shows the findings.
   view = tripView(store, tripId)
@@ -192,7 +200,7 @@ test('a request moves along its track: a failed check goes back with its finding
   answerGate(store, tripId, { action: 'approve' }, { now: T0 + 9000, actor: OWNER })
   await tick(10)
   const build5 = store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build'))
-  assert.match(build5.description, /FAIL a third time/)
+  assert.match(saidOn(store, build5.id), /FAIL a third time/)
   assert.equal(io.ran.filter((r) => r.line === 'land it').length, 0, 'nothing landed on the yes')
   botDoes(store, build5.id, { commit: 'eee5555' }, T0)
   await tick(11)
@@ -210,10 +218,13 @@ test('a request moves along its track: a failed check goes back with its finding
   const shown = getRequest(store, request.jobCode)
   assert.equal(shown.status, 'done')
   assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId).status, 'done')
-  // The build rounds the landed one replaced are closed as superseded; the round that landed stays done.
+  // Every round went back to the one build job, which landed: it stays done, and is never closed as superseded.
   const builds = store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = 'build' ORDER BY created_at", tripId)
-  assert.deepEqual(builds.map((b) => store.object('SELECT raw FROM jobs WHERE id = ?', b.jobId).status), ['cancelled', 'cancelled', 'cancelled', 'cancelled', 'done'])
-  assert.match(store.objects('SELECT raw FROM comments WHERE job_id = ?', builds[0].jobId).at(-1).body, /^Superseded: a later round of this request landed in main \(eee5555-merg/)
+  assert.equal(builds.length, 5)
+  assert.deepEqual([...new Set(builds.map((b) => b.jobId))], [build1])
+  assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', build1).status, 'done')
+  assert.ok(!store.objects('SELECT raw FROM comments WHERE job_id = ?', build1).some((c) => /^Superseded/.test(c.body)))
+  assert.equal(store.objects('SELECT raw FROM comments WHERE job_id = ?', build1).filter((c) => /botyard-send-back/.test(c.body)).length, 4)
   // Cost is added up across every step and round of the request.
   assert.equal(shown.cost.usd, 1.75)
   assert.equal(shown.cost.inputTokens, 100)
@@ -230,11 +241,11 @@ test('a blocked step fails with its words, and the next round starts from the la
   // The first build passes with a report line that names its branch after the commit.
   botDoes(store, workingJob(store, tripId, 'build'), { commit: 'aaa1111 on LH-1-build' }, T0)
   await tick(2)
-  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL: no lamp' }, T0)
+  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL: no lamp' + PROOF }, T0)
   await tick(3)
   // Round 2 starts from aaa1111, and its bot stops: blocked, nothing new built, no question for the owner.
   const round2 = workingJob(store, tripId, 'build')
-  assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', round2).startFrom, 'aaa1111')
+  assert.match(saidOn(store, round2), /from commit aaa1111/)
   const { addComment } = await import('../server/engine/write.mjs')
   addComment(store, round2, { body: 'Nothing built: the branch does not hold the work.\nCOMMIT: 1f36db3 (no new commit)' }, { now: T0, actor: { agent: 'b1' } })
   store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', round2), status: 'blocked' })
@@ -331,7 +342,7 @@ test('work the public will see cannot land without the reviewer\'s PASS; a fail 
   // The reviewer fails it: back to the build, with the findings.
   botDoes(store, review.id, { verdict: 'VERDICT: FAIL. The hero image is blurry at 375 px.' }, T0)
   await tick(4)
-  assert.match(store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build')).description, /blurry at 375 px/)
+  assert.match(saidOn(store, workingJob(store, tripId, 'build')), /blurry at 375 px/)
   assert.equal(io.ran.length, 0)
   botDoes(store, workingJob(store, tripId, 'build'), { commit: 'bbb2222' }, T0)
   await tick(5)
@@ -418,11 +429,11 @@ test('a failure past its rounds goes to the ruler, who passes it, sends it back 
     const tripId = store.row('SELECT id FROM trips').id
     botDoes(store, workingJob(store, tripId, 'build'), { commit: 'aaa1111' }, T0)
     await tick(2)
-    botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL: row 2 wrong' }, T0)
+    botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL: row 2 wrong' + PROOF }, T0)
     await tick(3)
     botDoes(store, workingJob(store, tripId, 'build'), { commit: 'bbb2222' }, T0)
     await tick(4)
-    botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL: row 2 still wrong' }, T0)
+    botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL: row 2 still wrong' + PROOF }, T0)
     await tick(5)
     // The check's round is used: the ruler is asked, the owner is not.
     assert.equal(tripView(store, tripId).current, 'rule')
@@ -438,7 +449,7 @@ test('a failure past its rounds goes to the ruler, who passes it, sends it back 
   // FAIL with a plan: back to the build, the plan as its note.
   const fail = await run('FAIL. Plan: start from bbb2222, redo row 2 with the town in frame, prove it with a capture.')
   assert.equal(tripView(fail.store, fail.tripId).current, 'build')
-  assert.match(fail.store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(fail.store, fail.tripId, 'build')).description, /redo row 2 with the town in frame/)
+  assert.match(saidOn(fail.store, workingJob(fail.store, fail.tripId, 'build')), /redo row 2 with the town in frame/)
   assert.equal(fail.store.rows('SELECT id FROM cards').length, 0)
   // STOP: the request ends, with his reason, and nothing is asked of the owner.
   const stop = await run('STOP: the kit is not worth a sixth round')
@@ -462,8 +473,8 @@ test('a ruler who sends the same work back past his own rounds stops it instead 
   const tripId = store.row('SELECT id FROM trips').id
   const fails = async (n) => {
     botDoes(store, workingJob(store, tripId, 'build'), { commit: `c${n}c${n}c${n}c` }, T0); await tick(n * 10 + 1)
-    botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL' }, T0); await tick(n * 10 + 2)
-    if (workingJob(store, tripId, 'build')) { botDoes(store, workingJob(store, tripId, 'build'), { commit: `d${n}d${n}d${n}d` }, T0); await tick(n * 10 + 3); botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL' }, T0); await tick(n * 10 + 4) }
+    botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL' + PROOF }, T0); await tick(n * 10 + 2)
+    if (workingJob(store, tripId, 'build')) { botDoes(store, workingJob(store, tripId, 'build'), { commit: `d${n}d${n}d${n}d` }, T0); await tick(n * 10 + 3); botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL' + PROOF }, T0); await tick(n * 10 + 4) }
     botDoes(store, workingJob(store, tripId, 'rule'), { verdict: 'FAIL. Try again from the last commit.' }, T0); await tick(n * 10 + 5)
   }
   await fails(1)
@@ -656,12 +667,14 @@ test('a fix round after a build that said NOT MET still starts from that build\'
   const tripId = store.row('SELECT id FROM trips').id
   botDoes(store, workingJob(store, tripId, 'build'), { commit: 'ddd4444', outcome: 'NOT MET: not deployed yet' }, T0)
   await tick()
+  // It goes back to the same job, whose branch holds that commit, and is told to go on from it.
   const round2 = store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build'))
-  assert.equal(round2.startFrom, 'ddd4444')
+  assert.match(saidOn(store, round2.id), /from commit ddd4444/)
   // The round after that goes on from the newest commit, too.
   botDoes(store, round2.id, { commit: 'eee5555', outcome: 'NOT MET' }, T0)
   await tick()
-  assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build')).startFrom, 'eee5555')
+  assert.equal(workingJob(store, tripId, 'build'), round2.id)
+  assert.match(store.objects('SELECT raw FROM comments WHERE job_id = ? ORDER BY position DESC LIMIT 1', round2.id)[0].body, /from commit eee5555/)
 })
 
 // The land step's guard (nothing lands without its passes) has its own tests: engine-land-guard.test.mjs.
@@ -784,7 +797,7 @@ test('a step is tried at most five times in a trip, whichever lines send it back
     await tick()
     const check = workingJob(store, tripId, 'check')
     if (!check) break
-    botDoes(store, check, { verdict: 'FAIL: no lamp' }, T0)
+    botDoes(store, check, { verdict: 'FAIL: no lamp' + PROOF }, T0)
     await tick()
   }
   const trip = store.object('SELECT raw FROM trips WHERE id = ?', tripId)
@@ -838,4 +851,51 @@ test('a request whose own job was cancelled stops its trip', async () => {
   assert.equal(tripView(store, tripId).status, 'stopped')
   assert.equal(getRequest(store, request.id).status, 'stopped')
   assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', step).status, 'cancelled', 'the step it held is closed')
+})
+
+test('a check that says FAIL and proves none of its findings is read as notes: the work goes on, the notes are kept', async () => {
+  const { store, dataDir } = yard()
+  saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })
+  const io = fakeIo({ 'run tests': () => ({ out: { verdict: 'pass' } }), 'land it': () => ({ out: { verdict: 'pass', leaves: { commit: 'aaa1111' } } }) })
+  startRequest(store, 'co', { track: 'crew', title: 'Add a lamp', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (n) => tickTracks(store, { dataDir, io, now: T0 + n * 1000 })
+  await tick(1)
+  const tripId = store.row('SELECT id FROM trips').id
+  botDoes(store, workingJob(store, tripId, 'build'), { commit: 'aaa1111' }, T0)
+  await tick(2)
+  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL\nBLOCKING\n1. I suspect the lamp may flicker.' }, T0)
+  await tick(3)
+  const view = tripView(store, tripId)
+  const check = view.steps.find((s) => s.id === 'check').tries[0]
+  assert.equal(check.status, 'passed')
+  assert.match(check.snapshot.leaves.notes, /none of its 1 blocking item\(s\) carried a failing test or a reproduction/)
+  assert.match(check.snapshot.demoted, /notes/)
+  assert.equal(view.steps.find((s) => s.id === 'build').tries.length, 1, 'nothing was sent back')
+  assert.ok(io.ran.some((r) => r.line === 'land it'), 'it went on to land')
+})
+
+test('a round the owner sends back from another commit gets a job of its own cut from it', async () => {
+  const { store, dataDir } = yard()
+  saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })
+  const io = fakeIo({ 'run tests': () => ({ out: { verdict: 'pass' } }) })
+  startRequest(store, 'co', { track: 'crew', title: 'Add a lamp', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (n) => tickTracks(store, { dataDir, io, now: T0 + n * 1000 })
+  await tick(1)
+  const tripId = store.row('SELECT id FROM trips').id
+  const first = workingJob(store, tripId, 'build')
+  botDoes(store, first, { commit: 'aaa1111' }, T0)
+  await tick(2)
+  const SHA = '44a585bf9bd60064cfa56b214a688f7a92316a86'
+  for (let n = 0; n < 3; n++) {
+    botDoes(store, workingJob(store, tripId, 'check'), { verdict: `FAIL: dark. Start again from ${SHA}.${PROOF}` }, T0)
+    await tick(3 + n * 2)
+    if (workingJob(store, tripId, 'build')) { assert.equal(workingJob(store, tripId, 'build'), first); botDoes(store, first, { commit: 'aaa1111' }, T0); await tick(4 + n * 2) }
+  }
+  assert.equal(tripView(store, tripId).current, 'decide')
+  // The card's yes sends it back from the one commit the findings name, which is not where the job's branch is.
+  answerGate(store, tripId, { action: 'approve' }, { now: T0 + 20_000, actor: OWNER })
+  await tick(21)
+  const again = workingJob(store, tripId, 'build')
+  assert.notEqual(again, first)
+  assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', again).startFrom, SHA)
 })

@@ -68,7 +68,9 @@ export function blockedSweep(store, { now = Date.now(), olderThanHours = 24, app
     let why = 'Blocked for more than a day with nothing waiting on the owner: the ruler or the owner decides'
     if (mark) {
       const trip = store.object('SELECT raw FROM trips WHERE id = ?', mark[1])
-      const row = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND job_id = ?', mark[1], job.id)[0]
+      // A job sent back is held by its newest try; the earlier tries on it are stale.
+      const held = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND job_id = ?', mark[1], job.id)
+      const row = held.find((r) => r.status !== 'stale') || held[0]
       if (!trip || ['done', 'stopped'].includes(trip.status) || row?.status === 'stale') { kind = 'close'; why = 'A track step whose trip has moved on: nobody reads it' }
     } else if (/^Unblock:/i.test(job.title || '')) {
       const target = /Unblock:\s*([A-Z]+-\d+)/.exec(job.title || '')?.[1]

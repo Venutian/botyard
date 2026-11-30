@@ -45,6 +45,20 @@
       "on": true
     },
     {
+      "name": "rework",
+      "kind": "timer",
+      "what": "Counts, per bot and per model, the work that reached main on its first try and the work that needed a round trip back. No AI.",
+      "command": [
+        "{python}",
+        "{scripts}/rework.py"
+      ],
+      "every": "1h",
+      "after": "finish",
+      "first": "20m",
+      "limit": "10m",
+      "on": true
+    },
+    {
       "name": "token-guard",
       "kind": "timer",
       "what": "Pauses Claude bots at your token limit, so the week's allowance lasts.",

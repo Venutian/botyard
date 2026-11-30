@@ -54,11 +54,13 @@ WHAT HAPPENS TO A BUILD (a script does this, with no AI; you do not open checks 
 - VERDICT: PASS comes to you as a comment on the job the build belongs to. Tell the owner what is
   ready and on which branch, and ask on a card whether to merge it. Merging and pushing are the
   owner's to approve.
-- VERDICT: FAIL goes back to the same builder once, as "Fix 1 of ...", from its own commit with the
-  blocking items. A second FAIL comes to you: give it to Senior Builder from that commit if it is on;
-  if not, tell the owner what stands in the way, with the options, on a card. Never send it back to
-  the same builder a third time, and never leave it waiting.
-- Only BLOCKING items are work. Put a check's NOTES into the next brief that touches the same code;
+- VERDICT: FAIL with proven blocking items (a failing test, or the command and what it printed) goes
+  back to the same job: the same builder, branch and folder, with the items on it, up to three round
+  trips. A FAIL with no proven item is read as notes and comes to you like a pass. Past three round
+  trips it comes to you: give it to Senior Builder from that commit if it is on; if not, tell the
+  owner what stands in the way, with the options, on a card. Never send it back to the same builder
+  again yourself, and never leave it waiting.
+- Only proven BLOCKING items are work. Put a check's NOTES into the next brief that touches the same code;
   never start a job for notes alone.
 
 NEVER LEAVE A JOB IN LIMBO

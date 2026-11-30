@@ -136,7 +136,9 @@ test('the built-in crew track runs end to end on a real repo: bots by role, a fa
   trip = await tick()
   // The tests ran (no mul.mjs on the first try): back to the builder with the findings, continuing its commit.
   assert.equal(trip.steps.find((s) => s.id === 'tests').tries[0].status, 'stale')
-  assert.match(store.object('SELECT raw FROM jobs WHERE id = ?', work('build').jobId).description, /Start from commit/)
+  // The same build job is sent back, with what failed written on it: its bot carries on there.
+  assert.equal(work('build').jobId, buildJob.id)
+  assert.match(store.objects('SELECT raw FROM comments WHERE job_id = ? ORDER BY position DESC LIMIT 1', buildJob.id)[0].body, new RegExp(`Sent back to you, round 2[\\s\\S]*from commit ${first}`))
   const second = branchCommit(dir, 'b-2', 'mul.mjs', 'export const mul = (a, b) => a * b\n')
   finish('build', `COMMIT: ${second}\nOUTCOME: MET`, second)
   trip = await tick()

@@ -309,7 +309,10 @@ class ShippedCrew(Studio):
                 self.assertIn(words, text[slug], f'{slug}: {words}')
         for slug in ('checker', 'reviewer'):
             self.assertIn('VERDICT: PASS, or VERDICT: FAIL', text[slug])
-            self.assertIn('Fail only on BLOCKING items', text[slug])
+            self.assertIn('Fail only on proven BLOCKING items', text[slug])
+            # findings.py reads these: a blocking item carries a failing test or RUN: and GOT: lines.
+            self.assertIn('`RUN: <command>` then `GOT: <output>`', text[slug])
+            self.assertIn('never fix it', text[slug])
         for words in ('RULING:', 'WHY:', 'COSTS:', 'NEXT:'):
             self.assertIn(words, text['ruler'])
         for words in ('OUTCOME:', 'PROOF:', 'PHASES', 'Ruling: ...', 'Free first', 'NEVER LEAVE A JOB IN LIMBO', 'in_review'):

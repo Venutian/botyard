@@ -131,6 +131,20 @@ export function readWaste(folder = crewFolder(), now = Date.now()) {
   return { at: at || null, stale: !at || now - at > 2 * 60 * 60 * 1000, bots }
 }
 
+/**
+ * Merged without rework, from the crew's rework.py (crew folder, rework.json): per bot name, how much of the work that
+ * reached main got there on its first try. { [name]: { merged, firstTry, reworked, roundTrips, share } }, {} when unknown.
+ */
+export function readRework(folder = crewFolder()) {
+  const raw = readJson(path.join(folder, 'rework.json'), {})
+  const out = {}
+  for (const [name, row] of Object.entries(raw?.bots || {})) {
+    if (!row || typeof row !== 'object') continue
+    out[name] = { merged: num(row.merged), firstTry: num(row.firstTry), reworked: num(row.reworked), roundTrips: num(row.roundTrips), share: Number(row.share) || 0 }
+  }
+  return out
+}
+
 /** Bots health.py paused because their engine ran out, each with when it wakes. Past ones are dropped. */
 export function readRested(folder = crewFolder(), now = Date.now()) {
   const raw = readJson(path.join(folder, 'rested.json'), {})
