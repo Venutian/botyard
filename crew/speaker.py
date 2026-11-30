@@ -491,6 +491,8 @@ def in_private_python(env=None):
 
 
 def main(argv):
+    # The timetable keeps the output in the helper's log: a line is written when it is said, not at exit.
+    sys.stdout.reconfigure(line_buffering=True)
     cmd = argv[0] if argv else 'watch'
     if cmd == 'setup':
         return setup()
