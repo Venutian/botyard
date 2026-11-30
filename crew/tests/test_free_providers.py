@@ -27,9 +27,21 @@ class FreeProviders(unittest.TestCase):
             self.assertTrue(p['env'] or isinstance(p.get('opencode'), dict), f"{p['id']}: no key and no OpenCode block")
         self.assertNotIn('groq', [p['id'] for p in providers], 'its free plan is too small for a coding run (free-scout.py)')
 
+    def test_a_provider_its_key_alone_cannot_add_says_its_sign_in(self):
+        cloudflare = next(p for p in botyard_home.free_providers() if p['id'] == 'cloudflare-workers-ai')
+        self.assertEqual(cloudflare['signIn'], 'opencode auth login', 'it needs an account ID as well as a token')
+        self.assertIn('account ID', cloudflare['signInNote'])
+
+    def test_every_entry_says_what_its_free_tier_gives(self):
+        for p in botyard_home.free_providers():
+            self.assertTrue(p.get('free'), p['id'])
+            self.assertNotRegex(p['free'], r'(?i)unlimited', f"{p['id']}: no free tier is unlimited")
+
     def test_keyed_providers_give_their_variable(self):
         self.assertEqual(botyard_home.KEY_VARS['google'], 'GEMINI_API_KEY')
         self.assertEqual(botyard_home.KEY_VARS['openrouter'], 'OPENROUTER_API_KEY')
+        self.assertEqual(botyard_home.KEY_VARS['zai'], 'ZHIPU_API_KEY')
+        self.assertEqual(botyard_home.KEY_VARS['kilo'], 'KILO_API_KEY')
         self.assertNotIn('pollinations', botyard_home.KEY_VARS)
 
     def test_which_models_are_free(self):

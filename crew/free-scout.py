@@ -44,7 +44,8 @@ TASK = ('Write calc.py in the current folder with evaluate(expr, vars=None) -> f
 # owner signs in to, where every model is free but only coding-grade families are worth testing. Not Groq:
 # its free plan allows 8,000 tokens a minute, less than a coding agent's own instructions, so a run there
 # never starts (measured 17 November 2026: the call waits out the minute and times out).
-# Hyperbolic: a phone-verified free tier, 60 requests a minute, set up as a provider in OpenCode's own config.
+# Hyperbolic: set up as a provider in OpenCode's own config, not in free-providers.json. Its docs (checked 30 Nov 2026) say a
+# free-tier account cannot run inference: it needs a one-time $5 deposit, and each request is paid from that balance.
 FREE_PROVIDERS = ('nvidia/', 'mistral/', 'hyperbolic/')
 WORTH = re.compile(r'kimi|glm-5|deepseek-v4|qwen3[.-]?(coder|8|6)|devstral|codestral|mistral-(large|medium)|'
                    r'nemotron-3-ultra|nemotron-3.5-super|gpt-oss-120b|minimax-m\d|step-5|kat-coder|north-mini-code', re.I)
@@ -88,22 +89,17 @@ def is_free(model):
         return model.endswith('-free') or model == 'opencode/big-pickle'
     if model.startswith('openrouter/'):
         return model.endswith(':free')
-    # Kilo's gateway sells hundreds of models on the same key; only those marked free cost nothing.
-    if model.startswith('kilo/'):
-        return model.endswith((':free', '-free')) and bool(WORTH.search(model))
-    # Providers the owner signed up to on 11 November 2026 where only some models are free: Z.ai's Flash
-    # models cost nothing, its others bill the key; Cloudflare gives 10,000 "neurons" a day, enough for
-    # these and then it refuses, as long as the account has no paid plan.
-    if model.startswith('zai/'):
-        return bool(re.search(r'glm-4\.[57]-flash$', model))
-    if model.startswith('cloudflare-workers-ai/'):
-        # GLM-5.3 and DeepSeek V4 are listed too but refused on the Workers Free plan (17 November 2026).
-        return bool(re.search(r'glm-4\.7-flash|gpt-oss-120b|qwen2\.5-coder-32b|qwen3[.-]?8', model))
-    # The free providers' own rules (free-providers.json): "worth" is the strong-model list above, anything else a pattern on the name.
+    # The free providers' own rules (free-providers.json): "worth" is the strong-model list above, anything else a pattern on the
+    # name, and `worth: true` beside a pattern asks for both. That is where the providers with only some models free say which:
+    # Kilo sells hundreds of models on the same key and only those marked free cost nothing; Z.ai's Flash models cost nothing
+    # and its others bill the key; Cloudflare's Workers Free plan refuses its bigger models (GLM-5.3, DeepSeek V4, 17 Nov 2026).
     provider, name = model.split('/', 1)
-    rule = next((p.get('models') for p in botyard_home.free_providers() if p['id'] == provider), None)
+    entry = next((p for p in botyard_home.free_providers() if p['id'] == provider), None)
+    rule = (entry or {}).get('models')
     if rule:
-        return bool(WORTH.search(model)) if rule == 'worth' else bool(re.search(rule, name, re.I))
+        if rule == 'worth':
+            return bool(WORTH.search(model))
+        return bool(re.search(rule, name, re.I)) and (not entry.get('worth') or bool(WORTH.search(model)))
     return model.startswith(FREE_PROVIDERS) and bool(WORTH.search(model))
 
 

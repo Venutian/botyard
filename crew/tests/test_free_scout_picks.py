@@ -39,6 +39,18 @@ class Picks(unittest.TestCase):
             self.assertTrue(scout.is_free(model), model)
         self.assertFalse(scout.is_free('hyperbolic/hy4-preview'))  # not a family worth a coding agent's test yet
 
+    def test_zai_only_its_flash_models(self):
+        self.assertTrue(scout.is_free('zai/glm-4.7-flash'))
+        self.assertTrue(scout.is_free('zai/glm-4.5-flash'))
+        self.assertFalse(scout.is_free('zai/glm-4.7'))
+        self.assertFalse(scout.is_free('zai/glm-4.7-flashx'))                  # the paid fast one
+
+    def test_the_rules_come_from_the_providers_file(self):
+        rules = {p['id']: p for p in scout.botyard_home.free_providers()}
+        for provider in ('zai', 'kilo', 'cloudflare-workers-ai'):
+            self.assertIn(provider, rules, f'{provider} is a free provider the scout tests')
+        self.assertTrue(rules['kilo'].get('worth'), 'Kilo: free and worth a coding test, both')
+
     def test_paid_lists_stay_out(self):
         self.assertFalse(scout.is_free('openrouter/z-ai/glm-5.3'))       # no :free mark
         self.assertFalse(scout.is_free('zai/glm-5.3'))                   # Z.ai bills its non-Flash models

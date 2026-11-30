@@ -84,7 +84,9 @@ export function freeProviderKeys(file = PROVIDERS_FILE) {
     keyed.push({ id: 'openrouter', name: 'OpenRouter', env: 'OPENROUTER_API_KEY', signup: 'https://openrouter.ai/keys', free: 'Free models ending in :free.' },
       { id: 'nvidia', name: 'NVIDIA', env: 'NVIDIA_API_KEY', signup: 'https://build.nvidia.com', free: 'Free hosted models.' })
   }
-  return keyed.map((p) => ({ id: p.id, name: `${p.name} key`, env: p.env, opencode: new RegExp(`\\b${p.name.replace(/\W+/g, '\\W*')}\\b`, 'i'), url: p.signup,
+  // A provider whose key alone is not enough (Cloudflare also needs an account ID) is added with OpenCode's own sign-in instead.
+  const signIn = (p) => (/^opencode auth login$/.test(p.signIn || '') ? { signIn: p.signIn, ...(typeof p.signInNote === 'string' && p.signInNote ? { signInNote: p.signInNote } : {}) } : {})
+  return keyed.map((p) => ({ id: p.id, name: `${p.name} key`, env: p.env, opencode: new RegExp(`\\b${p.name.replace(/\W+/g, '\\W*')}\\b`, 'i'), url: p.signup, ...signIn(p),
     what: `Optional. Adds ${p.name}'s free models to the ones your free bots can use. ${p.free || ''}`.trim() }))
 }
 const KEYS = freeProviderKeys()
@@ -186,7 +188,8 @@ async function check(p) {
     ...KEYS.map((key) => {
       const where = p.exists(keyFile(p.keys, key.id)) ? 'Saved in Botyard.' : p.env[key.env] ? 'Set where the service was started.' : key.opencode.test(providers?.stdout || '') ? 'Added in OpenCode.' : ''
       return item(key.id, key.name, 'keys', false, key.what, where ? 'ok' : 'missing', where || 'No key yet. Free models work without it.',
-        where ? null : { kind: 'key', label: `Paste a key for ${key.name.replace(/ key$/, '')}`, url: key.url })
+        where ? null : key.signIn ? { ...command(`Add ${key.name.replace(/ key$/, '')} in OpenCode`, key.signIn), ...(key.signInNote ? { note: key.signInNote } : {}) }
+          : { kind: 'key', label: `Paste a key for ${key.name.replace(/ key$/, '')}`, url: key.url })
     }),
   ]
   const state = (id) => items.find((entry) => entry.id === id).state
