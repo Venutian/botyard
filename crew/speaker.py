@@ -45,6 +45,9 @@ DEFAULTS = {
 }
 # What may be said. `cards` is every new "Needs you" card; the rest are kinds of the map's day feed.
 KINDS = {'cards', 'merged', 'ruling', 'done', 'blocking', 'stopped', 'started'}
+# The cards the map counts as waiting for you (studio/server/lib/cards.mjs DECISION_KINDS).
+DECISION_KINDS = {'approval', 'question'}
+SEEN_FOR_MS = 14 * 24 * 3600 * 1000
 LOOK_EVERY_S = 20
 SERVE_FOR_S = 120
 HELD_FOR_S = 3 * 3600
@@ -168,20 +171,34 @@ def line_for(items):
     return f'Botyard: {head}. {lead}: {spoken(first["text"])}.'
 
 
+def remembered(state, now_ms):
+    """Card keys already met, with when: kept two weeks, so a card that drops off the list and comes back
+    is not new again. An older state kept a plain list of keys; those count as met now."""
+    seen = state.get('seen') or {}
+    if isinstance(seen, list):
+        seen = {k: now_ms for k in seen}
+    return {k: t for k, t in seen.items() if isinstance(t, (int, float)) and now_ms - t < SEEN_FOR_MS}
+
+
 def new_items(needs, feed, state, say, now_ms):
-    """What is new since the last look, and the state to keep. The first look only learns what is there."""
-    seen = set(state.get('seen') or [])
+    """What is new since the last look, and the state to keep. The first look only learns what is there.
+
+    A card is said only when it is a decision the owner is asked for (an approval or a question): what the map
+    counts as waiting for you. Blocked jobs, failed runs and reviews come and go on their own and are not said."""
+    seen = remembered(state, now_ms)
     since = state.get('since')
     first = since is None
     out = []
-    keys = []
     open_keys = []
     for card in needs or []:
+        if card.get('kind') not in DECISION_KINDS:
+            continue
         key = card.get('key') or f'{card.get("kind")}:{card.get("id") or card.get("title")}'
-        keys.append(key)
         if not card.get('archived') and not card.get('read'):
             open_keys.append(key)
-        if first or key in seen or card.get('archived') or card.get('read'):
+        met = key in seen
+        seen.setdefault(key, now_ms)
+        if first or met or card.get('archived') or card.get('read'):
             continue
         if 'cards' in say:
             out.append({'kind': 'cards', 'text': card.get('title') or '', 'at': now_ms, 'key': key})
@@ -194,8 +211,8 @@ def new_items(needs, feed, state, say, now_ms):
         if line.get('kind') in say:
             out.append({'kind': line['kind'], 'text': line.get('text') or '', 'at': at})
     out.sort(key=lambda i: i['at'])
-    # Keep every card key still open, so one that is answered and comes back is not new again.
-    kept = {'seen': sorted(set(keys))[-500:], 'open': sorted(set(open_keys))[-500:], 'since': newest if newest else (since if since is not None else now_ms)}
+    newest_keys = sorted(seen, key=seen.get)[-2000:]
+    kept = {'seen': {k: seen[k] for k in newest_keys}, 'open': sorted(set(open_keys))[-500:], 'since': newest if newest else (since if since is not None else now_ms)}
     return out, kept
 
 
@@ -236,6 +253,23 @@ def with_silence(path, lead=LEAD_SILENCE_S, tail=TAIL_SILENCE_S):
 _voices = {}
 
 
+def to_mp3(wav_path):
+    """The WAV as an MP3 beside it. A Google Home Mini (first generation) reboots on a WAV; every Cast speaker
+    plays MP3."""
+    import lameenc  # the private Python only
+    with wave.open(wav_path, 'rb') as w:
+        rate, channels, frames = w.getframerate(), w.getnchannels(), w.readframes(w.getnframes())
+    enc = lameenc.Encoder()
+    enc.set_bit_rate(96)
+    enc.set_in_sample_rate(rate)
+    enc.set_channels(channels)
+    enc.set_quality(2)
+    out = wav_path[:-4] + '.mp3'
+    with open(out, 'wb') as f:
+        f.write(enc.encode(frames) + enc.flush())
+    return out
+
+
 def make_sound(text, conf, folder, env=None):
     from piper import PiperVoice  # the private Python only
     name = conf['voice']
@@ -248,7 +282,7 @@ def make_sound(text, conf, folder, env=None):
     with wave.open(path, 'wb') as w:
         _voices[name].synthesize_wav(text, w)
     with_silence(path)
-    return path
+    return to_mp3(path)
 
 
 def own_address(towards):
@@ -261,19 +295,24 @@ def own_address(towards):
         s.close()
 
 
+AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.wav': 'audio/wav'}
+
+
 def serve_once(path, host, seconds=SERVE_FOR_S):
     """Serve one file at a random address for a short while; returns its URL."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     token = secrets.token_urlsafe(12)
     body = open(path, 'rb').read()
+    ext = os.path.splitext(path)[1].lower()
+    kind = AUDIO_TYPES.get(ext, 'application/octet-stream')
 
     class One(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            if self.path != f'/{token}.wav':
+            if self.path != f'/{token}{ext}':
                 self.send_error(404)
                 return
             self.send_response(200)
-            self.send_header('Content-Type', 'audio/wav')
+            self.send_header('Content-Type', kind)
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -286,7 +325,7 @@ def serve_once(path, host, seconds=SERVE_FOR_S):
     stop = threading.Timer(seconds, server.shutdown)
     stop.daemon = True  # never keeps the process alive after the sound is said
     stop.start()
-    return f'http://{host}:{server.server_address[1]}/{token}.wav'
+    return f'http://{host}:{server.server_address[1]}/{token}{ext}'
 
 
 # ---------------------------------------------------------------- the speaker
@@ -339,7 +378,7 @@ def play(cast, url, volume, log=print):
     mc = cast.media_controller
     before = cast.status.volume_level if cast.status else None
     cast.set_volume(volume)
-    mc.play_media(url, 'audio/wav', title=TITLE)
+    mc.play_media(url, AUDIO_TYPES.get(os.path.splitext(url)[1], 'audio/mpeg'), title=TITLE)
     mc.block_until_active(timeout=10)
     started = time.time()
     playing_seen = False
@@ -416,7 +455,11 @@ def look(conf, env=None):
     return needs, feed
 
 
-def watch(env=None, log=print, clock=time.time, sleep=time.sleep):
+def stamped(text):
+    print(f'{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {text}', flush=True)
+
+
+def watch(env=None, log=stamped, clock=time.time, sleep=time.sleep):
     state = read_state(env)
     held = [i for i in state.get('held') or [] if clock() * 1000 - i.get('at', 0) < HELD_FOR_S * 1000]
     pace = Pace(settings(env)['per_hour'], state.get('said'))
@@ -461,7 +504,7 @@ def setup(env=None, log=print):
     if not os.path.exists(p['python']):
         log('making the private Python ...')
         subprocess.run([sys.executable, '-m', 'venv', p['venv']], check=True)
-    subprocess.run([p['python'], '-m', 'pip', 'install', '-q', '--upgrade', 'pychromecast', 'piper-tts'], check=True)
+    subprocess.run([p['python'], '-m', 'pip', 'install', '-q', '--upgrade', 'pychromecast', 'piper-tts', 'lameenc'], check=True)
     voice = settings(env)['voice']
     m = re.fullmatch(r'([a-z]{2})_([A-Z]{2})-([a-z0-9_]+)-(x_low|low|medium|high)', voice)
     if not m:

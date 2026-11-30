@@ -1,9 +1,13 @@
 # A voice on your speaker
 
 Botyard can say out loud what needs you, on any Cast speaker on your network: a Google Nest Mini, a Nest
-Audio, a Chromecast, a speaker group. It says new "Needs you" cards, work merged into main, and rulings.
+Audio, a Chromecast, a speaker group. It says new cards that wait for your decision (an approval or a
+question, the ones the map counts as waiting for you), work merged into main, and rulings. Blocked jobs,
+failed runs and reviews come and go by themselves and are not said. A card is said once: if it drops off
+the list and comes back within two weeks, it is not said again.
 Uses no AI: the voice is made on your computer with [Piper](https://github.com/OHF-Voice/piper1-gpl), and
-the speaker only fetches a short sound file from your computer.
+the speaker only fetches a short MP3 from your computer (an MP3 because a first-generation Google Home
+Mini restarts when it is sent a WAV).
 
 The speaker stays yours. While you play something on it (music cast from YouTube Music, Spotify, a
 podcast), Botyard says nothing and stops nothing. What came up is held and said in one line when the
