@@ -373,3 +373,36 @@ test('a service that only reads but marks no tool read-only still gives a readin
   const ran = await gateway(made.id, pass, { body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'read_wiki_structure', arguments: { repoName: 'a/b' } } }) }, { folder: where.folder, fetcher })
   assert.match(ran.body, /ran read_wiki_structure/)
 })
+
+test('every catalogue entry is whole: one id each, in name order, https addresses, and a key way says which header its key goes in', () => {
+  const catalogue = JSON.parse(fs.readFileSync(new URL('../server/lib/connector-catalogue.json', import.meta.url), 'utf8'))
+  const ids = catalogue.map((a) => a.id)
+  assert.equal(new Set(ids).size, ids.length, 'no id twice')
+  const names = catalogue.map((a) => a.name.toLowerCase())
+  assert.deepEqual(names, [...names].sort(), 'kept in name order')
+  for (const a of catalogue) {
+    assert.match(a.id, /^[a-z0-9-]+$/, a.id)
+    assert.ok(a.name && a.about && a.kind && a.signs, `${a.id}: name, about, kind and signs`)
+    assert.ok(a.ways.length, `${a.id}: at least one way in`)
+    for (const w of a.ways) {
+      assert.ok(['signin', 'key', 'open', 'builtin'].includes(w.kind), `${a.id}: ${w.kind}`)
+      if (w.kind !== 'builtin') assert.match(w.url, /^https:\/\//, `${a.id}: an https address`)
+      if (w.kind === 'key') {
+        assert.ok(w.header && typeof w.prefix === 'string' && w.keyLabel, `${a.id}: the key's header, prefix and label`)
+        if (w.keysPage) assert.match(w.keysPage, /^https:\/\//, `${a.id}: where the key is made`)
+      }
+    }
+  }
+})
+
+test('the market research sources are in the catalogue at the addresses their own docs give (checked 30 Nov 2026)', () => {
+  const catalogue = JSON.parse(fs.readFileSync(new URL('../server/lib/connector-catalogue.json', import.meta.url), 'utf8'))
+  const ways = (id) => Object.fromEntries(catalogue.find((a) => a.id === id).ways.map((w) => [w.kind, w]))
+  assert.equal(ways('keepa').signin.url, 'https://keepa.com/mcp')
+  assert.equal(ways('keepa').key.prefix, 'Bearer ')
+  assert.equal(ways('dataforseo').signin.url, 'https://mcp.dataforseo.com/v3/mcp')
+  assert.equal(ways('dataforseo').key.prefix, 'Basic ', 'its key is the API login and password, Base64-encoded')
+  assert.equal(ways('serpapi').key.url, 'https://mcp.serpapi.com/mcp')
+  assert.equal(ways('serpapi').signin, undefined, 'SerpApi has no sign-in page: a key only')
+  for (const id of ['keepa', 'dataforseo', 'serpapi']) assert.match(catalogue.find((a) => a.id === id).about, /\$|EUR|[Ff]ree/, `${id}: says what it costs`)
+})
