@@ -69,7 +69,7 @@ class WhatIsNew(unittest.TestCase):
         items, kept = sp.new_items(self.needs, self.feed, {}, self.say, 1000)
         self.assertEqual(items, [])
         self.assertEqual(kept['since'], 100)
-        self.assertEqual(kept['seen'], ['approval:a'])
+        self.assertEqual(kept['seen'], {'approval:a': 1000})
 
     def test_a_new_card_and_a_new_merge_are_said_once(self):
         _, kept = sp.new_items(self.needs, self.feed, {}, self.say, 1000)
@@ -91,6 +91,33 @@ class WhatIsNew(unittest.TestCase):
         _, kept = sp.new_items([], self.feed, {}, ['merged'], 1000)
         items, _ = sp.new_items([{'key': 'n', 'title': 'new card'}], self.feed + [{'at': 300, 'kind': 'done', 'text': 'z'}], kept, ['merged'], 2000)
         self.assertEqual(items, [])
+
+    def test_only_decisions_are_said_not_blocked_jobs_failed_runs_or_reviews(self):
+        _, kept = sp.new_items([], [], {}, self.say, 1000)
+        needs = [{'key': 'blocked:x', 'kind': 'blocked', 'title': 'Job is blocked'},
+                 {'key': 'failed:Fred run failed', 'kind': 'failed', 'title': 'Fred run failed'},
+                 {'key': 'review:y', 'kind': 'review', 'title': 'Look at it'},
+                 {'key': 'approval:z', 'kind': 'approval', 'title': 'Merge it?'}]
+        items, _ = sp.new_items(needs, [], kept, self.say, 2000)
+        self.assertEqual([i['text'] for i in items], ['Merge it?'])
+
+    def test_a_card_that_drops_off_and_comes_back_is_not_said_again(self):
+        _, kept = sp.new_items([], [], {}, self.say, 1000)
+        card = [{'key': 'question:q', 'kind': 'question', 'title': 'Which one?'}]
+        first, kept = sp.new_items(card, [], kept, self.say, 2000)
+        gone, kept = sp.new_items([], [], kept, self.say, 3000)
+        back, kept = sp.new_items(card, [], kept, self.say, 4000)
+        self.assertEqual((len(first), gone, back), (1, [], []))
+
+    def test_cards_are_forgotten_after_two_weeks(self):
+        state = {'since': 1, 'seen': {'question:q': 0}}
+        items, _ = sp.new_items([{'key': 'question:q', 'kind': 'question', 'title': 'Again'}], [], state, self.say, sp.SEEN_FOR_MS + 1)
+        self.assertEqual(len(items), 1)
+
+    def test_an_older_state_with_a_plain_list_still_counts_as_met(self):
+        items, kept = sp.new_items(self.needs, [], {'since': 1, 'seen': ['approval:a']}, self.say, 5000)
+        self.assertEqual(items, [])
+        self.assertIn('approval:a', kept['seen'])
 
     def test_a_held_card_answered_meanwhile_is_dropped(self):
         held = [{'kind': 'cards', 'key': 'a', 'text': 'A'}, {'kind': 'cards', 'key': 'b', 'text': 'B'}, {'kind': 'merged', 'text': 'M'}]
@@ -136,6 +163,30 @@ class Sound(unittest.TestCase):
             sp.with_silence(path)
             with wave.open(path, 'rb') as w:
                 self.assertEqual(w.getnframes(), 22050 + int(22050 * sp.LEAD_SILENCE_S) + int(22050 * sp.TAIL_SILENCE_S))
+
+
+class Mp3(unittest.TestCase):
+    """A first-generation Google Home Mini reboots on a WAV: what is sent is an MP3."""
+
+    def test_the_sound_sent_is_an_mp3(self):
+        try:
+            import lameenc  # noqa: F401 - only in the speaker's private Python
+        except ImportError:
+            self.skipTest('lameenc is in the speaker\'s private Python only')
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'a.wav')
+            with wave.open(path, 'wb') as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(22050)
+                w.writeframes(b'\x00\x10' * 22050)
+            out = sp.to_mp3(path)
+            self.assertTrue(out.endswith('.mp3'))
+            head = open(out, 'rb').read(3)
+            self.assertTrue(head == b'ID3' or head[0] == 0xFF, head)
+
+    def test_the_file_is_served_with_its_own_type(self):
+        self.assertEqual(sp.AUDIO_TYPES['.mp3'], 'audio/mpeg')
 
 
 class TheOwnersMusicComesFirst(unittest.TestCase):
