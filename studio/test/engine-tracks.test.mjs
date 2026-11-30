@@ -49,6 +49,9 @@ function fakeIo(scripts = {}, { inMain = async () => true } = {}) {
 
 /** A bot finishing its step's job: documents it leaves, then the job is done. */
 function botDoes(store, jobId, docs, now) {
+  // The bot writes after its step started: on a job sent back, that is after it was sent back.
+  const started = Math.max(0, ...store.objects("SELECT raw FROM trip_steps WHERE job_id = ? AND status = 'working'", jobId).map((r) => Date.parse(r.startedAt) || 0))
+  now = Math.max(now, started + 1)
   for (const [key, body] of Object.entries(docs)) putDocument(store, jobId, key, { body }, { now, actor: { agent: 'x' } })
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', jobId)
   store.put('jobs', { ...job, status: 'done' })
@@ -898,4 +901,49 @@ test('a round the owner sends back from another commit gets a job of its own cut
   const again = workingJob(store, tripId, 'build')
   assert.notEqual(again, first)
   assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', again).startFrom, SHA)
+})
+
+test('a check that closed with no verdict is not read as notes: it stays a fail', async () => {
+  const { store, dataDir } = yard()
+  saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })
+  const io = fakeIo({ 'run tests': () => ({ out: { verdict: 'pass' } }), 'land it': () => ({ out: { verdict: 'pass' } }) })
+  startRequest(store, 'co', { track: 'crew', title: 'Add a lamp', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (n) => tickTracks(store, { dataDir, io, now: T0 + n * 1000 })
+  await tick(1)
+  const tripId = store.row('SELECT id FROM trips').id
+  botDoes(store, workingJob(store, tripId, 'build'), { commit: 'aaa1111' }, T0)
+  await tick(2)
+  botDoes(store, workingJob(store, tripId, 'check'), { report: 'I looked at it.' }, T0)
+  await tick(3)
+  const check = tripView(store, tripId).steps.find((s) => s.id === 'check').tries[0]
+  assert.equal(check.snapshot.verdict, 'fail')
+  assert.equal(check.snapshot.demoted, undefined)
+  assert.ok(!io.ran.some((r) => r.line === 'land it'), 'nothing landed')
+})
+
+test('a job sent back is idle from when it was sent back, and the round before\'s documents are not its answer', async () => {
+  const { store, dataDir } = yard()
+  saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })
+  const io = fakeIo({ 'run tests': () => ({ out: { verdict: 'pass' } }) })
+  startRequest(store, 'co', { track: 'crew', title: 'Add a lamp', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (ms) => tickTracks(store, { dataDir, io, now: T0 + ms })
+  await tick(1000)
+  const tripId = store.row('SELECT id FROM trips').id
+  const build = workingJob(store, tripId, 'build')
+  store.put('runs', { id: 'r1', companyId: 'co', agentId: 'b1', issueId: build, status: 'succeeded', startedAt: new Date(T0).toISOString(), finishedAt: new Date(T0 + 1500).toISOString() })
+  botDoes(store, build, { commit: 'aaa1111' }, T0)
+  await tick(2000)
+  // The check fails ten hours later; the build goes back to its own job, whose last run ended ten hours before.
+  botDoes(store, workingJob(store, tripId, 'check'), { verdict: 'FAIL: dark' + PROOF }, T0)
+  const later = 10 * 3_600_000
+  await tick(later)
+  assert.equal(workingJob(store, tripId, 'build'), build)
+  await tick(later + 60_000)
+  assert.equal(workingJob(store, tripId, 'build'), build, 'not failed at once for its last round\'s quiet hours')
+  // Closed again with nothing new: the old commit document is not read as this round's answer.
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', build), status: 'done' })
+  await tick(later + 120_000)
+  const tries = tripView(store, tripId).steps.find((s) => s.id === 'build').tries
+  assert.equal(tries.at(-1).status === 'stale' ? tries.at(-1).snapshot.verdict : tries.at(-1).snapshot?.verdict, 'fail')
+  assert.match(tries.at(-1).snapshot.findings, /did not leave commit/)
 })

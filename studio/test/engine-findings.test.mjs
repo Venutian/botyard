@@ -25,3 +25,18 @@ test('only the proven items block when some carry proof; a pass stays a pass; no
   assert.equal(readFindings('BLOCKING\n1. broken').effective, null)
   assert.equal(proven('Note that `npm test` -> 2 failed'), true)
 })
+
+test('the 59 real FAIL verdicts (crew/tests/fixtures/real-fails.json) all still block, here as in findings.py; opinions do not', async () => {
+  const fs = await import('node:fs')
+  const docs = JSON.parse(fs.readFileSync(new URL('../../crew/tests/fixtures/real-fails.json', import.meta.url), 'utf8'))
+  assert.equal(docs.length, 59)
+  for (const d of docs) {
+    const text = /^\W*VERDICT:/im.test(d.body) ? d.body : `${d.body}\nVERDICT: FAIL`
+    assert.equal(readFindings(text, d.kind).effective, 'fail', d.title)
+    assert.equal(readFindings(text).effective, 'fail', `as a check: ${d.title}`)
+  }
+  assert.equal(readFindings('Below the bar on feel.\nVERDICT: FAIL', 'score').effective, 'fail')
+  assert.equal(readFindings('The branch has no commits ahead of main.\nVERDICT: FAIL').effective, 'fail')
+  assert.equal(readFindings("BLOCKING\n1. The build's ui-check exits 1.\nVERDICT: FAIL").effective, 'fail')
+  assert.equal(readFindings('BLOCKING\n1. The layout could be cleaner.\nVERDICT: FAIL').effective, 'notes')
+})

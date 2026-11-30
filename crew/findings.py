@@ -44,6 +44,27 @@ LABELLED = re.compile(r'^\s*[*_]*(?:RUN|RAN|COMMAND|CMD|REPRO(?:DUCE|DUCTION)?|S
 TOOLS = (r'python3?|node|npm|npx|pnpm|yarn|pytest|go|cargo|make|git|curl|bash|sh|godot\S*|deno|bun|java|gradle\S*|mvn|ruby|'
          r'rspec|php|dotnet|swift|xcodebuild|flutter|dart|jest|vitest|mocha|tsc|eslint|ruff|mypy|\./\S+|bin/\S+')
 CODE_SPAN = re.compile(rf'`((?:{TOOLS})\s[^`]+)`')
+# Any quoted command: a code span with a space in it, or one that starts a path ("`ui-check --touch`", "`./run.sh`").
+ANY_SPAN = re.compile(r'`((?:[\w.-]+/)*[\w.:-]+\s[^`\n]+|\./[^`\n]+)`')
+# A tool named with how it ended: "ui-check exits 1", "the build returned code 2", "exit status 3".
+EXITED = re.compile(r'\b[\w./:-]+\s+(?:exits|exited|returns|returned|fails with|failed with)\s+(?:with\s+)?(?:code\s+|status\s+)?[1-9]\d*\b'
+                    r'|\bexit(?:\s+code|\s+status|ed)\s*[:=]?\s*[1-9]\d*\b', re.I)
+# A count measured against what was asked: "229 of 807 takes", "scores 4.5 (bar 6)".
+MEASURED = re.compile(r'\b(?:measured|probed|counted|timed|ran a probe)\b[^\n]{0,80}?\d|\b\d+/\d+/\d+\b|\b\d+(?:\.\d+)?\s+of\s+\d+\b|\(bar\s+\d+(?:\.\d+)?|\b(?:over|under|below|above)\s+(?:its|the)\s+\d+(?:\.\d+)?\s*\w*\s+(?:bar|cap|limit)\b', re.I)
+# A search named with what it found: "grep of docs/ finds no such section", "git log shows only 2 commits".
+SEARCHED = re.compile(r'\b(?:grep|rg|find|ls|git (?:log|diff|show|status|branch)|diff|cat|jq|sqlite3|curl)\b[^\n]{0,80}?\b(?:finds|found|shows|showed|returns|returned|lists|listed|prints|printed|gives|gave)\s+(?:no|nothing|none|only|just|\d+)\b', re.I)
+# Seen on the screen and pinned down: a frame, a screenshot or a capture by number or size ("frames 8 to 12", "at 375 px").
+SEEN = re.compile(r'\b(?:screenshots?|frames?|captures?|shots?)\b[^\n]{0,40}?\b\d+\b|\b\d{3,4}\s*[x×]\s*\d{2,4}\b|\bat \d{3,4}\s*px\b', re.I)
+# A fault in how the work stands, which needs no reproduction: nothing built, cancelled, conflicts, wrong or stale base,
+# not rebased, nothing ahead of main, a file or build missing. A FAIL that names one is never read as notes.
+STRUCTURAL = re.compile(
+    r'\bno (?:new )?commits?\b|\bnothing (?:was |is )?(?:built|committed|merged|to land)\b|\bnever (?:got|ran|built|committed)\b'
+    r'|\b(?:was |were )?cancell?ed\b|\bconflicts?\b|\bconflicted\b|\bcannot land\b|\bcan\'t land\b|\bdid not land\b|\bnot (?:be )?landed\b'
+    r'|\b(?:wrong|stale|old) base\b|\bbase is wrong\b|\bcut from (?:main|[0-9a-f]{7,40})\b|\bwithout (?:round \d+\'s|its|the) work\b|\bnever measured\b|\bnot rebased\b|\bcommits? behind\b|\bbehind main\b|\bnot (?:contained )?in main\b'
+    r'|\bno diff\b|\buncommitted\b|\b(?:file|build|commit|branch|bundle|zip|test|document)s? (?:is |are )?(?:missing|not found|does not exist|do not exist|gone)\b'
+    r'|\bmissing (?:file|build|commit|branch|test|document)s?\b|\bleft no OUTCOME\b|\bno OUTCOME\b', re.I)
+# Steps that judge against a bar or decide, not check a build: their FAIL is never read as notes.
+NEVER_NOTES = ('review', 'score', 'ruling')
 # What it printed: a label, an arrow after the command, or the lines of a fenced block after its first.
 OUTPUT_LABEL = re.compile(r'\b(?:GOT|OUTPUT|OUT|PRINTS?|PRINTED|RESULT|RETURNS?|RETURNED|EXIT(?:S|ED)?(?: CODE| STATUS)?|SAYS|SAID|SHOWS|STDERR|STDOUT)\b\s*[:=]', re.I)
 ARROW = re.compile(r'(?:->|=>|→)\s*\S')
@@ -58,14 +79,15 @@ TEST_NAME = re.compile(r'\btest_\w+|\w+\.(?:test|spec)\.\w+|::\w+|\bTest[A-Z]\w*
 class Findings:
     """A check's findings, read from its text. `effective` is the verdict the crew acts on."""
 
-    def __init__(self, verdict, blocking, proven, notes):
+    def __init__(self, verdict, blocking, proven, notes, keep=''):
         self.verdict = verdict                  # 'pass', 'fail' or None, as the checker wrote it
         self.blocking = blocking                # every item listed as blocking
         self.proven = proven                    # those that carry a failing test or a reproduction
         self.unproven = [b for b in blocking if b not in proven]
         self.notes = notes                      # what it listed as notes
+        self.keep = keep                        # why a FAIL with no proven item still blocks ('' when nothing does)
         if verdict == 'fail':
-            self.effective = 'fail' if proven else 'notes'
+            self.effective = 'fail' if proven or keep else 'notes'
         else:
             self.effective = verdict
 
@@ -85,7 +107,7 @@ class Findings:
 
 
 def has_command(text):
-    return bool(FENCE.search(text) or PROMPT_LINE.search(text) or LABELLED.search(text) or CODE_SPAN.search(text))
+    return bool(FENCE.search(text) or PROMPT_LINE.search(text) or LABELLED.search(text) or CODE_SPAN.search(text) or ANY_SPAN.search(text))
 
 
 def has_output(text):
@@ -104,8 +126,30 @@ def has_failing_test(text):
 
 
 def proven(item):
-    """True when a finding carries its proof: a failing test, or a command and what it printed."""
-    return has_failing_test(item) or (has_command(item) and has_output(item))
+    """True when a finding carries its proof: a failing test, a command and what it printed, a tool named with the
+    code it exited with, a search named with what it found, a count measured against what was asked, or a fault seen
+    and pinned to a frame, a screenshot or a screen size."""
+    return bool(has_failing_test(item) or (has_command(item) and has_output(item)) or EXITED.search(item) or MEASURED.search(item)
+                or SEARCHED.search(item) or SEEN.search(item))
+
+
+def structural(text):
+    """The words that name a fault in how the work stands (nothing built, cancelled, conflicts, wrong base, not
+    rebased, missing), or ''. Such a fault needs no reproduction."""
+    found = STRUCTURAL.search(text or '')
+    return found.group(0) if found else ''
+
+
+def kind_of(title):
+    """'ruling', 'score', 'review' or 'check', from a job's title."""
+    t = (title or '').lower()
+    if t.startswith('ruling') or '· ruling' in t:
+        return 'ruling'
+    if t.startswith(('score ', 'audit ')) or '· scored review' in t or 'scored round' in t:
+        return 'score'
+    if t.startswith('review ') or '· review' in t:
+        return 'review'
+    return 'check'
 
 
 def _sections(text):
@@ -132,8 +176,9 @@ def _items(body):
     return [i for i in items if i and not NONE_LISTED.match(ITEM.sub('', i, count=1))]
 
 
-def read(text):
-    """The findings of one check's last words."""
+def read(text, kind='check'):
+    """The findings of one check's last words. `kind` is the step that wrote them (kind_of): a scored review, a
+    review or a ruling is never read as notes, since it judges against a bar or decides rather than reproduces."""
     text = text or ''
     said = VERDICT.findall(text)
     verdict = said[-1].lower() if said else None
@@ -148,12 +193,17 @@ def read(text):
         # A FAIL that lists nothing under BLOCKING: its whole text is the one finding (its proof may follow the verdict).
         whole = text.strip()
         blocking = [whole] if whole else []
-    return Findings(verdict, blocking, [b for b in blocking if proven(b)], notes)
+    good = [b for b in blocking if proven(b)]
+    keep = ''
+    if verdict == 'fail' and not good:
+        keep = f'a {kind} is never read as notes' if kind in NEVER_NOTES else structural(text)
+    return Findings(verdict, blocking, good, notes, keep)
 
 
-def effective(text):
-    """'pass', 'fail', 'notes' (a FAIL with no proven blocking item), or None when there is no VERDICT line."""
-    return read(text).effective
+def effective(text, kind='check'):
+    """'pass', 'fail', 'notes' (a check's FAIL with no proven item and no fault in how the work stands), or None
+    when there is no VERDICT line."""
+    return read(text, kind).effective
 
 
 # ── families and the direction rule ──────────────────────────────────────────────────────────────

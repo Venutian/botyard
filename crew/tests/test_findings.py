@@ -1,6 +1,7 @@
 """findings.py: a check's finding blocks only with its proof (a failing test, or the command and what it printed);
 a FAIL with no proven item is read as notes; the direction rule per pairing; and the ledger that counts each
 pairing's checks, blocks, fails read as notes, and blocks later overturned."""
+import json
 import os
 import sys
 import tempfile
@@ -130,6 +131,64 @@ class FindingsTest(unittest.TestCase):
         self.assertIn('Do not change the work', findings.ASK)
         self.assertIn('RUN:', findings.ASK)
         self.assertIn('VERDICT: PASS', findings.ASK)
+
+
+
+class RealFails(unittest.TestCase):
+    """The 59 FAIL verdicts a live crew wrote on its checks, rulings and scored reviews (names taken out). Each is a
+    real block: none is read as notes, as a check or as the step that wrote it. Opinions with no proof still are."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(CREW, 'tests', 'fixtures', 'real-fails.json'), encoding='utf8') as f:
+            cls.docs = json.load(f)
+
+    @staticmethod
+    def as_verdict(body):
+        return body if findings.VERDICT.search(body) else body + '\nVERDICT: FAIL'
+
+    def test_no_real_fail_is_read_as_notes(self):
+        self.assertEqual(len(self.docs), 59)
+        self.assertEqual({d['kind'] for d in self.docs}, {'check', 'ruling', 'score'})
+        for d in self.docs:
+            text = self.as_verdict(d['body'])
+            self.assertEqual(findings.read(text, d['kind']).effective, 'fail', d['title'])
+            self.assertEqual(findings.read(text).effective, 'fail', f"as a check: {d['title']}")
+
+    def test_a_ruling_or_a_scored_review_is_never_read_as_notes(self):
+        for kind in ('ruling', 'score', 'review'):
+            found = findings.read('Below the bar on feel.\nVERDICT: FAIL', kind)
+            self.assertEqual(found.effective, 'fail', kind)
+            self.assertIn('never read as notes', found.keep)
+        self.assertEqual(findings.kind_of('Lamp · Ruling (round 2)'), 'ruling')
+        self.assertEqual(findings.kind_of('Lamp · Scored review'), 'score')
+        self.assertEqual(findings.kind_of('Score LH-3: lamp'), 'score')
+        self.assertEqual(findings.kind_of('Review LH-3: lamp'), 'review')
+        self.assertEqual(findings.kind_of('Check LH-3: lamp'), 'check')
+
+    def test_a_fault_in_how_the_work_stands_blocks_without_a_reproduction(self):
+        for said in ('The branch has no commits ahead of main, so there is nothing to land.',
+                     'The build was cancelled, nothing built.',
+                     'It conflicts with main and cannot land.',
+                     'The round ran on the wrong base: cut from main without round 1\'s work.',
+                     'The commit is not rebased on main.',
+                     'The zip file is missing from the build.'):
+            self.assertEqual(findings.effective(f'{said}\nVERDICT: FAIL'), 'fail', said)
+
+    def test_a_tool_that_exited_with_a_code_a_search_or_a_measure_is_proof(self):
+        for said in ("The build's ui-check exits 1 on the touch target check.",
+                     'grep of docs/ at this commit finds no such section.',
+                     'The build holds only 229 of 807 voice takes.',
+                     'I measured 3 matches on each live page.',
+                     'The hero is blurry on the screenshot at 375 px.'):
+            self.assertEqual(findings.effective(f'BLOCKING\n1. {said}\nVERDICT: FAIL'), 'fail', said)
+
+    def test_opinions_with_no_proof_are_still_notes(self):
+        for said in ('I think the save code may not handle a full disk.',
+                     'The naming looks off and could confuse a reader.',
+                     'This feels slow to me and should be faster.',
+                     'The layout could be cleaner.'):
+            self.assertEqual(findings.effective(f'BLOCKING\n1. {said}\nVERDICT: FAIL'), 'notes', said)
 
 
 if __name__ == '__main__':

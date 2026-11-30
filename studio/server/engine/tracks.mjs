@@ -904,11 +904,14 @@ async function pollStep(store, step, row, { io, now }) {
       // A run that was held (a pace or a limit) did not end well: that job is waiting its turn, and is left alone.
       const live = store.row("SELECT id FROM runs WHERE job_id = ? AND status IN ('running', 'queued') LIMIT 1", job.id)
       const last = live ? null : store.row('SELECT status, finished_at AS at FROM runs WHERE job_id = ? ORDER BY COALESCE(finished_at, started_at) DESC LIMIT 1', job.id)
-      const idle = last?.status === 'succeeded' && last.at ? now - Date.parse(last.at) : 0
+      // A job sent back for another round is idle from when it was sent back, not from its last round's run.
+      const idle = last?.status === 'succeeded' && last.at ? now - Math.max(Date.parse(last.at), Date.parse(row.startedAt) || 0) : 0
       if (idle >= LEFT_OPEN_MS) return { verdict: 'fail', leaves: {}, findings: `The bot's last run on ${job.identifier} ended ${Math.round(idle / 3_600_000)} hours ago without closing the job: no OUTCOME was left` }
       return null
     }
-    const docs = new Map(store.rows('SELECT jd.key AS key, d.body AS body FROM job_documents jd JOIN documents d ON d.id = jd.document_id WHERE jd.job_id = ?', job.id).map((d) => [d.key, d.body]))
+    // On a job sent back, what the round before left is not this round's answer: only documents written since count.
+    const docs = new Map(store.rows('SELECT jd.key AS key, d.body AS body, d.updated_at AS at FROM job_documents jd JOIN documents d ON d.id = jd.document_id WHERE jd.job_id = ?', job.id)
+      .filter((d) => !row.sentBack || !d.at || d.at >= row.startedAt).map((d) => [d.key, d.body]))
     const last = store.objects('SELECT raw FROM comments WHERE job_id = ? AND author_agent_id = ? ORDER BY position DESC LIMIT 1', job.id, job.assigneeAgentId || '')[0]
     const left = botLeft(docs, last?.body)
     // The verdict: a PASS or FAIL it said, or else its report's OUTCOME (MET or NOT MET), or else a closed job passes
@@ -918,8 +921,11 @@ async function pollStep(store, step, row, { io, now }) {
     // ASK OWNER and STOP are a ruler's answers; from any other step they are a fail.
     let verdict = ['ask', 'stop'].includes(read) && !step.ruling ? 'fail' : read
     // A check's finding blocks only with its proof (findings.mjs): a FAIL that proves none of its items is read as notes.
-    const checked = isCheck(step) && verdict === 'fail' && read === 'fail' ? String(docs.get('verdict') || last?.body || said || '') : ''
-    const found = checked ? readFindings(/^\W*VERDICT:/im.test(checked) ? checked : `${checked}\nVERDICT: FAIL`) : null
+    // Only a FAIL the bot itself said (its verdict document or VERDICT line) is read so; a check that said no verdict
+    // stays a fail, and the track's fail line decides.
+    const saidFail = isCheck(step) && read === 'fail' && left('verdict') !== undefined && verdictOf(left('verdict')) === 'fail'
+    const checked = saidFail ? String(docs.get('verdict') || last?.body || '') : ''
+    const found = checked ? readFindings(/^\W*VERDICT:\W*FAIL\b/im.test(checked) ? checked : `VERDICT: FAIL\n${checked}`) : null
     if (found?.effective === 'notes') verdict = 'pass'
     const leaves = {}
     for (const name of step.leaves) { const value = left(name); if (value !== undefined && value !== '') leaves[name] = words(value, VALUE_CHARS) }

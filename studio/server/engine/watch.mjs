@@ -3,7 +3,7 @@
  * went wrong and never slow the crew down on an ordinary day.
  *
  * BUDGETS. A wake does not start a run while its work is over budget: tokens (input and output; cached input is not
- * counted, as in the token guard) of the paid AIs, for the job, for the track's request it belongs to, and for the bot
+ * counted, as in the token guard) of runs on paid models, for the job, for the track's request it belongs to, and for the bot
  * over the last hours. Runs still going are counted as far as they have got, read from their logs, so the stop does
  * not wait for a long run to end. Free models are never held: their runs cost nothing and are used to the full at
  * every pace. At Sprint the bot limit is lifted, as Sprint lifts the weekly Claude cap; the job and track limits stay,
@@ -27,8 +27,17 @@ import { runLogsDir, runsDir } from './names.mjs'
 const MIN = 60_000
 export const BUDGETS = { job: 20_000_000, track: 60_000_000, bot: 50_000_000, botHours: 24, liftAt: ['sprint'] }
 export const QUIET_MINUTES = 45
-/** Free models are never held by a budget. */
-export const FREE_ADAPTERS = ['opencode_local']
+/**
+ * Free models are never held by a budget, whichever tool runs them: a model is free by its own id (an OpenRouter
+ * `:free` model, OpenCode's `-free` ones, a provider whose models are all free on its key), or when the bot's model is
+ * `auto` on OpenCode, which only ever picks a free one. A yard adds its own in runs.json, `budgets.freeModels`.
+ */
+export const FREE_MODELS = [':free', '-free', '/free', 'big-pickle', 'nvidia/', 'cloudflare-workers-ai/', 'zai/']
+export function isFreeModel(model, { adapterType = '', more = [] } = {}) {
+  const m = String(model || '').toLowerCase()
+  if (!m || m === 'auto') return adapterType === 'opencode_local'
+  return [...FREE_MODELS, ...more].some((mark) => m.includes(String(mark).toLowerCase()))
+}
 /** How long one look at a budget is kept: a wake waiting on it is looked at again after this. */
 const LOOK_EVERY_MS = 60_000
 /** Processor time a run's programs must use between two looks to count as a sign of life. */
@@ -45,7 +54,7 @@ export function budgetsOf(settings = {}) {
     job: num(own.job, BUDGETS.job), track: num(own.track, BUDGETS.track), bot: num(own.bot, BUDGETS.bot),
     botHours: num(own.botHours, BUDGETS.botHours) || BUDGETS.botHours,
     liftAt: Array.isArray(own.liftAt) ? own.liftAt.map(String) : BUDGETS.liftAt,
-    free: Array.isArray(own.freeAdapters) ? own.freeAdapters.map(String) : FREE_ADAPTERS,
+    freeModels: Array.isArray(own.freeModels) ? own.freeModels.map(String) : [],
   }
 }
 
@@ -89,15 +98,17 @@ export function liveTokens(run, adapterType, dataDir) {
   return tokens
 }
 
-/** The paid tokens of runs matching `where`: finished runs as booked, live ones as far as their logs go. */
-function spent(store, dataDir, free, where, ...params) {
+/** The paid tokens of runs matching `where`: finished runs as booked, live ones as far as their logs go. A run on a
+ * free model (the model it booked, else the one it started on) costs nothing and is left out. */
+function spent(store, dataDir, b, where, ...params) {
   let total = 0, live = 0
   const rows = store.rows(`SELECT r.id AS id, r.status AS status, r.usage_json AS usage, r.log_ref AS logRef, a.adapter_type AS adapter FROM runs r JOIN agents a ON a.id = r.agent_id WHERE ${where}`, ...params)
   for (const r of rows) {
-    if (free.includes(r.adapter)) continue
-    if (r.status === 'running' || r.status === 'queued') { const n = liveTokens(r, r.adapter, dataDir); total += n; live += n; continue }
     let usage = {}
     try { usage = JSON.parse(r.usage || '{}') || {} } catch { /* none booked */ }
+    const model = usage.model || store.object('SELECT raw FROM runs WHERE id = ?', r.id)?.contextSnapshot?.model || ''
+    if (isFreeModel(model, { adapterType: r.adapter, more: b.freeModels })) continue
+    if (r.status === 'running' || r.status === 'queued') { const n = liveTokens(r, r.adapter, dataDir); total += n; live += n; continue }
     total += tokensOf(usage)
   }
   return { total, live }
@@ -121,7 +132,10 @@ const looked = new Map()
  */
 export function budgetHold(store, agent, job, { dataDir, settings = {}, now = Date.now(), pace = null } = {}) {
   const b = budgetsOf(settings)
-  if (!agent || !job || job.conversationAgentId || b.free.includes(agent.adapterType)) return null
+  if (!agent || !job || job.conversationAgentId) return null
+  // The model this run would start on: the job's own choice for its bot, else the bot's.
+  const model = job.assigneeAdapterOverrides?.adapterConfig?.model || job.assigneeAdapterOverrides?.model || agent.adapterConfig?.model || ''
+  if (isFreeModel(model, { adapterType: agent.adapterType, more: b.freeModels })) return null
   const key = `${agent.id}:${job.id}`
   const kept = looked.get(key)
   if (kept && now - kept.at < LOOK_EVERY_MS) return kept.hold
@@ -129,19 +143,19 @@ export function budgetHold(store, agent, job, { dataDir, settings = {}, now = Da
   let hold = null
   const said = (kind, used, limit, live, what) => ({ kind, why: `Paused by the ${kind} budget: ${what} used ${fmt(used)} of ${fmt(limit)} tokens${live ? ` (${fmt(live)} in runs still going)` : ''}.`, used, limit })
   if (b.job > 0) {
-    const s = spent(store, dataDir, b.free, 'r.job_id = ?', job.id)
+    const s = spent(store, dataDir, b, 'r.job_id = ?', job.id)
     if (s.total >= b.job) hold = said('job', s.total, b.job, s.live, `this job`)
   }
   if (!hold && b.track > 0) {
     const jobs = requestJobs(store, job.id)
     if (jobs.length) {
-      const s = spent(store, dataDir, b.free, `r.job_id IN (${jobs.map(() => '?').join(',')})`, ...jobs)
+      const s = spent(store, dataDir, b, `r.job_id IN (${jobs.map(() => '?').join(',')})`, ...jobs)
       if (s.total >= b.track) hold = said('track', s.total, b.track, s.live, `its track's request (${jobs.length} jobs)`)
     }
   }
   if (!hold && b.bot > 0 && !b.liftAt.includes(level)) {
     const since = new Date(now - b.botHours * 3_600_000).toISOString()
-    const s = spent(store, dataDir, b.free, "r.agent_id = ? AND (r.started_at >= ? OR r.status IN ('running', 'queued'))", agent.id, since)
+    const s = spent(store, dataDir, b, "r.agent_id = ? AND (r.started_at >= ? OR r.status IN ('running', 'queued'))", agent.id, since)
     if (s.total >= b.bot) hold = said('bot', s.total, b.bot, s.live, `${agent.name || 'this bot'} in the last ${b.botHours} hours`)
   }
   looked.set(key, { at: now, hold })

@@ -12,7 +12,7 @@ import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { tick } from '../server/engine/runner.mjs'
 import { createJob } from '../server/engine/write.mjs'
-import { budgetHold, budgetsOf, forgetLooks, lastSign, quietRuns } from '../server/engine/watch.mjs'
+import { budgetHold, budgetsOf, forgetLooks, isFreeModel, lastSign, quietRuns } from '../server/engine/watch.mjs'
 
 const COMPANY = 'co-1'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -36,8 +36,9 @@ function studio({ script = 'echo \'{"type":"result","subtype":"success","result"
   const store = openStore(':memory:')
   store.put('company', { id: COMPANY, name: 'Lighthouse Works', issuePrefix: 'LH', issueCounter: 0 })
   store.put('projects', { id: 'p', companyId: COMPANY, name: 'Game', primaryWorkspace: { cwd: repo } }, { position: 0 })
-  for (const [id, name, adapterType] of [['paid', 'Builder', 'claude_local'], ['free', 'Freelancer', 'opencode_local']]) {
-    store.put('agents', { id, companyId: COMPANY, name, status: 'idle', adapterType, adapterConfig: { command: tool, model: 'm', timeoutSec: 30, graceSec: 1 }, runtimeConfig: { heartbeat: { maxConcurrentRuns: 3 } } })
+  for (const [id, name, adapterType, model] of [['paid', 'Builder', 'claude_local', 'claude-sonnet'], ['free', 'Freelancer', 'opencode_local', 'openrouter/qwen3-coder:free'],
+    ['keyed', 'Keyed', 'opencode_local', 'openrouter/anthropic/claude-sonnet']]) {
+    store.put('agents', { id, companyId: COMPANY, name, status: 'idle', adapterType, adapterConfig: { command: tool, model, timeoutSec: 30, graceSec: 1 }, runtimeConfig: { heartbeat: { maxConcurrentRuns: 3 } } })
   }
   return { dir, dataDir, store, opts: (now = Date.now()) => ({ dataDir, apiUrl: 'http://127.0.0.1:3210', now }) }
 }
@@ -174,4 +175,28 @@ test('a run whose programs use the processor is alive though its log is still; 0
   assert.equal(quietRuns(s.store, { dataDir: s.dataDir, settings: { quietMinutes: 45 }, now: t0 + 90 * 60_000, io }).length, 0, '40 minutes since its last work')
   assert.equal(quietRuns(s.store, { dataDir: s.dataDir, settings: { quietMinutes: 45 }, now: t0 + 100 * 60_000, io }).length, 1, '50 minutes since its last work')
   assert.equal(quietRuns(s.store, { dataDir: s.dataDir, settings: { quietMinutes: 0 }, now: t0 + 100 * 60_000, io }).length, 0)
+})
+
+test('free is the model, not the tool: a paid model on OpenCode is held, a free one on any tool is not', () => {
+  assert.equal(isFreeModel('openrouter/qwen3-coder:free'), true)
+  assert.equal(isFreeModel('opencode/deepseek-v4-flash-free'), true)
+  assert.equal(isFreeModel('nvidia/llama-4'), true)
+  assert.equal(isFreeModel('auto', { adapterType: 'opencode_local' }), true)
+  assert.equal(isFreeModel('openrouter/anthropic/claude-sonnet', { adapterType: 'opencode_local' }), false)
+  assert.equal(isFreeModel('claude-sonnet', { adapterType: 'claude_local' }), false)
+  assert.equal(isFreeModel('gemini-flash', { adapterType: 'acp_local', more: ['gemini-flash'] }), true, 'a yard names its own free models')
+  const s = studio({ runs: { budgets: { job: 100, track: 0, bot: 0 } } })
+  const keyed = createJob(s.store, COMPANY, { title: 'Paid on OpenCode', projectId: 'p', assigneeAgentId: 'keyed' }, {})
+  s.store.put('runs', { id: 'k1', companyId: COMPANY, agentId: 'keyed', issueId: keyed.id, status: 'succeeded', startedAt: new Date().toISOString(), usageJson: { model: 'openrouter/anthropic/claude-sonnet', inputTokens: 500, outputTokens: 0 } })
+  const free = createJob(s.store, COMPANY, { title: 'Free', projectId: 'p', assigneeAgentId: 'free' }, {})
+  s.store.put('runs', { id: 'f1', companyId: COMPANY, agentId: 'free', issueId: free.id, status: 'succeeded', startedAt: new Date().toISOString(), usageJson: { model: 'openrouter/qwen3-coder:free', inputTokens: 999_999, outputTokens: 0 } })
+  const settings = { budgets: { job: 100, track: 0, bot: 0 } }
+  const agent = (id) => s.store.object('SELECT raw FROM agents WHERE id = ?', id)
+  assert.equal(budgetHold(s.store, agent('keyed'), keyed, { dataDir: s.dataDir, settings, pace: 'run' }).kind, 'job')
+  assert.equal(budgetHold(s.store, agent('free'), free, { dataDir: s.dataDir, settings, pace: 'run' }), null)
+  // A paid bot's job whose runs were on a free model (a free fallback) has spent nothing.
+  const fell = createJob(s.store, COMPANY, { title: 'Fell back', projectId: 'p', assigneeAgentId: 'paid' }, {})
+  s.store.put('runs', { id: 'p1', companyId: COMPANY, agentId: 'paid', issueId: fell.id, status: 'succeeded', startedAt: new Date().toISOString(), usageJson: { model: 'opencode/glm-free', inputTokens: 5000, outputTokens: 0 } })
+  forgetLooks()
+  assert.equal(budgetHold(s.store, agent('paid'), fell, { dataDir: s.dataDir, settings, pace: 'run' }), null)
 })
