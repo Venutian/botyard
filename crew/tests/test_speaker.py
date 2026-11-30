@@ -37,17 +37,17 @@ class QuietHours(unittest.TestCase):
 
 class Words(unittest.TestCase):
     def test_job_numbers_are_not_read_out(self):
-        said = sp.spoken('CREW-4134 Unblock: STU-4133: STU-4133 (STU-4131): Gideon ruled')
+        said = sp.spoken('CREW-4134 Unblock: STU-4133: STU-4133 (STU-4131): Reviewer ruled')
         self.assertNotRegex(said, r'[A-Z]+-\d+')
-        self.assertIn('Gideon ruled', said)
+        self.assertIn('Reviewer ruled', said)
         self.assertNotIn('::', said)
 
     def test_long_titles_are_cut_to_a_sentence_you_can_hear(self):
         self.assertLessEqual(len(sp.spoken(' '.join(['word'] * 60)).split()), sp.MAX_WORDS_ITEM)
 
     def test_one_card_is_read_out(self):
-        line = sp.line_for([{'kind': 'cards', 'text': 'BAL-1898 Baltis: plan its rows', 'at': 1}])
-        self.assertEqual(line, 'A card needs you: Baltis: plan its rows.')
+        line = sp.line_for([{'kind': 'cards', 'text': 'BAL-1898 Game: plan its rows', 'at': 1}])
+        self.assertEqual(line, 'A card needs you: Game: plan its rows.')
 
     def test_many_things_are_counted_with_the_first_card(self):
         items = [{'kind': 'cards', 'text': 'First one', 'at': 1}, {'kind': 'cards', 'text': 'Second', 'at': 2},
