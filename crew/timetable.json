@@ -217,6 +217,17 @@
       "on": true
     },
     {
+      "name": "speaker",
+      "kind": "keeper",
+      "what": "Says new cards, merges and rulings out loud on a Cast speaker (a Nest Mini, a Chromecast). Waits while you play music on it. Uses no AI. Set up with crew/speaker.py setup.",
+      "command": [
+        "{python}",
+        "{scripts}/speaker.py"
+      ],
+      "restart": "1m",
+      "on": false
+    },
+    {
       "name": "grade-new-models",
       "kind": "timer",
       "what": "New free models get their published coding grade (SWE-bench Verified against Claude) asked for, once: one job for the lead when any has none.",
