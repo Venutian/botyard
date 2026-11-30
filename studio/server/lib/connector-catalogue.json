@@ -351,6 +351,28 @@
   "signs": "Sign in on its own page"
  },
  {
+  "id": "dataforseo",
+  "name": "DataForSEO",
+  "about": "Google search volume, keyword ideas, Google Trends, search results and backlinks from DataForSEO. Paid per request from a prepaid balance (top-ups from $50; a new account gets $1 to try it).",
+  "kind": "data",
+  "ways": [
+   {
+    "kind": "signin",
+    "url": "https://mcp.dataforseo.com/v3/mcp"
+   },
+   {
+    "kind": "key",
+    "url": "https://mcp.dataforseo.com/v3/mcp",
+    "header": "Authorization",
+    "prefix": "Basic ",
+    "keyLabel": "API login and API password as login:password, Base64-encoded",
+    "keysPage": "https://app.dataforseo.com/api-access"
+   }
+  ],
+  "official": true,
+  "signs": "Sign in on its own page or a key you paste (API login and API password as login:password, Base64-encoded)"
+ },
+ {
   "id": "deepwiki",
   "name": "DeepWiki",
   "about": "Read and ask questions about the documentation of any public GitHub repository.",
@@ -850,6 +872,28 @@
   "signs": "Sign in on its own page"
  },
  {
+  "id": "keepa",
+  "name": "Keepa",
+  "about": "Amazon price and sales-rank history, best sellers, deals, product and seller lookups from Keepa. Needs a paid Keepa API plan (from EUR 49 a month) or Keepa Pro, which includes a small allowance to try it.",
+  "kind": "data",
+  "ways": [
+   {
+    "kind": "signin",
+    "url": "https://keepa.com/mcp"
+   },
+   {
+    "kind": "key",
+    "url": "https://keepa.com/mcp",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "keyLabel": "Keepa API key",
+    "keysPage": "https://keepa.com/api"
+   }
+  ],
+  "official": true,
+  "signs": "Sign in on its own page or a key you paste (Keepa API key)"
+ },
+ {
   "id": "klaviyo",
   "name": "Klaviyo",
   "about": "Manage email and SMS lists, segments, flows and campaigns in Klaviyo.",
@@ -1224,6 +1268,24 @@
   ],
   "official": true,
   "signs": "Sign in on its own page"
+ },
+ {
+  "id": "serpapi",
+  "name": "SerpApi",
+  "about": "Google Trends, Google search and Shopping, YouTube, eBay and other search engines' results from SerpApi. Free for 250 searches a month; paid plans from $25 a month for 1,000.",
+  "kind": "data",
+  "ways": [
+   {
+    "kind": "key",
+    "url": "https://mcp.serpapi.com/mcp",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "keyLabel": "SerpApi API key",
+    "keysPage": "https://serpapi.com/manage-api-key"
+   }
+  ],
+  "official": true,
+  "signs": "A key you paste (SerpApi API key)"
  },
  {
   "id": "slack",

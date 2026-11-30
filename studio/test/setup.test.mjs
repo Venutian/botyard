@@ -204,10 +204,30 @@ test('the key boxes come from the free providers file: a keyless provider has no
   assert.deepEqual(freeProviderKeys(path.join(dir, 'none.json')).map((k) => k.id), ['openrouter', 'nvidia'], 'no file: the two it always had')
 })
 
+test('a provider its key alone cannot add is added with OpenCode\'s own sign-in, not a key box', async () => {
+  const dir = temp()
+  const file = path.join(dir, 'free-providers.json')
+  fs.writeFileSync(file, JSON.stringify({ providers: [
+    { id: 'cloud', name: 'Cloud AI', env: 'CLOUD_API_KEY', signup: 'https://cloud.example/tokens', signIn: 'opencode auth login', signInNote: 'Pick Cloud AI.' },
+    { id: 'odd', name: 'Odd', env: 'ODD_KEY', signup: 'https://odd.example', signIn: 'rm -rf /' },
+  ] }))
+  const [cloud, odd] = freeProviderKeys(file)
+  assert.equal(cloud.signIn, 'opencode auth login')
+  assert.equal(cloud.signInNote, 'Pick Cloud AI.')
+  assert.equal(odd.signIn, undefined, 'only OpenCode\'s own sign-in is ever offered as a command')
+  const pc = computer({ tools: { git: {}, opencode: {} } })
+  const state = await setupState({ probe: pc.probe })
+  const row = by(state, 'cloudflare-workers-ai')
+  assert.equal(row.state, 'missing')
+  assert.deepEqual([row.fix.kind, row.fix.command], ['command', 'opencode auth login'], 'Cloudflare needs an account ID as well as a token')
+  assert.match(row.fix.note, /account ID/)
+  assert.equal(by(state, 'zai').fix.kind, 'key')
+})
+
 test('on this computer the real checks answer in the same shape', async () => {
   const root = temp()
   const state = await setupState({ probe: probes({ env: { ...process.env, BOTYARD_HOME: root } }) })
-  assert.deepEqual(state.items.map((item) => item.id), ['node', 'git', 'map', 'opencode', 'claude', 'codex', 'gemini', 'antigravity', 'github', 'python', 'openrouter', 'nvidia', 'google', 'mistral', 'sambanova', 'cohere'], 'a key box for every keyed provider in crew/free-providers.json')
+  assert.deepEqual(state.items.map((item) => item.id), ['node', 'git', 'map', 'opencode', 'claude', 'codex', 'gemini', 'antigravity', 'github', 'python', 'openrouter', 'nvidia', 'google', 'mistral', 'sambanova', 'cohere', 'zai', 'kilo', 'cloudflare-workers-ai'], 'a key box for every keyed provider in crew/free-providers.json')
   assert.equal(by(state, 'node').state, 'ok')
   assert.equal(by(state, 'git').state, 'ok')
   assert.equal(typeof state.ready, 'boolean')
@@ -219,7 +239,7 @@ test('pictures of the demo get a made-up computer: the real page, nothing of the
   const state = await setupState({ probe: sampleProbe() })
   assert.equal(state.ready, true)
   assert.deepEqual(Object.fromEntries(state.items.map((item) => [item.id, item.state])), {
-    node: 'ok', git: 'ok', map: 'ok', opencode: 'ok', claude: 'signed-out', codex: 'missing', gemini: 'missing', antigravity: 'missing', github: 'ok', python: 'ok', openrouter: 'missing', nvidia: 'missing', google: 'missing', mistral: 'missing', sambanova: 'missing', cohere: 'missing',
+    node: 'ok', git: 'ok', map: 'ok', opencode: 'ok', claude: 'signed-out', codex: 'missing', gemini: 'missing', antigravity: 'missing', github: 'ok', python: 'ok', openrouter: 'missing', nvidia: 'missing', google: 'missing', mistral: 'missing', sambanova: 'missing', cohere: 'missing', zai: 'missing', kilo: 'missing', 'cloudflare-workers-ai': 'missing',
   })
   process.env.BOTYARD_SETUP = 'sample'
   try {
