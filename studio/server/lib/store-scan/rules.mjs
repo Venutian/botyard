@@ -47,6 +47,8 @@ export const RESTRICTED = [
   { perm: 'android.permission.USE_EXACT_ALARM', what: 'set exact alarms (only for alarm and calendar apps)', source: 'https://developer.android.com/about/versions/14/changes/schedule-exact-alarms' },
   { perm: 'android.permission.READ_MEDIA_IMAGES', what: 'read all photos (a photo picker needs no permission)', source: 'https://support.google.com/googleplay/android-developer/answer/14115180' },
   { perm: 'android.permission.READ_MEDIA_VIDEO', what: 'read all videos (a photo picker needs no permission)', source: 'https://support.google.com/googleplay/android-developer/answer/14115180' },
+  { perm: 'android.permission.ACCESS_LOCAL_NETWORK', what: 'reach devices on the local network', source: 'https://support.google.com/googleplay/android-developer/answer/16909972#local_network' },
+  { perm: 'android.permission.MANAGE_CONTACTS', what: 'add and edit contacts', source: 'https://support.google.com/googleplay/android-developer/answer/16909972#manage_contacts' },
 ]
 
 const TRACKERS = ['react-native-fbsdk-next', 'react-native-google-mobile-ads', 'react-native-appsflyer', '@adjust/react-native-sdk', 'react-native-branch', '@segment/analytics-react-native', '@amplitude/analytics-react-native', 'mixpanel-react-native', '@react-native-firebase/analytics', 'expo-firebase-analytics']

@@ -68,11 +68,12 @@ export const CONSOLE = {
     { id: 'play-data-safety', says: 'Play Data safety answers match what the app collects and shares' },
     { id: 'play-content-rating', says: 'Play content rating questionnaire is current' },
     { id: 'play-audience-ads', says: 'Play target audience and "contains ads" answers are current' },
+    { id: 'play-permission-declarations', says: 'Play Console declarations are filed for every restricted permission the app uses (local network, manage contacts, location)' },
     { id: 'play-identity', says: 'Your developer identity is verified in Play Console' },
   ],
   appstore: [
     { id: 'apple-privacy', says: 'App Store privacy answers match what the app collects and shares' },
-    { id: 'apple-age-rating', says: 'App Store age rating answers are current' },
+    { id: 'apple-age-rating', says: 'App Store age rating questionnaire is current, with the Shared Location and Dating and Relationships declarations' },
     { id: 'apple-agreements', says: 'App Store agreements, tax and banking are signed' },
   ],
 }
@@ -81,6 +82,12 @@ export const CONSOLE = {
 export const DATES = [
   { id: 'play-target-36', on: '2026-08-31', stores: ['play'], says: 'Play: new apps and updates must target API level 36 (Android 16)', source: 'https://developer.android.com/google/play/requirements/target-sdk' },
   { id: 'apple-sdk-26', on: '2026-04-28', stores: ['appstore'], says: 'App Store: uploads must be built with the iOS 26 SDK (Xcode 26) or later', source: 'https://developer.apple.com/news/upcoming-requirements/' },
+  { id: 'apple-age-declarations', on: '2027-01-12', stores: ['appstore'], says: 'App Store: every app must declare Shared Location and Dating and Relationships in its age rating questionnaire (asked from 2026-11-16; Dating and Relationships gives a minimum age rating of 18+)', source: 'https://developer.apple.com/news/?id=yxkh08us' },
+  { id: 'play-location-declaration', on: '2027-01-27', stores: ['play'], says: 'Play: the location permissions policy is mandatory; apps targeting API 37+ must use the Android location button for one-time location requests and file a declaration for ACCESS_FINE_LOCATION', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-subscription-discounts', on: '2027-01-27', stores: ['play'], says: 'Play: subscriptions with ongoing eligibility-based discounts must disclose their eligibility criteria, the verification process and the post-eligibility pricing and benefit changes', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-appfunctions', on: '2027-04-14', stores: ['play'], says: 'Play: the AppFunctions API policy covers apps that expose AppFunctions (no deceiving or manipulating AI agents, no bypassing security controls, no interfering with other applications)', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-local-network', on: '2027-08-25', stores: ['play'], says: 'Play: the Local Network permission (ACCESS_LOCAL_NETWORK) is restricted to core functionality; apps targeting API 37+ must file a Play Console declaration', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-manage-contacts', on: '2027-08-25', stores: ['play'], says: 'Play: the Manage Contacts permission (MANAGE_CONTACTS) is restricted to core functionality; every app that uses it must file a Play Console declaration', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
 ]
 
 const inWhere = (where, regions) => (where === 'ALL' ? true : where === 'EU' ? regions.some((r) => EU.includes(r)) : where.some((c) => regions.includes(c)))

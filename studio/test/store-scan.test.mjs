@@ -65,6 +65,16 @@ test('a restricted Android permission asks for its declaration; a normal one doe
   assert.deepEqual(ids(r), ['play.restricted.query_all_packages'])
 })
 
+test("Play's Local Network permission asks for its declaration; a normal one does not", () => {
+  const r = scan(app(clean({ 'android/app/src/main/AndroidManifest.xml': MANIFEST('', ['android.permission.ACCESS_LOCAL_NETWORK', 'android.permission.CAMERA']) })), { stores: ['play'], today: TODAY })
+  assert.deepEqual(ids(r), ['play.restricted.access_local_network'])
+})
+
+test("Play's Manage Contacts permission asks for its declaration; the picker needs none", () => {
+  const r = scan(app(clean({ 'android/app/src/main/AndroidManifest.xml': MANIFEST('', ['android.permission.MANAGE_CONTACTS']) })), { stores: ['play'], today: TODAY })
+  assert.deepEqual(ids(r), ['play.restricted.manage_contacts'])
+})
+
 test('iOS: a package that touches the camera needs its purpose string, which a config plugin may write, and it must say why', () => {
   const ios = (expo) => app({ 'package.json': { main: 'index.js', dependencies: { expo: '54.0.0', 'expo-camera': '1' } }, 'index.js': "import './x'\n", 'x.tsx': '<Text>privacy</Text>', 'app.json': { expo: { ios: { bundleIdentifier: 'com.example.a', privacyManifests: {}, ...expo.ios }, plugins: expo.plugins || [] } } })
   assert.ok(ids(scan(ios({}), { stores: ['appstore'], today: TODAY })).includes('apple.purpose.camera'))
@@ -117,13 +127,28 @@ test("the owner's part: statements by country and feature from their day, consol
   const eu = ownerPart({ regions: ['SE'], features: ['ai'], stores: ['play'], today: TODAY })
   assert.deepEqual(eu.state.map((s) => s.id).sort(), ['eu-ai-transparency', 'eu-security-reporting', 'eu-trader', 'privacy-policy'])
   assert.ok(eu.console.some((c) => c.id === 'play-data-safety'))
+  assert.ok(eu.console.some((c) => c.id === 'play-permission-declarations'), 'the restricted-permission declarations')
   assert.ok(!eu.console.some((c) => c.id === 'apple-privacy'))
   const us = ownerPart({ regions: ['US'], features: [], stores: ['appstore'], today: TODAY })
   assert.deepEqual(us.state.map((s) => s.id), ['privacy-policy'])
-  assert.deepEqual(us.coming.map((c) => c.on), ['2027-01-01'])
+  assert.ok(us.console.some((c) => c.id === 'apple-age-rating' && /Shared Location and Dating and Relationships/.test(c.says)), 'the age rating form carries the new declarations')
+  assert.deepEqual(us.coming.map((c) => c.on), ['2027-01-01', '2027-01-12'])
   const kept = { 'privacy-policy': { revision: 1, on: '2026-06-01' } }
   assert.deepEqual(ownerPart({ regions: ['US'], features: [], stores: ['appstore'], today: TODAY, kept }).standing, ['privacy-policy'])
   assert.deepEqual(ownerPart({ regions: ['US'], features: [], stores: ['appstore'], today: '2027-07-01', kept }).standing, [], 'a year later it is asked again')
+})
+
+test('the dated store changes each show on the day their page gives, for the store they name', () => {
+  const both = ownerPart({ regions: [], features: [], stores: ['play', 'appstore'], today: TODAY, days: 400 })
+  assert.deepEqual(both.coming.map((c) => c.on), ['2027-01-12', '2027-01-27', '2027-01-27', '2027-04-14', '2027-08-25', '2027-08-25'])
+  const said = both.coming.map((c) => c.says).join('\n')
+  for (const words of ['Shared Location and Dating and Relationships', 'Android location button', 'eligibility-based discounts', 'AppFunctions', 'ACCESS_LOCAL_NETWORK', 'MANAGE_CONTACTS']) assert.ok(said.includes(words), words)
+  const play = (today) => ownerPart({ regions: [], features: [], stores: ['play'], today, days: 400 }).coming.map((c) => c.on)
+  const apple = (today) => ownerPart({ regions: [], features: [], stores: ['appstore'], today, days: 400 }).coming.map((c) => c.on)
+  assert.deepEqual(apple(TODAY), ['2027-01-12'], 'the age rating declarations are the App Store\'s')
+  assert.ok(!play(TODAY).includes('2027-01-12'), 'and not Play\'s')
+  assert.deepEqual(play('2027-08-24'), ['2027-08-25', '2027-08-25'], 'the day before each shows as coming')
+  assert.deepEqual(play('2027-08-26'), [], 'and once it applies it is no longer coming')
 })
 
 test("the owner's yes is kept per app in the yard", () => {
