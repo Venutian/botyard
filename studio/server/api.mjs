@@ -108,7 +108,7 @@ async function studioRoute(req, res, url) {
     // The decision digest at the top of Needs you: five cards at most, the owner's own first (lib/digest.mjs).
     if (url.pathname === '/api/studio/digest' && read) return send(res, 200, await digestView())
     // Standing rules for cards: the owner's answers that are given to every later card of one kind (lib/card-rules.mjs).
-    if (url.pathname === '/api/studio/card-rules' && read) return send(res, 200, await rulesView())
+    if (url.pathname === '/api/studio/card-rules' && read) return send(res, 200, await rulesView({ fetcher: fetch }))
     if (url.pathname === '/api/studio/needs' && read) return send(res, 200, { needs: withCardState(await needsNow()) })
     // The crew map: who tells whom, from the store (lib/flow.mjs).
     if (url.pathname === '/api/studio/flow' && read) return send(res, 200, await crewFlow({ window: url.searchParams.get('window') || '24h', needs: async () => withCardState(await needsNow()) }))

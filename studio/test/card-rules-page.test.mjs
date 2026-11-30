@@ -170,7 +170,9 @@ test('the page\'s API has the same four on /api/studio: answer with "always", tr
     res.end(JSON.stringify(out.body))
   })
   const savedUrl = process.env.BOTYARD_API_URL
+  const savedId = process.env.BOTYARD_ID
   process.env.BOTYARD_API_URL = engine.base
+  process.env.BOTYARD_ID = 'co'
   const { apiMiddleware } = await import(`../server/api.mjs?card-rules-${Date.now()}`)
   const page = await serve((req, res) => apiMiddleware(req, res, null))
   const mine = { Origin: page.base.replace('127.0.0.1', 'localhost'), 'Content-Type': 'application/json' }
@@ -200,6 +202,7 @@ test('the page\'s API has the same four on /api/studio: answer with "always", tr
     assert.equal(ask('Buoy', yesNo('Merge the buoy branch?', 'merge')).status, 'pending')
   } finally {
     if (savedUrl === undefined) delete process.env.BOTYARD_API_URL; else process.env.BOTYARD_API_URL = savedUrl
+    if (savedId === undefined) delete process.env.BOTYARD_ID; else process.env.BOTYARD_ID = savedId
     await page.close()
     await engine.close()
   }

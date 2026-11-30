@@ -12,6 +12,10 @@ import { openStore } from '../server/engine/store.mjs'
 import { tick } from '../server/engine/runner.mjs'
 import { addComment, createJob } from '../server/engine/write.mjs'
 
+// Allow git worktree operations for this test (the Python git wrapper at crew/agy-bin/git refuses them by default).
+process.env.BOTYARD_GIT_ALLOW = 'commit,push,merge,rebase,clean,worktree'
+process.env.BOTYARD_GIT_MAIN_ONLY = '1'
+
 const COMPANY = 'co-1'
 const SESSION = '0b0e7c7e-1111-4222-8333-444455556666'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

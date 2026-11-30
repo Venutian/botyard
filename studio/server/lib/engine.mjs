@@ -17,7 +17,14 @@ export function engineBase(env = process.env) {
   const told = String(env.BOTYARD_API_URL || '').trim().replace(/\/+$/, '').replace(/\/api$/, '')
   return told || `http://127.0.0.1:${Number(env.BOTYARD_ENGINE_PORT) || 3210}`
 }
-const COMPANY = process.env.BOTYARD_ID || ''
+/**
+ * A caller with its own fetcher (a test, or a page answering from the engine in its own process) is not
+ * this PC's studio: the company is the one its engine answers with. Only a real call to the engine's port
+ * is the company this studio runs, and only `BOTYARD_ID` names it.
+ */
+function companyFromEnv(env = process.env) {
+  return env.BOTYARD_ID || ''
+}
 // The engine's plain job list stops at 500, sorted by priority, so low-priority and older jobs fell off it
 // (the research bot's, on 11 November, and about a hundred others). Every full read asks for all of them.
 export const ALL_JOBS = 'limit=100000'
@@ -103,7 +110,8 @@ export async function call(path, { method = 'GET', body, fetcher = fetch } = {})
 export const orElse = (promise, fallback) => promise.catch(() => fallback)
 
 export async function companyId(options) {
-  if (COMPANY) return COMPANY
+  const company = companyFromEnv()
+  if (company && !options?.fetcher) return company
   const companies = await call('/companies', options)
   const active = companies.find((c) => c.status === 'active') || companies[0]
   if (!active) throw new EngineError(404, 'This studio is not set up yet')

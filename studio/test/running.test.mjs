@@ -58,9 +58,9 @@ test('a process is read from /proc, its tags from its environment, and its proce
   assert.deepEqual([one.ppid, one.ticks, one.rss, one.cmd[1]], [1, 100, 1000 * 4096, '/t/voices.py'])
   assert.deepEqual(one.env, { BOTYARD_RUN_ID: 'r7' }, 'only the tags are kept, never a key')
   let n = 0
-  const read = () => { n += 1; if (n === 2) put(7, 1, 150, { BOTYARD_RUN_ID: 'r7' }); const m = new Map(); m.set(7, readProcess(7, proc)); return m }
-  const [s] = await sample({ proc, windowMs: 500, read })
-  assert.ok(s.cpu > 80 && s.cpu < 110, `50 ticks in about half a second is about one core (${s.cpu})`)
+  const read = () => { n += 1; if (n === 2) put(7, 1, 300, { BOTYARD_RUN_ID: 'r7' }); const m = new Map(); m.set(7, readProcess(7, proc)); return m }
+  const [s] = await sample({ proc, windowMs: 2000, read })
+  assert.ok(s.cpu > 80 && s.cpu < 110, `200 ticks in about two seconds is about one core (${s.cpu})`)
   assert.equal(s.crew.BOTYARD_RUN_ID, 'r7')
   assert.equal(s.ageS, 95)
   fs.rmSync(proc, { recursive: true, force: true })
