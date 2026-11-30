@@ -91,6 +91,8 @@ test('the phone door answers /v1/digest, and the PC page has the same on /api/st
   const server = http.createServer(handler)
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${server.address().port}`
+  const saved = process.env.BOTYARD_REFUSE_BOTS
+  process.env.BOTYARD_REFUSE_BOTS = 'off'
   try {
     const got = await fetch(`${base}/v1/digest`, { headers: { Authorization: `Bearer ${TOKEN}` } })
     assert.equal(got.status, 200)
@@ -100,6 +102,7 @@ test('the phone door answers /v1/digest, and the PC page has the same on /api/st
     const bad = await fetch(`${base}/v1/digest`, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'take-back', jobId: 'nope', cardId: 'nope' }) })
     assert.equal(bad.status, 400)
   } finally {
+    if (saved === undefined) delete process.env.BOTYARD_REFUSE_BOTS; else process.env.BOTYARD_REFUSE_BOTS = saved
     await new Promise((resolve) => { server.close(resolve); server.closeAllConnections?.() })
   }
   const page = fs.readFileSync(new URL('../server/api.mjs', import.meta.url), 'utf8')

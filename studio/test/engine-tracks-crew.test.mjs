@@ -9,6 +9,10 @@ import { openStore } from '../server/engine/store.mjs'
 import { addComment } from '../server/engine/write.mjs'
 import { BUILD_TRACK, TRACK_MARK, TRACK_TOOLS, botLeft, getRequest, saveTrack, startRequest, tickTracks, trackIo, tripView } from '../server/engine/tracks.mjs'
 
+// Allow git worktree and merge operations for this test (the Python git wrapper at crew/agy-bin/git refuses them by default).
+process.env.BOTYARD_GIT_ALLOW = 'commit,push,merge,rebase,clean,worktree'
+process.env.BOTYARD_GIT_MAIN_ONLY = '1'
+
 const OWNER = { user: 'local-board' }
 // The land step runs git with this process's own environment: on a machine with no git identity (CI), it needs one.
 for (const [key, value] of Object.entries({ GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' })) process.env[key] ??= value

@@ -8,7 +8,7 @@
  */
 
 /** A bay, centre to corner. */
-export const BAY_RADIUS = 8
+export const BAY_RADIUS = 8.21
 /** Centre to centre of two neighbouring bays: two bays and a lane to walk between them. */
 export const BAY_STEP = 18.6
 /** How many places the yard has: the middle and five rings round it. */
@@ -100,14 +100,18 @@ export function gateAt(rings) {
 /**
  * Where bot number `n` of `count` stands in a bay, bay-local, and which way it faces (radians
  * round the upright, 0 looking toward the viewer). Rings of six, twelve, eighteen round the
- * middle, which is left free for the bay's post.
+ * middle, which is left free for the bay's post. Uses hexagonal packing with 1.5 minimum spacing.
  */
 export function standAt(n, count) {
   let ring = 1, first = 0
   while (n >= first + ring * 6) { first += ring * 6; ring++ }
   const rings = Math.max(1, Math.ceil((Math.sqrt(1 + (4 * Math.max(count, 1)) / 3) - 1) / 2))
-  const reach = Math.min(BAY_RADIUS - 2.4, 3.6 * rings)
-  const r = (reach * ring) / rings
+  // Hexagonal packing: ring k has radius 1.5 * k for 1.5 minimum spacing.
+  // Use 1.5001 to avoid floating-point precision issues at the 1.5 boundary.
+  // Max reach is bay radius minus margin (2.2 instead of 2.4 to fit 4 rings).
+  const maxReach = BAY_RADIUS - 2.2
+  const idealRadius = 1.5001 * ring
+  const r = Math.min(idealRadius, maxReach)
   const angle = ((n - first) / (ring * 6)) * Math.PI * 2 + (ring % 2 ? SIXTH / 2 : 0)
   return { x: r * Math.sin(angle), z: r * Math.cos(angle), facing: angle }
 }

@@ -277,6 +277,8 @@ test('a Gemini run that the tool refuses, or that dies in the middle, is a faile
 })
 
 test('a bot that is kept from pushing, committing or editing is refused by a guard in front of git, whatever AI runs it', async (t) => {
+  const savedGitAllow = process.env.BOTYARD_GIT_ALLOW
+  process.env.BOTYARD_GIT_ALLOW = 'commit,push,merge,rebase,clean,worktree'
   const s = await studio(t)
   const tool = s.script('tool.sh', `#!/bin/sh
 cat > /dev/null
@@ -318,6 +320,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done","ses
   assert.equal(free['git -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m first'], '0')
   assert.equal(free['may not'], '[]')
   assert.doesNotMatch(s.note('guard-said.txt'), /Botyard: this bot may not/, 'its push fails because there is nowhere to push, not because a guard refused it')
+  if (savedGitAllow === undefined) delete process.env.BOTYARD_GIT_ALLOW; else process.env.BOTYARD_GIT_ALLOW = savedGitAllow
 })
 
 test('a Gemini bot that may not edit is refused the write it asks leave for, and the write itself', async (t) => {

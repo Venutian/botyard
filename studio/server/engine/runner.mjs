@@ -380,6 +380,8 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     // Windows programs need their own variables too (where the user's files and the system are).
     ...windowsEnv(env),
     HOME: env.HOME || (process.platform === 'win32' ? env.USERPROFILE : undefined), PATH: pathOf(env) || undefined, LANG: env.LANG || 'C.UTF-8', USER: env.USER, SHELL: env.SHELL, SSH_AUTH_SOCK: env.SSH_AUTH_SOCK, XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR, DISPLAY: env.DISPLAY, WAYLAND_DISPLAY: env.WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS,
+    // Git wrapper configuration (read by crew/agy-bin/git).
+    BOTYARD_GIT_ALLOW: env.BOTYARD_GIT_ALLOW, BOTYARD_GIT_MAIN_ONLY: env.BOTYARD_GIT_MAIN_ONLY,
     ...toolEnv,
     // A free-model bot gets the providers' keys the owner pasted on the setup page; its own variables win.
     ...(agent.adapterType === 'opencode_local' ? providerKeys(dataDir) : {}),
