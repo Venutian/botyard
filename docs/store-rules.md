@@ -55,6 +55,8 @@ rounds it goes to the ruler, never to the owner (see "One card" in [launch.md](l
 | `play.restricted.use_exact_alarm` | Play | fix | Restricted permission: set exact alarms (only for alarm and calendar apps) |
 | `play.restricted.read_media_images` | Play | fix | Restricted permission: read all photos (a photo picker needs no permission) |
 | `play.restricted.read_media_video` | Play | fix | Restricted permission: read all videos (a photo picker needs no permission) |
+| `play.restricted.access_local_network` | Play | fix | Restricted permission: reach devices on the local network |
+| `play.restricted.manage_contacts` | Play | fix | Restricted permission: add and edit contacts |
 | `android.overlay` | Play | look | Draws over other apps (SYSTEM_ALERT_WINDOW) |
 | `both.payment-link` | Both | fix | A payment link outside the store |
 | `both.restore-purchases` | Both | fix | In-app purchases without "Restore purchases" |
@@ -72,7 +74,8 @@ rounds it goes to the ruler, never to the owner (see "One card" in [launch.md](l
 | `access.unlabelled-buttons` | Both | look | Buttons a screen reader cannot name |
 
 Each rule names the store's own page for it, in `rules.mjs`. Play's lowest target level follows the date
-(`PLAY_TARGET`): 35 from 31 August 2025, 36 from 31 August 2026.
+(`PLAY_TARGET`): 35 from 31 August 2025, 36 from 31 August 2026. The extension to 1 November 2026 has
+passed, so level 36 is required now.
 
 The scan also holds the store listing to each store's words (`checkListingWords` in `release-checks.mjs`): Play titles
 and short descriptions claim no rank or price, carry no emoji and are not in capitals; neither store's text names the
@@ -111,8 +114,28 @@ launch plan; US, GB, DE and SE when none are named) and what it does (its `featu
 
 The release card lists the ones not stated yet; the owner's yes states them, and they are kept per app in the yard
 (`config/store-statements.json`) for a year, or until a statement's revision changes. The card also lists the
-store-console forms only the owner can fill (Data safety, privacy, content and age rating, target audience and ads,
+store-console forms only the owner can fill (Data safety, privacy, content and age rating with its Shared Location
+and Dating and Relationships declarations, the restricted-permission declarations, target audience and ads,
 agreements, developer identity), which the yes confirms are done, and what is coming in the next 120 days.
+
+## Dated notes
+
+Published changes the scan cannot read from an app, kept here with the day each applies:
+
+- **App Review Guidelines, revised 2026-10-16** (https://developer.apple.com/news/?id=92th7e5i): new 2.3.14
+  covering creative assets; new 2.5.19 on hidden, dormant or undocumented features (formerly in 2.3.1); 1.2
+  clarified (the safeguards an app needs, and the Developer Code of Conduct after notice); 3.1.1(a) changed (a
+  link may go to a permitted destination, with the StoreKit External Purchase Link Entitlement replacing the Music
+  Streaming Services bullet); 5 clarified (apps that facilitate human trafficking or the exploitation of children
+  are removed and blocked from alternative distribution). None of it is visible in the app's code, so the scan
+  holds no rule for it.
+- **iOS and iPadOS minimum OS, since 2026-09-09** (https://developer.apple.com/news/upcoming-requirements/):
+  apps uploaded to App Store Connect must target iOS 13 or later. The scan reads the native Info.plist, but the
+  crew's Expo apps set the deployment target in the build service, so a rule keyed on the plist would pass most
+  apps unchecked; the target is checked in the build, not here.
+- **App Store SDK, from April 2027** (https://developer.apple.com/news/?id=k1mtkt1k): uploads must be built with
+  the iOS 27 / iPadOS 27 SDK or later. Apple gives no day, so it is no dated entry; the build service's Xcode
+  version covers it.
 
 ## Running it
 
