@@ -34,10 +34,10 @@ class Picks(unittest.TestCase):
         self.assertFalse(scout.is_free('kilo/z-ai/glm-5.3'))
         self.assertFalse(scout.is_free('kilo/liquid/lfm-3-1.7b:free'))        # free but too small
 
-    def test_hyperbolic_big_coding_models(self):
-        for model in ('hyperbolic/kimi-k3', 'hyperbolic/glm-5.3', 'hyperbolic/minimax-m3', 'hyperbolic/deepseek-v4.1-flash'):
-            self.assertTrue(scout.is_free(model), model)
-        self.assertFalse(scout.is_free('hyperbolic/hy4-preview'))  # not a family worth a coding agent's test yet
+    def test_hyperbolic_is_paid(self):
+        # Its inference is paid from a deposit, so even its big coding models are not free.
+        for model in ('hyperbolic/kimi-k3', 'hyperbolic/glm-5.3', 'hyperbolic/deepseek-v4.1-flash'):
+            self.assertFalse(scout.is_free(model), model)
 
     def test_zai_only_its_flash_models(self):
         self.assertTrue(scout.is_free('zai/glm-4.7-flash'))
