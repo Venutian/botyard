@@ -22,4 +22,4 @@ for (const [p, a, d] of [['1.2.2', '1.2.3', '1.2.3'], ['1.2.3', '1.2.2', '1.2.3'
 }
 // The real repo agrees with itself.
 assert.deepEqual(checkVersions(path.resolve(import.meta.dirname, '..')), [])
-console.log('version-test ok')
+console.log('release-check.test ok')
