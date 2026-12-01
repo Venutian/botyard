@@ -13,6 +13,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { crewDir } from './home.mjs'
 
+/** The FREE list Botyard carries (crew/setup-bots.py in this checkout or inside the installed app), read when the crew folder has no copy of its own. */
+export const CARRIED_FREE_LIST = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..', '..', 'crew', 'setup-bots.py')
+
 const SHOWN_SWITCHES = 15
 const SHOWN_SCOUT = 10
 const TUPLE = /^\(\s*'([^'\s]+)'\s*,\s*'([^'\s]+)'\s*,\s*'(strong|light)'\s*\)$/
@@ -337,11 +340,13 @@ function health({ bots, free, plans, now }) {
  * their models, `plans` what readPlans() gives. Every file may be missing: each part then shows
  * less, and the free list says why when it cannot be read.
  */
-export async function readModels({ folder = crewFolder(), agents, plans = null, now = Math.floor(Date.now() / 1000), detail = false } = {}) {
+export async function readModels({ folder = crewFolder(), carried = CARRIED_FREE_LIST, agents, plans = null, now = Math.floor(Date.now() / 1000), detail = false } = {}) {
   let listed = []
   let freeListError = null
   try {
-    listed = parseFreeList(fs.readFileSync(path.join(folder, 'setup-bots.py'), 'utf8'))
+    // The crew folder's own copy wins; a fresh install (a Mac app, say) has none, so the one Botyard carries is read.
+    const own = path.join(folder, 'setup-bots.py')
+    listed = parseFreeList(fs.readFileSync(fs.existsSync(own) || !carried ? own : carried, 'utf8'))
   } catch (err) {
     freeListError = err.code === 'ENOENT' ? 'The free model list is not on this machine' : err.message
   }
