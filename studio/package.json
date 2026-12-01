@@ -42,7 +42,9 @@
   "scripts": {
     "start": "node server/studio.mjs",
     "dev": "vite",
+    "prebuild": "node tools/link-node-modules.mjs",
     "build": "vite build",
+    "pretest": "node tools/link-node-modules.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
     "install-service": "node tools/install.mjs",
     "check-clone": "node tools/fresh-clone-check.mjs",
