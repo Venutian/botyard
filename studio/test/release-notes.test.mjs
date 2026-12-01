@@ -25,7 +25,7 @@ function fixture() {
   commit(dir, 'feat: track a fast in a widget', { 'a.txt': 'b' })
   commit(dir, 'Merge pull request #12 from a-branch', { 'a.txt': 'c' })
   const second = commit(dir, 'chore(release): bump to 1.1.0', { 'app.json': JSON.stringify({ version: '1.1.0' }), 'a.txt': 'd' })
-  commit(dir, 'NGE-1234: remove unused location key', { 'a.txt': 'e' })
+  commit(dir, 'JOB-1234: remove unused location key', { 'a.txt': 'e' })
   commit(dir, 'fix(ios): the widget opens the right day', { 'a.txt': 'f' })
   commit(dir, 'fix(ios): the widget opens the right day', { 'a.txt': 'g' }) // the same change, twice
   commit(dir, 'docs: how the release goes out', { 'README.md': 'how' })
@@ -38,7 +38,7 @@ function fixture() {
 test('a commit subject becomes one plain line, in the group its prefix says; noise is dropped', () => {
   assert.deepEqual(plainLine('feat: add a widget'), { group: 'users', text: 'Add a widget' })
   assert.deepEqual(plainLine('fix(ios)!: widget signing'), { group: 'users', text: 'Widget signing' })
-  assert.deepEqual(plainLine('NGE-4371: remove unused location key.'), { group: 'users', text: 'Remove unused location key' })
+  assert.deepEqual(plainLine('JOB-99: remove unused location key.'), { group: 'users', text: 'Remove unused location key' })
   assert.equal(plainLine('chore(store): listing URLs point at the site (#88)').group, 'behind')
   assert.equal(plainLine('docs: how the release goes out').group, 'behind')
   assert.equal(plainLine('ci: run the store scan').group, 'behind')
