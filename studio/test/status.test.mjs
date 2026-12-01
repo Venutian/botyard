@@ -40,6 +40,12 @@ test('a reader that fails, prints nothing readable or is not a script the page c
   assert.match((await runReader(path.join(folder, 'lamp.mjs'))).why, /stopped/)
   fs.writeFileSync(path.join(folder, 'site.mjs'), 'console.log("not json")')
   assert.equal((await runReader(path.join(folder, 'site.mjs'))).why, 'its reader printed no JSON the page can read')
+  // A reader that prints JSON and exits 1 did not finish: its output is not measured progress, at any percent.
+  fs.writeFileSync(path.join(folder, 'liar.mjs'), 'process.stdout.write(JSON.stringify({ percent: 100 })); process.exit(1)')
+  const liar = await runReader(path.join(folder, 'liar.mjs'), { project: 'Lamp' })
+  assert.equal(liar.ok, false)
+  assert.match(liar.why, /stopped/)
+  assert.equal(liar.data, undefined)
   fs.writeFileSync(path.join(folder, 'slow.mjs'), 'setTimeout(() => {}, 60000)')
   assert.match((await runReader(path.join(folder, 'slow.mjs'), { timeout: 300 })).why, /stopped/)
   fs.writeFileSync(path.join(folder, 'other.sh'), 'true')

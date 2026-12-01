@@ -54,7 +54,8 @@ and prints one JSON object:
 Every field but `project` may be left out: the page then says what is missing. A reader reads a product's own
 measured files (its release report, its scorecard, its store listing) and never guesses: read the file, count what
 it says, and print the count. A reader is stopped after 20 seconds; a reader that is slow, fails or prints no JSON
-leaves its row "not measured" with the reason.
+leaves its row "not measured" with the reason. A reader that exits with any status but 0 did not finish its read:
+whatever it printed on the way out is refused, so a failed read can never show as progress.
 
 Readers that name one studio's own products are kept beside that studio's own scripts, never in this public
 repository. Botyard runs whatever readers the folder holds and renders them.
