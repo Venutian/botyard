@@ -48,6 +48,7 @@ KINDS = {'cards', 'merged', 'ruling', 'done', 'blocking', 'stopped', 'started'}
 # The cards the map counts as waiting for you (studio/server/lib/cards.mjs DECISION_KINDS).
 DECISION_KINDS = {'approval', 'question'}
 SEEN_FOR_MS = 14 * 24 * 3600 * 1000
+GONE_FOR_MS = 30 * 60 * 1000
 LOOK_EVERY_S = 20
 SERVE_FOR_S = 120
 HELD_FOR_S = 3 * 3600
@@ -190,12 +191,12 @@ def new_items(needs, feed, state, say, now_ms):
     first = since is None
     out = []
     open_keys = []
+    closed_keys = []
     for card in needs or []:
         if card.get('kind') not in DECISION_KINDS:
             continue
         key = card.get('key') or f'{card.get("kind")}:{card.get("id") or card.get("title")}'
-        if not card.get('archived') and not card.get('read'):
-            open_keys.append(key)
+        (closed_keys if card.get('archived') or card.get('read') else open_keys).append(key)
         met = key in seen
         seen.setdefault(key, now_ms)
         if first or met or card.get('archived') or card.get('read'):
@@ -212,14 +213,33 @@ def new_items(needs, feed, state, say, now_ms):
             out.append({'kind': line['kind'], 'text': line.get('text') or '', 'at': at})
     out.sort(key=lambda i: i['at'])
     newest_keys = sorted(seen, key=seen.get)[-2000:]
-    kept = {'seen': {k: seen[k] for k in newest_keys}, 'open': sorted(set(open_keys))[-500:], 'since': newest if newest else (since if since is not None else now_ms)}
+    kept = {'seen': {k: seen[k] for k in newest_keys}, 'open': sorted(set(open_keys))[-500:], 'closed': sorted(set(closed_keys))[-500:], 'since': newest if newest else (since if since is not None else now_ms)}
     return out, kept
 
 
-def still_open(held, open_keys):
-    """Held items without the cards answered or archived meanwhile: nobody needs to hear about those."""
-    keys = set(open_keys)
-    return [i for i in held if i['kind'] != 'cards' or i.get('key') in keys]
+def still_open(held, open_keys, closed_keys=(), now_ms=0, gone_for_ms=GONE_FOR_MS):
+    """Held items without the cards answered or archived meanwhile: nobody needs to hear about those.
+
+    A card read or archived is dropped at once. A card missing from the list is dropped only once it has been
+    missing for `gone_for_ms`: a busy or restarting Botyard can answer with a short list for a while, and a
+    card held through the night must not be lost to one bad answer."""
+    opened, closed = set(open_keys), set(closed_keys)
+    out = []
+    for i in held:
+        if i['kind'] != 'cards':
+            out.append(i)
+            continue
+        key = i.get('key')
+        if key in closed:
+            continue
+        if key in opened:
+            i.pop('missing_since', None)
+            out.append(i)
+            continue
+        i.setdefault('missing_since', now_ms)
+        if now_ms - i['missing_since'] < gone_for_ms:
+            out.append(i)
+    return out
 
 
 class Pace:
@@ -471,7 +491,7 @@ def watch(env=None, log=stamped, clock=time.time, sleep=time.sleep):
             needs, feed = look(conf, env)
             found, kept = new_items(needs, feed, state, conf['say'], int(clock() * 1000))
             state.update(kept)
-            held = still_open(held, kept['open']) + found
+            held = still_open(held, kept['open'], kept['closed'], int(clock() * 1000)) + found
         except Exception as err:  # noqa: BLE001 - Botyard restarting is normal; look again next time
             log(f'speaker: could not read the yard: {err}')
         now_s = clock()

@@ -121,7 +121,20 @@ class WhatIsNew(unittest.TestCase):
 
     def test_a_held_card_answered_meanwhile_is_dropped(self):
         held = [{'kind': 'cards', 'key': 'a', 'text': 'A'}, {'kind': 'cards', 'key': 'b', 'text': 'B'}, {'kind': 'merged', 'text': 'M'}]
-        self.assertEqual([i['text'] for i in sp.still_open(held, ['b'])], ['B', 'M'])
+        self.assertEqual([i['text'] for i in sp.still_open(held, ['b'], ['a'])], ['B', 'M'])
+
+    def test_a_held_card_survives_a_short_list_from_a_busy_botyard(self):
+        # Held at night; Botyard answers with an empty list for a while (it was timing out); the card comes back.
+        held = [{'kind': 'cards', 'key': 'q', 'text': 'Q'}]
+        held = sp.still_open(held, [], [], now_ms=1000)
+        held = sp.still_open(held, [], [], now_ms=1000 + 20 * 60 * 1000)
+        self.assertEqual([i['text'] for i in held], ['Q'])
+        held = sp.still_open(held, ['q'], [], now_ms=1000 + 25 * 60 * 1000)
+        self.assertNotIn('missing_since', held[0])
+
+    def test_a_held_card_gone_for_half_an_hour_is_dropped(self):
+        held = sp.still_open([{'kind': 'cards', 'key': 'q', 'text': 'Q'}], [], [], now_ms=0)
+        self.assertEqual(sp.still_open(held, [], [], now_ms=sp.GONE_FOR_MS), [])
 
 
 class Pacing(unittest.TestCase):
