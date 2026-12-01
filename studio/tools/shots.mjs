@@ -52,6 +52,11 @@ export const SHOTS = [
   { name: 'map', file: 'map.png', what: 'the map: the yard with its crew at work', view: 'map', clicks: [['[data-home="yard"]']], needs: 0, fewer: true },
   { name: 'needs', file: 'needs-you.png', what: 'Needs you: what waits for the owner', view: 'needs', clicks: [['[data-tab="attention"]']], needs: 60 },
   { name: 'job', file: 'job.png', what: 'a job with a question from its bot', view: 'job', clicks: [['[data-tab="work"]'], ['[data-line] >> checkout', '.line[data-line]:not(.done)', '[data-line]']], needs: 200 },
+  // Jobs coloured by the bot on them: the list at full width and after dark, and the list and a job page at a phone's width.
+  { name: 'jobs', file: 'jobs.png', what: 'every job, in the colour of the bot on it', view: 'work', clicks: [['[data-act="all-jobs"]']], needs: 200 },
+  { name: 'jobs-night', file: 'jobs-night.png', what: 'every job by its bot after dark', view: 'jobs-night', clicks: [['[data-act="shift"]'], ['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200, pause: 1200 },
+  { name: 'jobs-phone', file: 'jobs-phone.png', what: 'the jobs by their bots at a phone\'s width', view: 'work', clicks: [['[data-act="all-jobs"]']], needs: 200, size: [390, 844], atLeast: 200 },
+  { name: 'job-phone', file: 'job-phone.png', what: 'a job page by its bot at a phone\'s width', view: 'work', clicks: [['[data-act="all-jobs"]'], ['[data-act="open-job"]']], needs: 200, size: [390, 844], atLeast: 200 },
   { name: 'run', file: 'run.png', what: 'one run: how it ended, what it used, what the bot did', view: 'run', clicks: [['[data-tab="runs"]'], ['[data-act="open-run"]:not(.failed)', '[data-act="open-run"]']], needs: 200 },
   { name: 'crew', file: 'crew-editor.png', what: 'the crew editor: one bot\'s settings', view: 'bot-edit', clicks: [['[data-tab="bots"]'], ['[data-act="open-bot"] >> Hands out the work', '[data-act="open-bot"]'], ['[data-act="bot-edit"]']], needs: 150 },
   { name: 'rules', file: 'instructions.png', what: 'a bot\'s instructions, with their earlier versions', view: 'bot-rules', clicks: [['[data-tab="bots"]'], ['[data-act="open-bot"] >> Hands out the work', '[data-act="open-bot"]'], ['[data-act="bot-rules"]']], needs: 150 },

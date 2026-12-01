@@ -309,3 +309,21 @@ test('a done job whose code is not in main says so in the work list', async () =
   const list = await jobList({ pile: 'done', ...fake, notInMainFile })
   assert.deepEqual(list.jobs.map((j) => [j.ref, j.state, Boolean(j.notInMain)]), [['LH-1', 'Done', false], ['LH-2', 'Done, not in main', true]])
 })
+
+test('a jobs row wears the bot it belongs to: its colour down the edge, its face by the title; a job nobody is on stays plain', async () => {
+  const fake = engine()
+  const list = await jobList({ pile: 'active', ...fake })
+  // Every bot the list names carries its own look: the one colour source the page draws from.
+  for (const bot of list.bots) assert.match(bot.look.colour, /^#[0-9a-f]{6}$/, bot.name)
+  const { learnColours } = await import('../src/ui/crew-colours.js')
+  const { jobsScreen } = await import('../src/ui/studio-work.js')
+  learnColours(list.bots)
+  const paint = list.bots.find((b) => b.name === list.jobs[0].bot).look.colour
+  const nobody = { ...list.jobs[0], id: 'none', ref: 'LH-8', title: 'Nobody on it', bot: '' }
+  const html = jobsScreen({ filter: { pile: '', project: '', bot: '', q: '' }, data: { ...list, jobs: [...list.jobs, nobody] } })
+  assert.ok(html.includes(`class="go-row bot-row tint" style="--bot:${paint};--bot-ink:#`), 'a row with a bot on it wears the bot\'s paint')
+  assert.match(html, /<i class="face plain" style="--hue:\d+;--bot:#[0-9a-f]{6};--bot-ink:#[0-9a-f]{6}" aria-hidden="true">\w<\/i>/, 'and its face beside the title')
+  const plain = html.slice(html.indexOf(nobody.title) - 300)
+  assert.match(plain, /<tr class="go-row bot-row tint" style=""/, 'a job nobody is on keeps the plate and the paint out')
+  assert.ok(html.includes('<i class="face empty"'), 'and an empty face, so the rows still line up')
+})

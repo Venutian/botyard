@@ -17,7 +17,7 @@ import { claudeChip } from './usage.js'
 import { isDecision, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
 import { alwaysHtml, rulesHtml, scopeFrom, tryHtml } from './card-rules-view.js'
-import { botStyle, learnColours } from './crew-colours.js'
+import { botFace, botStyle, learnColours } from './crew-colours.js'
 import { markdown } from './markdown.js'
 import { loadOwnPages, mountOwnPage, ownDock, ownName, ownTools } from './own-pages.js'
 import { rankProjects } from './rank.js'
@@ -870,7 +870,18 @@ export class Studio {
   }
 
   /** What waits on the owner's own word: approvals to give, questions to answer, jobs to look at. */
+  /** The bot behind one card, by its name as the crew lists it: '' when nobody is. */
+  _cardBot(a) {
+    const m = this.view?.manager
+    if (!m) return ''
+    if (a.botId) return m.bots.find((b) => b.id === a.botId)?.name || ''
+    if (a.id) return m.lines.find((l) => l.id === a.id)?.bot || ''
+    return m.bots.find((b) => b.name === a.title)?.name || ''
+  }
+
   _asks() {
+    // The bot a card is the bot's own: the one that asked it in its chat, the one on the job it is
+    // about, or the one that stopped (a card with nothing to open names the bot itself).
     // The same failure many times over is one line with a count: ten "The checker run failed" hide the one ask that matters.
     const seen = new Map()
     for (const a of this._needs || []) {
@@ -909,11 +920,13 @@ export class Studio {
         ? `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="false" title="Back to the list">Restore</button>`
         : `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="true" title="Put away; it comes back if anything new is asked">Archive</button>`}</span>`
       const tone = { approval: 'warn', question: 'warn', review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
-      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span>${a.times > 1 ? ` ${a.times} times` : ''}</span><b>${esc(plainWords(a.title))}</b>${a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}`
+      // Whose the card is: the bot that asked it, or the bot the job it is about belongs to.
+      const who = this._cardBot(a)
+      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}${botFace(who)}<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span>${a.times > 1 ? ` ${a.times} times` : ''}</span><b>${esc(plainWords(a.title))}</b>${a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}`
       // Only what waits for the owner's own answer wears the stripes; the rest is news to look at.
-      const cls = `ask ${a.read ? 'read' : 'unread'} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
+      const cls = `ask ${a.read ? 'read' : 'unread'} ${who ? 'bot' : ''} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
       if (a.kind === 'approval') {
-        return `<div class="${cls} approval" data-card="${n}">${label}<span class="pair"><button class="btn primary" data-act="approve" data-id="${esc(a.id)}">Approve</button><button class="btn ghost" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div>`
+        return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${label}<span class="pair"><button class="btn primary" data-act="approve" data-id="${esc(a.id)}">Approve</button><button class="btn ghost" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div>`
       }
       // A question asked in a chat is answered in that chat; one on a job, on the job's page.
       // A bot that stopped on an error opens its page, where it can start fresh or be paused.
@@ -927,7 +940,7 @@ export class Studio {
       const goLine = go ? `<small class="go">${esc(go)} →</small>` : ''
       // A question is also answered right here, into the tray, to send with the others at once (tray.js).
       const here = a.kind === 'question' && !a.archived && (a.id || a.botId) ? `<button class="btn small tray-here" data-act="tray-answer" ${a.botId ? `data-bot="${esc(a.botId)}"` : `data-job="${esc(a.id)}"`} data-title="${esc(a.title)}">Answer here</button>` : ''
-      return `<div class="${cls}" data-card="${n}">${open ? `<button class="ask-open" ${open}>${label}${goLine}</button>` : `<div class="ask-open">${label}</div>`}${here}${sort}</div>`
+      return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${open ? `<button class="ask-open" ${open}>${label}${goLine}</button>` : `<div class="ask-open">${label}</div>`}${here}${sort}</div>`
     }
     // "Needs you" holds only what waits for the owner's answer; the rest is news, listed under "Also going on".
     const decide = live.filter(isDecision)
@@ -1750,7 +1763,11 @@ setView(view) {
     const { filter, page } = this._jobs
     const seq = ++this._sheetSeq
     const q = new URLSearchParams({ pile: filter.pile, page: String(page), ...(filter.project ? { project: filter.project } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.q ? { q: filter.q } : {}) })
-    this._fill('jobs', seq, () => call(`/api/studio/jobs?${q}`), (data) => jobsScreen({ filter, data })).then((data) => {
+    this._fill('jobs', seq, () => call(`/api/studio/jobs?${q}`), (data) => {
+      // The crew's colours, from the same list: a row is drawn in the bot's own paint.
+      learnColours(data.bots)
+      return jobsScreen({ filter, data })
+    }).then((data) => {
       if (data && focus) this._colOf('jobs')?.el.querySelector('input.search')?.focus()
     })
   }
@@ -2906,7 +2923,11 @@ setView(view) {
     const load = view === 'runs'
       ? () => call(`/api/studio/runs?${q}`).then((d) => { this._runBots = d.bots; return d })
       : async () => ({ ...(await call(`/api/studio/activity?${q}`)), bots: this._runBots || (await call('/api/studio/runs').then((d) => (this._runBots = d.bots))) })
-    this._fill('runs', seq, load, (data) => runsScreen({ view, filter, data }))
+    this._fill('runs', seq, load, (data) => {
+      // The crew's colours, from the same list: a run row is drawn in the bot's own paint.
+      learnColours(data.bots)
+      return runsScreen({ view, filter, data })
+    })
   }
 
   async openRun(id) {

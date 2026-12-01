@@ -961,7 +961,9 @@
 .studio-sheet .steps.big .failed i { background: var(--red); }
 .studio-sheet .acts { display: flex; gap: 6px; margin: 0 8px 6px; }
 .studio-sheet .acts .btn { padding: 7px 12px; border: 1px solid var(--line-strong); font-size: 13px; }
-.studio-sheet .note-row { margin: 0 8px 10px; }
+.studio-sheet .note-row { display: flex; align-items: flex-start; margin: 0 8px 10px; }
+/* A comment is the bot's that wrote it: its face and its colour on the line it stands in. */
+.studio-sheet .note-row .said-body { flex: 1; min-width: 0; }
 .studio-sheet .note-row .from { display: block; margin-bottom: 3px; font-size: 12px; color: var(--dim); }
 .studio-sheet .said { white-space: normal; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .studio-sheet .note-row .said { padding: 8px 11px; border-radius: 10px; background: var(--raise); }
@@ -1023,6 +1025,9 @@
 .col-a .archived-cards summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
 .col-a .archived-cards .ask { opacity: 0.75; }
 .col-a .ask.approval { border-color: var(--accent); }
+/* A card is the bot's that asked it: its colour down the left edge, its face by the words. */
+.col-a .ask.bot { border-left-width: 4px; border-left-color: var(--bot); padding-left: 8px; }
+.col-a .ask .kind .face { width: 20px; height: 20px; margin: 0; border-width: 1px; border-radius: 5px; font-size: 10px; }
 .col-a .ask .kind { color: var(--accent); font-size: 12px; font-weight: 600; }
 .col-a .ask small { color: var(--muted); font-size: 12px; }
 .col-a .ask .pair { display: flex; gap: 6px; margin-top: 5px; }
@@ -1119,6 +1124,10 @@
 .studio-sheet dl.facts dt { color: var(--dim); font-size: 12px; padding-top: 1px; }
 .studio-sheet dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .studio-sheet dl.facts small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+/* Whose a job is, said with the bot's face and its colour on the edge of a chip beside the words. */
+.studio-sheet dl.facts .who { display: inline-flex; align-items: center; gap: 8px; padding: 2px 8px 2px 2px; border-radius: 8px; background: color-mix(in srgb, var(--bot, transparent) 8%, transparent); }
+.studio-sheet dl.facts .who .face { width: 26px; height: 26px; flex: none; font-size: 12px; }
+.studio-sheet dl.facts .who b { font-weight: 600; }
 .studio-sheet .acts { flex-wrap: wrap; }
 
 .studio-sheet .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 2px 8px 10px; }
