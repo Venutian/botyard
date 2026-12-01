@@ -7,10 +7,11 @@
  *   1. a CHANGELOG.md in the product repository, when it has a section for that version;
  *   2. else the git log between the previous release's commit and this one.
  *
- * For the log, a conventional prefix says which group a line belongs to (feat and fix are for users;
- * chore, docs, ci, perf, refactor, style, test and build are behind the scenes), merge commits and
- * job-code prefixes are dropped, and a line said twice is said once. A commit with no prefix counts
- * as a change for users: nothing here guesses at what a person meant.
+ * For the log, a conventional prefix says which group a line belongs to: feat and fix are for users,
+ * chore, docs, ci, perf, refactor, style, test and build are behind the scenes, and a type that is
+ * none of those is behind the scenes too, because only feat and fix say a user's change. A subject
+ * with no type at all counts as a change for users: nothing here guesses at what a person meant.
+ * Merge commits and job codes are dropped wherever they sit, and a line said twice is said once.
  *
  * The previous release's commit is kept on each release record, so the range is exact and the next
  * release's notes start where this one ended. Only the repository is read, with git's own settings
@@ -28,8 +29,8 @@ export const GROUPS = [
 ]
 const GROUP = new Map(GROUPS.map((g) => [g.id, g]))
 const BY_PREFIX = {
-  feat: 'users', fix: 'users', perf: 'users', revert: 'users',
-  chore: 'behind', docs: 'behind', ci: 'behind', refactor: 'behind', style: 'behind', test: 'behind', build: 'behind',
+  feat: 'users', fix: 'users', revert: 'users',
+  chore: 'behind', docs: 'behind', ci: 'behind', perf: 'behind', refactor: 'behind', style: 'behind', test: 'behind', build: 'behind',
 }
 export const MAX_COMMITS = 60
 const MAX_VERSIONS = 200
@@ -40,6 +41,9 @@ const BULLET = /^(?:[-*+]|\d+[.)])\s+(\S.*)$/
 /** A changelog's own words for work a user cannot see. */
 const BEHIND_WORDS = /^(internal|technical|dependenc\w*|build|ci|chore\w*|refactor\w*|tests?|testing|docs?|documentation|infrastructure|infra|metadata|tooling|dev|development|misc|other)\b/i
 
+/** A subject that is one word of bookkeeping: it says nothing a user can read. */
+const JUNK = new Set(['test', 'wip', 'misc', 'temp', 'tmp', 'cleanup', 'fixes', 'updates', 'changes'])
+
 /** A commit subject as one line: null when it says nothing (a merge, a version bump, an empty line). */
 export function plainLine(subject) {
   let words = String(subject || '').trim()
@@ -48,11 +52,15 @@ export function plainLine(subject) {
   const prefix = /^([a-z]+)(\([^)]*\))?!?:\s*/i.exec(words)
   let group = 'users'
   if (prefix) {
-    group = BY_PREFIX[prefix[1].toLowerCase()] || 'users'
+    group = BY_PREFIX[prefix[1].toLowerCase()] || 'behind' // only feat and fix say a user's change
     words = words.slice(prefix[0].length)
   }
-  words = words.replace(/\s*\(#\d+\)\s*$/, '').replace(/[.\s]+$/, '').trim()
-  if (!words || words.length < 3 || /^bump\b/i.test(words) || /^\d+\.\d+\.\d+$/.test(words)) return null
+  words = words.replace(/\s*\(#\d+\)\s*$/, '') // a pull-request number
+    .replace(/[,:;]?\s*[A-Z]{2,8}-\d+/g, '')  // a job code the bots leave anywhere in the subject
+    .replace(/\s+([,;:])/g, '$1')            // what a code taken out of the middle left behind
+    .replace(/[\s,;:.\-]+$/, '')             // and at the end
+    .replace(/\s{2,}/g, ' ').trim()
+  if (!words || /^merge\b/i.test(words) || words.length < 3 || /^bump\b/i.test(words) || /^\d+\.\d+\.\d+$/.test(words) || JUNK.has(words.toLowerCase())) return null
   return { group: GROUP.has(group) ? group : 'users', text: words.charAt(0).toUpperCase() + words.slice(1) }
 }
 

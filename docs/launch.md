@@ -48,8 +48,9 @@ The list comes from the product's own repository, in this order:
 1. a **CHANGELOG.md** with a section for that version (its own words are kept as they were written;
    "Added" and "Fixed" are for users, "Dependencies" and the like behind the scenes);
 2. else the **git log** between the previous release's commit and this one. A conventional prefix says the
-   group (`feat` and `fix` for users; `chore`, `docs`, `ci`, `perf`, `refactor` behind the scenes), merge
-   commits, version bumps and job-code prefixes are dropped, and a line said twice is said once. The
+   group (`feat` and `fix` for users; `chore`, `docs`, `ci`, `perf`, `refactor` behind the scenes, and a
+   type that is none of those behind the scenes too), merge commits, version bumps and job codes are
+   dropped wherever they sit, and a line said twice is said once. The
    newest change comes first, so the work done last is what the owner reads first.
 
 Each release record keeps the **previous release's commit**, so the range is exact and the next release's

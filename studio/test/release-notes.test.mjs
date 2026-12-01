@@ -31,6 +31,7 @@ function fixture() {
   commit(dir, 'docs: how the release goes out', { 'README.md': 'how' })
   commit(dir, 'bump to 1.1.1', { 'a.txt': 'h' })
   commit(dir, 'perf(android): enable R8 shrinking', { 'android.txt': 'x' })
+  commit(dir, 'DECISIONS: merge 2 ruling branches already written into main', { 'a.txt': 'j' })
   commit(dir, 'Merge branch main into release', { 'a.txt': 'i' })
   return { dir, first, second }
 }
@@ -39,12 +40,24 @@ test('a commit subject becomes one plain line, in the group its prefix says; noi
   assert.deepEqual(plainLine('feat: add a widget'), { group: 'users', text: 'Add a widget' })
   assert.deepEqual(plainLine('fix(ios)!: widget signing'), { group: 'users', text: 'Widget signing' })
   assert.deepEqual(plainLine('JOB-99: remove unused location key.'), { group: 'users', text: 'Remove unused location key' })
+  // A subject with no type at all is a user's change; nothing here guesses at what a person meant.
+  assert.deepEqual(plainLine('a new pointed-arch app icon'), { group: 'users', text: 'A new pointed-arch app icon' })
   assert.equal(plainLine('chore(store): listing URLs point at the site (#88)').group, 'behind')
   assert.equal(plainLine('docs: how the release goes out').group, 'behind')
   assert.equal(plainLine('ci: run the store scan').group, 'behind')
+  assert.equal(plainLine('perf(android): enable R8 shrinking').group, 'behind')
   assert.equal(plainLine('refactor: split the reader').group, 'behind')
+  // A type that is not one of the known ones is not a user's change either.
+  assert.deepEqual(plainLine('DECISIONS: keep the old icon'), { group: 'behind', text: 'Keep the old icon' })
+  // Merge bookkeeping is dropped, even when a prefix hides it.
   assert.equal(plainLine('Merge pull request #12 from a-branch'), null)
   assert.equal(plainLine('Merge branch main into release'), null)
+  assert.equal(plainLine('DECISIONS: merge 2 ruling branches already written into main'), null)
+  assert.equal(plainLine('JOB-1234: Merge branch main into release'), null)
+  // A job code is dropped wherever it sits, and the subject is left clean.
+  assert.deepEqual(plainLine('record the rulings JOB-34, JOB-56 left on their branches'), { group: 'users', text: 'Record the rulings left on their branches' })
+  // One word of bookkeeping says nothing.
+  assert.equal(plainLine('Test'), null)
   assert.equal(plainLine('bump to 1.1.1'), null)
   assert.equal(plainLine(''), null)
 })
@@ -80,9 +93,10 @@ test('a release is read from its repository: its version, the commit it was made
   assert.equal(note.previous, first)
   assert.equal(note.source, 'log')
   assert.equal(note.groups[0].title, 'For users')
-  // Newest first: the work done last before the release is the change a user feels most.
-  assert.deepEqual(note.groups[0].lines, ['Enable R8 shrinking', 'The widget opens the right day', 'Remove unused location key', 'Track a fast in a widget'])
-  assert.deepEqual(note.groups[1].lines, ['How the release goes out'])
+  // Newest first: the work done last before the release is the change a user feels most. A perf change
+  // and a merge are not a user's change, and a job code the bots left behind is not on the page.
+  assert.deepEqual(note.groups[0].lines, ['The widget opens the right day', 'Remove unused location key', 'Track a fast in a widget'])
+  assert.deepEqual(note.groups[1].lines, ['Enable R8 shrinking', 'How the release goes out'])
   assert.ok(note.at > 0)
 })
 
