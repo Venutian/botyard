@@ -36,6 +36,7 @@ import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
 import { statusView } from './lib/status.mjs'
+import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
 import { botBehind } from './engine/caller.mjs'
 
@@ -99,7 +100,11 @@ async function studioRoute(req, res, url) {
     // Launch (docs/launch.md): every product on every channel, read from the channels themselves.
     if (url.pathname === '/api/studio/launch' && read) return send(res, 200, await launchView())
     // Status (docs/status.md): every project's progress, read by its own reader script.
-    if (url.pathname === '/api/studio/status' && read) return send(res, 200, await statusView({ force: url.searchParams.get('force') === '1' }))
+    // With the crew's sections and what the owner's own pages add to it (lib/status-crew.mjs).
+    if (url.pathname === '/api/studio/status' && read) {
+      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1' }), crewStatus()])
+      return send(res, 200, { ...view, blocks })
+    }
     if (url.pathname === '/api/studio/trip' && read) return send(res, 200, await tripPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/job' && read) return send(res, 200, await jobPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/chats' && read) return send(res, 200, { chats: await chatList() })

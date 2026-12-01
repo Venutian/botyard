@@ -3,6 +3,34 @@ import type { Flow, FlowBot, FlowEdge, FlowKind, FlowRole, FlowStatus, FlowWindo
 /** Sample studio data for the web build, used only to check the design at phone size on the PC. */
 const minutes = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 
+/** The Status page as the studio sends it (server/lib/status-crew.mjs statusPhone), for one made-up yard. */
+const statusSample = {
+  title: 'Status', note: 'Projects read 3 min ago',
+  blocks: [
+    { kind: 'hero', label: 'Botyard now', value: 'Working: 2 runs', tone: 'good', note: 'Builder, Checker' },
+    { kind: 'tiles', items: [{ label: 'Running now', value: '2', tone: 'good' }, { label: 'Waiting to start', value: '5' }, { label: 'Blocked', value: '1', tone: 'warn' }, { label: 'Waiting for you', value: '2', tone: 'warn', note: 'cards in Needs you' }, { label: 'Last finished run', value: '12 min ago' }] },
+    { kind: 'heading', text: 'Projects' },
+    { kind: 'bars', items: [
+      { label: 'Lighthouse', value: 88, mark: 100, shown: '88%', note: 'Next: fix the 19 rows, waits for the crew' },
+      { label: 'Harbour', value: 40, mark: 100, shown: '40%', note: 'Next: store text, waits for you' },
+      { label: 'Jetty', value: 0, mark: 100, shown: 'not measured', note: 'no reader', tone: 'warn' }] },
+    { kind: 'fold', title: 'Lighthouse: done and left', blocks: [{ kind: 'text', text: '19 of 152 judged rows not met' }, { kind: 'rows', title: 'Left', items: [{ title: 'judged rows not met', right: '19' }] }] },
+    { kind: 'heading', text: 'Does everything work' },
+    { kind: 'tiles', items: [{ label: 'Works', value: '9', tone: 'good' }, { label: 'Needs a fix', value: '0', tone: 'good' }, { label: 'Not checked', value: '1', tone: 'warn' }] },
+    { kind: 'rows', items: [{ title: 'Away from home', detail: 'Not checked yet', note: 'Open Setup and press Check', tone: 'warn' }] },
+    { kind: 'heading', text: 'The crew' },
+    { kind: 'rows', title: 'Running now', items: [{ title: 'Builder', detail: 'LH-31 Save files load on old phones', right: '24 min' }, { title: 'Checker', detail: 'LH-30 Map loader crash', right: '6 min' }] },
+    { kind: 'table', title: 'Runs kept and failed in 24 hours, jobs waiting', columns: ['Now', 'Last run', 'Kept', 'Failed', 'Waiting'], rows: [
+      { label: 'Builder', cells: ['working', '24 min ago', '9', '1', '2'], tones: ['good', '', '', '', ''] },
+      { label: 'Checker', cells: ['working', '6 min ago', '7', '0', '0'], tones: ['good', '', '', '', ''] },
+      { label: 'Reviewer', cells: ['paused', '2 h ago', '3', '0', '1'], tones: ['warn', '', '', '', 'warn'] }] },
+    { kind: 'heading', text: 'The last seven days' },
+    { kind: 'chart', title: 'Runs that finished well, a day', note: '3 failed or cut off in the week', items: ['Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue'].map((label, i) => ({ label, value: [12, 9, 14, 6, 4, 11, 8][i], shown: String([12, 9, 14, 6, 4, 11, 8][i]), on: i === 6 })) },
+    { kind: 'heading', text: 'Timers' },
+    { kind: 'fold', title: 'All 12 finished their last run', blocks: [{ kind: 'text', text: 'Every timer finished its last run without an error.', tone: 'good' }] },
+  ],
+};
+
 /** One made-up crew, the same on every screen. `colour` is what a studio may give a bot; the checker has none, so the app picks its own. */
 const crew = [
   ['lead', 'Lead', 'Hands out the work', 'idle', 'claude-sonnet-5-5', 'Lighthouse passed review. The report is ready when you want it.', false, 4, 'lead', '#8057c8'],
@@ -679,6 +707,7 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (route === '/activity') return { items: [{ at: ago(4), who: 'Reviewer', what: 'commented on', to: '', job: map, kind: 'commented', times: 3 }, { at: ago(18), who: 'Builder', what: 'had a run fail on', to: '', job: saves, kind: 'failed', run: 'u2', times: 1 }, { at: ago(40), who: 'Lead', what: 'handed on', to: 'Builder', job: map, kind: 'delegated', times: 1 }], total: 3, page: 0, pages: 1, since: null };
   if (route === '/spend') return spend;
   if (route === '/improvements') return improvements;
+  if (route === '/status') return statusSample;
   if (route === '/own') return { pages: [{ name: 'sales', title: 'Sales', does: 'What the Harbour store sold, by month', phone: true, icon: 'activity' }] };
   if (route === '/own/sales/api/phone') {
     const query = new URLSearchParams(path.split('?')[1] ?? '');

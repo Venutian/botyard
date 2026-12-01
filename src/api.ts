@@ -584,13 +584,16 @@ export const requestId = () =>
 /** Mark "Needs you" cards read or archived; the map on the PC shows the same marks. */
 /** Pages of the owner's own on the PC (their own-pages folder): the list, and a page's own calls to its server file. */
 /** `phone`: the page's server answers `GET /phone` with a view the app draws (src/ownView.ts). */
-export type OwnPage = { name: string; title: string; does: string; phone?: boolean; icon?: string };
+/** `status`: the page only adds sections to the Status page and has no screen of its own. */
+export type OwnPage = { name: string; title: string; does: string; phone?: boolean; icon?: string; status?: boolean };
 export const getOwnPages = (c: Connection) => call<{ pages: OwnPage[] }>(c, '/own');
 /** A call to one own page's server file, `/own/<page>/api/...`. A studio's own screens use this. */
 export const ownCall = <T>(c: Connection, path: string, method = 'GET', body?: unknown) => {
   if (!/^\/own\/[a-z0-9][a-z0-9-]{0,31}\/api(\/|$)/.test(path)) throw new Error('Not an own page\'s call');
   return call<T>(c, path, method, body);
 };
+/** The Status page (studio server/lib/status-crew.mjs): Botyard now, every project, the crew; drawn like an own page's view. */
+export const getStatus = async (c: Connection) => readView(await call<unknown>(c, '/status'));
 /** A page's phone view, read through `readView` so only what the app knows is drawn. */
 export const getOwnView = async (c: Connection, page: string, choices: Record<string, string>) =>
   readView(await ownCall<unknown>(c, `/own/${page}/api${viewPath(choices)}`));

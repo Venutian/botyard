@@ -1,9 +1,11 @@
 /**
- * The Status screen (docs/status.md): one row per project, what is done and what is left in numbers and plain
- * words, read by each project's reader script (lib/status.mjs) and never by a bot. Pure HTML from what the
- * server sent, plus the Studio class's methods for it.
+ * The Status screen (docs/status.md): Botyard now, one row per project (what is done and what is left, read by
+ * each project's reader script, lib/status.mjs), then the crew's sections (lib/status-crew.mjs): does everything
+ * work, the bots, what happened that you did not start, the week and the timers, with what the owner's own pages
+ * add. Pure HTML from what the server sent, plus the Studio class's methods for it.
  */
 import { esc, when } from './studio-crew.js'
+import { drawBlocks } from './view-blocks.js'
 
 const WHO = { crew: 'the crew', owner: 'you', ruling: 'a ruling', nobody: 'nobody' }
 const MAX_LIST = 6
@@ -39,7 +41,8 @@ const rowHtml = (r) => `<li class="st-row ${r.percent === null ? 'unread' : ''}"
   <p class="st-when">${r.updated ? `Measured ${esc(when(r.updated))}` : 'Not measured yet'}</p>
 </li>`
 
-export function statusScreen(data, { now = Date.now() } = {}) {
+/** The project rows with their reader line: the part of the page the Status page has always had. */
+export function projectsHtml(data, { now = Date.now() } = {}) {
   const rows = data.rows || []
   const head = `<div class="status-head"><p class="read">Read from each project's reader <b>${esc(when(data.checkedAt || now))}</b>, in <code>${esc(data.readers || '')}</code></p>
     <button class="btn" type="button" data-act="status-check">Read again</button></div>`
@@ -50,11 +53,19 @@ export function statusScreen(data, { now = Date.now() } = {}) {
   return `${head}${note}<ul class="status-list">${rows.map(rowHtml).join('')}</ul>`
 }
 
+/** The whole page: the crew's blocks with the project rows where they mark them. An older server sends no blocks. */
+export function statusScreen(data, { now = Date.now() } = {}) {
+  const projects = `<h3 class="vb-heading">Projects</h3>${projectsHtml(data, { now })}`
+  const blocks = Array.isArray(data.blocks) ? data.blocks : []
+  if (!blocks.some((b) => b?.kind === 'projects')) return `${projects}<div class="vb-view">${drawBlocks(blocks)}</div>`
+  return `<div class="vb-view">${drawBlocks(blocks, { place: (b) => (b.kind === 'projects' ? projects : null) })}</div>`
+}
+
 /** The Studio class's methods for this screen. */
 export function statusMethods({ call }) {
   return {
     async openStatus({ force = false } = {}) {
-      if (this.screen !== 'status') this._openSheet('status', 'Status', 'Where every project stands: what is done, what is left, and by how much', { wide: true })
+      if (this.screen !== 'status') this._openSheet('status', 'Status', 'What the crew is doing, where every project stands, and whether everything works', { wide: true })
       this._reopen = () => this.openStatus()
       const seq = ++this._sheetSeq
       const was = this._status

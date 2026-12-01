@@ -140,7 +140,7 @@ const DOCK = [
   { id: 'attention', name: 'Needs you', icon: 'bell', group: 'now', key: '1' },
   { id: 'work', name: 'Work', icon: 'work', group: 'now', key: '2' },
   { id: 'projects', name: 'Projects', icon: 'rooms', group: 'now', key: '3' },
-  { id: 'status', name: 'Status', icon: 'status', screen: true, group: 'now', title: 'Status: where every project stands, what is done and what is left' },
+  { id: 'status', name: 'Status', icon: 'status', screen: true, group: 'now', title: 'Status: what the crew is doing, where every project stands, whether everything works' },
   { id: 'bots', name: 'Crew', icon: 'bots', screen: true, group: 'crew', title: 'The crew: who runs on what, and how their runs go', key: '4' },
   { id: 'chats', name: 'Chats', icon: 'chat', screen: true, group: 'crew', key: '5' },
   { id: 'runs', name: 'Runs', icon: 'runs', screen: true, group: 'crew', key: '6' },
@@ -500,6 +500,8 @@ export class Studio {
   /** One of the owner's own pages, on the sheet. Its script draws it; the sheet is the map's. */
   openOwnPage(name) {
     const page = (this._ownPages || []).find((p) => p.name === name)
+    // A page that adds to the Status page has no screen of its own: its old address opens Status.
+    if (page?.status) return void this.openStatus()
     if (!page) return
     const id = `own:${name}`
     const body = this._openSheet(id, page.title, page.does || '', { wide: page.wide })

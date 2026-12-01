@@ -49,7 +49,9 @@ import {
 import { PREVIEW_PORT, listPreviews, previewRoot, startPreviews } from './lib/previews.mjs'
 import { artifactList, documentRevisions, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
 import { liveSessions as readLiveSessions } from './lib/sessions.mjs'
-import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
+import { OWN_PATH, ownPages, ownPagesRequest } from './lib/own-pages.mjs'
+import { statusView } from './lib/status.mjs'
+import { crewStatus, statusPhone } from './lib/status-crew.mjs'
 import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
@@ -109,6 +111,12 @@ const hostOf = (req) => {
 
 /** Build links for an app that came through Cloudflare: signed, on the play address. */
 const playLink = (cloud) => (cloud ? (key) => `https://${cloud.play}/open/${key}?g=${signPlay(cloud.gate, key)}` : undefined)
+
+/** The Status page as the phone draws it: the same sections as the map's (lib/status-crew.mjs). */
+async function statusForPhone({ force = false } = {}) {
+  const [view, blocks] = await Promise.all([statusView({ force }), crewStatus()])
+  return statusPhone(view, blocks)
+}
 
 /** A file's own bytes, as the app sends a picture: no JSON around it. */
 async function readBytes(req, limit) {
@@ -676,6 +684,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, await decideApproval(decision[1], decision[2], body.note, options))
       }
       if (pathname === '/v1/chats' && req.method === 'GET') return send(res, 200, await chatsSoon(options))
+      // Status: Botyard now, every project, the crew's sections and what own pages add (lib/status-crew.mjs).
+      if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1' }))
       if (pathname === '/v1/models' && req.method === 'GET') {
         // Which model every bot runs on, the free models' health and the subscriptions: files and the engine only.
         return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
@@ -748,6 +758,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       // A page of the owner's own (lib/own-pages.mjs): the list, and the page's own calls to its server file.
       // A phone has no use for a page's scripts and styles, so its files are not passed on.
       const own = /^\/v1\/own(\/([a-z0-9][a-z0-9-]{0,31})\/api(\/.*)?)?$/.exec(pathname)
+      // A page that adds to the Status page has no view of its own: its old address answers the Status page.
+      if (own?.[2] && get && (own[3] || '/').startsWith('/phone') && process.env.BOTYARD_DEMO !== '1' && ownPages().pages.some((p) => p.name === own[2] && p.status)) {
+        return send(res, 200, await statusForPhone())
+      }
       if (own && (get || post)) {
         const inner = new URL(`${OWN_PATH}${own[1] || ''}${req.url.slice(req.url.indexOf('?') >= 0 ? req.url.indexOf('?') : req.url.length)}`, 'http://localhost')
         const runHelper = async (name) => {

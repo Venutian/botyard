@@ -330,3 +330,22 @@ test('a page\'s calls go to its own server file and nowhere else, and a refusal 
   assert.equal(tools.url('/file?name=a'), '/api/studio/own/notes/api/file?name=a')
   assert.equal(tools.esc('<b>'), '&lt;b&gt;')
 })
+
+test('a page that says "status": true adds to the Status page: no script needed, no rail or phone entry, its old address opens Status', async () => {
+  const y = yard()
+  try {
+    y.page('mine', { title: 'Mine', server: 'server.mjs', status: true, phone: true }, { 'server.mjs': SERVER })
+    y.page('nosrv', { title: 'No server', status: true })
+    y.page('odd', { title: 'Odd', script: 'page.js', status: 'yes' }, { 'page.js': '' })
+    const { pages, problems } = ownPages(y.env)
+    assert.deepEqual(pages.map((p) => [p.name, p.status, p.phone, p.script]), [['mine', true, false, '']])
+    assert.match(problems.find((p) => p.name === 'nosrv').why, /"status" needs a "server"/)
+    assert.match(problems.find((p) => p.name === 'odd').why, /"status" must be true or false/)
+    const listed = await served(y.env, async (get) => (await get('/api/studio/own')).json())
+    assert.deepEqual(listed.pages.map((p) => [p.name, p.status, p.script]), [['mine', true, '']])
+    // The map keeps it, so its old address can open Status, and gives it no rail entry.
+    const kept = await loadOwnPages(async () => ({ ok: true, json: async () => listed }))
+    assert.deepEqual(kept.map((p) => p.name), ['mine'])
+    assert.deepEqual(ownDock(kept), [])
+  } finally { y.done() }
+})
