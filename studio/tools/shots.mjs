@@ -64,6 +64,9 @@ export const SHOTS = [
   { name: 'engram-375-night', file: 'engram-phone-night.png', what: 'Engram at a phone\'s width after dark', view: 'engram-375-night', plates: 'night', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]']], needs: 0, fewer: true, pause: 1800, size: [375, 812], atLeast: 200 },
   // Night is switched to on the page, as a person would: the map's light follows the switch.
   { name: 'night', file: 'map-night.png', what: 'the map at night, with the work in hand open', view: 'night', clicks: [['[data-act="shift"]'], ['[data-tab="work"]']], needs: 200, pause: 3500 },
+  // Status (docs/status.md): every project's progress, read by its own reader. At 1440 and at a phone's width.
+  { name: 'status', file: 'status.png', what: 'Status: where every project stands, what is done, what is left and by how much', view: 'status', clicks: [['[data-tab="status"]']], needs: 200 },
+  { name: 'status-390', file: 'status-phone.png', what: 'Status at a phone\'s width', view: 'status-390', clicks: [['[data-tab="status"]']], needs: 200, size: [390, 844], atLeast: 200 },
   // The phone app is another program (`npm run web` in the top folder): taken only when its address is given.
   { name: 'phone', file: 'phone.png', what: 'the phone app', view: 'phone', clicks: [], needs: 0, phone: true },
 ]

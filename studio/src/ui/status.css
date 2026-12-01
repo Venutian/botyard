@@ -1,0 +1,33 @@
+/* Status (studio-status.js): one row per project. Cards stack on a phone, so nothing scrolls sideways. */
+.studio-sheet .status-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin: 0 4px 4px; }
+.studio-sheet .status-head .read { margin: 0; flex: 1 1 260px; font-size: 14px; color: var(--muted); }
+.studio-sheet .status-head .read b { font-weight: 600; color: var(--text); }
+.studio-sheet .status-head .read code { overflow-wrap: anywhere; }
+.studio-sheet .status-head .read code { font-size: 12px; }
+.studio-sheet .status-head .btn { min-height: 40px; width: auto; flex: none; padding: 0 16px; }
+.studio-sheet .st-note { margin: 6px 4px 12px; font-size: 13px; color: var(--muted); }
+
+.studio-sheet ul.status-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.studio-sheet .st-row { border: 2px solid var(--edge); border-radius: 10px; background: var(--panel); box-shadow: 0 3px 0 var(--edge); padding: 12px 14px; }
+.studio-sheet .st-row.unread { border-style: dashed; }
+.studio-sheet .st-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.studio-sheet .st-top b { font: 800 21px/1.1 var(--sign, inherit); letter-spacing: 0.01em; }
+.studio-sheet .st-pct { font: 800 21px/1 var(--sign, inherit); color: var(--text); }
+.studio-sheet .st-pct.none { font-size: 14px; font-weight: 600; color: var(--muted); }
+.studio-sheet .st-bar { height: 12px; margin: 8px 0 6px; border: 2px solid var(--edge); border-radius: 999px; background: color-mix(in srgb, var(--raise) 70%, transparent); overflow: hidden; }
+.studio-sheet .st-bar i { display: block; height: 100%; background: var(--go); }
+.studio-sheet .st-row.unread .st-bar i { background: var(--dim); }
+.studio-sheet .st-how { margin: 0; font-size: 13px; color: var(--muted); }
+.studio-sheet .st-how.none { font-weight: 600; }
+.studio-sheet .st-head { margin: 6px 0 0; font-size: 15px; line-height: 1.4; }
+.studio-sheet .st-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 18px; margin: 10px 0 0; }
+.studio-sheet .st-cols h4 { margin: 0 0 4px; font: 600 12px/1 var(--body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.studio-sheet .st-cols ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.studio-sheet .st-cols li { font-size: 14px; line-height: 1.35; }
+.studio-sheet .st-cols li b { font-weight: 700; }
+.studio-sheet .st-cols li.more { color: var(--muted); }
+.studio-sheet .st-cols .st-left li b { color: var(--red); }
+.studio-sheet .st-next { margin: 10px 0 0; font-size: 15px; line-height: 1.4; }
+.studio-sheet .st-next b { font-weight: 700; }
+.studio-sheet .st-next.none { color: var(--muted); }
+.studio-sheet .st-when { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
