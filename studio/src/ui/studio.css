@@ -1538,13 +1538,13 @@
 .ld-pop legend { font-weight: 600; color: var(--muted); padding: 0; }
 .ld-scope { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 .ld-acts { display: flex; gap: 8px; }
-@media (max-width: 1280px) { .ld:not([data-level="full"]) .ld-line { display: none; } }
 .ld[hidden], .ld-layer[hidden] { display: none; }
 @media (max-width: 900px) { .ld-label { display: none; } }
 @media (pointer: coarse) { .ld-seg, .ld-resume, .ld-more { min-height: 44px; min-width: 44px; } .ld-scope { min-height: 44px; } }
 .ld-layer { position: absolute; z-index: 13; width: 260px; display: flex; flex-direction: column; gap: 8px; }
 .ld-line { max-width: 320px; }
 .ld-line:empty { display: none; }
+.ld-line.ld-unknown { color: var(--amber); font-weight: 600; }
 .ld[data-level="full"] .ld-line { color: var(--red); font-weight: 600; }
 
 /* At phone width the piles are one row that scrolls sideways, and a work line puts its title under its code and
