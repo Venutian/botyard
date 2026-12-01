@@ -134,6 +134,9 @@ test('Accept makes a backlog job in the finding\'s project with the fix as the o
   const issue = calls.find((c) => c.where === '/companies/c1/issues').body
   assert.equal(issue.projectId, 'p-studio')
   assert.ok(issue.description.includes('Smallest fix: Refuse it') && issue.description.includes('Brief outline: Refuse it'))
+  // The job opens with the recheck: a finding is a snapshot, so the bot checks it still holds before it changes anything.
+  assert.ok(issue.description.startsWith('RECHECK FIRST.'))
+  assert.match(issue.description, /close the job as not needed/)
   const item = read(folder, 'improvements.json').find((i) => i.id === 'IMP-2')
   assert.deepEqual([item.status, item.decidedBy, item.decidedAt, item.job], ['accepted', 'owner', T17, 'WRK-77'])
 })

@@ -53,6 +53,21 @@ function remember(folder, item) {
   writeFile(file, { ...mem, titles, urls })
 }
 
+/**
+ * The first step of every job made from a finding. A finding is a snapshot: by the time a bot picks the
+ * job up, the code may have moved, another job may have fixed it, or the fix may cost more than it saves.
+ * So the job starts by checking the finding against today's main and closes itself when it no longer holds.
+ */
+export function recheckFirst(item = {}) {
+  const added = Number(item.added) > 0 ? new Date(Number(item.added) * 1000).toISOString().slice(0, 10) : ''
+  return [
+    `RECHECK FIRST. This finding was written${added ? ` on ${added}` : ' earlier'}; the code may have moved since.`,
+    'Before changing anything, check on today\'s main that it still holds: the paths exist, the numbers are still about right, and the problem is still there.',
+    'If it is already fixed, no longer true, the same as another open job, or not worth its risk (a small cleanup that could break something that works), change nothing: report in one line what you found, with the evidence, and close the job as not needed.',
+    'If it still holds, make the smallest change that fixes it: no rewrites, nothing removed that something still uses, and run the tests of the code you touched before you report.',
+  ].join(' ')
+}
+
 /** The engine's project, found by name. */
 async function projectNamed(name, options) {
   const projects = await call(`/companies/${await companyId(options)}/projects`, options)
@@ -83,7 +98,7 @@ export async function decideImprovement(id, { action, reason = '' } = {}, { fold
   if (action === 'accept' || action === 'send') {
     const projectName = line(item.project)
     const project = projectName ? await projectNamed(projectName, engine) : null
-    const plan = `Finding ${item.id}: ${item.title}\n\nWhere: ${item.path || 'not named'}\nEvidence: ${item.evidence || 'none given'}\nSmallest fix: ${item.fix || 'none given'}`
+    const plan = `${recheckFirst(item)}\n\nFinding ${item.id}: ${item.title}\n\nWhere: ${item.path || 'not named'}\nEvidence: ${item.evidence || 'none given'}\nSmallest fix: ${item.fix || 'none given'}`
     lead = action === 'send' ? await leadOf(engine) : null
     if (action === 'send' && !lead) throw new EngineError(409, 'This yard has no lead bot to send it to')
     const made = await add({
