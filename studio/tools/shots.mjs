@@ -57,6 +57,15 @@ export const SHOTS = [
   { name: 'jobs-night', file: 'jobs-night.png', what: 'every job by its bot after dark', view: 'jobs-night', clicks: [['[data-act="shift"]'], ['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200, pause: 1200 },
   { name: 'jobs-phone', file: 'jobs-phone.png', what: 'the jobs by their bots at a phone\'s width', view: 'jobs-list', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200, size: [390, 844], atLeast: 200 },
   { name: 'job-phone', file: 'job-phone.png', what: 'a job page by its bot at a phone\'s width', view: 'jobs-list', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]'], ['[data-act="open-job"]']], needs: 200, size: [390, 844], atLeast: 200 },
+  { name: 'jobs-phone-night', file: 'jobs-phone-night.png', what: 'the jobs by their bots at a phone\'s width, after dark', view: 'jobs-night-phone', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200, size: [390, 844], pause: 1200 },
+  { name: 'job-page', file: 'job-page.png', what: 'a job\'s page, in the colour of the bot on it', view: 'job-page', clicks: [['[data-tab="work"]'], ['[data-line] >> checkout', '.line[data-line]:not(.done)', '[data-line]']], needs: 200 },
+  { name: 'job-page-night', file: 'job-page-night.png', what: 'a job\'s page by its bot after dark', view: 'job-page-night', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-line] >> checkout', '.line[data-line]:not(.done)', '[data-line]']], needs: 200, pause: 1200 },
+  { name: 'job-phone-night', file: 'job-phone-night.png', what: 'a job page by its bot at a phone\'s width, after dark', view: 'job-phone-night', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]'], ['[data-act="open-job"]']], needs: 200, size: [390, 844], pause: 1200 },
+  // The tasks view: the work in hand, at both widths and in both themes.
+  { name: 'tasks', file: 'tasks.png', what: 'the tasks in hand, each in the colour of its bot', view: 'tasks-list', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200 },
+  { name: 'tasks-night', file: 'tasks-night.png', what: 'the tasks in hand after dark', view: 'tasks-night-list', plates: 'night', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200, pause: 1200 },
+  { name: 'tasks-phone', file: 'tasks-phone.png', what: 'the tasks in hand at a phone\'s width', view: 'tasks-phone-list', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200, size: [390, 844] },
+  { name: 'tasks-phone-night', file: 'tasks-phone-night.png', what: 'the tasks in hand at a phone\'s width, after dark', view: 'tasks-phone-night-list', plates: 'night', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200, size: [390, 844], pause: 1200 },
   { name: 'run', file: 'run.png', what: 'one run: how it ended, what it used, what the bot did', view: 'run', clicks: [['[data-tab="runs"]'], ['[data-act="open-run"]:not(.failed)', '[data-act="open-run"]']], needs: 200 },
   { name: 'crew', file: 'crew-editor.png', what: 'the crew editor: one bot\'s settings', view: 'bot-edit', clicks: [['[data-tab="bots"]'], ['[data-act="open-bot"] >> Hands out the work', '[data-act="open-bot"]'], ['[data-act="bot-edit"]']], needs: 150 },
   { name: 'rules', file: 'instructions.png', what: 'a bot\'s instructions, with their earlier versions', view: 'bot-rules', clicks: [['[data-tab="bots"]'], ['[data-act="open-bot"] >> Hands out the work', '[data-act="open-bot"]'], ['[data-act="bot-rules"]']], needs: 150 },
@@ -155,7 +164,9 @@ export async function openPage(browser, { plates, phone, size, motion = false })
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: Boolean(phone) })
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: plates === 'night' ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: motion ? 'no-preference' : 'reduce' }] })
   // Before the page's own code runs: the help sheet has been seen, and day or night is chosen.
-  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('botyard.seen-help', '1'); localStorage.setItem('botyard.plates', ${JSON.stringify(plates || 'day')}) } catch {}` })
+  // The plates are the map's own setting (src/yard/settings.js keeps it under 'botyard.map.v2').
+  const start = plates === 'night' ? `localStorage.setItem('botyard.map.v2', ${JSON.stringify(JSON.stringify({ shift: 'night', quality: 'mid', notify: false }))})` : 'localStorage.removeItem(\'botyard.map.v2\')'
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('botyard.seen-help', '1'); ${start} } catch {}` })
   const evaluate = async (expression) => {
     const out = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
     if (out.exceptionDetails) throw new Error(out.exceptionDetails.exception?.description || out.exceptionDetails.text)
