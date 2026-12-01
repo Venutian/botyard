@@ -267,5 +267,39 @@ assert.deepEqual(libraryArtifacts(store, 'c1', { kind: 'image' }).artifacts.map(
 assert.deepEqual(libraryArtifacts(store, 'c1', { kind: 'voice' }).artifacts, [], 'voice is a kind of project file, not of an attachment')
 assert.deepEqual(libraryArtifacts(store, 'c1', { kind: 'nope' }).artifacts, [], 'a kind nothing is filed under shows nothing')
 
+// ── a link may not lead out of the folder it was asked for ──────────────────────────────
+// The paging test above rewrote the roots file down to one folder: the plates are named again here.
+fs.writeFileSync(rootsFile, JSON.stringify({
+  roots: [
+    { project: 'Plate set', folder: root, group: 1 },
+    { project: 'Plate set', folder: path.join(voice, 'greeting'), group: 0, area: 'the prologue' },
+    { project: 'Voices', folder: voice, group: 1 },
+    { project: 'Voices', folder: path.join(yard, 'not-there'), group: 1 },
+  ],
+}))
+const platesId = readRoots(env).find((r) => path.basename(r.folder) === 'night-plates').id
+const away = path.join(yard, 'away')
+fs.mkdirSync(away)
+fs.writeFileSync(path.join(away, 'secret.txt'), 'not in the library')
+fs.symlinkSync(path.join(away, 'secret.txt'), path.join(root, 'chapter-one', 'escape.txt'))
+fs.symlinkSync(away, path.join(root, 'chapter-one', 'away'))
+fs.symlinkSync(path.join(root, 'chapter-one', 'gate.png'), path.join(root, 'chapter-one', 'linked.png'))
+assert.throws(() => locate({ root: rootId, path: 'chapter-one/escape.txt' }, env), /outside the folder|not a file/i, 'a link to a file out of the folder is refused')
+assert.throws(() => locate({ root: rootId, path: 'chapter-one/away/secret.txt' }, env), /outside the folder|not a file/i, 'a link to a folder out of the library is refused')
+const linked = locate({ root: rootId, path: 'chapter-one/linked.png' }, env)
+assert.equal(linked.type, 'image/png')
+assert.equal(readSlice(linked).toString('latin1'), fs.readFileSync(path.join(root, 'chapter-one', 'gate.png')).toString('latin1'), 'a link that stays inside the folder is read as the file it points at')
+const platesAgain = scanRoot(roots.find((r) => path.basename(r.folder) === 'night-plates'))
+assert.ok(!platesAgain.some((f) => f.path === 'chapter-one/escape.txt' || f.path === 'chapter-one/away/secret.txt'), 'a link out of the folder is never indexed')
+// A folder named through a link of its own is read where it really sits.
+const linkedRootFile = path.join(yard, 'linked-roots.json')
+fs.symlinkSync(root, path.join(yard, 'plates-link'))
+fs.writeFileSync(linkedRootFile, JSON.stringify({ roots: [{ project: 'Plate set', folder: path.join(yard, 'plates-link'), group: 1 }] }))
+const linkedEnv = { ...env, BOTYARD_ASSET_ROOTS: linkedRootFile }
+const viaLink = readRoots(linkedEnv)[0]
+assert.equal(viaLink.area, undefined)
+assert.equal(locate({ root: viaLink.id, path: 'chapter-one/gate.png' }, linkedEnv).type, 'image/png', 'a folder named through a link is read')
+assert.throws(() => locate({ root: viaLink.id, path: 'chapter-two/../../away/secret.txt' }, linkedEnv), /not a file of a project folder|outside/i, 'a climb back up out of a linked folder is refused')
+
 fs.rmSync(yard, { recursive: true, force: true })
 console.log('project files: ok')

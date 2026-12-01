@@ -315,8 +315,20 @@ export function locate({ root = '', path: rel = '' } = {}, env = process.env) {
   const roots = readRoots(env)
   const found = roots.find((r) => r.id === id)
   if (!found) throw new EngineError(404, 'That project folder is not in the library')
-  const file = path.resolve(found.folder, wanted)
-  if (file !== path.resolve(found.folder) && !file.startsWith(`${path.resolve(found.folder)}${path.sep}`)) throw new EngineError(400, 'That file is outside the folder it was asked for')
+  // The real paths, not the written ones: a link inside a listed folder may not point out of it, and a
+  // folder that is itself a link is named by where it really sits.
+  let folder = ''
+  let file = ''
+  try {
+    folder = fs.realpathSync(path.resolve(found.folder))
+    file = path.resolve(folder, wanted)
+    if (file !== folder && !file.startsWith(`${folder}${path.sep}`)) throw new EngineError(400, 'That file is outside the folder it was asked for')
+    file = fs.realpathSync(file)
+  } catch (err) {
+    if (err instanceof EngineError) throw err
+    throw new EngineError(404, 'That file is not there any more')
+  }
+  if (file !== folder && !file.startsWith(`${folder}${path.sep}`)) throw new EngineError(400, 'That file is outside the folder it was asked for')
   let stat = null
   try { stat = fs.statSync(file) } catch { throw new EngineError(404, 'That file is not there any more') }
   if (!stat.isFile()) throw new EngineError(400, 'That is not a file')
