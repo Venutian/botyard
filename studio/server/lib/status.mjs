@@ -107,7 +107,8 @@ export async function statusView({ force = false, now = Date.now() } = {}) {
   const id = await companyId().catch(() => '')
   const projects = id ? await call(`/companies/${id}/projects`).catch(() => []) : []
   const rows = await statusRows(projects, { now })
-  const view = { rows, readers: readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
-  cached = { at: now, view }
+  const view = { rows, readers: process.env.BOTYARD_DEMO ? 'status' : readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
+  // A yard with no project yet (or an engine not answering) is not remembered: the next ask reads again.
+  if (rows.length) cached = { at: now, view }
   return view
 }

@@ -99,7 +99,7 @@ async function studioRoute(req, res, url) {
     // Launch (docs/launch.md): every product on every channel, read from the channels themselves.
     if (url.pathname === '/api/studio/launch' && read) return send(res, 200, await launchView())
     // Status (docs/status.md): every project's progress, read by its own reader script.
-    if (url.pathname === '/api/studio/status' && read) return send(res, 200, await statusView())
+    if (url.pathname === '/api/studio/status' && read) return send(res, 200, await statusView({ force: url.searchParams.get('force') === '1' }))
     if (url.pathname === '/api/studio/trip' && read) return send(res, 200, await tripPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/job' && read) return send(res, 200, await jobPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/chats' && read) return send(res, 200, { chats: await chatList() })

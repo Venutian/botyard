@@ -2,6 +2,7 @@
 .studio-sheet .status-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin: 0 4px 4px; }
 .studio-sheet .status-head .read { margin: 0; flex: 1 1 260px; font-size: 14px; color: var(--muted); }
 .studio-sheet .status-head .read b { font-weight: 600; color: var(--text); }
+.studio-sheet .status-head .read code { overflow-wrap: anywhere; }
 .studio-sheet .status-head .read code { font-size: 12px; }
 .studio-sheet .status-head .btn { min-height: 40px; width: auto; flex: none; padding: 0 16px; }
 .studio-sheet .st-note { margin: 6px 4px 12px; font-size: 13px; color: var(--muted); }

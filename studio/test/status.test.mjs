@@ -105,3 +105,14 @@ test('the card shows the percent with how it was computed, the counts, the next 
   assert.match(html, /<i style="width:88%"><\/i>/)
   assert.match(html, /Read again/)
 })
+test('the demo has a sample reader for each of its sample projects, so its Status page and pictures show progress', async () => {
+  const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'tools', 'sample-status')
+  const names = ['Harbour Shop', 'Tide Tables', 'Lighthouse Site', 'Signal Kit']
+  for (const name of names) {
+    const file = readerFile(dir, name)
+    assert.ok(file, `${name} has a sample reader`)
+    const read = await runReader(file, { project: name })
+    assert.equal(read.ok, true)
+    assert.equal(typeof read.data.percent, 'number')
+  }
+})

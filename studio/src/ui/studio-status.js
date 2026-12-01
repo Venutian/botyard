@@ -58,7 +58,7 @@ export function statusMethods({ call }) {
       this._reopen = () => this.openStatus()
       const seq = ++this._sheetSeq
       const was = this._status
-      const data = was && !force && Date.now() - was.at < 30_000 ? was.data : await call('/api/studio/status').catch((err) => { this.actions.toast(err.message, 'err'); return null })
+      const data = was && !force && Date.now() - was.at < 30_000 ? was.data : await call(`/api/studio/status${force ? '?force=1' : ''}`).catch((err) => { this.actions.toast(err.message, 'err'); return null })
       const col = this._colOf('status')
       if (!col || seq !== col.seq) return
       this._status = { at: Date.now(), data }
