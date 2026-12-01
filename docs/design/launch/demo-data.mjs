@@ -30,6 +30,14 @@ const history = [
   { at: now - 2 * d, product: 'Tide Tables', channel: 'play', from: 'Nothing uploaded yet', to: 'Internal testing 2.1.0 (41)', how: 'read' },
   { at: now - 3 * d, product: 'Lighthouse Site', channel: 'web', from: 'Live 1.3.2', to: 'Live 1.4.0', how: 'read' },
 ]
+// "What changed" (docs/launch.md), as a check reads it from each product's own repository: made-up words, the newest change first.
+const note = (version, at, users, behind) => ({ version, at, commit: '0'.repeat(7) + version.slice(0, 1) + 'abc12', previous: '1'.repeat(7) + version.slice(0, 1) + 'def34', source: 'log', groups: [
+  { id: 'users', title: 'For users', lines: users }, { id: 'behind', title: 'Behind the scenes', lines: behind }], made: now - 4 * m })
+const notes = {
+  'Tide Tables': note('2.1.0', now - 2 * d, ['Tides for two new ports', 'The chart opens on today', 'Units follow the phone', 'Offline charts on a boat'], ['Switched to the platform chart engine']),
+  'Signal Kit': note('0.9.0', now - 1 * d, ['Knob names in the kit list', 'Latency readout in the metering view'], ['The build pins its audio driver version']),
+  'Lighthouse Site': note('1.4.0', now - 3 * d, ['The hours are on the front page'], ['Images are served in WebP']),
+}
 const dir = process.argv[2]
 fs.writeFileSync(`${dir}/launch-plan.json`, JSON.stringify(plan, null, 1))
-fs.writeFileSync(`${dir}/launch-state.json`, JSON.stringify({ cells, told: {}, history, checkedAt: now - 4 * m }, null, 1))
+fs.writeFileSync(`${dir}/launch-state.json`, JSON.stringify({ cells, told: {}, notes, history, checkedAt: now - 4 * m }, null, 1))

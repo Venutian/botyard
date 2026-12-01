@@ -266,3 +266,50 @@ test('the board shows what changed closed, and the product page opens the whole 
   const only = { version: '3.0.0', at: NOW, source: 'log', groups: [{ id: 'users', title: 'For users', lines: ['One', 'Two', 'Three', 'Four', 'Five'] }, { id: 'behind', title: 'Behind the scenes', lines: [] }] }
   assert.match(productScreen({ ...data, rows: [{ ...data.rows[0], notes: only }] }, 'Fasten'), /data-act="launch-notes">Show less<\/button>/)
 })
+
+test('the backfill tool fills an existing state\'s notes from each product\'s repository, and keeps the rest of it', async () => {
+  const { backfillNotes, writeNotes } = await import('../tools/launch-notes.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-notes-'))
+  const file = path.join(dir, 'launch-state.json')
+  const repos = path.join(dir, 'repos')
+  const repoDir = path.join(repos, 'lamp')
+  fs.mkdirSync(repoDir, { recursive: true })
+  sh(repoDir, 'init', '--quiet')
+  sh(repoDir, 'checkout', '--quiet', '-b', 'main')
+  made(repoDir, 'feat: a lamp that dims', { 'app.json': JSON.stringify({ version: '1.0.0' }), 'a.txt': 'a' })
+  made(repoDir, 'chore(release): bump to 1.1.0', { 'app.json': JSON.stringify({ version: '1.1.0' }), 'a.txt': 'b' })
+  made(repoDir, 'fix: the dimmer holds its level', { 'a.txt': 'c' })
+  const head = sh(repoDir, 'rev-parse', 'HEAD').trim()
+  const plan = { found: true, products: [
+    { name: 'Lamp', kind: 'app', repo: 'acme/lamp', channels: { play: { package: 'com.example.lamp' } } },
+    { name: 'Site', kind: 'web', channels: { web: { url: 'https://example.test/' } } },
+  ] }
+  const state = { cells: { 'Lamp|play': { state: 'Live 1.1.0' } }, told: {}, history: [{ at: NOW, product: 'Lamp', channel: 'play', from: '', to: 'Live 1.1.0' }], checkedAt: NOW }
+  fs.writeFileSync(file, JSON.stringify(state, null, 1))
+  const before = process.env.BOTYARD_PRODUCT_REPOS
+  process.env.BOTYARD_PRODUCT_REPOS = repos
+  try {
+    const { notes, read } = await backfillNotes({ plan, state, now: NOW })
+    assert.equal(notes.Lamp.version, '1.1.0')
+    assert.equal(notes.Lamp.commit, head)
+    // The range is from the commit that made 1.0.0: one change for users, the version bump dropped.
+    assert.equal(notes.Lamp.groups[0].lines.length + notes.Lamp.groups[1].lines.length, 1)
+    assert.equal(notes.Site, undefined)
+    assert.ok(read.some((l) => l.startsWith('Lamp: 1.1.0')))
+    // The state file gains the notes and keeps everything else it had.
+    writeNotes(file, state, notes)
+    const after = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(after.notes.Lamp.version, '1.1.0')
+    assert.deepEqual(after.cells, state.cells)
+    assert.deepEqual(after.history, state.history)
+    assert.equal(after.checkedAt, NOW)
+    // Run again at the same commit: the record's `made` stands, so nothing churns.
+    const again = await backfillNotes({ plan, state: after, now: NOW + 60_000 })
+    assert.equal(again.notes.Lamp.made, after.notes.Lamp.made)
+    // A repository that is not on this computer keeps the record the last run left.
+    process.env.BOTYARD_PRODUCT_REPOS = path.join(dir, 'empty')
+    const away = await backfillNotes({ plan, state: after, now: NOW + 120_000 })
+    assert.equal(away.notes.Lamp.commit, head)
+    assert.ok(away.read.some((l) => l.includes('the record it had stands')))
+  } finally { if (before === undefined) delete process.env.BOTYARD_PRODUCT_REPOS; else process.env.BOTYARD_PRODUCT_REPOS = before }
+})
