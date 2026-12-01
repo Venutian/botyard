@@ -8,7 +8,7 @@
     "web": "expo start --web --port 8099",
     "build:web": "expo export --platform web --output-dir desktop/web",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/connection-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/marks-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/own-view-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/pair-link-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/door-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/read-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/card-rules-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/project-files-test.mjs",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/connection-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/marks-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/own-view-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/pair-link-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/door-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/read-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/card-rules-test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON studio/test/project-files.test.mjs",
     "build:apk": "eas build --platform android --profile preview",
     "pair": "node tools/pair.mjs",
     "android": "expo run:android",
