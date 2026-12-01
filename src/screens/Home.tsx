@@ -281,6 +281,8 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const stalled = open.filter(isStalled);
   // Each bot's colour by its name, the one its robot wears: a line is coloured by the bot on it.
   const faces = new Map(view.bots.map((b) => [b.name, portraitOf(b, p.bots[b.id])]));
+  // A card is the bot's that asked it, when it names one: the same faces as a line's, so its colour is one source.
+  const cardFace = (item: NeedsYou) => { const bot = item.botId ? crew.bots?.find((b) => b.id === item.botId) : undefined; return bot ? portraitOf(bot, p.bots[bot.id]) : null; };
   // A run is going on these; the rest of what moves waits for a bot. Working first, so the top of the list is what is happening.
   const isWorking = (line: WorkLine) => line.steps.includes('now') && !line.steps.includes('failed');
   const working = moving.filter(isWorking);
@@ -341,7 +343,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
             </Pressable>
           </Hinted>
         ) : null}
-        {decisions.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} />)}
+        {decisions.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} who={cardFace(item)} />)}
       </View>
 
       {view.trouble.length ? <Label>{`Problems (${view.trouble.length})`}</Label> : null}
@@ -363,7 +365,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
 
       {others.length ? <Label>Also going on</Label> : null}
       <View style={styles.stack}>
-        {others.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} />)}
+        {others.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} who={cardFace(item)} />)}
       </View>
 
       {archivedCards.length ? (
@@ -375,7 +377,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
       ) : null}
       {showArchived ? (
         <View style={styles.stack}>
-          {archivedCards.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} />)}
+          {archivedCards.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} who={cardFace(item)} />)}
         </View>
       ) : null}
 

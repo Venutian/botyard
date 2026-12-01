@@ -4,10 +4,18 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { appleState, checkAll, githubState, launchPage, playState, readState, tellState } from '../server/lib/launch.mjs'
 
 const NOW = Date.parse('2026-11-18T20:00:00Z')
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { stdio: ['ignore'], encoding: 'utf8' })
+const made = (dir, message, files) => {
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text)
+  sh(dir, 'add', '-A')
+  sh(dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', 'commit', '-m', message, '--quiet')
+  return sh(dir, 'rev-parse', 'HEAD').trim()
+}
 
 test('Google Play\'s tracks read as one state: a draft waits for the owner, a rollout says its share, testing waits for the crew', () => {
   assert.equal(playState([]).state, 'Nothing uploaded yet')
@@ -168,4 +176,163 @@ test('Prepare release starts one release on the release track per product, with 
   status = 'done'
   await startRelease('Lamp', { plan, file, fetcher })
   assert.equal(asked.length, 2)
+})
+
+test('"what changed" is read from a product\'s own repository, keyed by its name, and kept when its repository is not here', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-notes-'))
+  const file = path.join(dir, 'state.json')
+  const repos = path.join(dir, 'repos')
+  const repoDir = path.join(repos, 'lamp')
+  fs.mkdirSync(repoDir, { recursive: true })
+  sh(repoDir, 'init', '--quiet')
+  sh(repoDir, 'checkout', '--quiet', '-b', 'main')
+  const first = made(repoDir, 'feat: a lamp that dims', { 'app.json': JSON.stringify({ version: '1.0.0' }), 'a.txt': 'a' })
+  made(repoDir, 'chore(release): bump to 1.1.0', { 'app.json': JSON.stringify({ version: '1.1.0' }), 'a.txt': 'b' })
+  made(repoDir, 'fix: the dimmer holds its level', { 'a.txt': 'c' })
+  made(repoDir, 'docs: how the dimmer works', { 'README.md': 'how' })
+  const head = sh(repoDir, 'rev-parse', 'HEAD').trim()
+  const plan = { found: true, products: [
+    { name: 'Lamp', kind: 'app', repo: 'acme/lamp', channels: { play: { package: 'com.example.lamp' } } },
+    { name: 'Site', kind: 'web', channels: { web: { url: 'https://example.test/' } } },
+  ] }
+  const fetcher = async (url) => (url === 'https://example.test/' ? new Response('<html>', { status: 200 }) : json({ version: '3.1.0' }))
+  const before = process.env.BOTYARD_PRODUCT_REPOS
+  process.env.BOTYARD_PRODUCT_REPOS = repos
+  try {
+    const state = await checkAll({ fetcher, useGh: false, now: NOW, plan, file, keys: {} })
+    const note = state.notes.Lamp
+    // The notes are the range from the commit that made 1.0.0, newest change first, in the two groups.
+    assert.equal(note.version, '1.1.0')
+    assert.equal(note.commit, head)
+    assert.equal(note.previous, first)
+    assert.equal(note.source, 'log')
+    assert.deepEqual(note.groups.map((g) => g.id), ['users', 'behind'])
+    assert.deepEqual(note.groups[0].lines, ['The dimmer holds its level'])
+    assert.deepEqual(note.groups[1].lines, ['How the dimmer works'])
+    // A product with no repository in the plan has no notes, and the stores are still read.
+    assert.equal(state.notes.Site, undefined)
+    assert.equal(state.cells['Site|web'].state, 'Live 3.1.0')
+    // A product with no repository in the plan has no notes, and nothing else changed: the record stands, with the time it was read.
+    const again = await checkAll({ fetcher, useGh: false, now: NOW + 60_000, plan, file, keys: {} })
+    assert.equal(readState(file).notes.Lamp.made, note.made)
+    assert.equal(again.notes.Lamp.commit, head)
+    // A record kept in an older shape (no top lines) is read again at the same commit, so the page gains them.
+    const old = readState(file)
+    const { form, ...shape } = old.notes.Lamp
+    fs.writeFileSync(file, JSON.stringify({ ...old, notes: { Lamp: { ...shape, groups: shape.groups.map(({ top, ...g }) => g), made: 1 } } }))
+    const renewed = await checkAll({ fetcher, useGh: false, now: NOW + 90_000, plan, file, keys: {} })
+    assert.equal(renewed.notes.Lamp.form, form)
+    assert.deepEqual(renewed.notes.Lamp.groups[0].top, ['The dimmer holds its level'])
+    // The repository is not on this computer: the record the last check left is kept, never guessed at.
+    process.env.BOTYARD_PRODUCT_REPOS = path.join(dir, 'empty')
+    const away = await checkAll({ fetcher, useGh: false, now: NOW + 120_000, plan, file, keys: {} })
+    assert.equal(away.notes.Lamp.commit, head)
+    assert.equal(away.notes.Lamp.version, '1.1.0')
+    // The page gives each row its notes.
+    const page = launchPage({ plan, state: readState(file), keys: {}, now: NOW })
+    assert.equal(page.rows.find((r) => r.name === 'Lamp').notes.version, '1.1.0')
+    assert.equal(page.rows.find((r) => r.name === 'Site').notes, null)
+  } finally { if (before === undefined) delete process.env.BOTYARD_PRODUCT_REPOS; else process.env.BOTYARD_PRODUCT_REPOS = before }
+})
+
+test('the board shows what changed closed, and the product page opens the whole list', async () => {
+  const { launchScreen, productScreen, notesHtml } = await import('../src/ui/studio-launch.js')
+  const note = {
+    version: '2.1.0', at: Date.parse('2026-12-01T09:00:00Z'), commit: 'abc123', previous: 'def456', source: 'log',
+    groups: [
+      { id: 'users', title: 'For users', lines: ['Smaller Android app (shrinking on)', 'New store screenshots', 'Widget signing fixed', 'The day is the right one'] },
+      { id: 'behind', title: 'Behind the scenes', lines: ['Listing URLs point at the site', 'The store scan runs in CI'] },
+    ],
+  }
+  const data = {
+    planFound: true, planFile: '~/.botyard/launch-plan.json', checkedAt: NOW,
+    channels: [{ id: 'play', name: 'Google Play' }, { id: 'appstore', name: 'App Store' }],
+    rows: [{ name: 'Fasten', kind: 'app', note: '', next: null, cells: {
+      play: { state: 'Live 2.1.0', how: 'read', tone: 'ok', checkedAt: NOW }, appstore: { state: 'Live 2.1.0', how: 'read', tone: 'ok', checkedAt: NOW } },
+      readiness: [], history: [], notes: note, canRelease: true, release: null }],
+  }
+  const board = launchScreen(data)
+  // The version and the date, then the two groups: for users first.
+  assert.match(board, /<b>What changed<\/b><span class="ver">2\.1\.0<\/span><time>Dec 1<\/time>/)
+  assert.match(board, /<h5>For users<\/h5><ul><li>Smaller Android app \(shrinking on\)<\/li>/)
+  assert.match(board, /<h5>Behind the scenes<\/h5><ul><li>Listing URLs point at the site<\/li><li>The store scan runs in CI<\/li><\/ul>/)
+  // Closed it keeps three for users and two behind the scenes, and says how many there are in all.
+  assert.doesNotMatch(board, /The day is the right one/)
+  assert.match(board, /data-act="launch-notes">Show all 6<\/button>/)
+  // The product page opens every line, with a way back.
+  const page = productScreen(data, 'Fasten')
+  assert.match(page, /<h3>What changed<\/h3>/)
+  assert.ok(page.includes('The day is the right one'))
+  assert.match(page, /data-act="launch-notes">Show less<\/button>/)
+  // No notes: no block, and no heading either.
+  assert.doesNotMatch(launchScreen({ ...data, rows: [{ ...data.rows[0], notes: null }] }), /What changed/)
+  assert.doesNotMatch(productScreen({ ...data, rows: [{ ...data.rows[0], notes: null }] }, 'Fasten'), /What changed/)
+  // Notes with nothing in them are not drawn.
+  assert.equal(notesHtml('Fasten', { version: '1.0.0', at: NOW, groups: [{ id: 'users', title: 'For users', lines: [] }, { id: 'behind', title: 'Behind the scenes', lines: [] }] }), '')
+  // A release with only changes for users: the open block still says how to close again.
+  const only = { version: '3.0.0', at: NOW, source: 'log', groups: [{ id: 'users', title: 'For users', lines: ['One', 'Two', 'Three', 'Four', 'Five'] }, { id: 'behind', title: 'Behind the scenes', lines: [] }] }
+  assert.match(productScreen({ ...data, rows: [{ ...data.rows[0], notes: only }] }, 'Fasten'), /data-act="launch-notes">Show less<\/button>/)
+  // The server's top lines are what shows closed, in their order, whatever is newest.
+  const scored = { ...note, groups: [
+    { ...note.groups[0], lines: ['The day is the right one', 'New store screenshots', 'Smaller Android app (shrinking on)', 'Widget signing fixed'], top: ['Smaller Android app (shrinking on)', 'Widget signing fixed'] },
+    { ...note.groups[1], top: [] },
+  ] }
+  const closed = launchScreen({ ...data, rows: [{ ...data.rows[0], notes: scored }] })
+  assert.match(closed, /<h5>For users<\/h5><ul><li>Smaller Android app \(shrinking on\)<\/li><li>Widget signing fixed<\/li><\/ul>/)
+  assert.doesNotMatch(closed, /The day is the right one|Behind the scenes/)
+  assert.match(closed, /data-act="launch-notes">Show all 6<\/button>/)
+  const opened = notesHtml('Fasten', scored, { all: true })
+  assert.ok(opened.includes('The day is the right one') && opened.includes('The store scan runs in CI'))
+  assert.match(opened, /Show less/)
+  // Everything already shows closed: no button at all.
+  const small = { ...note, groups: [{ ...note.groups[0], lines: ['One'], top: ['One'] }, { ...note.groups[1], lines: [], top: [] }] }
+  assert.doesNotMatch(notesHtml('Fasten', small), /Show all|Show less/)
+  assert.doesNotMatch(notesHtml('Fasten', small, { all: true }), /Show all|Show less/)
+})
+
+test('the backfill tool fills an existing state\'s notes from each product\'s repository, and keeps the rest of it', async () => {
+  const { backfillNotes, writeNotes } = await import('../tools/launch-notes.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-notes-'))
+  const file = path.join(dir, 'launch-state.json')
+  const repos = path.join(dir, 'repos')
+  const repoDir = path.join(repos, 'lamp')
+  fs.mkdirSync(repoDir, { recursive: true })
+  sh(repoDir, 'init', '--quiet')
+  sh(repoDir, 'checkout', '--quiet', '-b', 'main')
+  made(repoDir, 'feat: a lamp that dims', { 'app.json': JSON.stringify({ version: '1.0.0' }), 'a.txt': 'a' })
+  made(repoDir, 'chore(release): bump to 1.1.0', { 'app.json': JSON.stringify({ version: '1.1.0' }), 'a.txt': 'b' })
+  made(repoDir, 'fix: the dimmer holds its level', { 'a.txt': 'c' })
+  const head = sh(repoDir, 'rev-parse', 'HEAD').trim()
+  const plan = { found: true, products: [
+    { name: 'Lamp', kind: 'app', repo: 'acme/lamp', channels: { play: { package: 'com.example.lamp' } } },
+    { name: 'Site', kind: 'web', channels: { web: { url: 'https://example.test/' } } },
+  ] }
+  const state = { cells: { 'Lamp|play': { state: 'Live 1.1.0' } }, told: {}, history: [{ at: NOW, product: 'Lamp', channel: 'play', from: '', to: 'Live 1.1.0' }], checkedAt: NOW }
+  fs.writeFileSync(file, JSON.stringify(state, null, 1))
+  const before = process.env.BOTYARD_PRODUCT_REPOS
+  process.env.BOTYARD_PRODUCT_REPOS = repos
+  try {
+    const { notes, read } = await backfillNotes({ plan, state, now: NOW })
+    assert.equal(notes.Lamp.version, '1.1.0')
+    assert.equal(notes.Lamp.commit, head)
+    // The range is from the commit that made 1.0.0: one change for users, the version bump dropped.
+    assert.equal(notes.Lamp.groups[0].lines.length + notes.Lamp.groups[1].lines.length, 1)
+    assert.equal(notes.Site, undefined)
+    assert.ok(read.some((l) => l.startsWith('Lamp: 1.1.0')))
+    // The state file gains the notes and keeps everything else it had.
+    writeNotes(file, state, notes)
+    const after = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(after.notes.Lamp.version, '1.1.0')
+    assert.deepEqual(after.cells, state.cells)
+    assert.deepEqual(after.history, state.history)
+    assert.equal(after.checkedAt, NOW)
+    // Run again at the same commit: the record's `made` stands, so nothing churns.
+    const again = await backfillNotes({ plan, state: after, now: NOW + 60_000 })
+    assert.equal(again.notes.Lamp.made, after.notes.Lamp.made)
+    // A repository that is not on this computer keeps the record the last run left.
+    process.env.BOTYARD_PRODUCT_REPOS = path.join(dir, 'empty')
+    const away = await backfillNotes({ plan, state: after, now: NOW + 120_000 })
+    assert.equal(away.notes.Lamp.commit, head)
+    assert.ok(away.read.some((l) => l.includes('the record it had stands')))
+  } finally { if (before === undefined) delete process.env.BOTYARD_PRODUCT_REPOS; else process.env.BOTYARD_PRODUCT_REPOS = before }
 })

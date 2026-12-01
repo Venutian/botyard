@@ -614,10 +614,10 @@ export type BotPage = Omit<CrewBot, 'tokensToday' | 'tokensWeek'> & {
   runs: RunRow[]; sessions: number; skills: string[]; revisions: { id: string; at: string; by: string; what: string; detail: string }[];
   instructions: { file: string } | null;
 };
-export type RunPage = { runs: RunRow[]; total: number; page: number; pages: number; bots: { id: string; name: string }[] };
+export type RunPage = { runs: RunRow[]; total: number; page: number; pages: number; bots: (Looked & { id: string; name: string })[] };
 export type RunDetail = RunRow & { model: string; started: string; trimmed: boolean; log: { kind: 'said' | 'tool' | 'error' | 'note'; text: string }[] };
 export type ActivityItem = { at: number; who: string; what: string; to: string; job: JobLink | null; kind: string; times: number; run?: string };
-export type ActivityPage = { items: ActivityItem[]; total: number; page: number; pages: number; since: string | null };
+export type ActivityPage = { items: ActivityItem[]; total: number; page: number; pages: number; bots: (Looked & { id: string; name: string })[]; since: string | null };
 export type SpendLine = { name: string; tokens: number; cached: number; cents: number; runs: number };
 export type SpendView = {
   bots: (SpendLine & { id: string; engine: string; model: string; today: number; waste: number })[];
@@ -630,7 +630,7 @@ export type JobPile = 'inhand' | 'waiting' | 'backlog' | 'blocked' | 'today' | '
 /** A pile with how many jobs it holds now. */
 export type Pile = { id: JobPile; name: string; count: number };
 export type JobListRow = { id: string; ref: string; title: string; status: string; state: string; priority: string; bot: string; project: string; at: number | null; snippet?: string };
-export type JobListPage = { jobs: JobListRow[]; page: number; more: boolean; piles?: Pile[]; bots: { id: string; name: string }[]; projects: { id: string; name: string }[] };
+export type JobListPage = { jobs: JobListRow[]; page: number; more: boolean; piles?: Pile[]; bots: (Looked & { id: string; name: string })[]; projects: { id: string; name: string }[] };
 export type LinkedJob = JobLink & { status: string; state: string };
 export type JobMore = {
   parent: LinkedJob | null; children: LinkedJob[]; blockedBy: LinkedJob[]; blocks: LinkedJob[];

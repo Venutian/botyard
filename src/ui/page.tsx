@@ -2,6 +2,7 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { alpha } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { Icon } from './Icon';
 import { Button, GlassButton, styles as kit, Title, Txt } from './kit';
@@ -77,17 +78,26 @@ export function Page({ title, note, onBack, onRefresh, error, loading, right, ch
 }
 
 /** A tappable line in a list: a title, one line under it, and something on the right. */
-export function Line({ title, detail, note, alert, right, tone, onPress, last, dot, extra, noteLines = 2 }: {
+export function Line({ title, detail, note, alert, right, tone, onPress, last, dot, extra, noteLines = 2, edge, face }: {
   title: string; detail?: string; note?: string; alert?: string; right?: ReactNode; tone?: string; onPress?: () => void; last?: boolean;
   /** A small coloured dot before the title: unread. */ dot?: string;
   /** Under the text, inside the row: small buttons. */ extra?: ReactNode;
   /** How many lines of the note show. */ noteLines?: number;
+  /** The bot this row belongs to: its colour down the left edge, a soft tint of it under the row, its face by the title. */ edge?: string;
+  /** The bot's face beside the title. */ face?: ReactNode;
 }) {
   const { t } = useLook();
   const body = (
-    <View style={[styles.line, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+    <View style={[styles.line, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }, edge ? { borderLeftWidth: 4, borderLeftColor: edge, backgroundColor: alpha(edge, 0.07) } : null]}>
       <View style={kit.flex}>
-        <Txt size={15} weight={600} numberOfLines={2}>{dot ? <Txt size={15} color={dot}>{'\u25CF '}</Txt> : null}{title}</Txt>
+        {face ? (
+          <View style={styles.withFace}>
+            {face}
+            <Txt size={15} weight={600} numberOfLines={2} style={kit.flex}>{dot ? <Txt size={15} color={dot}>{'\u25CF '}</Txt> : null}{title}</Txt>
+          </View>
+        ) : (
+          <Txt size={15} weight={600} numberOfLines={2}>{dot ? <Txt size={15} color={dot}>{'\u25CF '}</Txt> : null}{title}</Txt>
+        )}
         {detail ? <Txt size={13} color={tone ?? t.ink2} numberOfLines={3}>{detail}</Txt> : null}
         {note ? <Txt size={12} color={t.ink3} numberOfLines={noteLines}>{note}</Txt> : null}
         {alert ? <Txt size={12} weight={600} color={t.bad} numberOfLines={2}>{alert}</Txt> : null}
@@ -155,6 +165,7 @@ const styles = StyleSheet.create({
   head: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
   spinner: { marginTop: 24 },
   line: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 },
+  withFace: { alignItems: 'center', flexDirection: 'row', gap: 8, minWidth: 0 },
   tag: { borderRadius: 8, borderWidth: 1.5, paddingHorizontal: 6, paddingVertical: 1 },
   painted: { borderRadius: 5, borderWidth: 2, paddingHorizontal: 7, paddingVertical: 1 },
   more: { alignItems: 'center', justifyContent: 'center', minHeight: 48 },
