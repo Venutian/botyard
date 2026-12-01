@@ -228,7 +228,10 @@ def live_runs(agent):
 
 def keep_free_builder_going():
     """The free builder starts each run on the best free model that answers. His model is asked only while
-    he has a run, so an idle builder spends nothing; a set-aside model is tried again an hour later."""
+    he has a run, so an idle builder spends nothing; a set-aside model is tried again an hour later. A move
+    onto a better model is made only once that model answers: a model that does not is moved onto, fails the
+    run it is given, is set aside again and sends him straight back (1 December 2026: 35 "moved from" lines
+    in one day, pairs two minutes apart)."""
     bots = setup()
     agent = next((a for a in call('GET', f'/companies/{COMPANY}/agents') if bots.BUILDER and a['name'] == bots.BUILDER), None)
     if not agent:
@@ -251,6 +254,17 @@ def keep_free_builder_going():
         return
     # Read again: the bots' settings are worked out when setup-bots.py loads, after the set-asides above.
     bots = setup()
+    # A move costs a rewrite of every bot's model through the engine, so it is worth only a model that
+    # answers: one moved onto while it does not fails the run it is given, is set aside again and sends him
+    # straight back, which is what flipped him between two models every two minutes. His own model set aside
+    # or failing is the one exception: he has to move on then, and the best left is the best he can have.
+    # A run asks his own model above and sets it aside when it fails, so not set aside means it answers; an
+    # idle builder is never asked for it, and he spends nothing while he has no run.
+    aside = bots.free_aside()
+    if now and now not in aside and (want in aside or want in read_json(bots.FREE_OUT)
+                                    or not free_works(bots, want)):
+        print(f'The free builder stays on {now}: {want} does not answer')
+        return
     existing = {a['name']: a for a in call('GET', f'/companies/{COMPANY}/agents')}
     bots.put(next(b for b in bots.BOTS if b['name'] == bots.BUILDER), existing, existing.get(bots.LEAD or '', {}).get('id'))
     with open(SWITCHES, 'a') as f:
