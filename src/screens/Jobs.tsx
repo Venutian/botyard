@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { Connection, getJobs, JobListRow, JobPile, Pile } from '../api';
+import { Connection, getJobs, JobListRow, JobPile, Looked, Pile } from '../api';
 import { Nav } from '../crew';
+import { BotBadge } from '../mascot/BotBadge';
+import { Portrait, portraitOf } from '../mascot/look';
+import { readable } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
@@ -19,15 +22,20 @@ const PILES: { id: JobPile; name: string }[] = [
 export const pileName = (p: { name: string; count?: number }) => (typeof p.count === 'number' ? `${p.name}  ${p.count}` : p.name);
 const SEARCH_WAIT_MS = 350;
 
-export function JobLine({ job, last, onOpen }: { job: JobListRow; last?: boolean; onOpen: () => void }) {
+/** One job: whose it is in colour, on the edge and in the face beside the title, and its state in the tag. */
+export function JobLine({ job, who, last, onOpen }: { job: JobListRow; who?: Portrait | null; last?: boolean; onOpen: () => void }) {
   const { t } = useLook();
   const tone = job.status === 'blocked' ? t.bad : job.status === 'in_review' ? t.warn : job.status === 'in_progress' ? t.accentText : t.ink3;
+  // The bot's colour, kept far enough from the row for the edge to read; a job nobody is on stays plain.
+  const edge = who ? readable(who.colour, [t.card, t.app], 3, t.ink) : undefined;
   return (
     <Line
       title={job.title}
       detail={job.snippet}
       note={[job.ref, job.project, job.bot, ago(job.at)].filter(Boolean).join(', ')}
       right={<Tag text={job.state} color={tone} />}
+      edge={edge}
+      face={who ? <BotBadge who={who} size={26} tag={false} /> : undefined}
       last={last}
       onPress={onOpen}
     />
@@ -47,7 +55,7 @@ export function JobsScreen({ connection, nav, project: firstProject, bot: firstB
   const [jobs, setJobs] = useState<JobListRow[] | null>(null);
   const [page, setPage] = useState(0);
   const [more, setMore] = useState(false);
-  const [names, setNames] = useState<{ bots: { id: string; name: string }[]; projects: { id: string; name: string }[] }>({ bots: [], projects: [] });
+  const [names, setNames] = useState<{ bots: (Looked & { id: string; name: string })[]; projects: { id: string; name: string }[] }>({ bots: [], projects: [] });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -91,6 +99,8 @@ export function JobsScreen({ connection, nav, project: firstProject, bot: firstB
   };
 
   const narrowed = [names.projects.find((p) => p.id === project)?.name, names.bots.find((b) => b.id === bot)?.name].filter(Boolean).join(', ');
+  // Each bot's portrait by its name, from the same list the door sends: a row wears the bot's own paint.
+  const faces = useMemo(() => new Map(names.bots.map((b) => [b.name, portraitOf(b)])), [names.bots]);
   return (
     <Page title="Jobs" onBack={nav.back} onRefresh={load} error={error} loading={!jobs}>
       <View style={[styles.search, { backgroundColor: t.card, borderColor: t.edge, borderWidth: StyleSheet.hairlineWidth }]}>
@@ -114,7 +124,7 @@ export function JobsScreen({ connection, nav, project: firstProject, bot: firstB
       {jobs?.length ? <Words words={jobs.map((j) => j.state)} /> : null}
       {jobs?.length ? (
         <Group>
-          {jobs.map((job, index) => <JobLine key={job.id} job={job} last={index === jobs.length - 1} onOpen={() => nav.push({ name: 'job', id: job.id })} />)}
+          {jobs.map((job, index) => <JobLine key={job.id} job={job} who={faces.get(job.bot) ?? null} last={index === jobs.length - 1} onOpen={() => nav.push({ name: 'job', id: job.id })} />)}
         </Group>
       ) : null}
       {jobs && more ? <More onPress={next} busy={busy} /> : null}

@@ -3,7 +3,7 @@
  * sent, so the Studio class only fetches, routes clicks and asks for confirms. Every screen answers
  * one question at the top and keeps the rest to one table.
  */
-import { botStyle } from './crew-colours.js'
+import { botFace, botStyle, rowPaint } from './crew-colours.js'
 import { busyWords, copyTag } from './copies-view.js'
 import { markdown } from './markdown.js'
 import { feedFrameHtml } from './run-feed.js'
@@ -135,9 +135,9 @@ export function editSummary(before, after) {
 // ── Runs and activity ───────────────────────────────────────────────────────────
 
 export function runRowHtml(r, withBot = true, withJob = true) {
-  return `<tr class="go-row ${r.failed ? 'failed' : ''}" data-act="open-run" data-id="${esc(r.id)}" tabindex="0">
+  return `<tr class="go-row bot-row tint" style="${rowPaint(r.bot)}" data-act="open-run" data-id="${esc(r.id)}" tabindex="0">
     <td class="t">${esc(when(r.at))}</td>
-    ${withBot ? `<td class="nowrap run-bot">${esc(r.bot)}</td>` : ''}
+    ${withBot ? `<td class="nowrap run-bot">${botFace(r.bot)}${esc(r.bot)}</td>` : ''}
     ${withJob ? `<td class="job">${r.job ? `<b>${esc(r.job.ref)}</b> ${esc(r.job.title)}` : '<span class="dim">No job</span>'}</td>` : ''}
     <td><span class="state ${r.failed ? 'bad' : r.status === 'running' ? 'go' : ''}">${esc(r.state)}</span>${r.why ? `<small>${esc(r.why)}</small>` : ''}</td>
     <td class="n took">${esc(duration(r.seconds))}</td>
@@ -158,9 +158,9 @@ export function runsScreen({ view, filter, data }) {
   const pager = data.pages > 1 ? `<div class="pager"><button class="btn ghost" data-act="page" data-by="-1" ${data.page === 0 ? 'disabled' : ''}>Newer</button><span>Page ${data.page + 1} of ${data.pages}</span><button class="btn ghost" data-act="page" data-by="1" ${data.page >= data.pages - 1 ? 'disabled' : ''}>Older</button></div>` : ''
   if (view === 'activity') {
     const items = data.items || []
-    return head + (items.length ? `<table class="grid activity"><tbody>${items.map((i) => `<tr>
+    return head + (items.length ? `<table class="grid activity"><tbody>${items.map((i) => `<tr class="go-row bot-row tint" style="${rowPaint(i.who)}">
       <td class="t">${esc(when(i.at))}</td>
-      <td><b>${esc(i.who)}</b> ${esc(i.what)} ${i.job ? `<button class="link" data-act="open-job" data-id="${esc(i.job.id)}">${esc(i.job.ref)}</button> <span class="dim">${esc(i.job.title)}</span>` : ''}${i.to ? ` for ${esc(i.to)}` : ''}${i.times > 1 ? ` <span class="dim">(${i.times} times)</span>` : ''}${i.run ? ` <button class="link" data-act="open-run" data-id="${esc(i.run)}">See the run</button>` : ''}</td>
+      <td>${botFace(i.who)}<b>${esc(i.who)}</b> ${esc(i.what)} ${i.job ? `<button class="link" data-act="open-job" data-id="${esc(i.job.id)}">${esc(i.job.ref)}</button> <span class="dim">${esc(i.job.title)}</span>` : ''}${i.to ? ` for ${esc(i.to)}` : ''}${i.times > 1 ? ` <span class="dim">(${i.times} times)</span>` : ''}${i.run ? ` <button class="link" data-act="open-run" data-id="${esc(i.run)}">See the run</button>` : ''}</td>
     </tr>`).join('')}</tbody></table>` : '<p class="none">Nothing happened in the last week.</p>') + pager
   }
   const runs = data.runs || []
