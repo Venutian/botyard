@@ -9,6 +9,7 @@ import './marks-record.js'
 import './tray.js'
 import './tracks.css'
 import './launch.css'
+import './status.css'
 import { CrewMap } from './crew-map.js'
 import { DESCRIBE } from './describe.js'
 import { BrainMap } from './brain-map.js'
@@ -31,6 +32,7 @@ import './shape.css'
 import { shapeMethods } from './studio-shape-acts.js'
 import { trackMethods } from './studio-tracks.js'
 import { launchMethods } from './studio-launch.js'
+import { statusMethods } from './studio-status.js'
 import { readWhen } from './studio-shape.js'
 import { mountThrottle } from './throttle.js'
 import { busyWords, copyTag, jobsTitle } from './copies-view.js'
@@ -138,6 +140,7 @@ const DOCK = [
   { id: 'attention', name: 'Needs you', icon: 'bell', group: 'now', key: '1' },
   { id: 'work', name: 'Work', icon: 'work', group: 'now', key: '2' },
   { id: 'projects', name: 'Projects', icon: 'rooms', group: 'now', key: '3' },
+  { id: 'status', name: 'Status', icon: 'status', screen: true, group: 'now', title: 'Status: where every project stands, what is done and what is left' },
   { id: 'bots', name: 'Crew', icon: 'bots', screen: true, group: 'crew', title: 'The crew: who runs on what, and how their runs go', key: '4' },
   { id: 'chats', name: 'Chats', icon: 'chat', screen: true, group: 'crew', key: '5' },
   { id: 'runs', name: 'Runs', icon: 'runs', screen: true, group: 'crew', key: '6' },
@@ -208,6 +211,7 @@ const ICONS = {
   back: svg('<path d="m14 6-6 6 6 6"/>'),
   clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
   launch: svg('<path d="M12 3c3 2.5 4.5 6 4.5 10H7.5C7.5 9 9 5.5 12 3z"/><path d="M7.5 13 5 16.5h3M16.5 13l2.5 3.5h-3M10 18.5h4M11 21h2"/><circle cx="12" cy="9.5" r="1.5"/>'),
+  status: svg('<path d="M4 20V12M10 20V6M16 20v-6M22 20V4"/>'),
   track: svg('<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h7a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h7"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   bots: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/>'),
@@ -684,7 +688,7 @@ export class Studio {
       const el = e.target.closest('[data-act],[data-bot],[data-verb],[data-line],[data-routine]')
       if (!el) return void recordClick(e.target)
       if (el.dataset.routine && !el.dataset.act) return this._go(() => this.openRoutine(el.dataset.routine))
-      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._launchAct(el) || this._connectAct(el) || this._shapeAct(el)) return
+      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._launchAct(el) || this._statusAct(el) || this._connectAct(el) || this._shapeAct(el)) return
       if (el.dataset.act === 'close-sheet') return this.closeSheet()
       if (el.dataset.act === 'pause') return this.pause(el.dataset.bot)
       if (el.dataset.act === 'shelve') return this.shelve(el.dataset.project)
@@ -2010,6 +2014,7 @@ setView(view) {
     if (id === 'routines') return void this.openRoutines()
     if (id === 'tracks') return void this.openTracks()
     if (id === 'launch') return void this.openLaunch()
+    if (id === 'status') return void this.openStatus()
     if (id === 'setup') return void this.openSetup()
     if (id === 'connectors') return void this.openConnectors()
     if (id === 'bots') return void this.openBots()
@@ -3023,3 +3028,4 @@ setView(view) {
 Object.assign(Studio.prototype, shapeMethods({ call, STAGE }))
 Object.assign(Studio.prototype, trackMethods({ call }))
 Object.assign(Studio.prototype, launchMethods({ call }))
+Object.assign(Studio.prototype, statusMethods({ call }))
