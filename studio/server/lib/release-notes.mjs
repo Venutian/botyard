@@ -57,6 +57,7 @@ export function plainLine(subject) {
   }
   words = words.replace(/\s*\(#\d+\)\s*$/, '') // a pull-request number
     .replace(/[,:;]?\s*[A-Z]{2,8}-\d+/g, '')  // a job code the bots leave anywhere in the subject
+    .replace(/\(\s*\)/g, '')                 // the brackets a code taken out of the middle left behind
     .replace(/\s+([,;:])/g, '$1')            // what a code taken out of the middle left behind
     .replace(/[\s,;:.\-]+$/, '')             // and at the end
     .replace(/\s{2,}/g, ' ').trim()

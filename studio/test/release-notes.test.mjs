@@ -56,6 +56,7 @@ test('a commit subject becomes one plain line, in the group its prefix says; noi
   assert.equal(plainLine('JOB-1234: Merge branch main into release'), null)
   // A job code is dropped wherever it sits, and the subject is left clean.
   assert.deepEqual(plainLine('record the rulings JOB-34, JOB-56 left on their branches'), { group: 'users', text: 'Record the rulings left on their branches' })
+  assert.deepEqual(plainLine('ruling on the census report (JOB-99) stands'), { group: 'users', text: 'Ruling on the census report stands' })
   // One word of bookkeeping says nothing.
   assert.equal(plainLine('Test'), null)
   assert.equal(plainLine('bump to 1.1.1'), null)
