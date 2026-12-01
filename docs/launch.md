@@ -14,6 +14,7 @@ work, with the owner's yes at a gate before anything goes to review, goes live o
 | **check** | A small script that reads one cell's true state. Checks run on a timer and on the owner's "Check now". |
 | **readiness** | A product's checklist for its next release: listing, build, signing, payments, monitoring, legal. |
 | **release** | One trip along a release track for one product and version. |
+| **notes** | One release's "what changed": a plain list built by script from the product's own repository (see "What changed"). |
 
 ## What the page shows
 
@@ -31,6 +32,44 @@ work, with the owner's yes at a gate before anything goes to review, goes live o
   becomes a line under Needs you.
 - **Drift.** The version the crew last released against what each channel holds now, in plain words
   ("Play is one version behind").
+- **What changed.** Beside every release, a short plain list of what is different from the previous
+  release, with its version and date (see below).
+
+## What changed
+
+Every release on the page carries a short list of what is different from the release before it, with the
+version number and the date: what a user sees first ("For users"), then what only a person maintaining it
+cares about ("Behind the scenes"). No AI writes it: a script builds the list when a check runs, and the
+page shows what the check found. Closed it shows at most five lines, the ones that matter most, still
+in their two groups; "show all" opens the rest in place, and the product's page shows every line.
+
+The list comes from the product's own repository, in this order:
+
+1. a **CHANGELOG.md** with a section for that version (its own words are kept as they were written;
+   "Added" and "Fixed" are for users, "Dependencies" and the like behind the scenes);
+2. else the **git log** between the previous release's commit and this one. A conventional prefix says the
+   group (`feat` and `fix` for users; `chore`, `docs`, `ci`, `perf`, `refactor` behind the scenes, and a
+   type that is none of those behind the scenes too), merge commits, version bumps and job codes are
+   dropped wherever they sit, and a line said twice is said once. The
+   newest change comes first, so the work done last is what the owner reads first.
+   The closed lines are picked by a fixed score (`weightOf` in `studio/server/lib/release-notes.mjs`):
+   `feat`, `fix`, `perf` and a line with no type count more than `chore` or `docs`; a scope a person sees
+   (`android`, `ios`, `widgets`, `store`, `brand`) counts more and a tooling scope (`eas`, `ci`, `deps`)
+   less; words for what a user notices (screenshots, icon, widget, privacy, shrinking, faster, crash,
+   accessibility) count most; bookkeeping words (README, gitignore, config, credentials, file names)
+   push a line down. So a smaller Android app, new store screenshots and widget signing show before a
+   README layout. From a CHANGELOG.md, the first three lines for users and two behind the scenes show,
+   in the order people wrote them.
+
+Each release record keeps the **previous release's commit**, so the range is exact and the next release's
+notes start where this one ended. The version comes from the version file the product already has
+(`app.json` or `package.json`). A product whose repository is not on this computer keeps the notes the last
+check found: the page never guesses. `node studio/tools/launch-notes.mjs` fills in the notes of a state
+written before this existed, run once. A record in an older shape (an older `form`) is read again at
+the next check, even at the same commit.
+
+A product repo gets better notes for free by keeping a `CHANGELOG.md` with one `## x.y.z` section per
+release, written for its users: those words are shown exactly as the team wrote them.
 
 ## How each channel is read
 
@@ -166,7 +205,8 @@ listed as theirs, never failed.
 
 - The plan: `launch-plan.json` in Botyard's data folder (`~/.botyard/`), one entry per product; a studio may
   keep its own copy elsewhere and link it there.
-- What the checks read: `launch-state.json` in the same folder, with the history beside it.
+- What the checks read: `launch-state.json` in the same folder, with the history and each product's
+  "what changed" beside it.
 - Keys: the key rows Botyard already has for each store; checks and release steps read them, bots do not.
 
 ## Left out on purpose
