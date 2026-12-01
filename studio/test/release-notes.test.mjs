@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { changelogOf, notesFromSubjects, plainLine, productRepo, releaseNotes } from '../server/lib/release-notes.mjs'
+import { changelogOf, notesFromSubjects, NOTES_FORM, plainLine, productRepo, releaseNotes, SHOW, weightOf } from '../server/lib/release-notes.mjs'
 
 const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { stdio: ['ignore'], encoding: 'utf8' })
 const write = (dir, file, text) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text) }
@@ -61,6 +61,64 @@ test('a commit subject becomes one plain line, in the group its prefix says; noi
   assert.equal(plainLine('Test'), null)
   assert.equal(plainLine('bump to 1.1.1'), null)
   assert.equal(plainLine(''), null)
+  // A word with its own capitals inside keeps them.
+  assert.equal(plainLine('docs(store): iPhone 6.3in screenshot set').text, 'iPhone 6.3in screenshot set')
+  assert.equal(plainLine('fix: iOS widget signing').text, 'iOS widget signing')
+})
+
+/** A release's log, newest first, shaped like a real app update: features, a platform fix, store work and bookkeeping. */
+const UPDATE = [
+  'chore(store): listing URLs point at the site; drop the copied web/ folder',
+  'docs(store): 3:2 search asset, store README in the shared layout',
+  'docs(store): iPhone 6.3in screenshot set for search results',
+  'docs(store): header artwork in both supported sizes',
+  'docs(store): put pixel size in every screenshot filename',
+  'perf(android): enable R8 minification and resource shrinking',
+  'chore(eas): submit Android builds with the service account to internal testing',
+  'chore: keep patch-package patches LF on every checkout',
+  'fix(ios): stop the build plugin taking over the live activity target',
+  'chore(ios): set the team id for widget and app group signing',
+  'chore(release): bump to 2.1.0',
+  'chore: ignore store signing and service account credentials',
+  'feat(brand): new pointed-arch app icon',
+  'feat: log past entries, weekly notes, backup and redesigned screens',
+  'feat(widgets): home screen widgets and live surfaces',
+  'fix(core): timer, records and stats correctness',
+  'feat(i18n): four languages with right-to-left layout',
+]
+
+test('closed, the notes show the few lines that matter most, scored by script: a smaller app, new screenshots and widget signing before bookkeeping', () => {
+  const groups = notesFromSubjects(UPDATE)
+  // Every line is still there for "show all", newest first.
+  assert.equal(groups[0].lines.length + groups[1].lines.length, 16)
+  assert.equal(groups[1].lines[0], 'Listing URLs point at the site; drop the copied web/ folder')
+  const top = groups.flatMap((g) => g.top)
+  assert.ok(top.length >= 3 && top.length <= SHOW, `${top.length} lines closed`)
+  assert.deepEqual(groups[1].top, ['Enable R8 minification and resource shrinking', 'iPhone 6.3in screenshot set for search results', 'Set the team id for widget and app group signing'])
+  assert.deepEqual(groups[0].top, ['New pointed-arch app icon', 'Home screen widgets and live surfaces'])
+  // Each top line is one of the group's own lines.
+  for (const g of groups) for (const line of g.top) assert.ok(g.lines.includes(line))
+  // The score: what a user notices counts most, bookkeeping and tooling least.
+  assert.ok(weightOf('perf(android): enable R8 shrinking') > weightOf('chore(store): listing URLs point at the site'))
+  assert.ok(weightOf('docs(store): new screenshot set') > weightOf('docs(store): store README layout'))
+  assert.ok(weightOf('feat(privacy): the app sends nothing') > weightOf('feat(ui): design system components'))
+  assert.ok(weightOf('JOB-12: accessibility audit and fixes') >= weightOf('feat: accessibility pass'))
+  assert.ok(weightOf('chore(eas): set the store app id') < 0)
+  assert.ok(weightOf('JOB-12: test for config') < 0)
+  // Screen sizes are not a smaller app.
+  assert.equal(weightOf('refactor(store): add smaller iPhone sets'), weightOf('refactor(store): add header sets'))
+})
+
+test('closed notes never hide everything, and lines that score nothing stay folded once three show', () => {
+  const dull = notesFromSubjects(['chore: tidy the lockfile', 'chore: ignore logs', 'docs: README'])
+  assert.equal(dull.flatMap((g) => g.top).length, 3)
+  const few = notesFromSubjects(['feat: a widget on the lock screen', 'chore: tidy the lockfile', 'chore: ignore logs', 'docs: README', 'ci: lint the config'])
+  assert.deepEqual(few[0].top, ['A widget on the lock screen'])
+  assert.equal(few.flatMap((g) => g.top).length, 3)
+  // A group's best line shows when a person would notice it, even when the other group scores higher.
+  const many = notesFromSubjects(['feat: new icon', 'feat: widget for the watch', 'fix: crash on start', 'feat: faster sync', 'feat: smaller app download size', 'feat: privacy screen', 'perf(android): shrinking on'])
+  assert.deepEqual(many[1].top, ['Shrinking on'])
+  assert.equal(many.flatMap((g) => g.top).length, SHOW)
 })
 
 test('subjects become the two groups: for users first, a line said twice said once', () => {
@@ -82,6 +140,9 @@ test('a CHANGELOG.md section for the version is used before the git log', () => 
   const two = changelogOf(tech, '2.0.0')
   assert.deepEqual(two[0].lines, ['A widget on the watch'])
   assert.deepEqual(two[1].lines, ['The fast parser is up to date'])
+  // People wrote it in their order, so its first lines are the closed ones.
+  assert.deepEqual(groups[0].top, ['A widget on the lock screen', 'The widget opens the right day', 'Listing URLs point at the site'])
+  assert.deepEqual(two[1].top, ['The fast parser is up to date'])
 })
 
 test('a release is read from its repository: its version, the commit it was made on, the previous release\'s commit, and what changed', async () => {
@@ -98,6 +159,10 @@ test('a release is read from its repository: its version, the commit it was made
   // and a merge are not a user's change, and a job code the bots left behind is not on the page.
   assert.deepEqual(note.groups[0].lines, ['The widget opens the right day', 'Remove unused location key', 'Track a fast in a widget'])
   assert.deepEqual(note.groups[1].lines, ['Enable R8 shrinking', 'How the release goes out'])
+  // Closed, the smaller app and the widget fix lead; the docs line waits for "show all".
+  assert.deepEqual(note.groups[1].top, ['Enable R8 shrinking'])
+  assert.equal(note.groups[0].top[0], 'The widget opens the right day')
+  assert.equal(note.form, NOTES_FORM)
   assert.ok(note.at > 0)
 })
 

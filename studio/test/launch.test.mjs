@@ -216,6 +216,13 @@ test('"what changed" is read from a product\'s own repository, keyed by its name
     const again = await checkAll({ fetcher, useGh: false, now: NOW + 60_000, plan, file, keys: {} })
     assert.equal(readState(file).notes.Lamp.made, note.made)
     assert.equal(again.notes.Lamp.commit, head)
+    // A record kept in an older shape (no top lines) is read again at the same commit, so the page gains them.
+    const old = readState(file)
+    const { form, ...shape } = old.notes.Lamp
+    fs.writeFileSync(file, JSON.stringify({ ...old, notes: { Lamp: { ...shape, groups: shape.groups.map(({ top, ...g }) => g), made: 1 } } }))
+    const renewed = await checkAll({ fetcher, useGh: false, now: NOW + 90_000, plan, file, keys: {} })
+    assert.equal(renewed.notes.Lamp.form, form)
+    assert.deepEqual(renewed.notes.Lamp.groups[0].top, ['The dimmer holds its level'])
     // The repository is not on this computer: the record the last check left is kept, never guessed at.
     process.env.BOTYARD_PRODUCT_REPOS = path.join(dir, 'empty')
     const away = await checkAll({ fetcher, useGh: false, now: NOW + 120_000, plan, file, keys: {} })
@@ -265,6 +272,22 @@ test('the board shows what changed closed, and the product page opens the whole 
   // A release with only changes for users: the open block still says how to close again.
   const only = { version: '3.0.0', at: NOW, source: 'log', groups: [{ id: 'users', title: 'For users', lines: ['One', 'Two', 'Three', 'Four', 'Five'] }, { id: 'behind', title: 'Behind the scenes', lines: [] }] }
   assert.match(productScreen({ ...data, rows: [{ ...data.rows[0], notes: only }] }, 'Fasten'), /data-act="launch-notes">Show less<\/button>/)
+  // The server's top lines are what shows closed, in their order, whatever is newest.
+  const scored = { ...note, groups: [
+    { ...note.groups[0], lines: ['The day is the right one', 'New store screenshots', 'Smaller Android app (shrinking on)', 'Widget signing fixed'], top: ['Smaller Android app (shrinking on)', 'Widget signing fixed'] },
+    { ...note.groups[1], top: [] },
+  ] }
+  const closed = launchScreen({ ...data, rows: [{ ...data.rows[0], notes: scored }] })
+  assert.match(closed, /<h5>For users<\/h5><ul><li>Smaller Android app \(shrinking on\)<\/li><li>Widget signing fixed<\/li><\/ul>/)
+  assert.doesNotMatch(closed, /The day is the right one|Behind the scenes/)
+  assert.match(closed, /data-act="launch-notes">Show all 6<\/button>/)
+  const opened = notesHtml('Fasten', scored, { all: true })
+  assert.ok(opened.includes('The day is the right one') && opened.includes('The store scan runs in CI'))
+  assert.match(opened, /Show less/)
+  // Everything already shows closed: no button at all.
+  const small = { ...note, groups: [{ ...note.groups[0], lines: ['One'], top: ['One'] }, { ...note.groups[1], lines: [], top: [] }] }
+  assert.doesNotMatch(notesHtml('Fasten', small), /Show all|Show less/)
+  assert.doesNotMatch(notesHtml('Fasten', small, { all: true }), /Show all|Show less/)
 })
 
 test('the backfill tool fills an existing state\'s notes from each product\'s repository, and keeps the rest of it', async () => {

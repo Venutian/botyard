@@ -16,7 +16,7 @@ import { BUILTINS } from './store-apis.mjs'
 import { readStore } from './connectors.mjs'
 import { places } from './home.mjs'
 import { EngineError, call, companyId } from './engine.mjs'
-import { productRepo, releaseNotes } from './release-notes.mjs'
+import { NOTES_FORM, productRepo, releaseNotes } from './release-notes.mjs'
 
 const AGE_MS = 10 * 60_000
 const TOLD_OLD_MS = 7 * 24 * 60 * 60_000
@@ -201,7 +201,7 @@ function toldCell(told, ids, now) {
  * A product's "what changed", read from its own repository (lib/release-notes.mjs). A product with no
  * repository in the plan, or one that is not on this computer, keeps the record the last check left: the
  * page shows what it knows and never guesses. A read at the same commit as the record keeps it, so a
- * check every ten minutes does not churn the page.
+ * check every ten minutes does not churn the page; a record in an older shape (NOTES_FORM) is read again.
  */
 async function notesOf(product, kept) {
   if (!product?.repo) return kept || null
@@ -209,7 +209,7 @@ async function notesOf(product, kept) {
     const folder = productRepo(product.repo)
     const note = folder ? await releaseNotes(folder) : null
     if (!note) return kept || null
-    return kept && kept.commit === note.commit ? kept : note
+    return kept && kept.commit === note.commit && kept.form === NOTES_FORM ? kept : note
   } catch { return kept || null }
 }
 

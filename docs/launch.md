@@ -40,8 +40,8 @@ work, with the owner's yes at a gate before anything goes to review, goes live o
 Every release on the page carries a short list of what is different from the release before it, with the
 version number and the date: what a user sees first ("For users"), then what only a person maintaining it
 cares about ("Behind the scenes"). No AI writes it: a script builds the list when a check runs, and the
-page shows what the check found. Closed it keeps the three newest changes for users and two behind the
-scenes; "show all" opens the rest in place, and the product's page shows every line.
+page shows what the check found. Closed it shows at most five lines, the ones that matter most, still
+in their two groups; "show all" opens the rest in place, and the product's page shows every line.
 
 The list comes from the product's own repository, in this order:
 
@@ -52,12 +52,21 @@ The list comes from the product's own repository, in this order:
    type that is none of those behind the scenes too), merge commits, version bumps and job codes are
    dropped wherever they sit, and a line said twice is said once. The
    newest change comes first, so the work done last is what the owner reads first.
+   The closed lines are picked by a fixed score (`weightOf` in `studio/server/lib/release-notes.mjs`):
+   `feat`, `fix`, `perf` and a line with no type count more than `chore` or `docs`; a scope a person sees
+   (`android`, `ios`, `widgets`, `store`, `brand`) counts more and a tooling scope (`eas`, `ci`, `deps`)
+   less; words for what a user notices (screenshots, icon, widget, privacy, shrinking, faster, crash,
+   accessibility) count most; bookkeeping words (README, gitignore, config, credentials, file names)
+   push a line down. So a smaller Android app, new store screenshots and widget signing show before a
+   README layout. From a CHANGELOG.md, the first three lines for users and two behind the scenes show,
+   in the order people wrote them.
 
 Each release record keeps the **previous release's commit**, so the range is exact and the next release's
 notes start where this one ended. The version comes from the version file the product already has
 (`app.json` or `package.json`). A product whose repository is not on this computer keeps the notes the last
 check found: the page never guesses. `node studio/tools/launch-notes.mjs` fills in the notes of a state
-written before this existed, run once.
+written before this existed, run once. A record in an older shape (an older `form`) is read again at
+the next check, even at the same commit.
 
 A product repo gets better notes for free by keeping a `CHANGELOG.md` with one `## x.y.z` section per
 release, written for its users: those words are shown exactly as the team wrote them.

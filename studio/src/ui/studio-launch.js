@@ -71,25 +71,28 @@ const KEEP_BEHIND = 2
 
 /**
  * "What changed" for a product's newest release (lib/release-notes.mjs, the notes the server read from its
- * repository): the version and date, then the two groups, for users first. Closed it keeps the three newest
- * changes for users and two behind the scenes; "show all" opens the rest in place. Nothing is guessed at:
- * with no notes the block is not drawn.
+ * repository): the version and date, then the two groups, for users first. Closed it shows each group's
+ * `top` lines, the few that matter most as the server scored them (at most five in all); a record from
+ * before the score keeps the three newest changes for users and two behind the scenes. "Show all" opens
+ * the rest in place. Nothing is guessed at: with no notes the block is not drawn.
  */
 export function notesHtml(name, note, { all = false, label = 'What changed' } = {}) {
   const groups = Array.isArray(note?.groups) ? note.groups : []
-  const users = groups.find((g) => g.id === 'users')?.lines || []
-  const behind = groups.find((g) => g.id === 'behind')?.lines || []
+  const of = (id) => groups.find((g) => g.id === id) || {}
+  const users = of('users').lines || []
+  const behind = of('behind').lines || []
   const total = users.length + behind.length
   if (!total) return ''
-  const keep = (lines, n) => (all ? lines : lines.slice(0, n))
-  const more = total - keep(users, KEEP_USERS).length - keep(behind, KEEP_BEHIND).length
+  const closed = (g, n) => (Array.isArray(g.top) ? g.top : (g.lines || []).slice(0, n))
+  const shown = all ? [users, behind] : [closed(of('users'), KEEP_USERS), closed(of('behind'), KEEP_BEHIND)]
+  const folded = total - closed(of('users'), KEEP_USERS).length - closed(of('behind'), KEEP_BEHIND).length
   const group = (id, title, lines) => (lines.length ? `<div class="ng g-${id}"><h5>${esc(title)}</h5><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>` : '')
   return `<div class="notes${all ? ' open' : ''}" data-name="${esc(name)}" data-label="${esc(label)}">
     <p class="nhead">${label ? `<b>${esc(label)}</b>` : ''}<span class="ver">${esc(note.version || '')}</span><time>${esc(day(note.at))}</time></p>
-    ${group('users', 'For users', keep(users, KEEP_USERS))}
-    ${group('behind', 'Behind the scenes', keep(behind, KEEP_BEHIND))}
-    ${more > 0 ? `<button class="link more" type="button" data-act="launch-notes">Show all ${total}</button>` : ''}
-    ${all && (users.length > KEEP_USERS || behind.length > KEEP_BEHIND) ? `<button class="link more" type="button" data-act="launch-notes">Show less</button>` : ''}
+    ${group('users', 'For users', shown[0])}
+    ${group('behind', 'Behind the scenes', shown[1])}
+    ${!all && folded > 0 ? `<button class="link more" type="button" data-act="launch-notes">Show all ${total}</button>` : ''}
+    ${all && folded > 0 ? `<button class="link more" type="button" data-act="launch-notes">Show less</button>` : ''}
   </div>`
 }
 

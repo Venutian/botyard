@@ -13,6 +13,15 @@
  * with no type at all counts as a change for users: nothing here guesses at what a person meant.
  * Merge commits and job codes are dropped wherever they sit, and a line said twice is said once.
  *
+ * Closed, the page shows only the few lines that matter most (`top` on each group, at most SHOW). For
+ * the log they are picked by a fixed score, never by AI: a feat, fix or perf counts more than chore or
+ * docs; a scope a person sees (android, ios, widgets, store, brand) counts more and a tooling scope (eas,
+ * ci, deps) less; words for what a user notices, in the scope or the line (screenshots, icon, widget,
+ * privacy, shrinking, app size, faster, crash, battery, accessibility) count most; and bookkeeping words (README, gitignore, config,
+ * credentials, file names, line endings) push a line down. So "perf(android): enable R8 shrinking" and
+ * "docs(store): new screenshot set" come before "chore(store): README layout". A changelog is written in
+ * its own order by people, so its first lines are its top ones.
+ *
  * The previous release's commit is kept on each release record, so the range is exact and the next
  * release's notes start where this one ended. Only the repository is read, with git's own settings
  * pinned (as in changes.mjs), and only between two commits: the working tree is never looked at.
@@ -33,6 +42,10 @@ const BY_PREFIX = {
   chore: 'behind', docs: 'behind', ci: 'behind', perf: 'behind', refactor: 'behind', style: 'behind', test: 'behind', build: 'behind',
 }
 export const MAX_COMMITS = 60
+/** At most this many lines show while the notes are closed. */
+export const SHOW = 5
+/** The shape of a notes record: a record kept in an older shape is read again, even at the same commit. */
+export const NOTES_FORM = 2
 const MAX_VERSIONS = 200
 const VERSION_FILES = ['app.json', 'package.json']
 const CHANGELOG = 'CHANGELOG.md'
@@ -62,22 +75,72 @@ export function plainLine(subject) {
     .replace(/[\s,;:.\-]+$/, '')             // and at the end
     .replace(/\s{2,}/g, ' ').trim()
   if (!words || /^merge\b/i.test(words) || words.length < 3 || /^bump\b/i.test(words) || /^\d+\.\d+\.\d+$/.test(words) || JUNK.has(words.toLowerCase())) return null
-  return { group: GROUP.has(group) ? group : 'users', text: words.charAt(0).toUpperCase() + words.slice(1) }
+  // A word written with its own capitals inside (iPhone, iOS, eSIM) keeps them as they are.
+  const text = /^[a-z]+[A-Z]/.test(words) ? words : words.charAt(0).toUpperCase() + words.slice(1)
+  return { group: GROUP.has(group) ? group : 'users', text }
 }
 
-/** Commit subjects as the two groups' lines: for users first, no line said twice. */
-export function notesFromSubjects(subjects = []) {
+const TYPE_WEIGHT = { feat: 2, fix: 2, perf: 2, revert: 1, build: 0, chore: 0, docs: 0, refactor: 0, style: -1, test: -1, ci: -1 }
+const SEEN_SCOPE = /^(android|ios|ipados|macos|windows|linux|web|watch|wear|widgets?|store|brand|app)$/i
+const TOOL_SCOPE = /^(eas|ci|deps?|dev|release|lint|tests?|tooling|config|scripts?|repo)$/i
+const FELT = /\b(screenshots?|icons?|widgets?|privacy|smaller app|app size|download size|shrink\w*|faster|speed\w*|crash\w*|battery|accessib\w*|a11y)\b/i
+const BOOKKEEPING = /\b(readme|gitignore|ignored?|lockfile|lf|file ?names?|credentials?|typos?|lint\w*|config)\b/i
+
+/** How much a commit subject matters to someone reading the release: a fixed score, see the top. */
+export function weightOf(subject) {
+  const words = String(subject || '').trim().replace(/^\(?([A-Z]{2,8}-\d+)\)?!?\s*:?\s*/, '')
+  const prefix = /^([a-z]+)(?:\(([^)]*)\))?!?:\s*/i.exec(words)
+  let weight = 2 // a subject with no type is grouped as a change for users, so it weighs as a feat does
+  if (prefix) {
+    const type = prefix[1].toLowerCase()
+    weight = type in TYPE_WEIGHT ? TYPE_WEIGHT[type] : 0
+    const scope = (prefix[2] || '').trim()
+    if (SEEN_SCOPE.test(scope)) weight += 1
+    else if (TOOL_SCOPE.test(scope)) weight -= 2
+  }
+  const said = prefix ? words.slice(prefix[0].length) : words
+  if (FELT.test(said) || FELT.test(prefix?.[2] || '')) weight += 3
+  if (BOOKKEEPING.test(said)) weight -= 4
+  return weight
+}
+
+/**
+ * The lines the closed notes show: the best-scored ones across both groups, at most SHOW, and each
+ * group's best line when it scores 2 or more (a change a person would notice). Lines that score
+ * nothing are left for "show all", unless fewer than three would show. Ties go to the newer change. Each group's `top` is in score order.
+ */
+export function pickTop(groups, weights, show = SHOW) {
+  const all = []
+  groups.forEach((g, gi) => g.lines.forEach((text, i) => all.push({ gi, i, text, w: weights[gi]?.[i] ?? 0 })))
+  all.sort((a, b) => b.w - a.w || a.i - b.i || a.gi - b.gi)
+  const chosen = new Set()
+  for (const g of groups.keys()) {
+    const best = all.find((one) => one.gi === g)
+    if (best && best.w >= 2) chosen.add(best)
+  }
+  for (const one of all) {
+    if (chosen.size >= show) break
+    if (one.w > 0 || chosen.size < 3) chosen.add(one)
+  }
+  return groups.map((g, gi) => ({ ...g, top: all.filter((one) => one.gi === gi && chosen.has(one)).map((one) => one.text) }))
+}
+
+/** Commit subjects as the two groups' lines: for users first, no line said twice, the top lines picked. */
+export function notesFromSubjects(subjects = [], { show = SHOW } = {}) {
   const seen = new Set()
   const groups = GROUPS.map((g) => ({ ...g, lines: [] }))
+  const weights = GROUPS.map(() => [])
   for (const subject of subjects) {
     const line = plainLine(subject)
     if (!line) continue
     const key = keyOf(line.text)
     if (seen.has(key)) continue
     seen.add(key)
-    groups.find((g) => g.id === line.group).lines.push(line.text)
+    const at = groups.findIndex((g) => g.id === line.group)
+    groups[at].lines.push(line.text)
+    weights[at].push(weightOf(subject))
   }
-  return groups
+  return pickTop(groups, weights, show)
 }
 
 /** The same line said twice, in any wording, is said once. */
@@ -130,7 +193,9 @@ export function changelogOf(text, version) {
     const behind = BEHIND_WORDS.test(heading) || (!heading && BEHIND_WORDS.test(words))
     groups.find((g) => g.id === (behind ? 'behind' : 'users')).lines.push(words)
   }
-  return groups.some((g) => g.lines.length) ? groups : null
+  if (!groups.some((g) => g.lines.length)) return null
+  // People wrote it in their own order: the first lines of each group are its top ones, users first.
+  return groups.map((g) => ({ ...g, top: g.lines.slice(0, g.id === 'users' ? 3 : 2) }))
 }
 
 /** Where a product's repository is on this computer: beside Botyard's own, or a folder that is named. */
@@ -175,5 +240,5 @@ export async function releaseNotes(repo, { ref = REFS, files = VERSION_FILES, ma
   const subjects = (await git(repo, ['log', '--format=%s', `-n${max}`, '--end-of-options', previous ? `${previous}..${commit}` : commit, '--'])).split('\n').filter(Boolean)
   const groups = fromChangelog || notesFromSubjects(subjects)
   const at = Date.parse((await git(repo, ['show', '-s', '--format=%cI', '--end-of-options', commit])).trim()) || now
-  return { version, at, commit, previous, source, groups, made: now }
+  return { form: NOTES_FORM, version, at, commit, previous, source, groups, made: now }
 }
