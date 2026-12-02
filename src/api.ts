@@ -331,6 +331,10 @@ export async function hello(c: Connection): Promise<HelloAnswer> {
 const asIfSigning = (c: Connection): Connection => ({ ...c, features: ['signed-requests'] });
 
 export const getSummary = async (c: Connection) => withLists<Summary>(await call(c, '/summary'), SUMMARY_LISTS);
+/** What one working bot is doing this minute, in plain words, from its run's log: the last step and the files it changed. */
+export type BotNow = { bot: string; name: string; run: string; job: string; since: number; doing: string; files: string[]; steps: number };
+/** An older door has no such list: nothing is shown then. */
+export const getNow = (c: Connection) => call<{ runs: BotNow[]; at: number }>(c, '/now').then((n) => (Array.isArray(n?.runs) ? n.runs : []), () => [] as BotNow[]);
 export const getManager = async (c: Connection) => withLists<Manager>(await call(c, '/manager'), MANAGER_LISTS);
 
 // ── pairing: from a link (scanned or pasted), or by hand on home Wi-Fi ───────────────────
