@@ -353,7 +353,13 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
   }
   // The live line the phone's foreground service listens to (lib/live.mjs): one reader for every phone.
   const live = liveHub({
-    summary: async () => sorted(await refreshSummary(options)),
+    // Its own build each round with a fresh attention feed, so a question card is on the line within one round
+    // and not after the 20 s cache; the screens get the same answer.
+    summary: async () => {
+      const next = await buildSummary({ ...options, fresh: true })
+      Object.assign(summaryCache, { value: next, at: Date.now(), error: null })
+      return sorted(next)
+    },
     questionsOf: (job) => waitingQuestions({ job }, options),
     pace: async () => (await throttleState(throttle)).now || '',
   })

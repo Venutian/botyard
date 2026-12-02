@@ -124,3 +124,22 @@ test('the stream pings between lines so a quiet one is not closed on the way', a
     server.close()
   }
 })
+
+test('the live line reads the attention feed fresh each round, where the screens keep it for 20 s', async () => {
+  const { studioSummary } = await import('../server/lib/engine.mjs')
+  let reads = 0
+  const json = (body) => new Response(JSON.stringify(body), { status: 200 })
+  const fetcher = async (url) => {
+    const at = new URL(url).pathname.replace('/api', '')
+    if (at === '/companies') return json([{ id: 'co', status: 'active' }])
+    if (at === '/companies/co') return json({ name: 'Yard' })
+    if (at === '/companies/co/attention') { reads += 1; return json({ items: [] }) }
+    return json([])
+  }
+  await studioSummary({ fetcher })
+  await studioSummary({ fetcher })
+  assert.equal(reads, 1, 'a screen is answered from the kept feed')
+  await studioSummary({ fetcher, fresh: true })
+  await studioSummary({ fetcher, fresh: true })
+  assert.equal(reads, 3, 'the live line asks every round')
+})
