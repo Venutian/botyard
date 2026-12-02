@@ -8,7 +8,7 @@ import { openStore } from '../server/engine/store.mjs'
 import { tick } from '../server/engine/runner.mjs'
 import { jobs as listJobs } from '../server/engine/read.mjs'
 import {
-  CASE_FORMAT, askReplays, caseFromJob, caseProblem, checkCase, defaultSet, forReplay, listCases, noticeChanges, readResults,
+  CASE_FORMAT, finishReplay, askReplays, caseFromJob, caseProblem, checkCase, defaultSet, forReplay, listCases, noticeChanges, readResults,
   replaysToGrade, requestsDir, startReplay, takeRequests, testCommand, tickEvals, writeCase,
 } from '../server/engine/evals.mjs'
 import { botEvals, evalBlocks, evalBoard } from '../server/engine/eval-board.mjs'
@@ -155,6 +155,44 @@ test('a bot that writes nothing fails its replay', async () => {
   assert.equal(y.store.object('SELECT raw FROM jobs WHERE id = ?', job.id).status, 'cancelled')
 })
 
+test('a replay the bot marked done is graded once; one whose run never started is written down but not counted', async () => {
+  const y = yard()
+  const made = await caseFromJob(y.store, 'LH-7', { now: NOW })
+  writeCase(y.dataDir, made.case, made.files)
+  const c = listCases(y.dataDir)[0]
+  const agent = y.store.object("SELECT raw FROM agents WHERE id = 'fred'")
+  // A replay as the engine leaves it: its worktree at the case commit, one ended run.
+  const replay = (n, { status, error = null, write = false }) => {
+    const job = startReplay(y.store, { c, agent, batch: 'b9', size: 2, now: NOW })
+    const cwd = path.join(y.root, `wt-${n}`)
+    git(y.repo, 'worktree', 'add', '-q', '-b', `eval-${n}`, cwd, c.start)
+    if (write) fs.writeFileSync(path.join(cwd, 'lib.mjs'), 'export const add = (a, b) => a + b\n')
+    y.store.put('workspaces', { id: `ws-${n}`, projectId: 'p1', sourceIssueId: job.id, cwd, strategyType: 'git_worktree', branchName: `eval-${n}`, status: 'active' })
+    y.store.put('wakes', { ...y.store.object("SELECT raw FROM wakes WHERE status = 'queued'"), status: 'done' })
+    y.store.put('runs', { id: `run-${n}`, companyId: 'co', agentId: 'fred', issueId: job.id, status, error, startedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW + 60e3).toISOString(), createdAt: new Date(NOW).toISOString() })
+    y.store.put('jobs', { ...y.store.object('SELECT raw FROM jobs WHERE id = ?', job.id), executionWorkspaceId: `ws-${n}`, status: status === 'succeeded' ? 'done' : 'todo' })
+    return job
+  }
+  const done = replay(1, { status: 'succeeded', write: true })
+  const broken = replay(2, { status: 'failed', error: 'OpenCode is not installed' })
+  assert.deepEqual(replaysToGrade(y.store, NOW + 120e3).map((j) => j.id).sort(), [done.id, broken.id].sort(), 'a done replay is graded too')
+
+  await Promise.all([tickEvals(y.store, { dataDir: y.dataDir, wait: true }), tickEvals(y.store, { dataDir: y.dataDir, wait: true })])
+  assert.equal(await finishReplay(y.store, y.store.object('SELECT raw FROM jobs WHERE id = ?', done.id), { dataDir: y.dataDir }), null, 'graded already: not again')
+  const results = readResults(y.dataDir)
+  assert.equal(results.length, 2, 'each replay graded once')
+  const ok = results.find((r) => r.id === done.id)
+  const unrun = results.find((r) => r.id === broken.id)
+  assert.equal(ok.passed, true, ok.output)
+  assert.equal(unrun.counted, false)
+  assert.match(unrun.why, /could not start: OpenCode is not installed/)
+  assert.equal(replaysToGrade(y.store, NOW + 120e3).length, 0)
+  const board = evalBoard(results)
+  assert.equal(board.unrun, 1)
+  assert.deepEqual([board.setups[0].passed, board.setups[0].total], [1, 1], 'the unrun replay is not in the pass rate')
+  assert.equal(board.batches[0].complete, true, 'but it ended, so the set is complete')
+})
+
 test('the runner hook changes only a replay: its instructions, and no push', () => {
   const agent = { id: 'a', adapterConfig: { instructionsFilePath: '/own.md', mayNot: ['edit'] } }
   assert.equal(forReplay(agent, { harnessKind: null }), agent)
@@ -179,22 +217,32 @@ test('replays are asked for: a paid bot only by the owner, nothing new at Stop, 
   assert.equal(atStop.started.length, 0)
   assert.equal(fs.readdirSync(requestsDir(y.dataDir)).filter((n) => n.endsWith('.json')).length, 1, 'the ask waits for the Pace')
 
-  // The first look only writes the bot down; a change of model asks for its set, once per cool-down.
+  // The first look only writes the bot down. A change of model asks for its set once it has held an hour,
+  // once per cool-down; a model swapped away and back (the yard's rotation) asks for nothing.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-seen-'))
   fs.mkdirSync(path.join(dir, 'crew', 'evals', 'cases'), { recursive: true })
   assert.equal(noticeChanges(y.store, dir, { now: NOW }).length, 0)
   const fred = y.store.object("SELECT raw FROM agents WHERE id = 'fred'")
-  y.store.put('agents', { ...fred, adapterConfig: { ...fred.adapterConfig, model: 'free/new' } })
-  const asked = noticeChanges(y.store, dir, { now: NOW + 1000 })
-  assert.equal(asked.length, 1)
+  const setModel = (model) => y.store.put('agents', { ...fred, adapterConfig: { ...fred.adapterConfig, model } })
+  setModel('free/new')
+  assert.equal(noticeChanges(y.store, dir, { now: NOW + 1000 }).length, 0, 'a change is not asked for at once')
+  setModel(fred.adapterConfig.model)
+  assert.equal(noticeChanges(y.store, dir, { now: NOW + 2 * 3600e3 }).length, 0, 'swapped back: nothing changed')
+  setModel('free/new')
+  noticeChanges(y.store, dir, { now: NOW + 3 * 3600e3 })
+  const asked = noticeChanges(y.store, dir, { now: NOW + 4 * 3600e3 + 1000 })
+  assert.equal(asked.length, 1, 'held an hour: asked for')
   assert.equal(asked[0].reason, 'model_change')
-  y.store.put('agents', { ...fred, adapterConfig: { ...fred.adapterConfig, model: 'free/newer' } })
-  assert.equal(noticeChanges(y.store, dir, { now: NOW + 2000 }).length, 0, 'not again inside the cool-down')
-  assert.equal(noticeChanges(y.store, dir, { now: NOW + 7 * 3600e3 }).length, 1, 'the owed replay comes after it')
+  setModel('free/newer')
+  noticeChanges(y.store, dir, { now: NOW + 4 * 3600e3 + 2000 })
+  assert.equal(noticeChanges(y.store, dir, { now: NOW + 6 * 3600e3 }).length, 0, 'not again inside the cool-down')
+  assert.equal(noticeChanges(y.store, dir, { now: NOW + 11 * 3600e3 }).length, 1, 'the held change comes after it')
+  assert.equal(noticeChanges(y.store, dir, { now: NOW + 30 * 3600e3 }).length, 0, 'and only once')
   // Cy runs on Claude: his changes are never replayed on their own.
   const bob = y.store.object("SELECT raw FROM agents WHERE id = 'bob'")
   y.store.put('agents', { ...bob, adapterConfig: { ...bob.adapterConfig, model: 'claude-opus' } })
-  assert.equal(noticeChanges(y.store, dir, { now: NOW + 8 * 3600e3 }).length, 0)
+  assert.equal(noticeChanges(y.store, dir, { now: NOW + 40 * 3600e3 }).length, 0)
+  assert.equal(noticeChanges(y.store, dir, { now: NOW + 50 * 3600e3 }).length, 0)
 })
 
 const result = (over) => ({ caseId: 'c1', botId: 'fred', bot: 'Ada', model: 'free/a', instructions: 'i1', batch: 'b1', size: 2, passed: true, cents: 0, seconds: 600, gradedAt: '2026-12-01T10:00:00Z', ...over })
