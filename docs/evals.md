@@ -61,13 +61,16 @@ the real fix, each in a throwaway worktree. A case that is not fair is kept out 
 
 A replay gives a case to a bot as a hidden job on the normal engine path: its own worktree cut at the case's
 commit, the run's boundary, and the Pace (at Stop nothing starts). The bot is told it is a replay and may not
-push. When the run ends, the case's test files are laid over the worktree, the grader runs, the result is
-written, and the worktree and its branch are thrown away.
+push. When the run ends (or the bot marks the job done), the case's test files are laid over the worktree, the
+grader runs, the result is written, and the worktree and its branch are thrown away. Each replay is graded once,
+whatever number of engines are running. A run that failed before the bot changed anything (the engine missing, a
+sandbox fault) is written down as "could not start" and left out of the pass rate.
 
 Replays start:
 
 - on demand: **Replay past jobs** on a bot's page, or `node studio/tools/evals.mjs run Builder [--model M] [--instructions FILE] [--cases a,b]`
-- on their own, when a free bot's model or instructions change (at most once every six hours a bot)
+- on their own, when a free bot's model or instructions change and the change has held an hour (at most once
+  every six hours a bot; a model swapped away and back asks for nothing)
 
 The cost is capped. A set is the cases marked `default`, at most five. Bots on free models replay on their own;
 a bot on Claude or another paid engine replays only when the owner asks (the page's confirm, or `--paid`).
@@ -75,7 +78,8 @@ a bot on Claude or another paid engine replays only when the owner asks (the pag
 ## The scoreboard
 
 The Status page, on the PC and the phone, has a **Bot evals** section: each bot on each model with how many
-cases passed, the cost, the time and when, and the history of sets. When a bot's newest set passes fewer of the
+cases passed, the cost, the time and when, and the history of sets. A result is booked on the model the bot was
+set to; a free runner may hand the work to other models on the way, which the result keeps as `ranOn`. When a bot's newest set passes fewer of the
 same cases than its set before a change of model or instructions, a **Worse than before** warning names the
 change and the cases it now fails. The bot's own page shows the same line.
 

@@ -39,6 +39,10 @@ export const DEFAULT_MOST = 5
 export const AUTO_EVERY_MS = 6 * 3600e3
 /** A replay whose run never started is given up after this long (a bot paused for days, a Pace held at Stop). */
 export const GIVE_UP_MS = 3 * 24 * 3600e3
+/** A changed model or instructions must hold this long before its replays are asked for. */
+export const SETTLE_MS = 3600e3
+/** A grading claim older than this was left by an engine that stopped; another may take it. */
+const CLAIM_MS = 2 * 3600e3
 const GRADE_TIMEOUT_SEC = 900
 const OUTPUT = 3000
 const ENGINE = { user: 'engine:evals' }
@@ -395,6 +399,15 @@ function spendOf(store, runIds) {
 }
 
 /** Close a replay's job and throw its worktree and branch away. */
+/** Whether the bot changed anything in its worktree: a commit past the case's start, or a changed file. */
+async function touched(cwd, c, io) {
+  try {
+    const head = String(await io.git(cwd, ['rev-parse', 'HEAD'])).trim()
+    if (head && head !== c.start) return true
+    return Boolean(String(await io.git(cwd, ['status', '--porcelain'])).trim())
+  } catch { return true }
+}
+
 async function closeReplay(store, job, { io, now }) {
   const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id) || job
   store.put('jobs', { ...fresh, status: 'cancelled', cancelledAt: fresh.cancelledAt || iso(now), updatedAt: iso(now) })
@@ -413,6 +426,12 @@ async function closeReplay(store, job, { io, now }) {
 
 /** Grade one replay whose run has ended, write its result, and close it. */
 export async function finishReplay(store, job, { dataDir, io = { git: realGit }, grade = gradeIn, now = Date.now } = {}) {
+  // Claim it first, so a second engine (or a second turn) never grades the same replay.
+  const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id) || job
+  const claim = fresh.evalReplay?.gradingAt
+  if (fresh.evalReplay?.gradedAt || (claim && now() - Date.parse(claim) < CLAIM_MS)) return null
+  job = { ...fresh, evalReplay: { ...(fresh.evalReplay || {}), gradingAt: iso(now()) } }
+  store.put('jobs', job)
   const r = job.evalReplay || {}
   const c = listCases(dataDir).find((x) => x.id === r.caseId)
   const runs = store.objects('SELECT raw FROM runs WHERE job_id = ? ORDER BY created_at', job.id)
@@ -424,19 +443,26 @@ export async function finishReplay(store, job, { dataDir, io = { git: realGit },
   else if (c.problem) graded.why = c.problem
   else if (!last) graded.why = 'The run never started'
   else if (!ws?.cwd || !fs.existsSync(ws.cwd)) graded.why = 'The replay\'s worktree is gone'
-  else graded = await grade(ws.cwd, c, { dataDir })
+  else if (!runs.some((x) => x.status === 'succeeded') && !(await touched(ws.cwd, c, io))) {
+    // The run failed before the bot did anything (the engine missing, a sandbox fault): nothing to grade, and
+    // not the bot's failure. It is written down but left out of the pass rate.
+    graded = { passed: null, why: `The run could not start: ${String(last.error || last.status).slice(0, 200)}`, output: '', seconds: 0 }
+  } else graded = await grade(ws.cwd, c, { dataDir })
   const spend = spendOf(store, runs.map((x) => x.id))
   const ran = runs.reduce((s, x) => s + (Date.parse(x.finishedAt || '') - Date.parse(x.startedAt || '') || 0), 0)
   const result = {
     id: job.id, batch: r.batch || job.id, size: r.size || 1, caseId: r.caseId, jobRef: job.identifier,
     botId: agent.id || job.assigneeAgentId, bot: agent.name || '', engine: agent.adapterType || '', free: isFree(agent),
-    model: spend.model || r.model || '', instructions: r.instructions || '', reason: r.reason || 'asked',
+    // The bot's setup is the model it was set to; a free runner may hand the work to other models on the way.
+    model: r.model || spend.model || '', ranOn: spend.model || '', instructions: r.instructions || '', reason: r.reason || 'asked',
     runStatus: last?.status || 'not_run', runs: runs.length,
-    passed: Boolean(graded.passed), why: graded.why, output: graded.output,
+    passed: Boolean(graded.passed), counted: graded.passed !== null, why: graded.why, output: graded.output,
     seconds: Math.round(ran / 1000), gradeSeconds: graded.seconds, cents: spend.cents, tokens: spend.tokens,
     askedAt: r.askedAt || job.createdAt, gradedAt: iso(now()),
   }
   addResult(dataDir, result)
+  const after = store.object('SELECT raw FROM jobs WHERE id = ?', job.id) || job
+  store.put('jobs', { ...after, evalReplay: { ...(after.evalReplay || {}), gradedAt: result.gradedAt } })
   await closeReplay(store, job, { io, now: now() })
   return result
 }
@@ -454,7 +480,9 @@ export function autoBots(store, settings = {}) {
 
 /**
  * Notice a change of model or instructions on a bot that replays on its own, and ask for its default set.
- * A bot seen for the first time is only written down. Paid bots are never asked for here.
+ * A bot seen for the first time is only written down. A change counts once it has held for SETTLE_MS (a model
+ * swapped back and forth by the yard's own rotation asks for nothing), at most once per AUTO_EVERY_MS a bot,
+ * and only when it differs from the setup last replayed. Paid bots are never asked for here.
  */
 export function noticeChanges(store, dataDir, { now = Date.now(), settings = readJson(settingsFile(dataDir), {}) } = {}) {
   const seen = readJson(seenFile(dataDir), {})
@@ -463,18 +491,17 @@ export function noticeChanges(store, dataDir, { now = Date.now(), settings = rea
     const model = agent.adapterConfig?.model || ''
     const instructions = instructionsHash(agent.adapterConfig?.instructionsFilePath)
     const was = seen[agent.id]
-    seen[agent.id] = { ...(was || {}), name: agent.name, model, instructions, at: was?.at || iso(now) }
-    if (!was || (was.model === model && was.instructions === instructions)) continue
-    const reason = was.model !== model ? 'model_change' : 'instructions_change'
-    if (was.autoAt && now - Date.parse(was.autoAt) < AUTO_EVERY_MS) { seen[agent.id].owed = reason; continue }
+    if (!was) { seen[agent.id] = { name: agent.name, model, instructions, at: iso(now) }; continue }
+    const s = { ...was, name: agent.name }
+    delete s.owed
+    seen[agent.id] = s
+    if (s.model === model && s.instructions === instructions) { s.next = null; continue }
+    if (!s.next || s.next.model !== model || s.next.instructions !== instructions) { s.next = { model, instructions, since: iso(now) }; continue }
+    if (now - Date.parse(s.next.since) < SETTLE_MS) continue
+    if (s.autoAt && now - Date.parse(s.autoAt) < AUTO_EVERY_MS) continue
+    const reason = s.model !== model ? 'model_change' : 'instructions_change'
     asked.push(askReplays(dataDir, { bot: agent.id, reason, by: 'engine' }, { now }))
-    seen[agent.id] = { ...seen[agent.id], autoAt: iso(now), owed: null }
-  }
-  // A change that came inside the cool-down is replayed once the cool-down is over.
-  for (const [id, s] of Object.entries(seen)) {
-    if (!s.owed || (s.autoAt && now - Date.parse(s.autoAt) < AUTO_EVERY_MS)) continue
-    asked.push(askReplays(dataDir, { bot: id, reason: s.owed, by: 'engine' }, { now }))
-    seen[id] = { ...s, autoAt: iso(now), owed: null }
+    seen[agent.id] = { ...s, model, instructions, at: iso(now), autoAt: iso(now), next: null }
   }
   writeJson(seenFile(dataDir), seen)
   return asked
@@ -514,8 +541,11 @@ export function takeRequests(store, dataDir, { now = Date.now(), log = () => {} 
 
 /** The replays whose run has ended (or never can start) and that are not graded yet. */
 export function replaysToGrade(store, now = Date.now()) {
-  const open = store.objects("SELECT raw FROM jobs WHERE harness_kind = ? AND status NOT IN ('done', 'cancelled')", HARNESS)
+  // A replay the bot itself marked done is graded too; one cancelled (graded, or stopped by the owner) is not.
+  const open = store.objects("SELECT raw FROM jobs WHERE harness_kind = ? AND status <> 'cancelled'", HARNESS)
   return open.filter((job) => {
+    if (job.evalReplay?.gradedAt) return false
+    if (job.evalReplay?.gradingAt && now - Date.parse(job.evalReplay.gradingAt) < CLAIM_MS) return false
     if (store.row("SELECT COUNT(*) AS n FROM runs WHERE job_id = ? AND status IN ('running', 'queued')", job.id).n) return false
     if (store.row("SELECT COUNT(*) AS n FROM wakes WHERE status = 'queued' AND json_extract(raw, '$.payload.issueId') = ?", job.id).n) {
       return now - Date.parse(job.createdAt) > GIVE_UP_MS
@@ -538,7 +568,7 @@ export async function tickEvals(store, { dataDir, stopped = false, now = Date.no
   for (const job of replaysToGrade(store, now)) {
     if (grading.has(job.id)) continue
     const work = finishReplay(store, job, { dataDir, io, grade })
-      .then((r) => { report.graded.push(r); log(`[evals] ${r.bot} on ${r.caseId}: ${r.passed ? 'passed' : `failed, ${r.why}`}`) })
+      .then((r) => { if (!r) return; report.graded.push(r); log(`[evals] ${r.bot} on ${r.caseId}: ${r.passed ? 'passed' : r.counted ? `failed, ${r.why}` : r.why}`) })
       .catch((err) => log(`[evals] grading ${job.identifier} failed: ${err.message}`))
       .finally(() => grading.delete(job.id))
     grading.set(job.id, work)

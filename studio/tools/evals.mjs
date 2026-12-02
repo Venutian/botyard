@@ -86,6 +86,7 @@ async function main() {
     const board = evalBoard(readResults(home))
     for (const w of board.warnings) console.log(`WORSE: ${w.text}`)
     for (const s of board.setups) console.log(`${s.bot.padEnd(28)} ${String(s.model).padEnd(44)} ${s.passed}/${s.total}  $${(s.cents / 100).toFixed(2)}  ${Math.round(s.seconds / 60)} min`)
+    if (board.unrun) console.log(`${board.unrun} replay(s) could not start and are not counted.`)
     if (!board.setups.length) console.log('No replays graded yet.')
     return
   }

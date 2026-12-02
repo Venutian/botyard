@@ -24,7 +24,12 @@ const setupOf = (r) => `${r.botId}\u0000${r.model || ''}\u0000${r.instructions |
  *   case counted; batches: each asked-for set, newest first; warnings: one per bot whose newest set is worse.
  */
 export function evalBoard(results = []) {
-  const sorted = [...results].sort((a, b) => at(a) - at(b))
+  // One result a replay (the newest), and a replay whose run could not start is left out of every count.
+  const once = new Map()
+  for (const r of [...results].sort((a, b) => at(a) - at(b))) once.set(r.id || `${r.batch}\u0000${r.caseId}\u0000${at(r)}`, r)
+  const all = [...once.values()].sort((a, b) => at(a) - at(b))
+  const sorted = all.filter((r) => r.counted !== false)
+  const unrun = all.length - sorted.length
   const setups = new Map()
   for (const r of sorted) {
     const key = setupOf(r)
@@ -52,13 +57,15 @@ export function evalBoard(results = []) {
     b.last = Math.max(b.last, at(r))
     batches.set(r.batch, b)
   }
+  const ended = new Map()
+  for (const r of all) ended.set(r.batch, (ended.get(r.batch) || 0) + 1)
   const sets = [...batches.values()].map((b) => ({
     ...b, passed: b.results.filter((r) => r.passed).length, total: b.results.length,
-    complete: !b.size || b.results.length >= b.size,
+    complete: !b.size || (ended.get(b.batch) || 0) >= b.size,
     cents: b.results.reduce((n, r) => n + (Number(r.cents) || 0), 0), seconds: b.results.reduce((n, r) => n + (Number(r.seconds) || 0), 0),
   })).sort((a, b) => b.last - a.last)
 
-  return { setups: rows, batches: sets, warnings: worse(sets) }
+  return { setups: rows, batches: sets, warnings: worse(sets), unrun }
 }
 
 /**
@@ -104,6 +111,7 @@ export function evalBlocks(board, { now = Date.now(), cases = null } = {}) {
   if (board.warnings.length) {
     out.push({ kind: 'alerts', title: 'Worse than before', items: board.warnings.slice(0, 8).map((w) => ({ title: `${w.bot}: ${w.now} of ${w.of}, was ${w.then}`, text: `${w.text}${w.lost.length ? ` Now failing: ${w.lost.join(', ')}.` : ''}`, tone: 'bad' })) })
   }
+  if (board.unrun) out.push({ kind: 'text', text: `${board.unrun} replay${board.unrun === 1 ? '' : 's'} could not start (the run failed before the bot did anything) and ${board.unrun === 1 ? 'is' : 'are'} not counted.`, quiet: true })
   if (!board.setups.length) {
     out.push({ kind: 'text', text: cases ? `${cases} replay case${cases === 1 ? '' : 's'}, not run yet. Run them from a bot's page, or with studio/tools/evals.mjs run.` : 'No replay cases yet. Add one from a finished job with studio/tools/evals.mjs add.', quiet: true })
     return out
