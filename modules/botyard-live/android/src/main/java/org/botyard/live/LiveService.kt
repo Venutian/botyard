@@ -15,7 +15,7 @@ import java.net.HttpURLConnection
 
 /**
  * Keeps one stream open to the door's `GET /v1/live` and turns each line it sends into the status
- * notification and an alert per new decision. Android needs an ongoing notification for a
+ * notification, the widget and an alert per new decision. Android needs an ongoing notification for a
  * service like this; it is the status line, so it is worth having.
  *
  * Battery: one idle TCP connection. The door writes only when the line changes, and a ping every
@@ -119,6 +119,7 @@ class LiveService : Service() {
 
   private fun showStatus(text: String) {
     getSystemService(NotificationManager::class.java).notify(Alerts.STATUS_ID, Alerts.status(this, text, System.currentTimeMillis()))
+    LiveWidget.show(this, text)
   }
 
   private fun onLine(json: JSONObject) {
@@ -159,6 +160,7 @@ class LiveService : Service() {
     fun stop(context: Context) {
       context.stopService(Intent(context, LiveService::class.java))
       context.getSystemService(NotificationManager::class.java).cancel(Alerts.STATUS_ID)
+      LiveWidget.show(context, "Off")
     }
   }
 }
