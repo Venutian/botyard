@@ -1,4 +1,5 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-  android:minWidth="180dp" android:minHeight="40dp" android:targetCellWidth="3" android:targetCellHeight="1"
-  android:updatePeriodMillis="0" android:resizeMode="horizontal" android:widgetCategory="home_screen"
+  android:minWidth="250dp" android:minHeight="80dp" android:minResizeWidth="180dp" android:minResizeHeight="60dp"
+  android:targetCellWidth="4" android:targetCellHeight="2"
+  android:updatePeriodMillis="0" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
   android:initialLayout="@layout/botyard_live_widget" android:description="@string/botyard_live_widget_about"/>

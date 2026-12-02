@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.RemoteInput
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -18,6 +19,11 @@ import org.json.JSONObject
  * app's card screens use, and the alert says how it went.
  */
 class AnswerActivity : Activity() {
+  companion object {
+    /** Only this activity takes the scheme, so a push's button never asks which app to open. */
+    const val LINK_SCHEME = "botyard-answer"
+  }
+
   private lateinit var decision: JSONObject
   private var verb = ""
   private var option = ""
@@ -26,11 +32,59 @@ class AnswerActivity : Activity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    val link = intent.data
+    if (intent.action == Intent.ACTION_VIEW && link?.scheme == LINK_SCHEME) return fromLink(link)
     decision = try { JSONObject(intent.getStringExtra("decision") ?: "") } catch (_: Exception) { finish(); return }
     verb = intent.getStringExtra("verb") ?: ""
     option = intent.getStringExtra("option") ?: ""
     label = intent.getStringExtra("label") ?: ""
     reply = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Alerts.REPLY)?.toString()?.trim() ?: ""
+    ask()
+  }
+
+  /**
+   * A button on a push from ntfy: `botyard-answer://card?key=approval:ap1&verb=yes`. The link names the
+   * card and the answer and nothing else, so anything could have sent it. The card is read again from
+   * the door with this phone's own key. Its words, and the label the fingerprint prompt shows, come
+   * from there and not from the link. A card that no longer waits is said so, and nothing is sent.
+   */
+  private fun fromLink(link: Uri) {
+    val key = link.getQueryParameter("key") ?: ""
+    verb = link.getQueryParameter("verb") ?: ""
+    option = link.getQueryParameter("option") ?: ""
+    val door = Door.load(this)
+    if (key.isEmpty() || verb !in setOf("yes", "no", "pick") || door == null) {
+      // Not paired for alerts on this phone: the app opens, and the card is answered there.
+      packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
+      finish()
+      return
+    }
+    Thread {
+      val found = try { door.liveLine()?.optJSONArray("decisions")?.let { list -> (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.optString("key") == key } } } catch (_: Exception) { null }
+      runOnUiThread {
+        val words = found?.let { labelOf(it) }
+        if (found == null || words == null) {
+          Toast.makeText(this, if (found == null) "That card no longer waits, or your PC cannot be reached" else "Open Botyard to answer this one", Toast.LENGTH_LONG).show()
+          if (found != null) packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
+          finish()
+        } else {
+          decision = found
+          label = words
+          ask()
+        }
+      }
+    }.start()
+  }
+
+  /** The answer's words as the door says them; null when this card cannot take that answer from a push. */
+  private fun labelOf(d: JSONObject): String? = when {
+    verb == "yes" && d.optString("kind") in setOf("approval", "confirm") -> d.optString("yes", "Yes")
+    verb == "no" && d.optString("kind") in setOf("approval", "confirm") -> d.optString("no", "No")
+    verb == "pick" && d.optString("kind") == "choice" -> d.optJSONArray("options")?.let { o -> (0 until o.length()).map { o.getJSONObject(it) }.firstOrNull { it.optString("id") == option }?.optString("label") }
+    else -> null
+  }
+
+  private fun ask() {
     val keyguard = getSystemService(KeyguardManager::class.java)
     if (!keyguard.isDeviceSecure) {
       // Without a screen lock there is nothing to prove who is answering: the app opens instead.

@@ -19,7 +19,7 @@ export type { Edge, Route, Way } from './connection';
  * `host` is the PC on home Wi-Fi. `away` is the same PC through the WireGuard tunnel, and `edge`
  * through Cloudflare, once each is set up. The PC tells the app both.
  */
-export type Connection = { host: string; token: string; deviceId?: string; away?: string; edge?: Edge; /** What the door said it can do (its hello); not set until it has said. */ features?: string[] };
+export type Connection = { host: string; token: string; deviceId?: string; away?: string; /** The PC on a tailnet (Tailscale or Headscale), `100.x.y.z:5288`. */ tailnet?: string; edge?: Edge; /** What the door said it can do (its hello); not set until it has said. */ features?: string[] };
 
 /** The job a bot holds in its studio. The app tells bots apart by this, never by their names. */
 export type BotRole = 'lead' | 'builder' | 'checker' | 'reviewer' | 'ruler' | 'researcher' | 'general';
@@ -113,7 +113,7 @@ export type Plan =
 export type Routine = { id: string; title: string; paused: boolean; bot: string; project: string; cron: string; when?: string; plan?: Plan | null; nextAt: string | null; lastAt: string | null; lastStatus: string };
 export type Device = { id: string; name: string; createdAt: string; lastSeen: string };
 export type Away = { address: string; up: boolean; changed: boolean };
-export type Devices = { sharedActive: boolean; current: string | null; devices: Device[]; away?: Away | null };
+export type Devices = { sharedActive: boolean; current: string | null; devices: Device[]; away?: Away | null; tailnet?: { address: string } | null };
 export type Summary = {
   /** Set when the door could not reach the engine and is showing the last answer it had. */
   error?: string;
@@ -234,7 +234,7 @@ async function request<T>(way: Route, c: Held, path: string, method: string, bod
 const routes = new Map<string, { at: number; found: Promise<Route> }>();
 AppState.addEventListener('change', (state) => state === 'active' && routes.clear());
 
-const routeKey = (c: Connection) => `${c.host}|${c.away ?? ''}|${c.edge?.host ?? ''}`;
+const routeKey = (c: Connection) => `${c.host}|${c.away ?? ''}|${c.tailnet ?? ''}|${c.edge?.host ?? ''}`;
 
 /**
  * Knocks each way in turn and keeps the first to answer. Each starts after a short head start for
@@ -343,8 +343,8 @@ export const getManager = async (c: Connection) => withLists<Manager>(await call
  * Hands a pairing code in at the door for this phone's own key, over home Wi-Fi or, when the link
  * carries it, the way in from away from home. The code is used up by the first way that answers.
  */
-async function pairWithCode(link: { host: string; code: string; edge?: Edge }): Promise<Connection> {
-  const base = { host: link.host, edge: link.edge };
+async function pairWithCode(link: { host: string; code: string; edge?: Edge; tailnet?: string }): Promise<Connection> {
+  const base = { host: link.host, edge: link.edge, ...(link.tailnet ? { tailnet: link.tailnet } : {}) };
   let held: Required<Held> | null = null;
   let said: Error | null = null;
   const knock = async (way: Route) => {
@@ -483,6 +483,13 @@ export const addRoutine = (c: Connection, routine: NewRoutine) => call(c, '/rout
 export const routineAction = (c: Connection, id: string, action: 'run' | 'pause' | 'resume' | 'remove') => call(c, `/routines/${id}/${action}`, 'POST', {});
 export const setGuard = (c: Connection, guard: Partial<Pick<Guard, 'enabled' | 'limit' | 'weekCeiling' | 'leadCeiling' | 'shelved' | 'ranked'>>) => call<Guard>(c, '/guard', 'POST', guard);
 export const getDevices = (c: Connection) => call<Devices>(c, '/devices');
+/** Pushes through ntfy (studio/server/lib/ntfy.mjs). The access token is sent, never shown back. */
+export type NtfySend = { cards: boolean; done: boolean; faults: boolean };
+export type Ntfy = { on: boolean; server: string; topic: string; hasToken: boolean; details: boolean; public: boolean; send: NtfySend; subscribe: { app: string; web: string } | null };
+export type NtfyChange = Partial<{ on: boolean; server: string; topic: string; token: string; details: boolean; send: Partial<NtfySend> }>;
+export const getNtfy = (c: Connection) => call<Ntfy>(c, '/ntfy');
+export const saveNtfy = (c: Connection, change: NtfyChange) => call<Ntfy>(c, '/ntfy', 'POST', change);
+export const testNtfy = (c: Connection) => call<{ ok: true }>(c, '/ntfy/test', 'POST', {});
 export const claimDevice = (c: Connection, name: string) => call<{ id: string; key: string }>(c, '/devices', 'POST', { name });
 export const revokeDevice = (c: Connection, id: string) => call(c, `/devices/${id}/revoke`, 'POST', {});
 export const retireSharedKey = (c: Connection) => call(c, '/devices/retire-shared', 'POST', {});

@@ -10,16 +10,25 @@
     <!-- One light stream to the PC's door: decisions and the crew's status line, with no push service. -->
     <service android:name="org.botyard.live.LiveService" android:exported="false" android:foregroundServiceType="remoteMessaging"/>
     <!-- Answers a decision from its notification, after the fingerprint. -->
-    <activity android:name="org.botyard.live.AnswerActivity" android:exported="false" android:excludeFromRecents="true"
+    <!-- Exported for one reason: a push's Approve and Reject (ntfy) open botyard-answer://card?key=...&verb=...
+         The link holds no secret, and the card is read again from the door before the fingerprint is asked. -->
+    <activity android:name="org.botyard.live.AnswerActivity" android:exported="true" android:excludeFromRecents="true"
       android:noHistory="true" android:taskAffinity="" android:launchMode="singleInstance"
-      android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="botyard-answer" android:host="card"/>
+      </intent-filter>
+    </activity>
     <receiver android:name="org.botyard.live.BootReceiver" android:exported="false">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED"/>
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
       </intent-filter>
     </receiver>
-    <receiver android:name="org.botyard.live.LiveWidget" android:exported="false" android:label="Botyard status">
+    <receiver android:name="org.botyard.live.LiveWidget" android:exported="false" android:label="Botyard">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
       </intent-filter>

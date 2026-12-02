@@ -119,22 +119,24 @@ class LiveService : Service() {
       }
       if (!running) return
       if (!heard) failures += 1
-      showStatus(Door.prefs(this).getString("line", null)?.let { "$it · reconnecting" } ?: "Cannot reach your PC · trying again")
+      showStatus(Door.prefs(this).getString("line", null)?.let { "$it · reconnecting" } ?: "Cannot reach your PC · trying again", "Reconnecting")
       val wait = if (heard) 1_000L else listOf(2_000L, 5_000L, 15_000L, 30_000L)[minOf(failures - 1, 3)]
       synchronized(lock) { try { lock.wait(wait) } catch (_: InterruptedException) { return } }
     }
   }
 
-  private fun showStatus(text: String) {
+  private fun showStatus(text: String, state: String) {
     getSystemService(NotificationManager::class.java).notify(Alerts.STATUS_ID, Alerts.status(this, text, System.currentTimeMillis()))
-    LiveWidget.show(this, text)
+    LiveWidget.show(this, state)
   }
 
   private fun onLine(json: JSONObject) {
     val line = Alerts.line(json.optInt("working"), json.optInt("waiting"), json.optString("pace"))
     val prefs = Door.prefs(this)
     prefs.edit().putString("line", line).apply()
-    showStatus(line)
+    val spend = json.optJSONObject("spend")
+    LiveWidget.keep(this, json.optString("pace"), json.optInt("waiting"), json.optInt("jobs"), spend?.optLong("cents") ?: 0, spend?.optLong("tokens") ?: 0)
+    showStatus(line, "Live")
 
     val nm = getSystemService(NotificationManager::class.java)
     val decisions = json.optJSONArray("decisions")

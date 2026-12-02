@@ -18,6 +18,7 @@ import path from 'node:path'
 import { addDevice, devicesFile, readDevices } from './devices.mjs'
 import { configDir } from './home.mjs'
 import { codesFile, makeCode } from './pair-codes.mjs'
+import { isTailnetAddress, tailnetAddress } from './tailnet.mjs'
 
 export const DOOR_PORT = 5288
 /** Earlier copies of `npm run pair` wrote these names, which the door never read. */
@@ -73,18 +74,20 @@ export function localAddresses(interfaces = os.networkInterfaces()) {
     .flatMap(([, entries]) => entries || [])
     .filter((entry) => (entry.family === 'IPv4' || entry.family === 4) && !entry.internal && !entry.address.startsWith('169.254.'))
     .map((entry) => entry.address)
-    // A home network (192.168.x.x) before the others.
-    .sort((a, b) => Number(b.startsWith('192.168.')) - Number(a.startsWith('192.168.')))
+    // A home network (192.168.x.x) before the others, and a tailnet's address (lib/tailnet.mjs) last: it is not the Wi-Fi.
+    .sort((a, b) => Number(b.startsWith('192.168.')) - Number(a.startsWith('192.168.')) || Number(isTailnetAddress(a)) - Number(isTailnetAddress(b)))
 }
 
 /**
  * The link the phone's camera reads. With a `code` it holds a pairing code, good once; with a
  * `device` it holds that phone's key itself, shown once and never stored.
  */
-export function pairLink({ host, port, code = '', device = null, edge = null }) {
+export function pairLink({ host, port, code = '', device = null, edge = null, tailnet = '' }) {
   const target = host.includes(':') ? host : `${host}:${port}`
   let link = `botyard://connect?host=${encodeURIComponent(target)}${code ? `&code=${code}` : `&token=${device.key}&device=${device.id}`}`
   if (edge) link += `&edge=${encodeURIComponent(edge.studio)}&gate=${edge.gate}`
+  // The tailnet's address, so a phone on the same tailnet can reach the PC away from home from the start.
+  if (tailnet && tailnet !== target) link += `&tailnet=${encodeURIComponent(tailnet)}`
   return link
 }
 
@@ -100,10 +103,12 @@ export function pairPhone({ name = '', host = '', port: given = 0, file = doorFi
   // A port set where the service was started wins over the file, as it does for the door itself.
   const port = Number(given) || Number(settings.BOTYARD_PHONE_PORT) || DOOR_PORT
   const about = { host: address, port, first: made }
+  const own = tailnetAddress(interfaces)
+  const tailnet = own ? `${own}:${port}` : ''
   if (key) {
     const device = addDevice(devices, name || 'New phone')
-    return { ...about, link: pairLink({ host: address, port, device, edge }), deviceId: device.id, expires: null, phones: readDevices(devices).devices.length }
+    return { ...about, link: pairLink({ host: address, port, device, edge, tailnet }), deviceId: device.id, expires: null, phones: readDevices(devices).devices.length }
   }
   const { code, expires } = makeCode(codesFile(devices), { name: name || 'New phone' })
-  return { ...about, link: pairLink({ host: address, port, code, edge }), expires, phones: readDevices(devices).devices.length }
+  return { ...about, link: pairLink({ host: address, port, code, edge, tailnet }), expires, phones: readDevices(devices).devices.length }
 }

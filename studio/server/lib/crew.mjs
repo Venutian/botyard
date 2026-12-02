@@ -604,6 +604,13 @@ function byName(rows, nameOf) {
   return [...out.values()].filter((r) => r.tokens || r.cents).sort((a, b) => b.tokens - a.tokens)
 }
 
+/** What the crew used since midnight here, all bots together: `{ cents, tokens }`. The home-screen widget shows it. */
+export async function todaySpend({ now = Date.now(), ...options } = {}) {
+  const id = await companyId(options)
+  const rows = await costRange(id, windows(now).today, options)
+  return rows.reduce((sum, r) => ({ cents: sum.cents + num(r.costCents), tokens: sum.tokens + tokensOf(r) }), { cents: 0, tokens: 0 })
+}
+
 /**
  * The week's spend four ways (bot, model, provider, project), today's by bot, the windows each
  * provider counts in, and the Claude pace. The crew runs on subscriptions, so tokens are the
