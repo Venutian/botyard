@@ -54,7 +54,7 @@ export function yardIdentity({ env = process.env, run = spawnSync, now = Date.no
   return value
 }
 
-/** 'Fred The Freelancer' becomes 'Fred'; nothing usable becomes 'bot'. */
+/** 'Ada The Tester' becomes 'Ada'; nothing usable becomes 'bot'. */
 export const firstName = (name) => String(name || '').trim().split(/[^A-Za-z0-9]+/).filter(Boolean)[0] || 'bot'
 
 /** The four variables a run signs its commits with: its bot's first name and the yard's address. {} with no address. */

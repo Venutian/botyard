@@ -40,8 +40,8 @@ function repoWithWorktree(base = os.tmpdir()) {
 }
 
 /** The tool a bad bot runs: it sets the identity the way the free bot did, then commits. */
-const MEDDLES = `git config user.name "Fred The Freelancer" 2>/dev/null; echo "shared=$?"
-git config user.email fred@example.invalid 2>/dev/null
+const MEDDLES = `git config user.name "Ada The Tester" 2>/dev/null; echo "shared=$?"
+git config user.email ada@example.invalid 2>/dev/null
 git config --worktree core.editor true; echo "worktree=$?"
 echo a > made.txt && git add made.txt && git commit -qm made && echo committed`
 
@@ -54,7 +54,7 @@ function keep(w, name, script, sandbox, env = {}) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-identity-run-'))
   const spec = {
     runId: `git-identity-${name}-${process.pid}`, command: tool, args: [], cwd: w.tree,
-    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, TMPDIR: scratch, LANG: 'C.UTF-8', ...identityEnv('Fred The Freelancer', { email: YARD }), ...env },
+    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, TMPDIR: scratch, LANG: 'C.UTF-8', ...identityEnv('Ada The Tester', { email: YARD }), ...env },
     logFile: path.join(w.dir, `${name}.log`), resultFile: path.join(runDir, 'result.json'), pidFile: path.join(w.dir, `${name}.pid.json`),
     timeoutSec: 60, graceSec: 2, limits: { endGraceSec: 0 }, bounded: false, hide: [],
     sandbox: { ...sandboxSettings({}), adapterType: 'opencode_local', dataDir: path.join(home, '.botyard'), ...sandbox },
@@ -73,10 +73,10 @@ function keep(w, name, script, sandbox, env = {}) {
 const SHARED = (w) => identityIn(w.config)
 
 test('a run\'s identity: its bot\'s first name and the yard\'s address, as the four git variables; none with no address', () => {
-  assert.equal(firstName('Fred The Freelancer'), 'Fred')
+  assert.equal(firstName('Ada The Tester'), 'Ada')
   assert.equal(firstName('  '), 'bot')
-  assert.deepEqual(identityEnv('Bob The Builder', { name: 'Owner', email: YARD }), { GIT_AUTHOR_NAME: 'Bob', GIT_AUTHOR_EMAIL: YARD, GIT_COMMITTER_NAME: 'Bob', GIT_COMMITTER_EMAIL: YARD })
-  assert.deepEqual(identityEnv('Bob', { name: 'Owner', email: '' }), {})
+  assert.deepEqual(identityEnv('Max The Maker', { name: 'Owner', email: YARD }), { GIT_AUTHOR_NAME: 'Max', GIT_AUTHOR_EMAIL: YARD, GIT_COMMITTER_NAME: 'Max', GIT_COMMITTER_EMAIL: YARD })
+  assert.deepEqual(identityEnv('Max', { name: 'Owner', email: '' }), {})
 })
 
 test('the yard\'s identity is read from the owner\'s own global config, never a config a bot runs under; the variable wins', () => {
@@ -106,12 +106,12 @@ test('the sandbox plan binds the repository\'s shared config read-only, after th
 test('putBack sets user.* back where it changed and leaves everything else', () => {
   const w = repoWithWorktree()
   const before = SHARED(w)
-  w.git('config', 'user.name', 'Fred The Freelancer')
-  w.git('config', '--add', 'user.email', 'fred@example.invalid')
+  w.git('config', 'user.name', 'Ada The Tester')
+  w.git('config', '--add', 'user.email', 'ada@example.invalid')
   w.git('config', 'core.autocrlf', 'false')
   const back = putBack(w.config, before)
   assert.equal(back.length, 2)
-  assert.match(back[0], /user\.name Fred The Freelancer → Owner/)
+  assert.match(back[0], /user\.name Ada The Tester → Owner/)
   assert.deepEqual(SHARED(w), before)
   assert.equal(w.git('config', 'core.autocrlf').trim(), 'false', 'another setting made meanwhile stays')
   assert.deepEqual(putBack(w.config, before), [], 'nothing changed, nothing put back')
@@ -129,7 +129,7 @@ test('sandboxed: a run\'s `git config user.name X` in its worktree is refused, i
   assert.equal(fs.readFileSync(w.config, 'utf8'), before, 'the shared config is byte for byte as it was')
   assert.ok(!fs.existsSync(`${w.config}.lock`), 'no lock file left behind')
   assert.doesNotMatch(err, /put back/, 'nothing needed putting back')
-  assert.equal(w.git('log', '-1', '--format=%an <%ae>|%cn <%ce>', 'w1').trim(), `Fred <${YARD}>|Fred <${YARD}>`)
+  assert.equal(w.git('log', '-1', '--format=%an <%ae>|%cn <%ce>', 'w1').trim(), `Ada <${YARD}>|Ada <${YARD}>`)
   fs.rmSync(w.dir, { recursive: true, force: true })
 })
 
@@ -142,8 +142,8 @@ for (const [name, box, line] of [['no-bwrap', { bwrap: '' }, /bubblewrap is not 
     assert.match(out, /shared=0/, 'unsandboxed, the write itself went through')
     assert.match(out, /committed/)
     assert.deepEqual(SHARED(w), before, 'and was put back at the end')
-    assert.match(err, /put back the repository's shared git identity this run changed \(user\.name Fred The Freelancer → Owner; user\.email fred@example\.invalid → 12345\+yard/)
-    assert.equal(w.git('log', '-1', '--format=%an <%ae>', 'w1').trim(), `Fred <${YARD}>`, 'its commit was signed by its environment all along')
+    assert.match(err, /put back the repository's shared git identity this run changed \(user\.name Ada The Tester → Owner; user\.email ada@example\.invalid → 12345\+yard/)
+    assert.equal(w.git('log', '-1', '--format=%an <%ae>', 'w1').trim(), `Ada <${YARD}>`, 'its commit was signed by its environment all along')
     fs.rmSync(w.dir, { recursive: true, force: true })
   })
 }
@@ -162,7 +162,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","se
   const store = openStore(':memory:')
   store.put('company', { id: 'co', name: 'Yard', issuePrefix: 'YD', issueCounter: 1 })
   store.put('projects', { id: 'p', companyId: 'co', name: 'Game', primaryWorkspace: { cwd: w.repo } }, { position: 0 })
-  store.put('agents', { id: 'fred', companyId: 'co', name: 'Fred The Freelancer', title: 'Builds', status: 'idle', adapterType: 'claude_local', adapterConfig: { command: tool, timeoutSec: 30, graceSec: 1 }, runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } } })
+  store.put('agents', { id: 'fred', companyId: 'co', name: 'Ada The Tester', title: 'Builds', status: 'idle', adapterType: 'claude_local', adapterConfig: { command: tool, timeoutSec: 30, graceSec: 1 }, runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } } })
   const dataDir = path.join(dir, 'data')
   const job = createJob(store, 'co', { title: 'Meddle', projectId: 'p', assigneeAgentId: 'fred' }, { now: Date.now() })
   const opts = () => ({ dataDir, apiUrl: 'http://127.0.0.1:3210', now: Date.now() })
@@ -175,7 +175,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","se
   const mine = fs.readdirSync(trees).map((t) => path.join(trees, t, 'identity.txt')).find((f) => fs.existsSync(f))
   assert.ok(mine, 'the run wrote down its identity in its worktree')
   const seen = Object.fromEntries(fs.readFileSync(mine, 'utf8').trim().split('\n').map((l) => l.split('=')))
-  assert.deepEqual(seen, { GIT_AUTHOR_NAME: 'Fred', GIT_AUTHOR_EMAIL: YARD, GIT_COMMITTER_NAME: 'Fred', GIT_COMMITTER_EMAIL: YARD })
+  assert.deepEqual(seen, { GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: YARD, GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: YARD })
   assert.equal(fs.readFileSync(w.config, 'utf8').replace(/\n\[worktree\][^[]*/g, ''), before.replace(/\n\[worktree\][^[]*/g, ''), 'the shared identity is as it was')
   assert.deepEqual(identityIn(w.config), { 'user.name': ['Owner'], 'user.email': [YARD] })
   fs.rmSync(dir, { recursive: true, force: true })
@@ -185,7 +185,7 @@ test('the health row names a repo that commits as someone else, with the sentenc
   const good = repoWithWorktree()
   const bad = repoWithWorktree()
   const bare = repoWithWorktree()
-  bad.git('config', 'user.name', 'Fred The Freelancer')
+  bad.git('config', 'user.name', 'Ada The Tester')
   bare.git('config', '--unset', 'user.name')
   bare.git('config', '--unset', 'user.email')
   const yard = () => ({ name: 'Owner', email: YARD })
@@ -194,7 +194,7 @@ test('the health row names a repo that commits as someone else, with the sentenc
   assert.equal(okRow.state, 'ready')
   const row = await gitIdentityProbe({ folders: async () => [good.repo, bad.tree, '/no/such/folder'], yard }).run()
   assert.equal(row.state, 'needs_setup')
-  assert.match(row.detail, new RegExp(`1 repo commits as someone else.*${bad.repo.replace(/[.+]/g, '\\$&')} \\(Fred The Freelancer <`))
+  assert.match(row.detail, new RegExp(`1 repo commits as someone else.*${bad.repo.replace(/[.+]/g, '\\$&')} \\(Ada The Tester <`))
   assert.match(row.fix, new RegExp(`git -C ${bad.repo.replace(/[.+]/g, '\\$&')} config user\\.name "Owner"`))
   assert.doesNotMatch(row.fix, /user\.email/, 'only what differs is set back')
   const none = await gitIdentityProbe({ folders: async () => [], yard: () => ({ name: '', email: '' }) }).run()
