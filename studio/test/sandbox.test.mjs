@@ -319,3 +319,23 @@ test('a bubblewrap that cannot build the layout never fails the run: it runs as 
   assert.match(row.detail, /Some runs are NOT sandboxed: bubblewrap cannot build their sandbox here \(bwrap: Can't remount readonly/)
   fs.rmSync(w.dir, { recursive: true, force: true })
 })
+
+test('a program on the PATH that is a link (npm\'s bin) brings its package: inside the sandbox the tool is still there', () => {
+  // 2 Dec 2026: free-runner.py looked up opencode on the PATH; ~/.npm-global/bin was shown but the link's target in
+  // lib/node_modules was not, so every free-model run failed "OpenCode is not installed".
+  const links = { '/h/.npm-global/bin/opencode': '/h/.npm-global/lib/node_modules/opencode-ai/bin/opencode.exe',
+    '/h/.npm-global/bin/@scope-tool': '/h/.npm-global/lib/node_modules/@scope/tool/bin/t.js',
+    '/h/.npm-global/bin/dead': null, '/h/.npm-global/bin/local': '/h/.npm-global/bin/local' }
+  const deps = {
+    exists: (p) => p.startsWith('/h/.npm-global') || p === '/w' || p === '/usr/bin', isDir: () => true, which: () => '', gitDir: () => '',
+    list: (d) => (d === '/h/.npm-global/bin' ? Object.keys(links).map((p) => path.basename(p)) : ['python3']),
+    isLink: (p) => p in links,
+    real: (p) => { if (!(p in links)) return p; if (links[p] === null) throw new Error('dangling'); return links[p] },
+  }
+  const plan = sandboxPlan({ home: '/h', cwd: '/w', env: { PATH: '/usr/bin:/h/.npm-global/bin', HOME: '/h' }, settings: sandboxSettings({}) }, deps)
+  assert.ok(plan.read.includes('/h/.npm-global/bin'))
+  assert.ok(plan.read.includes('/h/.npm-global/lib/node_modules/opencode-ai'), 'the link target\'s whole package')
+  assert.ok(plan.read.includes('/h/.npm-global/lib/node_modules/@scope/tool'), 'a scoped package by its scope and name')
+  assert.ok(!plan.read.includes('/h/.npm-global/lib/node_modules'), 'not every package')
+  assert.ok(!plan.read.includes('/h'), 'never the home')
+})

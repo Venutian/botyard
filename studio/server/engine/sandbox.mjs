@@ -138,6 +138,22 @@ const onPath = (name, env) => {
   return ''
 }
 
+const SYSTEM_DIRS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/opt', '/snap', '/nix']
+
+/** The real paths of the links in a folder on the PATH that point out of it (a dangling link is left out). */
+function linkTargets(dir, deps = {}) {
+  const list = deps.list || ((d) => { try { return fs.readdirSync(d) } catch { return [] } })
+  const isLink = deps.isLink || ((p) => { try { return fs.lstatSync(p).isSymbolicLink() } catch { return false } })
+  const real = deps.real || fs.realpathSync
+  const out = []
+  for (const name of list(dir)) {
+    const p = path.join(dir, name)
+    if (!isLink(p)) continue
+    try { const r = real(p); if (!inside(r, dir)) out.push(r) } catch { /* a dangling link */ }
+  }
+  return out
+}
+
 /** The npm package root a program inside `node_modules` belongs to: its whole package is needed, not only its bin folder. */
 const packageRoot = (dir) => {
   const at = dir.lastIndexOf('/node_modules/')
@@ -193,7 +209,18 @@ export function sandboxPlan(input, deps = {}) {
   }
   // A place that holds the whole home or Botyard's home is never shown by being named (`BOTYARD_HOME=~/.botyard`).
   const tooWide = (p) => inside(home, p) || (dataDir && inside(dataDir, p)) || (runtime && inside(p, runtime))
-  for (const dir of String(env.PATH || '').split(':')) if (dir && path.isAbsolute(dir) && !tooWide(path.normalize(dir))) addR(path.normalize(dir))
+  for (const dir of String(env.PATH || '').split(':')) {
+    if (!dir || !path.isAbsolute(dir) || tooWide(path.normalize(dir))) continue
+    addR(path.normalize(dir))
+    // A program on the PATH that is a link (npm puts `bin/opencode` as a link into `lib/node_modules/opencode-ai`) needs
+    // its target's package too, or inside the sandbox it is a dangling link and the tool looks not installed (2 Dec 2026:
+    // 113 free-model runs failed "OpenCode is not installed"). The system's own folders are already there.
+    if (SYSTEM_DIRS.some((d) => inside(path.normalize(dir), d))) continue
+    for (const target of linkTargets(path.normalize(dir), deps)) {
+      const root = packageRoot(path.dirname(target))
+      if (!holds(canon(root))) addR(root)
+    }
+  }
   for (const [key, value] of Object.entries(env)) {
     if (typeof value !== 'string' || !value.startsWith('/') || value.includes(':') || ['PWD', 'OLDPWD', 'HOME', 'SHELL'].includes(key)) continue
     const p = path.normalize(value)
