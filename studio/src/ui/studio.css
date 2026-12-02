@@ -961,7 +961,9 @@
 .studio-sheet .steps.big .failed i { background: var(--red); }
 .studio-sheet .acts { display: flex; gap: 6px; margin: 0 8px 6px; }
 .studio-sheet .acts .btn { padding: 7px 12px; border: 1px solid var(--line-strong); font-size: 13px; }
-.studio-sheet .note-row { margin: 0 8px 10px; }
+.studio-sheet .note-row { display: flex; align-items: flex-start; margin: 0 8px 10px; }
+/* A comment is the bot's that wrote it: its face and its colour on the line it stands in. */
+.studio-sheet .note-row .said-body { flex: 1; min-width: 0; }
 .studio-sheet .note-row .from { display: block; margin-bottom: 3px; font-size: 12px; color: var(--dim); }
 .studio-sheet .said { white-space: normal; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .studio-sheet .note-row .said { padding: 8px 11px; border-radius: 10px; background: var(--raise); }
@@ -1023,6 +1025,9 @@
 .col-a .archived-cards summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
 .col-a .archived-cards .ask { opacity: 0.75; }
 .col-a .ask.approval { border-color: var(--accent); }
+/* A card is the bot's that asked it: its colour down the left edge, its face by the words. */
+.col-a .ask.bot { border-left-width: 4px; border-left-color: var(--bot); padding-left: 8px; }
+.col-a .ask .kind .face { width: 20px; height: 20px; margin: 0; border-width: 1px; border-radius: 5px; font-size: 10px; }
 .col-a .ask .kind { color: var(--accent); font-size: 12px; font-weight: 600; }
 .col-a .ask small { color: var(--muted); font-size: 12px; }
 .col-a .ask .pair { display: flex; gap: 6px; margin-top: 5px; }
@@ -1119,6 +1124,10 @@
 .studio-sheet dl.facts dt { color: var(--dim); font-size: 12px; padding-top: 1px; }
 .studio-sheet dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .studio-sheet dl.facts small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+/* Whose a job is, said with the bot's face and its colour on the edge of a chip beside the words. */
+.studio-sheet dl.facts .who { display: inline-flex; align-items: center; gap: 8px; padding: 2px 8px 2px 2px; border-radius: 8px; background: color-mix(in srgb, var(--bot, transparent) 8%, transparent); }
+.studio-sheet dl.facts .who .face { width: 26px; height: 26px; flex: none; font-size: 12px; }
+.studio-sheet dl.facts .who b { font-weight: 600; }
 .studio-sheet .acts { flex-wrap: wrap; }
 
 .studio-sheet .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 2px 8px 10px; }
@@ -1266,6 +1275,36 @@
 .studio-sheet details.patch pre .del { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--text); display: inline-block; min-width: 100%; }
 .studio-sheet details.patch pre .hunk { color: var(--blue); }
 
+/* The library's Project files: each project's own folders, grouped by story or area. */
+.studio-sheet .pf-group { margin: 0 4px 14px; }
+.studio-sheet .pf-group > h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 8px; font-size: 13px; color: var(--text); }
+.studio-sheet .pf-group > h3 small { color: var(--dim); font-size: 12px; font-weight: 400; }
+.studio-sheet .pf-area { color: var(--muted); font-weight: 400; }
+.studio-sheet .pf-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.studio-sheet .pf-pics a.view-img { display: block; border-radius: 8px; overflow: hidden; background: var(--raise); }
+.studio-sheet .pf-pics img.thumb { display: block; width: 100%; height: 96px; object-fit: cover; border-radius: 0; }
+.studio-sheet .pf-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.studio-sheet .pf-card { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); }
+.studio-sheet .pf-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.studio-sheet .pf-name { margin: 0 0 6px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.studio-sheet .pf-meta { margin: 6px 0 0; font-size: 11px; color: var(--dim); overflow-wrap: anywhere; }
+.studio-sheet .pf-gen { color: var(--muted); }
+.studio-sheet .pf-cap { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--text); white-space: pre-wrap; }
+.studio-sheet .pf-voice { color: var(--muted); font-style: italic; }
+.studio-sheet .pf-track { display: block; width: 100%; height: 34px; margin-top: 6px; }
+.studio-sheet video.pf-track { height: auto; max-height: 220px; background: #000; border-radius: 8px; }
+.studio-sheet .pf-acts { display: flex; align-items: center; gap: 6px; }
+.studio-sheet .pf-acts .btn { min-width: 34px; padding: 5px 10px; }
+.studio-sheet .pf-acts .btn.primary { min-width: 40px; }
+.studio-sheet .pf-acts .kind { display: inline-block; min-width: 34px; padding: 5px 8px; border-radius: 6px; background: var(--panel); color: var(--dim); font-size: 12px; text-align: center; }
+.studio-sheet form.pf-find { flex: 1 1 160px; }
+
+@media (max-width: 700px) {
+  .studio-sheet .pf-rows { grid-template-columns: 1fr; }
+  .studio-sheet .pf-pics { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+  .studio-sheet .pf-pics img.thumb { height: 76px; }
+  .studio-sheet form.pf-find { flex: 1 1 100%; }
+}
 /* The library: a small picture or a kind word, then the name and its job. */
 .studio-sheet table.made td.look { width: 64px; padding-right: 0; }
 .studio-sheet table.made img.thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 6px; display: block; background: var(--raise); }
@@ -1529,13 +1568,13 @@
 .ld-pop legend { font-weight: 600; color: var(--muted); padding: 0; }
 .ld-scope { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 .ld-acts { display: flex; gap: 8px; }
-@media (max-width: 1280px) { .ld:not([data-level="full"]) .ld-line { display: none; } }
 .ld[hidden], .ld-layer[hidden] { display: none; }
 @media (max-width: 900px) { .ld-label { display: none; } }
 @media (pointer: coarse) { .ld-seg, .ld-resume, .ld-more { min-height: 44px; min-width: 44px; } .ld-scope { min-height: 44px; } }
 .ld-layer { position: absolute; z-index: 13; width: 260px; display: flex; flex-direction: column; gap: 8px; }
 .ld-line { max-width: 320px; }
 .ld-line:empty { display: none; }
+.ld-line.ld-unknown { color: var(--amber); font-weight: 600; }
 .ld[data-level="full"] .ld-line { color: var(--red); font-weight: 600; }
 
 /* At phone width the piles are one row that scrolls sideways, and a work line puts its title under its code and

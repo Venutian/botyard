@@ -95,6 +95,29 @@ The table's wrapper loses its sideways scroll; a test holds the overflow at 0 in
 Under 700px the sheet is the whole screen under the top sign (`top: 52px; left: 0; right: 0; bottom: 0`, no
 border or radius); the rail is hidden while it is open and the close button returns to it.
 
+## What changed
+
+One quiet block per product under its name on the board (inside the product cell, under the release
+button), and its own section on the product's page. It answers the owner's third question, "what is
+different about the release I am looking at", without opening anything.
+
+- **Head line** (12px muted): "What changed" in bold, the version (12px bold, `--text`), the date in
+  tabulated figures. On the product page the heading is the page's own `<h3>`, so the block has no
+  repeated label.
+- **Groups**: "For users" first, then "Behind the scenes", each an 11px muted heading over a plain
+  list with a 5px square bullet. A group with nothing in it is not drawn. Nothing is a link: the words
+  are all there is.
+- **Closed**: at most five lines, the ones that matter most as the server scored them (each group's
+  `top`), still under their two headings; a record from before the score keeps the three newest for
+  users and two behind the scenes. A text button under them,
+  "Show all 6" (every line there is, both groups), opens the rest in place and becomes "Show less".
+  The product page opens every line at once, so it has only "Show less" when anything was hidden.
+- **Ground**: `--panel` with a `--line` edge, so it reads as part of the row, never as a state: no
+  colour of its own (a colour here would compete with the cells' marks), except the "for users"
+  bullet, which takes the green paint that means live.
+- Nothing is drawn when a product has no notes (no repository in the plan, none on this computer, or
+  nothing the log keeps): the row is exactly what it was.
+
 ## Type
 
 Botyard's own two faces, self-hosted from `@fontsource` as today; no new font.

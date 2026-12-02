@@ -18,6 +18,9 @@ const path = require('node:path')
 
 const BAR_HEIGHT = 46
 const CHECK_MS = 5000
+/** How long one look at /api/health may take, and how many misses in a row mean Botyard is really down. */
+const ANSWER_MS = 5000
+const MISSES_DOWN = 3
 const PORT = Number(process.env.PORT) || 5274
 const ORIGIN = `http://127.0.0.1:${PORT}`
 
@@ -70,7 +73,7 @@ function fullPath() {
 /** Does Botyard answer on its port? Something else answering there is not Botyard. */
 function answers(url) {
   return new Promise((resolve) => {
-    const req = http.get(url, { timeout: 2000 }, (res) => {
+    const req = http.get(url, { timeout: ANSWER_MS }, (res) => {
       let body = ''
       res.setEncoding('utf8')
       res.on('data', (chunk) => { if (body.length < 4096) body += chunk })
@@ -153,9 +156,20 @@ function showProblem(other = false) {
   entry.view?.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
 }
 
+let checking = false
 async function refresh() {
+  if (checking) return
+  checking = true
+  try { await check() } finally { checking = false }
+}
+
+async function check() {
   for (const entry of Object.values(VIEWS)) {
-    const up = await answers(entry.origin + entry.health)
+    const said = await answers(entry.origin + entry.health)
+    // A busy Botyard can be slow to answer. Only MISSES_DOWN misses in a row mean it is down, so one slow
+    // answer never marks it down and then reloads the map the owner is looking at when the next one comes.
+    entry.misses = said === false ? (entry.misses || 0) + 1 : 0
+    const up = said === false && entry.up === true && entry.misses < MISSES_DOWN ? true : said
     if (up === true && entry.up !== true) entry.view.webContents.loadURL(entry.origin)
     if (up === 'other' && entry.up !== 'other') { problem = `Port ${PORT} is taken by another program.`; showProblem(true) }
     if (up === false && !entry.tried) {

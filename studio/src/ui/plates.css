@@ -663,6 +663,13 @@
 /* Inside the pages too: a bot's colour down the edge of its row, and numbers in the sign face. */
 .hud.studio .studio-sheet tr.bot-row > td:first-child { box-shadow: inset 5px 0 0 var(--bot); padding-left: 14px; }
 .hud.studio .studio-sheet tr.bot-row.picked > td:first-child { box-shadow: inset 5px 0 0 var(--bot); }
+/* Jobs, runs, routines and the Library are read by whose they are: a tint of the bot's own colour
+   over the row, low enough that the words stay in the sheet's ink and still read AA. */
+.hud.studio .studio-sheet tr.tint > td { background: color-mix(in srgb, var(--bot, transparent) 7%, transparent); }
+/* The bot's face beside the title, and the plate's edge elsewhere in a row. */
+.hud.studio .studio-sheet tr.tint > td > .face,
+.hud.studio .studio-sheet .note-row > .face { width: 26px; height: 26px; flex: none; margin: 0 8px 0 0; font-size: 12px; }
+.hud.studio .studio-sheet .face.empty { border: 2px dashed var(--line-strong); background: none; }
 .hud.studio .studio-sheet table.grid td.n { font: 800 17px/1.1 var(--sign); letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
 .hud.studio .studio-sheet table.grid td.n .btn { font: 600 13px/1 var(--body); letter-spacing: 0; }
 .hud.studio .studio-sheet table.grid th.n { text-align: right; }

@@ -1,5 +1,6 @@
 // Made-up launch plan and state for the demo yard (Lighthouse Labs), to see Launch full: node docs/design/launch/demo-data.mjs DIR, then start the demo with BOTYARD_LAUNCH_PLAN=DIR/launch-plan.json BOTYARD_LAUNCH_STATE=DIR/launch-state.json. No real product, id or person.
 import fs from 'node:fs'
+import { NOTES_FORM, notesFromSubjects } from '../../../studio/server/lib/release-notes.mjs'
 const now = Date.now(), m = 60_000, h = 60 * m, d = 24 * h
 const plan = { products: [
   { name: 'Tide Tables', project: 'Tide Tables', kind: 'app', channels: { play: { package: 'invalid.lighthouse.tides' }, appstore: { bundle: 'invalid.lighthouse.tides' }, web: { url: 'https://tides.lighthouse.invalid' } } },
@@ -30,6 +31,14 @@ const history = [
   { at: now - 2 * d, product: 'Tide Tables', channel: 'play', from: 'Nothing uploaded yet', to: 'Internal testing 2.1.0 (41)', how: 'read' },
   { at: now - 3 * d, product: 'Lighthouse Site', channel: 'web', from: 'Live 1.3.2', to: 'Live 1.4.0', how: 'read' },
 ]
+// "What changed" (docs/launch.md), as a check reads it from each product's own repository: made-up commit
+// subjects, the newest first, through the same script, so the closed view shows the lines it scores highest.
+const note = (version, at, subjects) => ({ form: NOTES_FORM, version, at, commit: '0'.repeat(7) + version.slice(0, 1) + 'abc12', previous: '1'.repeat(7) + version.slice(0, 1) + 'def34', source: 'log', groups: notesFromSubjects(subjects), made: now - 4 * m })
+const notes = {
+  'Tide Tables': note('2.1.0', now - 2 * d, ['docs(store): put the pixel size in every screenshot file name', 'perf(android): enable shrinking, a smaller app download', 'feat: tides for two new ports', 'chore(eas): point submit at the new key', 'docs(store): new screenshot set for the tablet', 'feat: the chart opens on today', 'refactor: switched to the platform chart engine', 'feat: units follow the phone', 'feat(widgets): the next tide on a home screen widget', 'chore: ignore local build logs']),
+  'Signal Kit': note('0.9.0', now - 1 * d, ['feat: knob names in the kit list', 'feat: latency readout in the metering view', 'build: the build pins its audio driver version']),
+  'Lighthouse Site': note('1.4.0', now - 3 * d, ['feat: the hours are on the front page', 'perf: images are served in WebP']),
+}
 const dir = process.argv[2]
 fs.writeFileSync(`${dir}/launch-plan.json`, JSON.stringify(plan, null, 1))
-fs.writeFileSync(`${dir}/launch-state.json`, JSON.stringify({ cells, told: {}, history, checkedAt: now - 4 * m }, null, 1))
+fs.writeFileSync(`${dir}/launch-state.json`, JSON.stringify({ cells, told: {}, notes, history, checkedAt: now - 4 * m }, null, 1))

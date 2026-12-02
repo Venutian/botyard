@@ -1,6 +1,6 @@
 {
   "name": "botyard",
-  "version": "2.10.2",
+  "version": "2.11.0",
   "private": true,
   "type": "module",
   "description": "A studio run by a crew of AI bots, on your own computer: a 3D map of your projects, the bots that work in them, the engine that hands out their jobs, and a door for the phone app.",
@@ -42,7 +42,9 @@
   "scripts": {
     "start": "node server/studio.mjs",
     "dev": "vite",
+    "prebuild": "node tools/link-node-modules.mjs",
     "build": "vite build",
+    "pretest": "node tools/link-node-modules.mjs && node tools/ensure-page.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
     "install-service": "node tools/install.mjs",
     "check-clone": "node tools/fresh-clone-check.mjs",

@@ -1,5 +1,8 @@
 import { Connection, CrewBot, getBots, RunRow } from '../api';
 import { Nav } from '../crew';
+import { BotBadge } from '../mascot/BotBadge';
+import { Portrait } from '../mascot/look';
+import { readable } from '../theme/color';
 import { Theme, useLook } from '../theme/prefs';
 import { copySentence, copyTag } from '../ui/copies';
 import { BOT_WORDS, DESCRIBE } from '../ui/describe';
@@ -17,9 +20,11 @@ export function engineLine({ engine, model, why }: { engine: string; model: stri
 }
 
 /** One run in a list: how it ended and on which job, why it failed in plain words, and when. */
-export function RunLine({ run, showBot, last, onOpen }: { run: RunRow; showBot?: boolean; last?: boolean; onOpen: () => void }) {
+export function RunLine({ run, showBot, last, onOpen, who }: { run: RunRow; showBot?: boolean; last?: boolean; onOpen: () => void; who?: Portrait | null }) {
   const { t } = useLook();
   const job = run.job ? `${run.job.ref} ${run.job.title}` : 'No job';
+  // The bot the run was: its colour down the edge, its face beside the title.
+  const edge = who ? readable(who.colour, [t.card, t.app], 3, t.ink) : undefined;
   return (
     <Line
       title={showBot ? `${run.bot}: ${job}` : job}
@@ -27,6 +32,8 @@ export function RunLine({ run, showBot, last, onOpen }: { run: RunRow; showBot?:
       tone={t.bad}
       note={[ago(run.at), run.tokens ? `${tokens(run.tokens)} tokens` : ''].filter(Boolean).join(', ')}
       right={<Tag text={run.state} color={run.failed ? t.bad : run.status === 'running' ? t.accentText : t.ink3} />}
+      edge={edge}
+      face={who ? <BotBadge who={who} size={26} tag={false} /> : undefined}
       last={last}
       onPress={onOpen}
     />

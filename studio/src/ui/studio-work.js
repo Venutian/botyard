@@ -4,6 +4,7 @@
  * routes clicks and asks for confirms. Each screen answers one question and keeps to one table.
  */
 import { markdown, plainText } from './markdown.js'
+import { botFace, rowPaint } from './crew-colours.js'
 import { duration, esc, jobLink, runRowHtml, tokens, when } from './studio-crew.js'
 import { whenPicker } from './studio-shape.js'
 
@@ -36,9 +37,11 @@ export function jobsScreen({ filter, data }) {
     <input class="search" type="search" name="q" value="${esc(filter.q)}" placeholder="Search titles, details and comments" maxlength="120" aria-label="Search jobs">
   </form>`
   const jobs = data.jobs || []
-  const rows = jobs.map((j) => `<tr class="go-row" data-act="open-job" data-id="${esc(j.id)}" tabindex="0">
+  // A row is the bot's it belongs to: its colour down the edge, a low tint over it, its face by the
+  // title. A job nobody is on keeps the plate and the tint out, and reads neutral.
+  const rows = jobs.map((j) => `<tr class="go-row bot-row tint" style="${j.bot ? rowPaint(j.bot) : ''}" data-act="open-job" data-id="${esc(j.id)}" tabindex="0">
     <td class="nowrap"><b>${esc(j.ref)}</b></td>
-    <td class="job">${esc(j.title)}${j.snippet ? `<small>${esc(j.snippet)}</small>` : ''}</td>
+    <td class="job">${botFace(j.bot)}${esc(j.title)}${j.snippet ? `<small>${esc(j.snippet)}</small>` : ''}</td>
     <td>${stateHtml(j)}${j.priority === 'critical' || j.priority === 'high' ? `<small>${PRIORITY[j.priority]}</small>` : ''}</td>
     <td class="nowrap opt">${esc(j.bot)}</td>
     <td class="opt">${esc(j.project)}</td>
@@ -75,7 +78,7 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
     ['Who', esc(trip.bot || (trip.pill === 'waits' ? 'You' : 'Nobody on its step yet')) + `<small>${trip.track.tripId ? `<button class="link" data-act="open-trip" data-id="${esc(trip.track.tripId)}">Open its trip: every step, what each said, what it cost</button>` : ''}</small>`],
   ] : [
     ['State', `<span class="state ${STATE_CLASS[job.status] || ''}">${esc({ in_progress: 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
-    ['Who', esc(job.bot || 'Nobody yet') + `<small>${esc(PRIORITY[job.priority] || job.priority)} priority${job.project ? `, ${esc(job.project)}` : ''}</small>`],
+    ['Who', `<span class="who">${botFace(job.bot)}<span><b>${esc(job.bot || 'Nobody yet')}</b><small>${esc(PRIORITY[job.priority] || job.priority)} priority${job.project ? `, ${esc(job.project)}` : ''}</small></span></span>`],
   ]
   facts.push(
     ...(job.engineRef && job.engineRef !== job.ref ? [['Engine code', `<small>${esc(job.engineRef)}</small>`]] : []),
@@ -116,6 +119,8 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
       <div class="said doc" data-part="doc-text">${md(d.body)}${d.trimmed ? '<p class="hint">Cut short here: the rest is in the job.</p>' : ''}</div></details>`).join('')}` : ''
   // The engine's own notes ("Workspace Ready") are for bots: the owner reads what the crew said.
   const said = job.comments.filter((c) => !/^\s*#*\s*Workspace Ready\b/i.test(c.text || '')).slice(0, 6).reverse()
+  // A comment is the bot's that wrote it: its face and its colour on the line it stands in.
+  const noteRow = (c) => `<div class="note-row" style="${rowPaint(c.from)}">${botFace(c.from)}<div class="said-body"><span class="from">${esc(c.from)} <time>${esc(at(c.at))}</time></span><div class="said ${String(c.text || '').length > 700 ? 'clip' : ''}">${md(c.text)}</div>${String(c.text || '').length > 700 ? '<button class="link more" data-act="unclip">Show all of it</button>' : ''}</div></div>`
   return `${line ? `<p class="steps big">${line.steps.map((s, i) => `<span class="${esc(s)}"><i></i>${steps[i]}</span>`).join('')}</p>` : ''}
     <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     ${acts}${edit}
@@ -123,7 +128,7 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
     <div data-part="job-changes"></div>
     ${files}
     ${job.children?.length ? `<h3>Sub-jobs</h3><ul class="files">${job.children.map((c) => `<li>${link(c)} <span class="dim">${esc(c.state)}</span></li>`).join('')}</ul>` : ''}
-    ${said.length ? `<h3>Last said</h3>${said.map((c) => `<div class="note-row"><span class="from">${esc(c.from)} <time>${esc(at(c.at))}</time></span><div class="said ${String(c.text || '').length > 700 ? 'clip' : ''}">${md(c.text)}</div>${String(c.text || '').length > 700 ? '<button class="link more" data-act="unclip">Show all of it</button>' : ''}</div>`).join('')}` : ''}
+    ${said.length ? `<h3>Last said</h3>${said.map(noteRow).join('')}` : ''}
     <form class="fields comment"><label class="stack">Add a comment<textarea name="text" rows="2" required placeholder="The bot on it is woken to read it"></textarea></label><button class="btn primary" type="submit">Comment</button></form>
     ${job.description ? `<details class="doc-box"><summary><b>The brief</b></summary><div class="said doc">${md(job.description)}</div></details>` : ''}
     ${docs}
@@ -218,9 +223,9 @@ export function projectExtras(p) {
 
 /** "What starts by itself, and when next?" The crew's routines, then the machine's own timers. */
 export function routinesScreen(routines, timers, { adding = false, crew = [], projects = [] } = {}) {
-  const rows = routines.map((r) => `<tr class="go-row ${r.paused ? 'paused' : ''}" data-act="open-routine" data-id="${esc(r.id)}" tabindex="0">
+  const rows = routines.map((r) => `<tr class="go-row bot-row tint ${r.paused ? 'paused' : ''}" style="${rowPaint(r.bot)}" data-act="open-routine" data-id="${esc(r.id)}" tabindex="0">
     <td><b>${esc(r.title)}</b>${r.project ? `<small>${esc(r.project)}</small>` : ''}</td>
-    <td class="nowrap">${esc(r.bot)}</td>
+    <td class="nowrap">${botFace(r.bot)}${esc(r.bot)}</td>
     <td>${r.paused ? '<span class="state warn">Paused</span>' : `<span class="nowrap">${esc(r.nextAt ? at(r.nextAt) : '')}</span>`}<small>${esc(r.when)}</small></td>
     <td class="n"><button class="btn ghost" data-act="routine" data-do="run" data-id="${esc(r.id)}" aria-label="Run now: ${esc(r.title)}">Run now</button><button class="btn ghost" data-act="routine" data-do="${r.paused ? 'resume' : 'pause'}" data-id="${esc(r.id)}" aria-label="${r.paused ? 'Resume' : 'Pause'}: ${esc(r.title)}">${r.paused ? 'Resume' : 'Pause'}</button></td>
   </tr>`).join('')
@@ -275,7 +280,78 @@ export function routineScreen(r, { crew = [], projects = [] } = {}) {
 
 // ── the library ─────────────────────────────────────────────────────────────────
 
-export const SHELVES = [['made', 'Made by the crew'], ['skills', 'Skills']]
+export const SHELVES = [['made', 'Made by the crew'], ['files', 'Project files'], ['skills', 'Skills']]
+
+/** The kinds a project file is filed under, and the word each filter chip shows. */
+export const FILE_KINDS = [['all', 'Everything'], ['image', 'Art'], ['voice', 'Voice'], ['sound', 'Sound'], ['music', 'Music'], ['video', 'Video'], ['3d', '3D'], ['audio', 'Audio'], ['document', 'Docs']]
+
+const pfFile = (f) => `/api/studio/project-file?root=${encodeURIComponent(f.root)}&path=${encodeURIComponent(f.path)}`
+const pfThumb = (f) => `/api/studio/project-thumb?root=${encodeURIComponent(f.root)}&path=${encodeURIComponent(f.path)}`
+
+/** The generator's record beside a file: tool, model, seed, licence, in one short line. */
+const genRecord = (f) => [f.tool && `by ${f.tool}`, f.model && f.model, f.seed && `seed ${f.seed}`, f.licence && f.licence].filter(Boolean).join(' · ')
+
+const AUDIO_KINDS = new Set(['voice', 'sound', 'music', 'audio'])
+
+/** A picture: the small thumbnail opens the file large in the gallery beside it. */
+const pfPic = (f) => `<a class="view-img" href="${pfFile(f)}" data-name="${esc(f.name)}" title="${esc(f.name)}"><img class="thumb" src="${pfThumb(f)}" alt="" loading="lazy" decoding="async"></a>`
+
+/** One file of a project: what plays, what opens, its caption and its generator's record. */
+const pfCard = (f) => {
+  const meta = `<p class="pf-meta">${esc(size(f.size))} · ${esc(at(f.at))}${genRecord(f) ? ` · <span class="pf-gen">${esc(genRecord(f))}</span>` : ''}</p>`
+  const name = `<p class="pf-name">${esc(f.name)}</p>`
+  if (f.kind === 'image') return pfPic(f)
+  if (AUDIO_KINDS.has(f.kind)) {
+    const play = f.kind === 'voice' ? 'Play the line' : f.kind === 'music' ? 'Play the music' : 'Play the sound'
+    return `<article class="pf-card pf-audio-card" tabindex="0">
+      ${name}
+      <div class="pf-acts"><button class="btn ghost pf-play" data-act="pf-step" data-by="-1" title="Previous in this set" aria-label="Previous">‹</button>
+        <button class="btn primary pf-play" data-act="pf-play" title="${play}" aria-label="${play}">▶</button>
+        <button class="btn ghost pf-play" data-act="pf-step" data-by="1" title="Next in this set" aria-label="Next">›</button></div>
+      <audio class="pf-track" controls preload="none" src="${pfFile(f)}"></audio>
+      ${f.caption ? `<p class="pf-cap">${esc(f.caption)}</p>` : ''}
+      ${f.voice ? `<p class="pf-cap pf-voice">${esc(f.voice)}</p>` : ''}
+      ${meta}</article>`
+  }
+  if (f.kind === 'video') return `<article class="pf-card pf-video-card" tabindex="0">${name}
+    <video class="pf-track" controls preload="none" playsinline src="${pfFile(f)}"></video>${f.caption ? `<p class="pf-cap">${esc(f.caption)}</p>` : ''}${meta}</article>`
+  return `<article class="pf-card" tabindex="0">${name}
+    <div class="pf-acts"><span class="kind">${f.kind === '3d' ? '3D' : 'Doc'}</span><a class="btn ghost" href="${pfFile(f)}" download="${esc(f.name)}">Open</a></div>
+    ${f.caption ? `<p class="pf-cap">${esc(f.caption)}</p>` : ''}${meta}</article>`
+}
+
+const kindChips = (on, counts) => `<div class="seg" role="tablist">${FILE_KINDS.map(([id, word]) => `<button role="tab" aria-selected="${on === id}" class="${on === id ? 'on' : ''}" data-act="files-kind" data-kind="${id}">${word}${counts.get(id) ? ` <b>${esc(String(counts.get(id)))}</b>` : ''}</button>`).join('')}</div>`
+
+/**
+ * "What has the crew made in its own folders?" The art, voice, sound, music and models of every
+ * project, grouped by project then story or area, read in place through the server. Pictures open
+ * large in the gallery beside them; a voice line plays where it stands, with the set around it.
+ */
+export function filesScreen(page, { kind = page.kind || 'all', q = page.q || '', project = page.project || '' } = {}) {
+  const counts = new Map([['all', page.total || 0], ...(page.kinds || []).map((k) => [k.kind, k.files])])
+  const head = `<div class="filters">
+      ${kindChips(kind, counts)}
+      <label>Project <select data-files="project"><option value="">Every project</option>${(page.projects || []).map((p) => `<option value="${esc(p.name)}" ${project === p.name ? 'selected' : ''}>${esc(p.name)} (${p.files})</option>`).join('')}</select></label>
+      <form class="pf-find" data-part="files-filter"><input class="search" type="search" name="q" value="${esc(q)}" placeholder="Search names, captions and generators" maxlength="120" aria-label="Search project files"></form>
+    </div>
+    <p class="hint">${esc(String(page.total || 0))} file${page.total === 1 ? '' : 's'} in ${esc(String(page.roots || 0))} project folder${page.roots === 1 ? '' : 's'}, read in place:${page.builtAt ? ` indexed ${esc(at(page.builtAt))}` : ''}. ${(page.projects || []).map((p) => esc(p.name)).join(', ')}.</p>`
+  const groups = []
+  for (const f of page.items || []) {
+    const key = `${f.project}\u0000${f.area}`
+    const last = groups[groups.length - 1]
+    if (last && last.key === key) last.list.push(f)
+    else groups.push({ key, project: f.project, area: f.area, list: [f] })
+  }
+  const body = groups.map((g) => {
+    const pics = g.list.filter((f) => f.kind === 'image')
+    const rest = g.list.filter((f) => f.kind !== 'image')
+    return `<section class="pf-group"><h3>${esc(g.project)}${g.area ? ` <span class="pf-area">${esc(g.area)}</span>` : ''}<small>${g.list.length}</small></h3>
+      ${pics.length ? `<div class="pf-pics" data-gallery>${pics.map(pfCard).join('')}</div>` : ''}
+      ${rest.length ? `<div class="pf-rows">${rest.map(pfCard).join('')}</div>` : ''}</section>`
+  }).join('')
+  return shelves('files') + head + (page.items?.length ? body : `<p class="none">${q ? 'No project file matches those words.' : 'No project folders are named yet. Ask for the roots to be added to asset-roots.json.'}</p>`)
+    + (page.next ? '<div class="pager"><button class="btn ghost" data-act="files-more">More files</button></div>' : '')
+}
 
 const shelves = (on) => `<div class="filters"><div class="seg" role="tablist">${SHELVES.map(([id, name]) => `<button role="tab" aria-selected="${on === id}" class="${on === id ? 'on' : ''}" data-act="shelf" data-shelf="${id}">${name}</button>`).join('')}</div></div>`
 
@@ -285,7 +361,7 @@ export function madeScreen(items, { more = false } = {}) {
     const look = a.kind === 'image' && a.file ? `<a class="view-img" href="${fileUrl(a.file)}" target="_blank" rel="noopener" title="${esc(a.title)}" data-name="${esc(a.title)}"><img class="thumb" src="${fileUrl(a.file)}" alt="" loading="lazy"></a>`
       : `<span class="kind">${a.kind === 'document' ? 'Doc' : 'File'}</span>`
     const name = a.file && a.kind !== 'image' ? `<a href="${fileUrl(a.file)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : a.document && a.job ? `<button class="link" data-act="open-job" data-id="${esc(a.job.id)}">${esc(a.title)}</button>` : esc(a.title)
-    return `<tr><td class="look">${look}</td><td>${name}${a.preview ? `<small>${esc(plainText(a.preview))}</small>` : ''}</td><td class="job">${a.job ? jobLink(a.job) : ''}</td><td class="nowrap opt">${esc(a.bot)}</td><td class="t">${esc(at(a.at))}</td></tr>`
+    return `<tr class="bot-row tint" style="${rowPaint(a.bot)}"><td class="look">${look}</td><td>${name}${a.preview ? `<small>${esc(plainText(a.preview))}</small>` : ''}</td><td class="job">${a.job ? jobLink(a.job) : ''}</td><td class="nowrap opt">${botFace(a.bot)}${esc(a.bot)}</td><td class="t">${esc(at(a.at))}</td></tr>`
   }).join('')
   return shelves('made') + (items.length
     ? `<div class="grid-wrap"><table class="grid made"><thead><tr><th></th><th>What</th><th>For</th><th class="opt">By</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div>`

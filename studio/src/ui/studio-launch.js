@@ -73,6 +73,37 @@ export function worthHtml(r) {
   return `<p class="worth ${w.worth ? 'yes' : w.readable === false ? 'unknown' : 'no'}">${esc(w.text)}</p>`
 }
 
+const day = (at) => (at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '')
+const KEEP_USERS = 3
+const KEEP_BEHIND = 2
+
+/**
+ * "What changed" for a product's newest release (lib/release-notes.mjs, the notes the server read from its
+ * repository): the version and date, then the two groups, for users first. Closed it shows each group's
+ * `top` lines, the few that matter most as the server scored them (at most five in all); a record from
+ * before the score keeps the three newest changes for users and two behind the scenes. "Show all" opens
+ * the rest in place. Nothing is guessed at: with no notes the block is not drawn.
+ */
+export function notesHtml(name, note, { all = false, label = 'What changed' } = {}) {
+  const groups = Array.isArray(note?.groups) ? note.groups : []
+  const of = (id) => groups.find((g) => g.id === id) || {}
+  const users = of('users').lines || []
+  const behind = of('behind').lines || []
+  const total = users.length + behind.length
+  if (!total) return ''
+  const closed = (g, n) => (Array.isArray(g.top) ? g.top : (g.lines || []).slice(0, n))
+  const shown = all ? [users, behind] : [closed(of('users'), KEEP_USERS), closed(of('behind'), KEEP_BEHIND)]
+  const folded = total - closed(of('users'), KEEP_USERS).length - closed(of('behind'), KEEP_BEHIND).length
+  const group = (id, title, lines) => (lines.length ? `<div class="ng g-${id}"><h5>${esc(title)}</h5><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>` : '')
+  return `<div class="notes${all ? ' open' : ''}" data-name="${esc(name)}" data-label="${esc(label)}">
+    <p class="nhead">${label ? `<b>${esc(label)}</b>` : ''}<span class="ver">${esc(note.version || '')}</span><time>${esc(day(note.at))}</time></p>
+    ${group('users', 'For users', shown[0])}
+    ${group('behind', 'Behind the scenes', shown[1])}
+    ${!all && folded > 0 ? `<button class="link more" type="button" data-act="launch-notes">Show all ${total}</button>` : ''}
+    ${all && folded > 0 ? `<button class="link more" type="button" data-act="launch-notes">Show less</button>` : ''}
+  </div>`
+}
+
 const plural = (n) => `${n} ${n === 1 ? 'step waits' : 'steps wait'} for you`
 
 export function launchScreen(data, { now = Date.now() } = {}) {
@@ -98,7 +129,7 @@ export function launchScreen(data, { now = Date.now() } = {}) {
     const other = cells.find((c) => c.next && c.waits && c.waits !== 'owner')
     const who = other ? { crew: 'the crew', store: 'the store' }[other.waits] || other.waits : ''
     return `<tr class="go-row" data-act="launch-product" data-name="${esc(r.name)}" tabindex="0">
-      <th scope="row"><b>${esc(r.name)}</b>${r.kind ? `<small>${esc(r.kind)}</small>` : ''}${n ? `<span class="yours-n">${G.yours}${plural(n)}</span>` : ''}${other ? `<p class="crew"><em>Waits for ${esc(who)}:</em> ${esc(other.next)}</p>` : ''}${releaseHtml(r)}</th>
+      <th scope="row"><b>${esc(r.name)}</b>${r.kind ? `<small>${esc(r.kind)}</small>` : ''}${n ? `<span class="yours-n">${G.yours}${plural(n)}</span>` : ''}${other ? `<p class="crew"><em>Waits for ${esc(who)}:</em> ${esc(other.next)}</p>` : ''}${releaseHtml(r)}${notesHtml(r.name, r.notes)}</th>
       ${data.channels.map((c) => cellHtml(r.cells[c.id], c.name, now)).join('')}</tr>`
   }).join('')
   return `${head}${lead}<div class="board-head"><h3>Every product</h3><p class="blank">A blank cell: the product is not on that channel.</p>${key}</div>
@@ -127,6 +158,7 @@ export function productScreen(data, name) {
   return `${r.note ? `<p class="hint">${esc(r.note)}</p>` : ''}
     <p>${nextHtml(r.next)}</p>
     ${r.canRelease ? `<h3>Release</h3><div class="acts">${releaseHtml(r)}</div><p class="hint">The crew builds it, writes the store listing, makes and scores the store images; the checks run (listing limits, image sizes, privacy page, version code, store products for payments) and it goes to the stores' testing lanes. Nothing is sent for review before your yes.</p>` : ''}
+    ${r.notes ? `<h3>What changed</h3>${notesHtml(r.name, r.notes, { all: true, label: '' })}` : ''}
     <h3>Channels</h3><ul class="launch-cells">${cells || '<li class="none">No channels in its plan yet.</li>'}</ul>
     <h3>Ready for its next release</h3>${ready}
     <h3>History</h3>${history}`
@@ -193,6 +225,19 @@ export function launchMethods({ call }) {
       }
       if (act === 'launch-tell') { this._launchTell(el.closest('form')); return true }
       if (act === 'launch-release') { this._launchRelease(el.dataset.name, el.dataset.ask); return true }
+      if (act === 'launch-release') { this._launchRelease(el.dataset.name); return true }
+      // "Show all" opens the rest of a product's notes in place, from the data the page already holds.
+      if (act === 'launch-notes') {
+        const block = el.closest('.notes')
+        const note = this._launch?.rows.find((r) => r.name === block?.dataset.name)?.notes
+        if (block && note) {
+          const focused = document.activeElement === el
+          const parent = block.parentElement
+          block.outerHTML = notesHtml(block.dataset.name, note, { all: !block.classList.contains('open'), label: block.dataset.label })
+          if (focused) parent?.querySelector('.notes .more')?.focus()
+        }
+        return true
+      }
       return false
     },
   }

@@ -9,6 +9,7 @@ import './marks-record.js'
 import './tray.js'
 import './tracks.css'
 import './launch.css'
+import './status.css'
 import { CrewMap } from './crew-map.js'
 import { DESCRIBE } from './describe.js'
 import { BrainMap } from './brain-map.js'
@@ -16,7 +17,7 @@ import { claudeChip } from './usage.js'
 import { isDecision, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
 import { alwaysHtml, rulesHtml, scopeFrom, tryHtml } from './card-rules-view.js'
-import { botStyle, learnColours } from './crew-colours.js'
+import { botFace, botStyle, learnColours } from './crew-colours.js'
 import { markdown } from './markdown.js'
 import { loadOwnPages, mountOwnPage, ownDock, ownName, ownTools } from './own-pages.js'
 import { rankProjects } from './rank.js'
@@ -25,12 +26,13 @@ import { FeedView, feedFrameHtml } from './run-feed.js'
 import { usageHtml } from './usage.js'
 import { chipLevel, chipText, runningHtml } from './running.js'
 import { connectorNewScreen, connectorScreen, connectorsScreen } from './studio-connect.js'
-import { changesHtml, docHistory, jobScreen, jobsScreen, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
+import { changesHtml, docHistory, filesScreen, jobScreen, jobsScreen, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
 import './lightbox.js'
 import './shape.css'
 import { shapeMethods } from './studio-shape-acts.js'
 import { trackMethods } from './studio-tracks.js'
 import { launchMethods } from './studio-launch.js'
+import { statusMethods } from './studio-status.js'
 import { readWhen } from './studio-shape.js'
 import { mountThrottle } from './throttle.js'
 import { busyWords, copyTag, jobsTitle } from './copies-view.js'
@@ -138,6 +140,7 @@ const DOCK = [
   { id: 'attention', name: 'Needs you', icon: 'bell', group: 'now', key: '1' },
   { id: 'work', name: 'Work', icon: 'work', group: 'now', key: '2' },
   { id: 'projects', name: 'Projects', icon: 'rooms', group: 'now', key: '3' },
+  { id: 'status', name: 'Status', icon: 'status', screen: true, group: 'now', title: 'Status: where every project stands, what is done and what is left' },
   { id: 'bots', name: 'Crew', icon: 'bots', screen: true, group: 'crew', title: 'The crew: who runs on what, and how their runs go', key: '4' },
   { id: 'chats', name: 'Chats', icon: 'chat', screen: true, group: 'crew', key: '5' },
   { id: 'runs', name: 'Runs', icon: 'runs', screen: true, group: 'crew', key: '6' },
@@ -208,6 +211,7 @@ const ICONS = {
   back: svg('<path d="m14 6-6 6 6 6"/>'),
   clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
   launch: svg('<path d="M12 3c3 2.5 4.5 6 4.5 10H7.5C7.5 9 9 5.5 12 3z"/><path d="M7.5 13 5 16.5h3M16.5 13l2.5 3.5h-3M10 18.5h4M11 21h2"/><circle cx="12" cy="9.5" r="1.5"/>'),
+  status: svg('<path d="M4 20V12M10 20V6M16 20v-6M22 20V4"/>'),
   track: svg('<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h7a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h7"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   bots: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/>'),
@@ -684,7 +688,7 @@ export class Studio {
       const el = e.target.closest('[data-act],[data-bot],[data-verb],[data-line],[data-routine]')
       if (!el) return void recordClick(e.target)
       if (el.dataset.routine && !el.dataset.act) return this._go(() => this.openRoutine(el.dataset.routine))
-      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._launchAct(el) || this._connectAct(el) || this._shapeAct(el)) return
+      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._launchAct(el) || this._statusAct(el) || this._connectAct(el) || this._shapeAct(el)) return
       if (el.dataset.act === 'close-sheet') return this.closeSheet()
       if (el.dataset.act === 'pause') return this.pause(el.dataset.bot)
       if (el.dataset.act === 'shelve') return this.shelve(el.dataset.project)
@@ -711,6 +715,7 @@ export class Studio {
       const part = e.target.dataset.part
       if (this._shapeSubmit(e.target)) return
       if (part === 'jobs-filter') { this._jobs.filter.q = e.target.elements.q.value.trim(); this._jobs.page = 0; return this._loadJobs(true) }
+      if (part === 'files-filter' && this._files) return this._filesFilter({ q: e.target.elements.q.value.trim() })
       if (part === 'job-edit') return this._saveJob(e.target)
       if (part === 'routine-add') return this._addRoutine(e.target)
       if (part === 'goal') return this._saveGoal(e.target)
@@ -731,6 +736,7 @@ export class Studio {
       if (e.target.closest('[data-part="bot-edit"], [data-part="bot-add"], .when')) return
       if (['connector-level', 'connector-write', 'connector-owner'].includes(e.target.dataset.part)) return this._connectorAccess()
       if (e.target.dataset.part === 'skill-file' && this._skill) return this.openSkill(this._skill.id, e.target.value)
+      if (e.target.dataset.files === 'project') return this._filesFilter({ project: e.target.value })
       const pick = e.target.dataset.jobs
       if (pick) { this._jobs.filter[pick] = e.target.value; this._jobs.page = 0; return this._loadJobs() }
       const filter = e.target.closest('[data-filter]')?.dataset.filter
@@ -866,7 +872,18 @@ export class Studio {
   }
 
   /** What waits on the owner's own word: approvals to give, questions to answer, jobs to look at. */
+  /** The bot behind one card, by its name as the crew lists it: '' when nobody is. */
+  _cardBot(a) {
+    const m = this.view?.manager
+    if (!m) return ''
+    if (a.botId) return m.bots.find((b) => b.id === a.botId)?.name || ''
+    if (a.id) return m.lines.find((l) => l.id === a.id)?.bot || ''
+    return m.bots.find((b) => b.name === a.title)?.name || ''
+  }
+
   _asks() {
+    // The bot a card is the bot's own: the one that asked it in its chat, the one on the job it is
+    // about, or the one that stopped (a card with nothing to open names the bot itself).
     // The same failure many times over is one line with a count: ten "The checker run failed" hide the one ask that matters.
     const seen = new Map()
     for (const a of this._needs || []) {
@@ -905,11 +922,13 @@ export class Studio {
         ? `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="false" title="Back to the list">Restore</button>`
         : `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="true" title="Put away; it comes back if anything new is asked">Archive</button>`}</span>`
       const tone = { approval: 'warn', question: 'warn', review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
-      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span>${a.times > 1 ? ` ${a.times} times` : ''}</span><b>${esc(plainWords(a.title))}</b>${a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}`
+      // Whose the card is: the bot that asked it, or the bot the job it is about belongs to.
+      const who = this._cardBot(a)
+      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}${botFace(who)}<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span>${a.times > 1 ? ` ${a.times} times` : ''}</span><b>${esc(plainWords(a.title))}</b>${a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}`
       // Only what waits for the owner's own answer wears the stripes; the rest is news to look at.
-      const cls = `ask ${a.read ? 'read' : 'unread'} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
+      const cls = `ask ${a.read ? 'read' : 'unread'} ${who ? 'bot' : ''} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
       if (a.kind === 'approval') {
-        return `<div class="${cls} approval" data-card="${n}">${label}<span class="pair"><button class="btn primary" data-act="approve" data-id="${esc(a.id)}">Approve</button><button class="btn ghost" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div>`
+        return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${label}<span class="pair"><button class="btn primary" data-act="approve" data-id="${esc(a.id)}">Approve</button><button class="btn ghost" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div>`
       }
       // A question asked in a chat is answered in that chat; one on a job, on the job's page.
       // A bot that stopped on an error opens its page, where it can start fresh or be paused.
@@ -923,7 +942,7 @@ export class Studio {
       const goLine = go ? `<small class="go">${esc(go)} →</small>` : ''
       // A question is also answered right here, into the tray, to send with the others at once (tray.js).
       const here = a.kind === 'question' && !a.archived && (a.id || a.botId) ? `<button class="btn small tray-here" data-act="tray-answer" ${a.botId ? `data-bot="${esc(a.botId)}"` : `data-job="${esc(a.id)}"`} data-title="${esc(a.title)}">Answer here</button>` : ''
-      return `<div class="${cls}" data-card="${n}">${open ? `<button class="ask-open" ${open}>${label}${goLine}</button>` : `<div class="ask-open">${label}</div>`}${here}${sort}</div>`
+      return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${open ? `<button class="ask-open" ${open}>${label}${goLine}</button>` : `<div class="ask-open">${label}</div>`}${here}${sort}</div>`
     }
     // "Needs you" holds only what waits for the owner's answer; the rest is news, listed under "Also going on".
     const decide = live.filter(isDecision)
@@ -1746,7 +1765,11 @@ setView(view) {
     const { filter, page } = this._jobs
     const seq = ++this._sheetSeq
     const q = new URLSearchParams({ pile: filter.pile, page: String(page), ...(filter.project ? { project: filter.project } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.q ? { q: filter.q } : {}) })
-    this._fill('jobs', seq, () => call(`/api/studio/jobs?${q}`), (data) => jobsScreen({ filter, data })).then((data) => {
+    this._fill('jobs', seq, () => call(`/api/studio/jobs?${q}`), (data) => {
+      // The crew's colours, from the same list: a row is drawn in the bot's own paint.
+      learnColours(data.bots)
+      return jobsScreen({ filter, data })
+    }).then((data) => {
       if (data && focus) this._colOf('jobs')?.el.querySelector('input.search')?.focus()
     })
   }
@@ -1949,15 +1972,53 @@ setView(view) {
 
   openLibrary(shelf = this._shelf || 'made') {
     this._shelf = shelf
-    this._openSheet('library', 'Library', shelf === 'skills' ? 'The skills the crew can be given' : 'What the crew made, newest first', { wide: true })
+    this._openSheet('library', 'Library', shelf === 'skills' ? 'The skills the crew can be given' : shelf === 'files' ? 'The art, voice and sound of every project, in its own folders' : 'What the crew made, newest first', { wide: true })
     this._reopen = () => this.openLibrary(shelf)
     const seq = ++this._sheetSeq
     if (shelf === 'skills') {
       this._fill('library', seq, () => call('/api/studio/skills'), ({ skills }) => { this._skills = skills; return skillsScreen(skills) })
       return
     }
+    if (shelf === 'files') { this._files = { kind: 'all', q: '', project: '', items: [], next: '' }; this._loadFiles(); return }
     this._made = { items: [], next: '' }
     this._fill('library', seq, () => call('/api/studio/artifacts'), (page) => { this._made = { items: page.items, next: page.next }; return madeScreen(page.items, { more: Boolean(page.next) }) })
+  }
+
+  /** The projects' own files: a page of them, kept so More, a filter or a search carries on from here. */
+  _loadFiles() {
+    const col = this._colOf('library')
+    if (!col || !this._files) return
+    const { kind, q, project, items, next } = this._files
+    const seq = ++this._sheetSeq
+    const url = new URLSearchParams({ kind, ...(q ? { q } : {}), ...(project ? { project } : {}), ...(next ? { cursor: next } : {}) })
+    this._fill('library', seq, () => call(`/api/studio/project-files?${url}`), (page) => {
+      this._files = { kind, q, project, items: next ? [...items, ...page.items] : page.items, next: page.next, projects: page.projects, kinds: page.kinds, roots: page.roots, total: page.total, builtAt: page.builtAt }
+      return filesScreen(this._files)
+    })
+  }
+
+  /** A kind chip, the project picker or the search box: the list starts again from the top. */
+  _filesFilter(changed) {
+    if (!this._files) return
+    Object.assign(this._files, changed, { items: [], next: '' })
+    this._loadFiles()
+  }
+
+  /** The play button on a voice line, a sound or music: it plays where it stands. */
+  _filesPlay(el) {
+    const track = el.closest('.pf-card')?.querySelector('audio, video')
+    if (!track) return
+    if (track.paused) track.play().catch(() => {})
+    else track.pause()
+  }
+
+  /** The set's back and forward buttons: the file beside this one in the same group plays instead. */
+  _filesStep(el) {
+    const card = el.closest('.pf-card')
+    const list = [...(card?.parentElement?.querySelectorAll('audio, video') || [])]
+    const at = list.indexOf(card?.querySelector('audio, video'))
+    const next = list[at + Number(el.dataset.by)]
+    if (next) { next.scrollIntoView({ block: 'center', behavior: 'smooth' }); next.play().catch(() => {}) }
   }
 
   async _madeMore() {
@@ -2010,6 +2071,7 @@ setView(view) {
     if (id === 'routines') return void this.openRoutines()
     if (id === 'tracks') return void this.openTracks()
     if (id === 'launch') return void this.openLaunch()
+    if (id === 'status') return void this.openStatus()
     if (id === 'setup') return void this.openSetup()
     if (id === 'connectors') return void this.openConnectors()
     if (id === 'bots') return void this.openBots()
@@ -2795,6 +2857,10 @@ setView(view) {
     if (act === 'routine-remove') { this._routineRemove(id); return true }
     if (act === 'shelf') { this._stack = []; this.openLibrary(el.dataset.shelf); return true }
     if (act === 'made-more') { this._madeMore(); return true }
+    if (act === 'files-kind') { this._filesFilter({ kind: el.dataset.kind }); return true }
+    if (act === 'files-more') { this._loadFiles(); return true }
+    if (act === 'pf-play') { this._filesPlay(el); return true }
+    if (act === 'pf-step') { this._filesStep(el); return true }
     if (act === 'unclip') { el.previousElementSibling?.classList.remove('clip'); el.remove(); return true }
     if (act === 'open-skill') { this._go(() => this.openSkill(id)); return true }
     if (act === 'skill-edit') { this.openSkill(this._skill.id, this._skill.file.path, { editing: true }); return true }
@@ -2901,7 +2967,11 @@ setView(view) {
     const load = view === 'runs'
       ? () => call(`/api/studio/runs?${q}`).then((d) => { this._runBots = d.bots; return d })
       : async () => ({ ...(await call(`/api/studio/activity?${q}`)), bots: this._runBots || (await call('/api/studio/runs').then((d) => (this._runBots = d.bots))) })
-    this._fill('runs', seq, load, (data) => runsScreen({ view, filter, data }))
+    this._fill('runs', seq, load, (data) => {
+      // The crew's colours, from the same list: a run row is drawn in the bot's own paint.
+      learnColours(data.bots)
+      return runsScreen({ view, filter, data })
+    })
   }
 
   async openRun(id) {
@@ -3023,3 +3093,4 @@ setView(view) {
 Object.assign(Studio.prototype, shapeMethods({ call, STAGE }))
 Object.assign(Studio.prototype, trackMethods({ call }))
 Object.assign(Studio.prototype, launchMethods({ call }))
+Object.assign(Studio.prototype, statusMethods({ call }))
