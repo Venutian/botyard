@@ -1,6 +1,8 @@
 package org.botyard.live
 
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -21,6 +23,12 @@ class LiveModule : Module() {
       Door.forget(context)
       LiveService.stop(context)
     }
+
+    /** The fingerprint before something that needs it (the PC's screen). Resolves false when not given. */
+    AsyncFunction("authenticate") { title: String, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) promise.resolve(false) else Auth.prompt(activity, title, "") { ok -> promise.resolve(ok) }
+    }.runOnQueue(Queues.MAIN)
 
     Function("line") {
       Door.prefs(context).getString("line", null) ?: ""

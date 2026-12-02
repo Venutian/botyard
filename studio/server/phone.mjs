@@ -58,6 +58,7 @@ import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.m
 import { brainRoute } from './lib/brain.mjs'
 import { liveHub, serveLive } from './lib/live.mjs'
 import { crewNow } from './lib/now.mjs'
+import { screenView } from './lib/screen.mjs'
 // The phone link: one-time pairing codes, signed requests, and the versions each side tells the other.
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
@@ -215,9 +216,10 @@ const phoneCompany = ({ name, about, code, members, invites }) => ({
   invites: invites.map(({ id, role, expires }) => ({ id, role, expires })),
 })
 
-export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {} }) {
+export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {}, screen = screenView() }) {
   const failures = new Map()
   const seen = new Map()
+  const watched = new Map()
   const nonces = nonceStore()
   const codes = codesFile(devices)
   // Read and archived marks are added as each answer goes out, so a mark shows at once though the
@@ -564,6 +566,19 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (docPart && docPart[3] === 'revisions' && get) return send(res, 200, { revisions: await documentRevisions(docPart[1], decodeURIComponent(docPart[2]), options) })
       if (docPart && docPart[3] === 'restore' && post) return send(res, 200, await restoreDocument(docPart[1], decodeURIComponent(docPart[2]), String((await readBody(req)).revision || ''), options))
       if (pathname === '/v1/live' && req.method === 'GET') return serveLive(req, res, live)
+      // The PC's screen, one picture at a time, view only (lib/screen.mjs). Each phone that looks is logged, once a minute.
+      if (pathname === '/v1/screen' && req.method === 'GET') {
+        if (!screen.on) return send(res, 404, { error: 'The screen view is off on this PC' })
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const who = device ? device.name : 'the shared key'
+        if (Date.now() - (watched.get(who) || 0) > SEEN_EVERY_MS) {
+          watched.set(who, Date.now())
+          console.log(`Screen view: ${who} is looking at this PC's screen${viaEdge ? ' through Cloudflare' : ''}`)
+        }
+        const jpeg = await screen.frame()
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+        return res.end(jpeg)
+      }
       // What each working bot is doing this minute, from its run's log (lib/now.mjs).
       if (pathname === '/v1/now' && req.method === 'GET') return send(res, 200, await crewNow(options))
       if (pathname === '/v1/summary' && req.method === 'GET') return send(res, 200, sorted(await summarySoon(options)))
