@@ -4,6 +4,7 @@
  * routes clicks and asks for confirms. Each screen answers one question and keeps to one table.
  */
 import { markdown, plainText } from './markdown.js'
+import { botFace, rowPaint } from './crew-colours.js'
 import { duration, esc, jobLink, runRowHtml, tokens, when } from './studio-crew.js'
 import { whenPicker } from './studio-shape.js'
 
@@ -36,9 +37,11 @@ export function jobsScreen({ filter, data }) {
     <input class="search" type="search" name="q" value="${esc(filter.q)}" placeholder="Search titles, details and comments" maxlength="120" aria-label="Search jobs">
   </form>`
   const jobs = data.jobs || []
-  const rows = jobs.map((j) => `<tr class="go-row" data-act="open-job" data-id="${esc(j.id)}" tabindex="0">
+  // A row is the bot's it belongs to: its colour down the edge, a low tint over it, its face by the
+  // title. A job nobody is on keeps the plate and the tint out, and reads neutral.
+  const rows = jobs.map((j) => `<tr class="go-row bot-row tint" style="${j.bot ? rowPaint(j.bot) : ''}" data-act="open-job" data-id="${esc(j.id)}" tabindex="0">
     <td class="nowrap"><b>${esc(j.ref)}</b></td>
-    <td class="job">${esc(j.title)}${j.snippet ? `<small>${esc(j.snippet)}</small>` : ''}</td>
+    <td class="job">${botFace(j.bot)}${esc(j.title)}${j.snippet ? `<small>${esc(j.snippet)}</small>` : ''}</td>
     <td>${stateHtml(j)}${j.priority === 'critical' || j.priority === 'high' ? `<small>${PRIORITY[j.priority]}</small>` : ''}</td>
     <td class="nowrap opt">${esc(j.bot)}</td>
     <td class="opt">${esc(j.project)}</td>
@@ -75,7 +78,7 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
     ['Who', esc(trip.bot || (trip.pill === 'waits' ? 'You' : 'Nobody on its step yet')) + `<small>${trip.track.tripId ? `<button class="link" data-act="open-trip" data-id="${esc(trip.track.tripId)}">Open its trip: every step, what each said, what it cost</button>` : ''}</small>`],
   ] : [
     ['State', `<span class="state ${STATE_CLASS[job.status] || ''}">${esc({ in_progress: 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
-    ['Who', esc(job.bot || 'Nobody yet') + `<small>${esc(PRIORITY[job.priority] || job.priority)} priority${job.project ? `, ${esc(job.project)}` : ''}</small>`],
+    ['Who', `<span class="who">${botFace(job.bot)}<span><b>${esc(job.bot || 'Nobody yet')}</b><small>${esc(PRIORITY[job.priority] || job.priority)} priority${job.project ? `, ${esc(job.project)}` : ''}</small></span></span>`],
   ]
   facts.push(
     ...(job.engineRef && job.engineRef !== job.ref ? [['Engine code', `<small>${esc(job.engineRef)}</small>`]] : []),
@@ -116,6 +119,8 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
       <div class="said doc" data-part="doc-text">${md(d.body)}${d.trimmed ? '<p class="hint">Cut short here: the rest is in the job.</p>' : ''}</div></details>`).join('')}` : ''
   // The engine's own notes ("Workspace Ready") are for bots: the owner reads what the crew said.
   const said = job.comments.filter((c) => !/^\s*#*\s*Workspace Ready\b/i.test(c.text || '')).slice(0, 6).reverse()
+  // A comment is the bot's that wrote it: its face and its colour on the line it stands in.
+  const noteRow = (c) => `<div class="note-row" style="${rowPaint(c.from)}">${botFace(c.from)}<div class="said-body"><span class="from">${esc(c.from)} <time>${esc(at(c.at))}</time></span><div class="said ${String(c.text || '').length > 700 ? 'clip' : ''}">${md(c.text)}</div>${String(c.text || '').length > 700 ? '<button class="link more" data-act="unclip">Show all of it</button>' : ''}</div></div>`
   return `${line ? `<p class="steps big">${line.steps.map((s, i) => `<span class="${esc(s)}"><i></i>${steps[i]}</span>`).join('')}</p>` : ''}
     <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     ${acts}${edit}
@@ -123,7 +128,7 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
     <div data-part="job-changes"></div>
     ${files}
     ${job.children?.length ? `<h3>Sub-jobs</h3><ul class="files">${job.children.map((c) => `<li>${link(c)} <span class="dim">${esc(c.state)}</span></li>`).join('')}</ul>` : ''}
-    ${said.length ? `<h3>Last said</h3>${said.map((c) => `<div class="note-row"><span class="from">${esc(c.from)} <time>${esc(at(c.at))}</time></span><div class="said ${String(c.text || '').length > 700 ? 'clip' : ''}">${md(c.text)}</div>${String(c.text || '').length > 700 ? '<button class="link more" data-act="unclip">Show all of it</button>' : ''}</div>`).join('')}` : ''}
+    ${said.length ? `<h3>Last said</h3>${said.map(noteRow).join('')}` : ''}
     <form class="fields comment"><label class="stack">Add a comment<textarea name="text" rows="2" required placeholder="The bot on it is woken to read it"></textarea></label><button class="btn primary" type="submit">Comment</button></form>
     ${job.description ? `<details class="doc-box"><summary><b>The brief</b></summary><div class="said doc">${md(job.description)}</div></details>` : ''}
     ${docs}
@@ -218,9 +223,9 @@ export function projectExtras(p) {
 
 /** "What starts by itself, and when next?" The crew's routines, then the machine's own timers. */
 export function routinesScreen(routines, timers, { adding = false, crew = [], projects = [] } = {}) {
-  const rows = routines.map((r) => `<tr class="go-row ${r.paused ? 'paused' : ''}" data-act="open-routine" data-id="${esc(r.id)}" tabindex="0">
+  const rows = routines.map((r) => `<tr class="go-row bot-row tint ${r.paused ? 'paused' : ''}" style="${rowPaint(r.bot)}" data-act="open-routine" data-id="${esc(r.id)}" tabindex="0">
     <td><b>${esc(r.title)}</b>${r.project ? `<small>${esc(r.project)}</small>` : ''}</td>
-    <td class="nowrap">${esc(r.bot)}</td>
+    <td class="nowrap">${botFace(r.bot)}${esc(r.bot)}</td>
     <td>${r.paused ? '<span class="state warn">Paused</span>' : `<span class="nowrap">${esc(r.nextAt ? at(r.nextAt) : '')}</span>`}<small>${esc(r.when)}</small></td>
     <td class="n"><button class="btn ghost" data-act="routine" data-do="run" data-id="${esc(r.id)}" aria-label="Run now: ${esc(r.title)}">Run now</button><button class="btn ghost" data-act="routine" data-do="${r.paused ? 'resume' : 'pause'}" data-id="${esc(r.id)}" aria-label="${r.paused ? 'Resume' : 'Pause'}: ${esc(r.title)}">${r.paused ? 'Resume' : 'Pause'}</button></td>
   </tr>`).join('')
@@ -356,7 +361,7 @@ export function madeScreen(items, { more = false } = {}) {
     const look = a.kind === 'image' && a.file ? `<a class="view-img" href="${fileUrl(a.file)}" target="_blank" rel="noopener" title="${esc(a.title)}" data-name="${esc(a.title)}"><img class="thumb" src="${fileUrl(a.file)}" alt="" loading="lazy"></a>`
       : `<span class="kind">${a.kind === 'document' ? 'Doc' : 'File'}</span>`
     const name = a.file && a.kind !== 'image' ? `<a href="${fileUrl(a.file)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : a.document && a.job ? `<button class="link" data-act="open-job" data-id="${esc(a.job.id)}">${esc(a.title)}</button>` : esc(a.title)
-    return `<tr><td class="look">${look}</td><td>${name}${a.preview ? `<small>${esc(plainText(a.preview))}</small>` : ''}</td><td class="job">${a.job ? jobLink(a.job) : ''}</td><td class="nowrap opt">${esc(a.bot)}</td><td class="t">${esc(at(a.at))}</td></tr>`
+    return `<tr class="bot-row tint" style="${rowPaint(a.bot)}"><td class="look">${look}</td><td>${name}${a.preview ? `<small>${esc(plainText(a.preview))}</small>` : ''}</td><td class="job">${a.job ? jobLink(a.job) : ''}</td><td class="nowrap opt">${botFace(a.bot)}${esc(a.bot)}</td><td class="t">${esc(at(a.at))}</td></tr>`
   }).join('')
   return shelves('made') + (items.length
     ? `<div class="grid-wrap"><table class="grid made"><thead><tr><th></th><th>What</th><th>For</th><th class="opt">By</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div>`

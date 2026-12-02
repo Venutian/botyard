@@ -17,7 +17,7 @@ import { cached, cut, forgetReads, jobNames, runRow } from './crew.mjs'
 import { changeCounts } from './changes.mjs'
 import { goalInput, goalNote, planOf, readGoal, writeGoal } from './goal.mjs'
 import { randomUUID } from 'node:crypto'
-import { leadOf } from './looks.mjs'
+import { crewLooks, leadOf } from './looks.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot } from './previews.mjs'
 import { pcSkill, pcSkillFile, pcSkillRow, pcSkills } from './pc-skills.mjs'
 import { crewFolder } from './models.mjs'
@@ -51,7 +51,10 @@ const home = os.homedir()
 const tidyPath = (p) => (typeof p === 'string' && p ? (p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p) : '')
 const stamp = (v) => (v ? Date.parse(v) || 0 : 0)
 
-/** The crew and the projects by id: every list here names them. */
+/**
+ * The crew and the projects by id: every list here names them. `looks` is each bot's own paint and
+ * role (lib/looks.mjs, from what the bot's settings say), the one colour a row is drawn in.
+ */
 async function names(id, options) {
   return cached(`work-names:${id}`, READ_TTL_MS, options, async () => {
     const [agents, projects, chats] = await Promise.all([
@@ -61,6 +64,7 @@ async function names(id, options) {
     ])
     return {
       bots: new Map(agents.map((a) => [a.id, a.name])),
+      looks: crewLooks(agents),
       projects: new Map(projects.map((p) => [p.id, p.name])),
       chats: new Set(chats.map((c) => c.id)),
       notInMain: notInMainOf(options),
@@ -136,7 +140,8 @@ export async function jobList({ pile = 'active', project = '', bot = '', q = '',
     page: at,
     more: rows.length > JOBS_PAGE,
     piles: pilesOf(await counts),
-    bots: [...n.bots].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+    // Each bot with its look, so a row is drawn in the bot's own colour on the PC and on the phone.
+    bots: [...n.bots].map(([id, name]) => ({ id, name, ...(n.looks?.get(id) || {}) })).sort((a, b) => a.name.localeCompare(b.name)),
     projects: [...n.projects].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
   }
 }

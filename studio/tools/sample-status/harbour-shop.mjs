@@ -1,0 +1,2 @@
+// Sample reader for the made-up yard (npm run demo): printed numbers are fixtures, not measured.
+console.log(JSON.stringify({ project: "Harbour Shop", headline: "Checkout works; order search is half built", done: ["One-page checkout", "Card and invoice payments", "Order confirmation mail"], left: [{ what: "order history searches", number: 3 }, { what: "phone checkout timings", number: 2 }], percent: 62, percentHow: "5 of 8 sample checks pass", nextStep: "Finish the order search", waits: "crew", updated: new Date().toISOString() }))

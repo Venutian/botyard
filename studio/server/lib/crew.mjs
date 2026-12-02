@@ -412,6 +412,7 @@ export async function runList({ bot = '', status = '', page = 0, ...options } = 
     jobNames(id, options),
   ])
   const nameOf = new Map(agents.map((a) => [a.id, a.name]))
+  const looks = crewLooks(agents)
   const rows = runs.filter((r) => nameOf.has(r.agentId))
     .filter((r) => !status || (status === 'failed' ? FAILED.has(r.status) && r.errorCode !== 'pace_hold' : status === 'running' ? ['running', 'queued'].includes(r.status) : r.status === status))
   const from = Math.max(0, Number(page) || 0) * RUNS_PAGE
@@ -420,7 +421,8 @@ export async function runList({ bot = '', status = '', page = 0, ...options } = 
     total: rows.length,
     page: Math.floor(from / RUNS_PAGE),
     pages: Math.max(1, Math.ceil(rows.length / RUNS_PAGE)),
-    bots: agents.map((a) => ({ id: a.id, name: a.name })).sort((a, b) => a.name.localeCompare(b.name)),
+    // Each bot with its look, the one colour source the PC and the phone draw from: a run row wears it.
+    bots: agents.map((a) => ({ id: a.id, name: a.name, ...looks.get(a.id) })).sort((a, b) => a.name.localeCompare(b.name)),
   }
 }
 
@@ -515,10 +517,12 @@ const ACT_WORDS = { created: 'made', commented: 'commented on', delegated: 'hand
  */
 export async function activityPage({ page = 0, bot = '', ...options } = {}) {
   const id = await companyId(options)
-  const [timeline, names] = await Promise.all([
+  const [timeline, names, agents] = await Promise.all([
     cached(`timeline:${id}`, TIMELINE_TTL_MS, options, () => call(`/companies/${id}/timeline`, options)),
     jobNames(id, options),
+    crewOf(id, options),
   ])
+  const looks = crewLooks(agents)
   const actors = new Map((timeline?.actors || []).map((a) => [a.id, a.type === 'user' ? 'You or a script' : a.name]))
   const edges = timeline?.edges || []
   const items = []
@@ -550,6 +554,8 @@ export async function activityPage({ page = 0, bot = '', ...options } = {}) {
     total: merged.length,
     page: Math.floor(from / ACTIVITY_PAGE),
     pages: Math.max(1, Math.ceil(merged.length / ACTIVITY_PAGE)),
+    // Each bot with its look, the one colour source the PC and the phone draw from: a line wears it.
+    bots: agents.map((a) => ({ id: a.id, name: a.name, ...looks.get(a.id) })).sort((a, b) => a.name.localeCompare(b.name)),
     since: timeline?.window?.from || null,
   }
 }

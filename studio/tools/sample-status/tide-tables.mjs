@@ -1,0 +1,2 @@
+// Sample reader for the made-up yard (npm run demo): printed numbers are fixtures, not measured.
+console.log(JSON.stringify({ project: "Tide Tables", headline: "Offline week of tides opens; saved harbours pending", done: ["Today view", "Offline cache"], left: [{ what: "saved harbours to build", number: 1 }], percent: 80, percentHow: "4 of 5 sample checks pass", nextStep: "Add saved harbours", waits: "crew", updated: new Date().toISOString() }))

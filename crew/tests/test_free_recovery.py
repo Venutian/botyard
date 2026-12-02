@@ -49,6 +49,8 @@ data = sys.stdin.read()
 open({prompts!r}, "a").write(json.dumps(data) + "\\n")
 errors = {errors!r}
 print(json.dumps({{"type": "step_start", "sessionID": "ses_1", "part": {{"snapshot": "s"}}}}))
+if n < len(errors) and errors[n] is None:
+    sys.exit(139)
 if n < len(errors):
     print(json.dumps({{"type": "error", "error": {{"data": {{"message": errors[n]}}}}}}))
     sys.exit(1)
@@ -118,6 +120,26 @@ print(json.dumps({{"type": "text", "sessionID": "ses_1", "part": {{"text": "done
         self.assertEqual(calls[1][calls[1].index('--session') + 1], 'ses_1')
         self.assertEqual(len(got), 2)
         self.assertEqual(got[1], fred.CONTINUE)
+
+    def test_a_429_waits_a_short_backoff_then_goes_on_in_the_same_session(self):
+        code, waits, calls, got = self.run_main(['Too Many Requests: {"status":429}'])
+        self.assertEqual(code, 0)
+        self.assertEqual(waits, [guards.RETRY_WAITS[0]])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][calls[1].index('--session') + 1], 'ses_1')
+        self.assertIn('429', got[1])
+
+    def test_an_opencode_crash_goes_on_in_the_same_session_once(self):
+        code, waits, calls, got = self.run_main([None])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][calls[1].index('--session') + 1], 'ses_1')
+        self.assertEqual(got[1], fred.CONTINUE)
+
+    def test_a_second_crash_fails_the_run(self):
+        code, waits, calls, got = self.run_main([None, None])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == '__main__':
