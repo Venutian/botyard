@@ -22,6 +22,23 @@ class GradeNew(unittest.TestCase):
         self.assertIn('- x/new-model', text)
         self.assertIn('model-grades.json', text)
 
+    def test_a_broken_grade_table_is_reported_not_a_crash(self):
+        import io, tempfile, contextlib
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, 'model-grades.json')
+            open(bad, 'w').write('{"models": [\n{"a": 1},\n  oops: 2\n}')
+            old = g.GRADES
+            g.GRADES = bad
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    code = g.main(['--dry'])
+            finally:
+                g.GRADES = old
+        self.assertEqual(code, 1)
+        self.assertIn('cannot read the grade table', out.getvalue())
+        self.assertIn('not valid JSON', out.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()
