@@ -84,7 +84,7 @@ export type Route =
   | { name: 'launch'; product?: string }
   | { name: 'trip'; id: string }
   /** The Trace view: a run's timeline, a trip's steps, or (with neither) where the week went. */
-  | { name: 'trace'; run?: string; trip?: string };
+  | { name: 'trace'; run?: string; trip?: string }
   /** The look at the whole change a trip would land: the diff, the checks and the brief, with the reviewer's answer. */
   | { name: 'tripReview'; id: string };
 export type Tab = 'home' | 'studio' | 'style';
