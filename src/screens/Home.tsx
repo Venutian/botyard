@@ -18,6 +18,7 @@ import { Button, Chips, GlassButton, Group, Hinted, Label, Sign, styles as kit, 
 import { Tag } from '../ui/page';
 import { clock } from '../ui/time';
 import { NeedsYouCard } from './Studio';
+import { UpdateOffer } from './Update';
 import { TrayBar } from './Tray';
 
 const REFRESH_MS = 15_000;
@@ -318,6 +319,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
         </View>
       </View>
       {error ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">Showing the last update. {error}</Txt> : null}
+      <UpdateOffer />
 
       {/* The owner's other views, one tap from the top: Engram (the notes) and the owner's own pages on screens of their own. */}
       <View style={styles.views}>
