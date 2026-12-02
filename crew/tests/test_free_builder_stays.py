@@ -33,7 +33,7 @@ class Bots:
 
     OPENCODE = 'opencode'
     BUILDER = 'the free builder'
-    LEAD = 'Tony'
+    LEAD = 'the lead bot'
     BOTS = [{'name': BUILDER}]
 
     def __init__(self, best=BETTER, aside=None):
