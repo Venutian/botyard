@@ -39,17 +39,17 @@ const root = path.join(yard, 'night-plates')
 fs.mkdirSync(path.join(root, 'chapter-one'), { recursive: true })
 fs.mkdirSync(path.join(root, 'chapter-two'), { recursive: true })
 fs.writeFileSync(path.join(root, 'chapter-one', 'gate.png'), pngBytes(320, 200))
-fs.writeFileSync(path.join(root, 'chapter-one', 'gate.png.json'), JSON.stringify({ tool: 'ngen-image', model: 'flux-schnell', seed: 4242, licence: 'CC0', caption: 'The gate at dusk' }))
+fs.writeFileSync(path.join(root, 'chapter-one', 'gate.png.json'), JSON.stringify({ tool: 'gen-image', model: 'flux-schnell', seed: 4242, licence: 'CC0', caption: 'The gate at dusk' }))
 fs.writeFileSync(path.join(root, 'chapter-two', 'hall.png'), pngBytes(300, 300))
-fs.writeFileSync(path.join(root, 'chapter-two', 'hall.png.json'), JSON.stringify({ tool: 'ngen-image', model: 'flux-schnell', seed: 77, licence: 'CC0' }))
+fs.writeFileSync(path.join(root, 'chapter-two', 'hall.png.json'), JSON.stringify({ tool: 'gen-image', model: 'flux-schnell', seed: 77, licence: 'CC0' }))
 fs.writeFileSync(path.join(root, 'chapter-two', 'notes.txt'), 'a plate list\n')
 
 const voice = path.join(yard, 'voice-lines')
 fs.mkdirSync(path.join(voice, 'greeting'), { recursive: true })
 fs.writeFileSync(path.join(voice, 'greeting', 'line-001.wav'), Buffer.from('RIFF____WAVEfmt '))
-fs.writeFileSync(path.join(voice, 'greeting', 'line-001.json'), JSON.stringify({ voice: 'Mira', model: 'xtts-v2', tool: 'ngen-voices', licence: 'CC-BY', caption: 'You are late. They are already inside.' }))
+fs.writeFileSync(path.join(voice, 'greeting', 'line-001.json'), JSON.stringify({ voice: 'Mira', model: 'xtts-v2', tool: 'gen-voices', licence: 'CC-BY', caption: 'You are late. They are already inside.' }))
 fs.writeFileSync(path.join(voice, 'greeting', 'line-002.wav'), Buffer.from('RIFF____WAVEfmt '))
-fs.writeFileSync(path.join(voice, 'greeting', 'line-003.wav.json'), JSON.stringify({ tool: 'ngen-voices', model: 'qwen3-tts', licence: 'Apache-2.0', caption: 'They are at the door.' }))
+fs.writeFileSync(path.join(voice, 'greeting', 'line-003.wav.json'), JSON.stringify({ tool: 'gen-voices', model: 'qwen3-tts', licence: 'Apache-2.0', caption: 'They are at the door.' }))
 fs.writeFileSync(path.join(voice, 'greeting', 'line-003.wav'), Buffer.from('RIFF____WAVEfmt '))
 fs.writeFileSync(path.join(voice, 'greeting', 'manifest.json'), JSON.stringify({ lines: [{ id: 'line-002', caption: 'Run. Now.' }] }))
 fs.mkdirSync(path.join(voice, 'music'), { recursive: true })
@@ -104,7 +104,7 @@ assert.deepEqual(readRoots({ ...env, BOTYARD_ASSET_ROOTS: path.join(yard, 'nope.
 const plates = scanRoot(roots.find((r) => path.basename(r.folder) === 'night-plates'))
 assert.deepEqual(plates.map((f) => [f.name, f.kind, f.area]).sort((a, b) => a[0].localeCompare(b[0])), [['gate.png', 'image', 'chapter-one'], ['hall.png', 'image', 'chapter-two'], ['notes.txt', 'document', 'chapter-two']])
 const gate = plates.find((f) => f.name === 'gate.png')
-assert.equal(gate.tool, 'ngen-image')
+assert.equal(gate.tool, 'gen-image')
 assert.equal(gate.model, 'flux-schnell')
 assert.equal(gate.seed, '4242')
 assert.equal(gate.licence, 'CC0')
@@ -258,7 +258,7 @@ const store = {
     { id: 'a2', issueId: 'j1', contentType: 'audio/wav', originalFilename: 'line-001.wav', createdAt: '2026-12-01T00:00:03Z', updatedAt: '2026-12-01T00:00:04Z' },
     { id: 'a3', issueId: 'j1', contentType: 'video/mp4', originalFilename: 'clip.mp4', createdAt: '2026-12-01T00:00:05Z', updatedAt: '2026-12-01T00:00:06Z' },
   ] : []),
-  rows: (sql) => (sql.includes('FROM agents') ? [{ id: 'g1', name: 'Freya' }] : sql.includes('FROM projects') ? [{ id: 'p1', name: 'Plate set' }] : []),
+  rows: (sql) => (sql.includes('FROM agents') ? [{ id: 'g1', name: 'Piper' }] : sql.includes('FROM projects') ? [{ id: 'p1', name: 'Plate set' }] : []),
   row: (sql) => (sql.includes('FROM jobs') ? { id: 'j1', identifier: 'NGE-1', title: 'A plate', project_id: 'p1' } : null),
 }
 assert.deepEqual(libraryArtifacts(store, 'c1', {}).artifacts.map((a) => [a.title, a.mediaKind]), [['clip.mp4', 'video'], ['line-001.wav', 'audio'], ['plate.png', 'image']], 'a voice line on a job is filed under audio')
