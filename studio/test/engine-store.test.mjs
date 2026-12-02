@@ -25,7 +25,7 @@ test('a new store has every table, in write-ahead mode, and says which schema it
   assert.equal(store.row('PRAGMA journal_mode').journal_mode, 'wal')
   assert.equal(store.meta('schema_version'), String(SCHEMA_VERSION))
   const indexes = store.rows("SELECT name FROM sqlite_master WHERE type = 'index'").map((r) => r.name)
-  for (const index of ['jobs_by_company_id_status', 'jobs_by_project_id', 'jobs_by_assignee_agent_id', 'jobs_by_parent_id', 'jobs_by_updated_at', 'comments_by_job_id_position', 'runs_by_agent_id_created_at', 'runs_by_job_id_created_at', 'runs_by_company_id_created_at']) {
+  for (const index of ['jobs_by_company_id_status_priority_last_activity_at_updated_at_id_project_id_assignee_agent_id_parent_id_conversation_agent_id_origin_kind_hidden_at_harness_kind_completed_at_cancelled_at', 'jobs_by_project_id', 'jobs_by_assignee_agent_id', 'jobs_by_parent_id', 'jobs_by_updated_at', 'comments_by_job_id_position', 'runs_by_agent_id_created_at', 'runs_by_job_id_created_at', 'runs_by_company_id_created_at']) {
     assert.ok(indexes.includes(index), `${index} is missing`)
   }
   store.close()
