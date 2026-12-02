@@ -95,3 +95,9 @@
 .studio-sheet table.launch .btn.release, .studio-sheet .acts .btn.release { display: inline-flex; width: auto; margin-top: 8px; min-height: 36px; padding: 0 14px; }
 .studio-sheet .link.release { display: block; width: auto; margin-top: 6px; font-weight: 600; color: var(--blue); text-align: left; }
 .studio-sheet .link.release.waits { color: var(--amber); }
+
+/* What changed since the live version: worth a release, or waiting for one that is. */
+.studio-sheet .worth { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.studio-sheet .worth.yes { color: var(--text); font-weight: 600; }
+.studio-sheet .worth.unknown { color: var(--muted); }
+.studio-sheet .btn.release.quiet { border-style: dashed; }

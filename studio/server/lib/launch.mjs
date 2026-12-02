@@ -15,6 +15,7 @@ import { BUILTINS } from './store-apis.mjs'
 import { readStore } from './connectors.mjs'
 import { places } from './home.mjs'
 import { EngineError, call, companyId } from './engine.mjs'
+import { worthOf, worthRule, worthText } from './release-worth.mjs'
 
 const AGE_MS = 10 * 60_000
 const TOLD_OLD_MS = 7 * 24 * 60 * 60_000
@@ -47,14 +48,21 @@ function writeJson(file, value) {
 
 export const readPlan = (file = planFile()) => {
   const plan = readJson(file, null)
-  // `release.inputs` names the studio's own bots for the release track (builder, writer, artist, reviewer).
+  // `release.inputs` names the studio's own bots for the release track (builder, writer, artist, reviewer);
+  // `release.worth` is the rule that says a change is worth a release, as data (lib/release-worth.mjs).
   const release = plan?.release && typeof plan.release === 'object' ? { track: String(plan.release.track || 'release-app'), inputs: plan.release.inputs && typeof plan.release.inputs === 'object' ? plan.release.inputs : {} } : { track: 'release-app', inputs: {} }
-  return { products: Array.isArray(plan?.products) ? plan.products.filter((p) => p?.name) : [], found: Boolean(plan), release }
+  return { products: Array.isArray(plan?.products) ? plan.products.filter((p) => p?.name) : [], found: Boolean(plan), release, worth: worthRule(plan) }
 }
 export const readState = (file = stateFile()) => {
   const s = readJson(file, null)
-  return { cells: s?.cells || {}, told: s?.told || {}, releases: s?.releases || {}, history: Array.isArray(s?.history) ? s.history : [], checkedAt: s?.checkedAt || 0 }
+  return { cells: s?.cells || {}, told: s?.told || {}, releases: s?.releases || {}, worth: s?.worth || {}, history: Array.isArray(s?.history) ? s.history : [], checkedAt: s?.checkedAt || 0 }
 }
+
+/** Each product's release-worth verdict, read from its own repository; a product with no `since` has none. */
+export const worthsOf = (plan = readPlan()) => Object.fromEntries(plan.products.map((p) => {
+  const v = worthOf(p, { rule: plan.worth })
+  return [p.name, v && { ...v, text: worthText(v) }]
+}).filter(([, v]) => v))
 
 const keyOf = (product, channel) => `${product}|${channel}`
 const cell = (state, more = {}) => ({ state, tone: 'wait', version: '', detail: '', how: 'read', waits: '', next: '', ...more })
@@ -216,7 +224,8 @@ export async function checkAll({ fetcher = fetch, useGh = true, now = Date.now()
       if (!before || before.state !== found.state) state.history.unshift({ at: now, product: product.name, channel, from: before?.state || '', to: found.state, how: found.how })
     }
   }
-  const next = { cells, told: state.told, releases: state.releases, history: state.history.slice(0, HISTORY), checkedAt: now }
+  const worth = worthsOf(plan)
+  const next = { cells, told: state.told, releases: state.releases, worth, history: state.history.slice(0, HISTORY), checkedAt: now }
   writeJson(file, next)
   return next
 }
@@ -241,6 +250,10 @@ export function tellState({ product, channel, state: said, tone = 'wait', waits 
  * Start a product's release on the built-in release track: the crew builds it, writes the listing, makes and scores the
  * store images, the checks run and it is uploaded to the stores' testing lanes; nothing is sent for review before the
  * owner's yes at the track's gate. One release at a time per product.
+ *
+ * What has changed since the live version is read first (lib/release-worth.mjs): a change that is only small waits
+ * and ships with the next worthwhile one, so the release is refused unless the owner asks for it. The reason goes
+ * with the request and into the state, so the card and the board say the same thing.
  */
 /** A release's failures past their rounds go to the ruler, else the lead: the crew's lead is named when the plan names neither. */
 async function leadInput(co, inputs, options) {
@@ -250,12 +263,16 @@ async function leadInput(co, inputs, options) {
   return lead ? { lead: lead.name } : {}
 }
 
-export async function startRelease(name, { plan = readPlan(), file = stateFile(), now = Date.now(), ...options } = {}) {
+export async function startRelease(name, { plan = readPlan(), file = stateFile(), now = Date.now(), ask = '', ...options } = {}) {
   const product = plan.products.find((p) => p.name === name)
   if (!product) throw new EngineError(404, 'That product is not in the launch plan')
   const play = product.channels?.play?.package || ''
   const bundle = product.channels?.appstore?.bundle || ''
   if (!play && !bundle) throw new EngineError(400, 'A release goes to Google Play or the App Store: name its package or bundle id in the launch plan first')
+  // The owner's ask travels with the read, so the verdict itself says who asked and the card shows that reason.
+  const worth = worthOf(product, { rule: plan.worth, ask })
+  if (worth && !worth.worth && !String(ask || '').trim()) throw new EngineError(409, `${name} is not worth a release yet: ${worthText(worth)}. These ship with the next worthwhile release, or press Release it anyway to say you asked for one now.`)
+  const why = worth && (worth.worth || String(ask || '').trim()) ? worth.reason : ''
   const state = readState(file)
   const open = state.releases[name]
   if (open?.requestId) {
@@ -267,14 +284,17 @@ export async function startRelease(name, { plan = readPlan(), file = stateFile()
   const project = projects.find((p) => p.name === (product.project || product.name))
   const request = await call(`/companies/${co}/requests`, { ...options, method: 'POST', body: {
     track: plan.release?.track || 'release-app', title: `Release ${name}`, ...(project ? { projectId: project.id } : {}),
-    words: `Release ${name} to ${[play && 'Google Play', bundle && 'the App Store'].filter(Boolean).join(' and ')}.${product.note ? `\n\n${product.note}` : ''}`,
+    words: `Release ${name} to ${[play && 'Google Play', bundle && 'the App Store'].filter(Boolean).join(' and ')}.${product.note ? `\n\n${product.note}` : ''}${why ? `\n\nWhy it is worth a release: ${why}.${worth.hits.length ? ` ${worth.hits.map((h) => h.subject).slice(0, 5).join('; ')}` : ''}` : ''}`,
     inputs: { ...(await leadInput(co, plan.release?.inputs || {}, options)), ...(plan.release?.inputs || {}), package: play, bundle,
+      // Why these changes are worth a release (docs/launch.md, lib/release-worth.mjs): the rule's reason and what it read.
+      ...(why ? { worth: why, worthCommits: worth.hits.map((h) => `${h.subject} (${h.id})`).slice(0, 8).join('; ') } : {}),
       // The store-rules scan checks the laws of the countries it ships to and of what it does (docs/launch.md).
       ...(Array.isArray(product.regions) && product.regions.length ? { regions: product.regions.join(',') } : {}),
       ...(Array.isArray(product.features) && product.features.length ? { features: product.features.join(',') } : {}) },
   } })
-  state.releases[name] = { requestId: request.id, jobCode: request.jobCode || '', at: now }
-  state.history.unshift({ at: now, product: name, channel: play ? 'play' : 'appstore', from: '', to: `Release ${request.jobCode || ''} started`, how: 'told', by: 'owner' })
+  state.releases[name] = { requestId: request.id, jobCode: request.jobCode || '', at: now, why }
+  state.history.unshift({ at: now, product: name, channel: play ? 'play' : 'appstore', from: '', to: `Release ${request.jobCode || ''} started${why ? `: ${why}` : ''}`, how: 'told', by: 'owner' })
+  if (worth) state.worth[name] = { ...worth, text: worthText(worth), at: now }
   writeJson(file, { ...state, history: state.history.slice(0, HISTORY) })
   return request
 }
@@ -321,6 +341,7 @@ export function launchPage({ plan = readPlan(), state = readState(), keys = {}, 
     const waiting = Object.entries(cells).filter(([, x]) => x?.next).sort(([, a], [, b]) => ORDER[a.waits || ''] - ORDER[b.waits || ''])[0]
     return {
       name: p.name, project: p.project || '', kind: p.kind || '', note: p.note || '', first: Boolean(p.first), cells,
+      worth: state.worth[p.name] || null,
       canRelease: Boolean(p.channels?.play?.package || p.channels?.appstore?.bundle), release: releases[p.name] || null,
       next: waiting ? { channel: CHANNEL.get(waiting[0]).name, text: waiting[1].next, waits: WAITS[waiting[1].waits] || '' } : null,
       readiness: readinessOf(p, cells, keys),

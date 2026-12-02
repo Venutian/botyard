@@ -62,7 +62,15 @@ export function releaseHtml(r) {
   if (x && !['done', 'stopped'].includes(x.status)) {
     return `<button class="link release ${x.waits ? 'waits' : ''}" type="button" data-act="open-trip" data-id="${esc(x.tripId)}">Release ${esc(x.job)}: ${esc(x.waits ? `waits for you (${x.step})` : x.tripStatus === 'stuck' ? 'stuck, open it' : x.step || 'starting')}</button>`
   }
-  return `<button class="btn release" type="button" data-act="launch-release" data-name="${esc(r.name)}" title="The crew builds it, writes the listing, makes and scores the store images; the checks run and it goes to the stores' testing lanes. Nothing is sent for review before your yes.">Prepare release</button>${x ? `<small>Last release ${esc(x.job)} ${esc(x.status === 'done' ? 'finished' : 'stopped')}</small>` : ''}`
+  const waits = r.worth && !r.worth.worth && r.worth.readable !== false
+  return `${worthHtml(r)}<button class="btn release${waits ? ' quiet' : ''}" type="button" data-act="launch-release" data-name="${esc(r.name)}"${waits ? ' data-ask="1"' : ''} title="${waits ? `What changed since the live version is small, so it ships with the next worthwhile release. Press this to say you asked for one now. ${esc(r.worth.text)}` : 'The crew builds it, writes the listing, makes and scores the store images; the checks run and it goes to the stores\' testing lanes. Nothing is sent for review before your yes.'}">${waits ? 'Release it anyway' : 'Prepare release'}</button>${x ? `<small>Last release ${esc(x.job)} ${esc(x.status === 'done' ? 'finished' : 'stopped')}</small>` : ''}`
+}
+
+/** Whether what changed since the live version is worth a release, in one line (docs/launch.md). */
+export function worthHtml(r) {
+  const w = r.worth
+  if (!w) return ''
+  return `<p class="worth ${w.worth ? 'yes' : w.readable === false ? 'unknown' : 'no'}">${esc(w.text)}</p>`
 }
 
 const plural = (n) => `${n} ${n === 1 ? 'step waits' : 'steps wait'} for you`
@@ -159,9 +167,9 @@ export function launchMethods({ call }) {
       }
     },
 
-    async _launchRelease(name) {
+    async _launchRelease(name, ask) {
       try {
-        this._launch = await call('/api/studio/launch', { action: 'release', product: name })
+        this._launch = await call('/api/studio/launch', { action: 'release', product: name, ...(ask ? { ask: 1 } : {}) })
         const col = this._colOf('launch')
         if (col) col.el.querySelector('.sheet-body').innerHTML = launchScreen(this._launch)
         if (this._colOf('launch-product')) this.openLaunchProduct(name)
@@ -184,7 +192,7 @@ export function launchMethods({ call }) {
         return true
       }
       if (act === 'launch-tell') { this._launchTell(el.closest('form')); return true }
-      if (act === 'launch-release') { this._launchRelease(el.dataset.name); return true }
+      if (act === 'launch-release') { this._launchRelease(el.dataset.name, el.dataset.ask); return true }
       return false
     },
   }

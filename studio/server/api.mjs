@@ -220,7 +220,7 @@ async function studioRoute(req, res, url) {
     const finding = url.pathname.match(/^\/api\/studio\/improvements\/(IMP-\d{1,6})$/)
     if (finding && req.method === 'POST') return send(res, 200, await decideImprovement(finding[1], { action: String(body.action || ''), reason: body.reason }))
     if (url.pathname === '/api/studio/launch' && req.method === 'POST') {
-      if (body.action === 'release') await startRelease(String(body.product || ''))
+      if (body.action === 'release') await startRelease(String(body.product || ''), { ask: body.ask })
       if (body.action === 'tell') tellState({ product: String(body.product || ''), channel: String(body.channel || ''), state: String(body.state || ''), tone: String(body.tone || ''), next: String(body.next || ''), waits: String(body.waits || '') })
       return send(res, 200, await launchView({ force: body.action === 'check' }))
     }
