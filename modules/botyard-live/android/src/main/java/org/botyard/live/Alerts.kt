@@ -42,10 +42,8 @@ object Alerts {
     return PendingIntent.getActivity(context, code, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   }
 
-  private fun icon(context: Context): Int {
-    val id = context.resources.getIdentifier("notification_icon", "drawable", context.packageName)
-    return if (id != 0) id else context.applicationInfo.icon
-  }
+  /** The yard's hex nut in one colour: Android draws a notification icon as a silhouette, so the app's own would be a blob. */
+  private fun icon(context: Context) = R.drawable.botyard_live_icon
 
   /** The status line, as the notification and the widget both say it. */
   fun line(working: Int, waiting: Int, pace: String): String {
