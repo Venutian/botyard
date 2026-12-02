@@ -9,7 +9,8 @@ Each send-back is a comment that carries a mark, so the number of round trips is
 
     <!-- botyard-send-back: 2 check -->
 
-After MOST round trips the work is not sent back again: the caller raises it to the lead instead.
+After MOST round trips the work is not sent back again: the caller raises it to the lead instead. A failed check
+goes back at most CHECK_ROUNDS times: then it goes to the lead with the checker's reason, never to a third round.
 
     send_back.rounds(comments)                     -> how many times this job was sent back
     send_back.send(call, job, kind, why, ...)      -> 'sent', or 'over' when the round trips are used
@@ -17,6 +18,7 @@ After MOST round trips the work is not sent back again: the caller raises it to 
 import re
 
 MOST = 3
+CHECK_ROUNDS = 2
 KINDS = {'check': 'its check failed', 'tests': 'its tests failed', 'merge': 'merging it into main conflicted'}
 MARK = re.compile(r'<!-- botyard-send-back: (\d+) (\w+) -->')
 FINDINGS_CHARS = 6000
