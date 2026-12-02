@@ -24,7 +24,8 @@ import { addComment, patchJob } from './write.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
-import { hiddenFor, limitsOf, maxRunsOf, runSettings } from './boundary.mjs'
+import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
+import { sandboxSettings } from './sandbox.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { guardRun } from './guard.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
@@ -415,6 +416,8 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     timeoutSec: Number(config.timeoutSec) || DEFAULT_TIMEOUT_SEC, graceSec: Number(config.graceSec) || 15,
     // The run's boundary (boundary.mjs): what it may take, and what it must not see.
     limits: limitsOf(settings, config.limits), hide: hiddenFor({ dataDir, adapterType: agent.adapterType, agentName: agent.name, settings, home: runEnv.HOME }), bounded: settings.bounded !== false,
+    // Its sandbox (sandbox.mjs): the owner's settings, the bot's own, and this run's network ("closed" for a check).
+    sandbox: { ...sandboxSettings(settings, config.sandbox, agent.adapterType), ...(wake.payload?.network === 'closed' ? { network: 'closed' } : {}), adapterType: agent.adapterType, dataDir, extraRead: [instructionsOf(agent).file, ...shownTo({ settings, agentName: agent.name, home: runEnv.HOME })].filter(Boolean) },
     ...(bareOpenCode ? { refuseOn: FREE_REFUSED, refuseWhy: FREE_REFUSED_WHY } : {}),
   }
   const specFile = path.join(runDir, 'spec.json')
@@ -485,6 +488,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
     logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: log.stderr, updatedAt: iso(now),
+    // How the run was held (run-one.mjs): one line the map shows.
+    ...(result.sandbox ? { sandbox: result.sandbox } : {}),
   }
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', made.issueId)
   store.tx(() => {

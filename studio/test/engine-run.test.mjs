@@ -44,6 +44,9 @@ function studio({ script, timeoutSec = 30, limit = 1 } = {}) {
   })
   bot('bot-builder', 'Builder')
   bot('bot-free', 'Freelancer', 'opencode_local')
+  // The fake tool notes what it was given beside the run's folder: outside the sandbox, which sandbox.test.mjs proves.
+  fs.mkdirSync(path.join(dir, 'data', 'config'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'data', 'config', 'runs.json'), JSON.stringify({ sandbox: { on: false } }))
   return { dir, repo, store, dataDir: path.join(dir, 'data'), rules, opts: (now = Date.now()) => ({ dataDir: path.join(dir, 'data'), apiUrl: 'http://127.0.0.1:3210', now }) }
 }
 

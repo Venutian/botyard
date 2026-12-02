@@ -46,6 +46,9 @@ function studio({ projectCwd, agentCwd } = {}) {
     adapterConfig: { command: tool, model: 'm', timeoutSec: 30, graceSec: 1, instructionsFilePath: rules, ...(agentCwd ? { cwd: agentCwd } : {}) },
     runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
   })
+  // The fake tool notes what it was given beside the run's folder: outside the sandbox, which sandbox.test.mjs proves.
+  fs.mkdirSync(path.join(dir, 'data', 'config'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'data', 'config', 'runs.json'), JSON.stringify({ sandbox: { on: false } }))
   return { dir, repo, store, opts: () => ({ dataDir: path.join(dir, 'data'), apiUrl: 'http://127.0.0.1:3210', now: Date.now() }) }
 }
 

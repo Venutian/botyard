@@ -505,6 +505,8 @@ export async function runDetail(runId, options = {}) {
     feed: feed.items,
     feedTrimmed: from > 0 || feed.cut > 0,
     logSize: Number(log?.size) || num(run.logBytes),
+    // How the run was held: its sandbox, or why it had none (engine/sandbox.mjs).
+    sandbox: typeof run.sandbox === 'string' ? run.sandbox : '',
   }
 }
 
