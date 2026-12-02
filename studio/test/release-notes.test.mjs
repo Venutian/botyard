@@ -205,14 +205,14 @@ test('a repository with no version file, or none on this computer, has no releas
 
 test('a product repository is found beside Botyard\'s own, or in a folder that is named', () => {
   const beside = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-beside-'))
-  fs.mkdirSync(path.join(beside, 'untired'), { recursive: true })
+  fs.mkdirSync(path.join(beside, 'widget'), { recursive: true })
   fs.mkdirSync(path.join(beside, 'fasten'), { recursive: true })
-  sh(path.join(beside, 'untired'), 'init', '--quiet')
+  sh(path.join(beside, 'widget'), 'init', '--quiet')
   sh(path.join(beside, 'fasten'), 'init', '--quiet')
-  assert.equal(productRepo('Venutian/untired', { beside }), path.join(beside, 'untired'))
-  assert.equal(productRepo('Venutian/untired', { env: { BOTYARD_PRODUCT_REPOS: beside }, beside: '/nowhere' }), path.join(beside, 'untired'))
-  assert.equal(productRepo(path.join(beside, 'untired')), path.join(beside, 'untired'))
-  // The plan's name may not match the folder's case: Venutian/Fasten is the folder fasten.
-  assert.equal(productRepo('Venutian/Fasten', { beside }), path.join(beside, 'fasten'))
-  assert.equal(productRepo('Venutian/nowhere', { beside }), '')
+  assert.equal(productRepo('acme/widget', { beside }), path.join(beside, 'widget'))
+  assert.equal(productRepo('acme/widget', { env: { BOTYARD_PRODUCT_REPOS: beside }, beside: '/nowhere' }), path.join(beside, 'widget'))
+  assert.equal(productRepo(path.join(beside, 'widget')), path.join(beside, 'widget'))
+  // The plan's name may not match the folder's case: acme/Fasten is the folder fasten.
+  assert.equal(productRepo('acme/Fasten', { beside }), path.join(beside, 'fasten'))
+  assert.equal(productRepo('acme/nowhere', { beside }), '')
 })
