@@ -28,6 +28,15 @@ ASKED = botyard_home.state('grade-asked.json')
 SIGN = '\n\n<!-- botyard-script: grade-new-models -->'
 
 
+def load_json(path):
+    """Read a JSON file; a bad one raises ValueError naming the file, so the caller can report it instead of crashing."""
+    with open(path) as f:
+        try:
+            return json.load(f)
+        except ValueError as e:
+            raise ValueError(f'{path} is not valid JSON ({e})') from e
+
+
 def _bots():
     spec = importlib.util.spec_from_file_location('setup_bots', os.path.join(HERE, 'setup-bots.py'))
     mod = importlib.util.module_from_spec(spec)
@@ -63,10 +72,15 @@ def brief(models):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    table = json.load(open(GRADES))
     try:
-        asked = json.load(open(ASKED))
-    except (OSError, ValueError):
+        table = load_json(GRADES)
+    except (OSError, ValueError) as e:
+        print(f'cannot read the grade table {os.path.normpath(GRADES)}: {e}; fix that file, nothing was asked')
+        return 1
+    try:
+        asked = load_json(ASKED)
+    except (OSError, ValueError) as e:
+        print(f'note: {ASKED} is unreadable ({e}); treating it as empty')
         asked = {}
     models = [m for m, _, _ in _bots().free_list()]
     new = ungraded(models, table, asked)
