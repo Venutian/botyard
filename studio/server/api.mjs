@@ -36,6 +36,8 @@ import { guidedChange } from './lib/chapters.mjs'
 import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
 import { traceView } from './lib/trace-view.mjs'
+import { reviewAct, reviewOf } from './lib/diff-review.mjs'
+import { projectIssues, switchIssues } from './lib/github-issues.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
 import { statusView } from './lib/status.mjs'
 import { crewStatus } from './lib/status-crew.mjs'
@@ -130,6 +132,8 @@ async function studioRoute(req, res, url) {
     // Trace: a run's timeline, a trip's steps, and where the week went (lib/trace-view.mjs), in the phone's view format.
     if (url.pathname === '/api/studio/trace' && read) return send(res, 200, await traceView(Object.fromEntries(url.searchParams)))
     if (url.pathname === '/api/studio/trip' && read) return send(res, 200, await tripPage(url.searchParams.get('id') || ''))
+    // The look at the whole change before it lands (docs/diff-review.md).
+    if (url.pathname === '/api/studio/review' && read) return send(res, 200, await reviewOf(url.searchParams.get('trip') || ''))
     if (url.pathname === '/api/studio/job' && read) return send(res, 200, await jobPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/chats' && read) return send(res, 200, { chats: await chatList() })
     if (url.pathname === '/api/studio/settings' && read) return send(res, 200, readGuard(guardFolder()))
@@ -205,6 +209,8 @@ async function studioRoute(req, res, url) {
       return res.end(file.bytes)
     }
     if (url.pathname === '/api/studio/project' && read) return send(res, 200, await projectPage(q('id')))
+    // GitHub issues into jobs, and the work back as pull requests: per project, off until switched on (docs/issue-to-pr.md).
+    if (url.pathname === '/api/studio/github-issues' && read) return send(res, 200, await projectIssues(q('project')))
     if (url.pathname === '/api/studio/routine' && read) return send(res, 200, await routinePage(q('id')))
     if (url.pathname === '/api/studio/timers' && read) return send(res, 200, { timers: await readTimers() })
     if (url.pathname === '/api/studio/artifacts' && read) return send(res, 200, await artifactList({ cursor: q('cursor'), kind: q('kind') || 'all' }))
@@ -251,7 +257,7 @@ async function studioRoute(req, res, url) {
       return send(res, 201, await uploadChatPicture(q('bot'), { name: q('name'), type, bytes }))
     }
     // Instructions, documents and skill files can run to a few hundred kilobytes; everything else is a line or two.
-    const big = ['/api/studio/marks', '/api/studio/tray', '/api/studio/instructions', '/api/studio/document', '/api/studio/skill', '/api/studio/job', '/api/studio/bot'].includes(url.pathname)
+    const big = ['/api/studio/review', '/api/studio/marks', '/api/studio/tray', '/api/studio/instructions', '/api/studio/document', '/api/studio/skill', '/api/studio/job', '/api/studio/bot'].includes(url.pathname)
     const body = await readJsonBody(req, big ? 1024 * 1024 : 64 * 1024)
     // The owner's override of a finding: only the map's own page on this machine gets here (the guards above).
     const finding = url.pathname.match(/^\/api\/studio\/improvements\/(IMP-\d{1,6})$/)
@@ -261,6 +267,7 @@ async function studioRoute(req, res, url) {
       if (body.action === 'tell') tellState({ product: String(body.product || ''), channel: String(body.channel || ''), state: String(body.state || ''), tone: String(body.tone || ''), next: String(body.next || ''), waits: String(body.waits || '') })
       return send(res, 200, await launchView({ force: body.action === 'check' }))
     }
+    if (url.pathname === '/api/studio/review' && req.method === 'POST') return changed(res, 200, await reviewAct(String(body.trip || ''), { action: String(body.action || ''), note: String(body.note || ''), comments: body.comments }))
     if (url.pathname === '/api/studio/trip' && req.method === 'POST') return changed(res, 200, await tripAct(String(body.id || ''), { action: String(body.action || ''), step: String(body.step || ''), to: String(body.to || ''), note: String(body.note || '') }))
     if (url.pathname === '/api/studio/chat' && req.method === 'POST') return send(res, 200, await sendChat(body.bot, body.text, randomUUID(), { pictures: body.pictures }))
     if (url.pathname === '/api/studio/job' && req.method === 'POST' && body.action === 'add') return send(res, 201, await addJob(body))
@@ -313,6 +320,7 @@ async function studioRoute(req, res, url) {
       if (body.action === 'move') return changed(res, 200, await moveProject(id, body.folder, { init: body.init === true }))
       if (body.action === 'archive' || body.action === 'restore') return changed(res, 200, await archiveProject(id, body.action === 'archive'))
     }
+    if (url.pathname === '/api/studio/github-issues' && req.method === 'POST') return send(res, 200, await switchIssues(String(body.project || ''), body))
     // Repos of the owner's GitHub that look like projects: a dry list first, then the add.
     if (url.pathname === '/api/studio/github-sync' && req.method === 'POST') return changed(res, 200, await syncGithub({ add: body.action === 'add' }))
     if (url.pathname === '/api/studio/first-run' && req.method === 'POST') {

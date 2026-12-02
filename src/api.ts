@@ -39,7 +39,7 @@ export type QuestionItem = { id: string; prompt: string; multiple: boolean; requ
 /** `rule` is there when the card may get a standing rule: the kind the rule would be for, in words. */
 export type Question =
   | { id: string; kind: 'choice'; title: string; items: QuestionItem[]; rule?: RuleOffer }
-  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer };
+  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer; /** Work ready to land: its trip, to read the whole change first. */ reviewTrip?: string };
 export type Answer = { questionId: string; optionIds: string[]; otherText?: string };
 export type Proof = { id: string; name: string };
 export type Preview = { name: string; ok: boolean; commit: string; builtAt: string; errors: number; note: string; url: string };
@@ -466,6 +466,18 @@ export type TripAction = 'approve' | 'back' | 'context' | 'rerun' | 'pause' | 'r
 export const getTracks = (c: Connection) => call<{ tracks: TrackInfo[]; requests: RequestRow[] }>(c, '/tracks');
 export const getTrip = (c: Connection, id: string) => call<Trip>(c, `/trips/${encodeURIComponent(id)}`);
 export const tripAction = (c: Connection, id: string, action: TripAction, body: { step?: string; to?: string; note?: string } = {}) => call<Trip>(c, `/trips/${encodeURIComponent(id)}/${action}`, 'POST', body);
+/** The look at the whole change before it lands (docs/diff-review.md): drawn from view blocks, answered at the trip's gate. */
+export type TripReview = {
+  review: { tripId: string; title: string; job: string; commit: string; main: string; gate: { step: string; title: string; landReview: boolean } | null; can: { approve: boolean; back: boolean; stop: boolean }; totals: { files: number; added: number; removed: number } };
+  view: unknown;
+};
+/** A project's GitHub switches (docs/issue-to-pr.md): labelled issues become jobs; the work ends as pull requests. Both off until set. */
+export type ProjectGithub = { issues: boolean; prs: boolean; label: string; repo: string; taken: { issue: string; job: string; refused: string; said: string }[] };
+export const getProjectGithub = (c: Connection, id: string) => call<ProjectGithub>(c, `/projects/${encodeURIComponent(id)}/github`);
+export const setProjectGithub = (c: Connection, id: string, body: { issues?: boolean; prs?: boolean }) => call<ProjectGithub>(c, `/projects/${encodeURIComponent(id)}/github`, 'POST', body);
+export type ReviewComment = { path: string; line: number; side: 'new' | 'old'; text: string };
+export const getTripReview = (c: Connection, id: string) => call<TripReview>(c, `/trips/${encodeURIComponent(id)}/review`);
+export const answerTripReview = (c: Connection, id: string, body: { action: 'approve' | 'back' | 'stop'; note?: string; comments?: ReviewComment[] }) => call<{ ok: boolean }>(c, `/trips/${encodeURIComponent(id)}/review`, 'POST', body);
 export type NewRoutine = { title: string; description: string; botId?: string; projectId?: string; plan: Plan; timezone: string };
 export const addRoutine = (c: Connection, routine: NewRoutine) => call(c, '/routines', 'POST', routine);
 export const routineAction = (c: Connection, id: string, action: 'run' | 'pause' | 'resume' | 'remove') => call(c, `/routines/${id}/${action}`, 'POST', {});

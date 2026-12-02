@@ -6,6 +6,7 @@ import { Block, Open, OwnView, Tone, viewPath, withOpen } from '../ownView';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
+import { DiffView } from '../ui/Diff';
 import { Button, Chips, Field, Group, Label, styles as kit, Txt, useTap } from '../ui/kit';
 import { Markdown } from '../ui/Markdown';
 import { Line, Page, useLoad } from '../ui/page';
@@ -100,7 +101,7 @@ function Tappable({ opened, onOpen, label, style, children }: { opened: Open | n
 /** Colours for shares, apart from one another on a light and a dark plate. */
 const SHARES = ['#4f7fe8', '#e0913a', '#3fae84', '#c75a9c', '#8a6be0', '#d4b33c', '#3aa7c4', '#d0604f', '#7c9a3c', '#8c8f96'];
 
-function BlockView({ block, choose, onOpen, connection, page, reload }: { block: Block; choose: Choose; onOpen: OnOpen; connection: Connection; page: string; reload: () => Promise<void> }) {
+export function BlockView({ block, choose, onOpen, connection, page, reload }: { block: Block; choose: Choose; onOpen: OnOpen; connection: Connection; page: string; reload: () => Promise<void> }) {
   const { t } = useLook();
   const ink = useTone();
   switch (block.kind) {
@@ -209,6 +210,8 @@ function BlockView({ block, choose, onOpen, connection, page, reload }: { block:
       return <Actions items={block.items} connection={connection} page={page} reload={reload} />;
     case 'form':
       return <Form block={block} connection={connection} page={page} reload={reload} />;
+    case 'diff':
+      return <DiffView title={block.title} files={block.files} cut={block.cut} />;
     case 'fold':
       return <Fold title={block.title}>{block.blocks.map((inner, i) => <BlockView key={`${inner.kind}-${i}`} block={inner} choose={choose} onOpen={onOpen} connection={connection} page={page} reload={reload} />)}</Fold>;
   }

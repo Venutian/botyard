@@ -1,0 +1,47 @@
+/* The look at the whole change before it lands (studio-review.js): the diff on the left, the answer beside it. */
+.studio-sheet .review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .studio-sheet .review { grid-template-columns: minmax(0, 1fr); } .studio-sheet .review-side { order: -1; } }
+.studio-sheet .review-main { min-width: 0; display: grid; gap: 10px; }
+.studio-sheet .review-side { position: sticky; top: 0; display: grid; gap: 10px; }
+.studio-sheet .review .trip-head .go, .studio-sheet .review .nums .go, .studio-sheet .review-files .go { color: var(--green); }
+.studio-sheet .review .trip-head .bad, .studio-sheet .review .nums .bad, .studio-sheet .review-files .bad { color: var(--red); }
+.studio-sheet .review-files { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.studio-sheet .review-files a { color: var(--muted); text-decoration: none; }
+.studio-sheet .review-files a:hover, .studio-sheet .review-files a:focus-visible { color: var(--text); text-decoration: underline; }
+.studio-sheet .dfile { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.studio-sheet .dfile > summary { display: flex; gap: 8px; align-items: baseline; padding: 8px 10px; cursor: pointer; background: var(--raise); font-size: 13px; }
+.studio-sheet .dfile > summary small { color: var(--dim); }
+.studio-sheet .dfile > summary .nums { margin-left: auto; font-variant-numeric: tabular-nums; }
+.studio-sheet .dscroll { overflow-x: auto; }
+.studio-sheet table.diff { border-collapse: collapse; width: 100%; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.studio-sheet table.diff td { padding: 0 6px; vertical-align: top; }
+.studio-sheet table.diff .no { width: 1%; min-width: 34px; text-align: right; color: var(--dim); user-select: none; }
+.studio-sheet table.diff .mk { width: 1%; color: var(--dim); user-select: none; }
+.studio-sheet table.diff .tx { white-space: pre; color: var(--text); }
+.studio-sheet table.diff tr.hh td { background: var(--raise); color: var(--blue); padding: 2px 8px; }
+.studio-sheet table.diff tr.dl { cursor: pointer; }
+.studio-sheet table.diff tr.add { background: color-mix(in srgb, var(--green) 13%, transparent); }
+.studio-sheet table.diff tr.add .mk { color: var(--green); }
+.studio-sheet table.diff tr.del { background: color-mix(in srgb, var(--red) 13%, transparent); }
+.studio-sheet table.diff tr.del .mk { color: var(--red); }
+.studio-sheet table.diff tr.dl:hover td, .studio-sheet table.diff tr.dl:focus-visible td { background: color-mix(in srgb, var(--accent) 16%, transparent); outline: none; }
+.studio-sheet table.diff tr.said .mk::before { content: '●'; color: var(--accent); }
+.studio-sheet table.diff tr.said .mk { font-size: 0; }
+.studio-sheet table.diff tr.said .mk::before { font-size: 12px; }
+.studio-sheet table.diff tr.dc td { padding: 6px 10px; background: var(--panel-solid); white-space: normal; font-family: inherit; }
+.studio-sheet table.diff .said { margin: 0; font: 13px/1.4 system-ui, sans-serif; color: var(--text); border-left: 3px solid var(--accent); padding-left: 8px; }
+.studio-sheet .review-comment { font-family: system-ui, sans-serif; }
+/* Syntax colour: keywords, strings, comments, numbers. */
+.studio-sheet table.diff .ck { color: var(--blue); }
+.studio-sheet table.diff .cs { color: var(--green); }
+.studio-sheet table.diff .cc { color: var(--dim); font-style: italic; }
+.studio-sheet table.diff .cn { color: var(--amber); }
+.studio-sheet .review-said { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.studio-sheet .review-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.studio-sheet .review-checks pre { white-space: pre-wrap; max-height: 220px; overflow: auto; font-size: 12px; }
+.studio-sheet .review-brief { white-space: pre-wrap; font-size: 13px; max-height: 320px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.studio-sheet .review-commits { margin: 0; padding-left: 18px; font-size: 12px; }
+.studio-sheet .review-side h4 { margin: 4px 0 0; }
+.studio-sheet .btn.danger { color: var(--red); }
+/* The phone's diff block on a PC sheet (view-blocks.js). */
+.vb-diff { display: grid; gap: 8px; }
