@@ -15,8 +15,11 @@ const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&am
 export const ownId = (name) => `own:${name}`
 export const ownName = (id) => (typeof id === 'string' && id.startsWith('own:') ? id.slice(4) : '')
 
-/** The rail entries for the pages the server listed: after the map's own, in a group of their own. */
-export const ownDock = (pages = []) => pages.map((p) => ({ id: ownId(p.name), name: p.title, icon: 'page', screen: true, group: 'own', title: p.does || p.title }))
+/**
+ * The rail entries for the pages the server listed: after the map's own, in a group of their own. A page that
+ * only adds sections to the Status page (`status`) has no entry: its old address opens the Status page.
+ */
+export const ownDock = (pages = []) => pages.filter((p) => !p.status).map((p) => ({ id: ownId(p.name), name: p.title, icon: 'page', screen: true, group: 'own', title: p.does || p.title }))
 
 /** The pages this yard has, or none: a yard without the folder, an older server and the demo all answer none. */
 export async function loadOwnPages(fetcher = fetch) {
@@ -24,7 +27,7 @@ export async function loadOwnPages(fetcher = fetch) {
     const res = await fetcher('/api/studio/own')
     if (!res.ok) return []
     const { pages } = await res.json()
-    return (Array.isArray(pages) ? pages : []).filter((p) => p && /^[a-z0-9][a-z0-9-]{0,31}$/.test(p.name) && typeof p.script === 'string' && p.script.startsWith(`/api/studio/own/${p.name}/files/`))
+    return (Array.isArray(pages) ? pages : []).filter((p) => p && /^[a-z0-9][a-z0-9-]{0,31}$/.test(p.name) && (p.status === true || (typeof p.script === 'string' && p.script.startsWith(`/api/studio/own/${p.name}/files/`))))
   } catch {
     return []
   }

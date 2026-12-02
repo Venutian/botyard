@@ -193,6 +193,19 @@ function goalLines(text) {
   return `<p class="goal-line">${esc(cap(head))}</p>${rest ? `<p class="goal-more ${long ? 'clip' : ''}">${esc(cap(rest))}</p>${long ? '<button class="link more" data-act="unclip">Show all of it</button>' : ''}` : ''}`
 }
 
+/**
+ * The job one tap on a project's "Make the marketing kit" opens, for the job-adding API: given to the bot that makes
+ * marketing kits (its title or name says marketing or artist), else to the lead. Opening a job asks nothing; the kit's
+ * review gate and the owner's card before anything is posted or published stay as they are.
+ */
+export function kitJob(bots, projectId, name) {
+  const artist = bots.find((b) => b.status !== 'paused' && /marketing|artist/i.test(`${b.title || ''} ${b.name || ''}`)) || null
+  return { artist, body: {
+    action: 'add', projectId, ...(artist ? { botId: artist.id } : {}), title: `Make the marketing kit for ${name}`,
+    description: `Make the marketing kit for ${name} with the kit-* skills: the brand sheet first, then what the project needs of capture, store copy, store set, social set, ad set and trailer, all from the real product. The kit goes through the usual review gate; nothing is posted or published without the owner's card.`,
+  } }
+}
+
 /** The lead's newest plan for the project: what he is working through, with his own steps. */
 export function projectPlan(plan) {
   if (!plan) return ''

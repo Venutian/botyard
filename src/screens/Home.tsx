@@ -250,7 +250,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const [ownPages, setOwnPages] = useState<OwnPage[]>([]);
   useEffect(() => {
     let live = true;
-    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone)); }).catch(() => { if (live) setOwnPages([]); });
+    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone && !p.status)); }).catch(() => { if (live) setOwnPages([]); });
     return () => { live = false; };
   }, [connection]);
 
@@ -321,9 +321,10 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
       {error ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">Showing the last update. {error}</Txt> : null}
       <UpdateOffer />
 
-      {/* The owner's other views, one tap from the top: Engram (the notes) and the owner's own pages on screens of their own. */}
+      {/* The owner's other views, one tap from the top: Engram (the notes), Status, and the owner's own pages on screens of their own. */}
       <View style={styles.views}>
         <ViewButton icon="sparkle" label="Engram" onPress={() => nav.push({ name: 'engram' })} />
+        <ViewButton icon="check" label="Status" onPress={() => nav.push({ name: 'status' })} />
         {ownPages.map((page) => <ViewButton key={page.name} icon={isIcon(page.icon) ? page.icon : 'book'} label={page.title} onPress={() => nav.push({ name: 'own', page: page.name, title: page.title })} />)}
       </View>
 
