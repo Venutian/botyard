@@ -2854,6 +2854,7 @@ setView(view) {
     if (act === 'runs-view') { this._runs.view = el.dataset.view; this._runs.page = 0; this._loadRuns(); return true }
     if (act === 'page') { this._runs.page += Number(el.dataset.by); this._loadRuns(); return true }
     if (act === 'reset') { this._resetBot(); return true }
+    if (act === 'bot-evals') { this._evalBot(); return true }
     if (act === 'rollback') { this._rollback(id); return true }
     return false
   }
@@ -3071,6 +3072,20 @@ setView(view) {
         await call('/api/studio/bot', { bot: b.id, action: 'reset' })
         this.actions.toast(`${b.name} starts afresh on its next run`)
         this._reopen?.()
+      } catch (err) {
+        this.actions.toast(err.message || 'That did not work', 'err')
+      }
+    })
+  }
+
+  _evalBot() {
+    const b = this._botPage
+    if (!b) return
+    const cost = b.evalsFree ? 'It runs on free models.' : `It runs on ${esc(b.engine || 'a paid engine')}, so this uses paid tokens.`
+    this._confirmAsk(`<b>Replay past jobs with ${esc(b.name)}?</b> It gets the default set of finished jobs again, each in a throwaway worktree, and its work is graded by the tests the real fix made pass. ${cost} Nothing starts while the Pace is at Stop.`, 'Replay', async () => {
+      try {
+        await call('/api/studio/bot', { bot: b.id, action: 'evals' })
+        this.actions.toast(`${b.name}'s replays start on the engine's next turn`)
       } catch (err) {
         this.actions.toast(err.message || 'That did not work', 'err')
       }

@@ -17,7 +17,7 @@ import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { crewFolder, readModels } from './lib/models.mjs'
 import { runningNow } from './lib/heavy.mjs'
 import { jobNames } from './lib/crew.mjs'
-import { activityPage, botList, botPage, improvementsView, instructionsDiff, moneyView, resetBotSession, restoreInstructions, rollbackBot, runDetail, runList, saveInstructions, tokenWindows } from './lib/crew.mjs'
+import { activityPage, askBotEvals, botList, botPage, improvementsView, instructionsDiff, moneyView, resetBotSession, restoreInstructions, rollbackBot, runDetail, runList, saveInstructions, tokenWindows } from './lib/crew.mjs'
 import { openrouterLeft, usageRows } from './lib/usage.mjs'
 import { readPlans } from './lib/plans.mjs'
 import { syncGithub } from './lib/github-sync.mjs'
@@ -338,6 +338,7 @@ async function studioRoute(req, res, url) {
       return send(res, 200, await (body.action === 'pause' ? pauseBot : resumeBot)(body.bot))
     }
     // The page asks for a confirm before each of these; the server takes the request as meant.
+    if (url.pathname === '/api/studio/bot' && req.method === 'POST' && body.action === 'evals') return send(res, 200, askBotEvals(String(body.bot || '')))
     if (url.pathname === '/api/studio/bot' && req.method === 'POST' && body.action === 'reset') return send(res, 200, await resetBotSession(String(body.bot || '')))
     if (url.pathname === '/api/studio/bot' && req.method === 'POST' && body.action === 'rollback') return send(res, 200, await rollbackBot(String(body.bot || ''), String(body.revision || '')))
     if (url.pathname === '/api/studio/instructions' && req.method === 'POST' && body.action === 'save') return send(res, 200, await saveInstructions(String(body.bot || ''), { content: body.content, baseRevisionId: body.base ?? null }))

@@ -22,6 +22,7 @@ import { throttleState, throttleTool } from '../lib/throttle.mjs'
 import { DEFAULT_PORT, ENGINE_VARS, defaultDataDir, keysDir as keysIn, storeFile } from './names.mjs'
 import { tickRoutines } from './routines.mjs'
 import { tick } from './runner.mjs'
+import { tickEvals } from './evals.mjs'
 import { tickTracks } from './tracks.mjs'
 import { dailyBlockedSweep } from './signals.mjs'
 import { applyDefaults } from './digest.mjs'
@@ -142,10 +143,13 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
     try {
       if (bots) {
         for (const run of tickRoutines(store)) log(`[engine] routine ${run.routineId}: ${run.status}`)
-        const report = await tick(store, { dataDir: dir, apiUrl: address, stopped: await paceStopped() })
+        const held = await paceStopped()
+        const report = await tick(store, { dataDir: dir, apiUrl: address, stopped: held })
         for (const run of report.started) log(`[engine] started ${run.id} for ${run.agentId} on ${run.issueId}`)
         for (const run of report.finished) log(`[engine] ${run.status} ${run.id}${run.error ? `: ${run.error}` : ''}`)
         for (const skip of report.skipped) log(`[engine] wake ${skip.id} not started: ${skip.why}`)
+        // Bot evals (evals.mjs): replays asked for or owed by a changed bot start (not at Stop), ended ones are graded.
+        await tickEvals(store, { dataDir: dir, stopped: held, log })
       }
       // Default cards that waited their day are answered first, so a gate answered this way moves on this same turn.
       for (const card of applyDefaults(store)) log(`[engine] applied by default on ${card.job}: "${String(card.title).slice(0, 80)}" → ${card.answer}`)
