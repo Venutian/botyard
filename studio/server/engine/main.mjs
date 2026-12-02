@@ -22,7 +22,7 @@ import { throttleState, throttleTool } from '../lib/throttle.mjs'
 import { DEFAULT_PORT, ENGINE_VARS, defaultDataDir, keysDir as keysIn, storeFile } from './names.mjs'
 import { tickRoutines } from './routines.mjs'
 import { tick } from './runner.mjs'
-import { tickTracks } from './tracks.mjs'
+import { costOfRow, tickTracks } from './tracks.mjs'
 import { dailyBlockedSweep } from './signals.mjs'
 import { applyDefaults } from './digest.mjs'
 import { openStore } from './store.mjs'
@@ -30,6 +30,9 @@ import { convertBookedRuns } from './run-usage.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
 import { unitSweeper } from './boundary.mjs'
 import { ensureStudio } from './studio.mjs'
+import { resumeTrips } from './journal.mjs'
+import { tracer } from './trace.mjs'
+import { exporter } from './trace-export.mjs'
 
 const TICK_MS = 5000
 const MAX_BODY = 12 * 1024 * 1024
@@ -56,6 +59,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const converted = convertBookedRuns(store)
   if (converted) log(`[engine] ${converted} runs booked before now were set to their own share of a resumed session`)
   if (made) log(`[engine] a new studio was made in ${dir}`)
+  // Trips still moving go on from the last step that ended; the step journal says so (journal.mjs).
+  const resumed = tracks ? resumeTrips(store) : []
+  if (resumed.length) log(`[engine] ${resumed.length} trip(s) go on from where they were`)
 
   /**
    * Answer one call in-process: `{ method, url, headers, body, raw }` → `{ status, body }`, or
@@ -132,6 +138,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const sweepState = {}
   const sweepLeftovers = leftoverSweeper()
   const sweepUnits = unitSweeper()
+  // Run traces (trace.mjs), sent on only when the owner names a collector (trace-export.mjs).
+  const traceRuns = tracer({ costOf: costOfRow })
+  const sendTraces = exporter({ log })
   let stopped = false
   // The pace tool named in this engine's own data folder, so an engine on another folder (a test) is never held by the yard's.
   const paceStopped = paceReader({ read: () => throttleState({ tool: throttleTool({ settingsFile: path.join(dir, 'config', 'pc-load.json'), env: {} }) }) })
@@ -139,18 +148,22 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const turn = async ({ bots = true } = {}) => {
     if (ticking || stopped) return
     ticking = true
+    let finished = []
     try {
       if (bots) {
         for (const run of tickRoutines(store)) log(`[engine] routine ${run.routineId}: ${run.status}`)
         const report = await tick(store, { dataDir: dir, apiUrl: address, stopped: await paceStopped() })
         for (const run of report.started) log(`[engine] started ${run.id} for ${run.agentId} on ${run.issueId}`)
         for (const run of report.finished) log(`[engine] ${run.status} ${run.id}${run.error ? `: ${run.error}` : ''}`)
+        finished = report.finished.map((run) => run.id)
         for (const skip of report.skipped) log(`[engine] wake ${skip.id} not started: ${skip.why}`)
       }
       // Default cards that waited their day are answered first, so a gate answered this way moves on this same turn.
       for (const card of applyDefaults(store)) log(`[engine] applied by default on ${card.job}: "${String(card.title).slice(0, 80)}" → ${card.answer}`)
       // Tracks move after the runs are booked, so a step whose job just ended is read on this same turn.
       for (const stuck of (await tickTracks(store, { dataDir: dir })).stuck) log(`[engine] trip ${stuck.id} is stuck: ${stuck.reason}`)
+      try { traceRuns(store, { dataDir: dir, runIds: finished }) } catch (err) { log(`[engine] tracing failed: ${err.message}`) }
+      sendTraces(store, { dataDir: dir })
       // Programs ended runs left running (leftovers.mjs): stopped ten minutes after their run.
       // A run's scope its keeper did not end, and browsers past a run's limit (boundary.mjs).
       const units = runs ? await sweepUnits(store, { dataDir: dir }) : { ended: [], closed: [] }

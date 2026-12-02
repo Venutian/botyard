@@ -32,6 +32,7 @@ import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
+import { traceView } from './lib/trace-view.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
 import { botBehind } from './engine/caller.mjs'
 import { addBot, addProject, addStarterCrew, archiveProject, botSettings, firstRun, firstRunMark, helperAct, helperTimetable, moveProject, nameStudio, newBotChoices, removeBot, removeVariable, renameProject, saveBot, setVariable, setupAct, setupState } from './lib/shape.mjs'
@@ -739,6 +740,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       }
       if (pathname === '/v1/chats' && req.method === 'GET') return send(res, 200, await chatsSoon(options))
       // Status: Botyard now, every project, the crew's sections and what own pages add (lib/status-crew.mjs).
+      // Trace: a run's timeline, a trip's steps, and where the week went, as a view the app draws (lib/trace-view.mjs).
+      if (pathname === '/v1/trace' && req.method === 'GET') return send(res, 200, await traceView({ run: q('run'), trip: q('trip'), back: q('back') }, options))
       if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1' }))
       if (pathname === '/v1/models' && req.method === 'GET') {
         // Which model every bot runs on, the free models' health and the subscriptions: files and the engine only.

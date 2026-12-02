@@ -1,6 +1,6 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Connection, getOwnView, getStatus, ownCall } from '../api';
+import { Connection, getOwnView, getStatus, getTrace, ownCall } from '../api';
 import { Nav } from '../crew';
 import { Block, Open, OwnView, Tone, viewPath, withOpen } from '../ownView';
 import { useLook } from '../theme/prefs';
@@ -71,6 +71,15 @@ export function OwnPageScreen({ connection, nav, page, title, read }: { connecti
 export function StatusScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
   const read = useCallback(() => getStatus(connection), [connection]);
   return <OwnPageScreen connection={connection} nav={nav} page="" title="Status" read={read} />;
+}
+
+/**
+ * The Trace view (server/lib/trace-view.mjs): where the week went, or one run's or trip's timeline, in the same
+ * blocks as the PC's. It opens on the run or trip it was given; a row opens another, and Back steps back to it.
+ */
+export function TraceScreen({ connection, nav, run, trip }: { connection: Connection; nav: Nav; run?: string; trip?: string }) {
+  const read = useCallback((choices: Record<string, string>) => getTrace(connection, Object.keys(choices).length ? choices : { ...(run ? { run } : {}), ...(trip ? { trip } : {}) }), [connection, run, trip]);
+  return <OwnPageScreen connection={connection} nav={nav} page="" title="Trace" read={read} />;
 }
 
 function useTone() {

@@ -38,7 +38,7 @@ import { TripScreen } from './src/screens/Trip';
 import { JobScreen, NewJobScreen } from './src/screens/Job';
 import { ImprovementsScreen } from './src/screens/Improvements';
 import { EngramNoteScreen, EngramScreen } from './src/screens/Engram';
-import { OwnPageScreen, StatusScreen } from './src/screens/OwnPage';
+import { OwnPageScreen, StatusScreen, TraceScreen } from './src/screens/OwnPage';
 import { ModelsScreen } from './src/screens/Models';
 import { BotsScreen } from './src/screens/Crew';
 import { JobsScreen } from './src/screens/Jobs';
@@ -169,6 +169,7 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'tracks' ? <TracksScreen connection={connection} nav={nav} /> : null}
       {route.name === 'launch' ? <LaunchScreen connection={connection} nav={nav} product={route.product} /> : null}
       {route.name === 'trip' ? <TripScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
+      {route.name === 'trace' ? <TraceScreen key={`${route.run ?? ''}${route.trip ?? ''}`} run={route.run} trip={route.trip} connection={connection} nav={nav} /> : null}
     </Animated.View>
   );
 }

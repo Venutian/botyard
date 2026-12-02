@@ -152,6 +152,7 @@ export function runsScreen({ view, filter, data }) {
   const bots = data.bots || []
   const head = `<div class="filters">
     <div class="seg" role="tablist">${[['runs', 'Runs'], ['activity', 'Activity']].map(([id, name]) => `<button role="tab" aria-selected="${view === id}" class="${view === id ? 'on' : ''}" data-act="runs-view" data-view="${id}">${name}</button>`).join('')}</div>
+    <button class="btn ghost" data-act="open-trace">Where the week went</button>
     <label>Bot <select data-filter="bot"><option value="">Everyone</option>${bots.map((b) => `<option value="${esc(b.id)}" ${filter.bot === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
     ${view === 'runs' ? `<label>Ended <select data-filter="status">${STATUS_FILTERS.map(([id, name]) => `<option value="${id}" ${filter.status === id ? 'selected' : ''}>${name}</option>`).join('')}</select></label>` : ''}
   </div>`

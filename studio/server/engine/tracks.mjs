@@ -20,6 +20,8 @@ import { ownerOnly, ownerOrScript } from './caller.mjs'
 import { askText, ownerOf } from './card-kind.mjs'
 import { Refused, addComment, createCard, createJob, note, patchJob, settleCard } from './write.mjs'
 import { readFindings } from './findings.mjs'
+import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
+import { traceStep } from './trace.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -152,6 +154,10 @@ export function checkTrack(body = {}, { trackKeys = [], selfKey = '' } = {}) {
       Object.assign(out, { command: words(step.command, 4000), timeoutSec: Math.max(5, Math.min(24 * 3600, Number(step.timeoutSec) || 1800)) })
     }
     if (step.kind === 'gate') out.words = words(step.words, 4000)
+    if (step.retry !== undefined) {
+      if (step.kind === 'gate') throw new Refused(400, `Step "${id}" is a gate: it waits for a person and is never retried`)
+      out.retry = checkRetry(step.retry, `Step "${id}"`)
+    }
     if (step.kind === 'track') {
       const key = String(step.track || '')
       if (!key) throw new Refused(400, `Step "${id}" runs another track: say which`)
@@ -214,7 +220,9 @@ export function checkTrack(body = {}, { trackKeys = [], selfKey = '' } = {}) {
   if (lost.length) throw new Refused(400, `No line reaches ${lost.map((id) => `"${id}"`).join(', ')}`)
   const delivers = body.delivers === 'nothing' ? 'nothing' : 'change'
   const main = /^[\w][\w./-]{0,99}$/.test(String(body.main || '')) ? String(body.main) : 'main'
-  return { title: words(body.title, 200), description: words(body.description, 4000), inputs, ...(optional.length ? { optional } : {}), defaults, delivers, main, steps, lines }
+  // Retry rules by kind of step (journal.mjs): kept only when the track gives them, so a track saved before is the same shape.
+  const retry = checkTrackRetry(body.retry)
+  return { title: words(body.title, 200), description: words(body.description, 4000), inputs, ...(optional.length ? { optional } : {}), defaults, delivers, main, steps, lines, ...(retry ? { retry } : {}) }
 }
 
 const sameShape = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -285,6 +293,8 @@ export const BUILD_TRACK = {
   optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark'],
   // The ruling is the ruler's, a bot other than the one that checked, when the studio names one; else the lead's.
   // What counts as public: a project named here, a changed path starting with one of these, or a brief with this mark.
+  // A script whose keeper died with no answer (a restart of the PC) is tried again before its fail line is taken.
+  retry: { script: { attempts: 3, backoffSec: 30, factor: 2, on: 'error' } },
   defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '' },
   steps: [
     { id: 'brief', kind: 'script', title: 'Brief check', command: 'node "$BOTYARD_TRACK_TOOLS/brief.mjs"', leaves: ['brief'], timeoutSec: 60 },
@@ -327,6 +337,8 @@ export const RELEASE_TRACK = {
   optional: ['reviewer', 'ruler', 'lead', 'package', 'bundle', 'notes', 'rollout', 'watch_hours', 'watch_every_ms', 'live_every_ms', 'regions', 'features'],
   // regions: the countries it ships to, for the store-rules scan (US, GB, DE and SE when none are named); features: what
   // the app does that laws name (personal_data, subscriptions, kids, ai, ...). A failure past its rounds is the ruler's.
+  // The store calls are each kept under a key (release-lib.mjs once), so a retried upload or send is never had twice.
+  retry: { script: { attempts: 3, backoffSec: 60, factor: 2, on: 'error' } },
   defaults: { reviewer: '', ruler: '', lead: '', package: '', bundle: '', notes: '', rollout: '0.2', watch_hours: '20', watch_every_ms: '', live_every_ms: '', regions: '', features: '' },
   steps: [
     { id: 'build', kind: 'bot', bot: '$builder', title: 'Build the release', leaves: ['aab', 'version', 'build', 'ios_build'], words: 'Build this app\'s next release for the stores named below (Google Play when it has a package, the App Store when it has a bundle id). Raise the version and the build number above what each store already holds; commit that raise on this job\'s branch. Build the Android App Bundle (.aab) for release, signed with the app\'s upload key, and, when the app ships on iOS, the iOS build through the app\'s own cloud build, sending it to TestFlight. Leave in your last comment: AAB: <full path of the .aab on this computer>, VERSION: <version name>, BUILD: <build number / version code>, IOS_BUILD: <the iOS build number, or none>.' },
@@ -392,7 +404,17 @@ const tripOr404 = (store, id) => {
 }
 const putTrip = (store, trip, now) => store.put('trips', { ...trip, updatedAt: iso(now) })
 const putRequest = (store, request, now) => store.put('requests', { ...request, updatedAt: iso(now) })
-const putRow = (store, row, now) => store.put('trip_steps', { ...row, updatedAt: iso(now) })
+/** Write a try: the journal says what changed, and the step's span is kept (journal.mjs, trace.mjs). */
+function putRow(store, row, now) {
+  const before = store.row('SELECT status FROM trip_steps WHERE id = ?', row.id)?.status ?? null
+  store.put('trip_steps', { ...row, updatedAt: iso(now) })
+  if (before === row.status) return
+  journalRow(store, before, row, now)
+  try { traceStep(store, row, { cost: ['passed', 'failed', 'retried'].includes(row.status) ? costOfRow(store, row) : null }) } catch { /* a span is never worth a step */ }
+}
+/** A try that is not the step's own any more: dropped when the work went back, or tried again after it failed. */
+const NOT_LIVE = "'stale', 'retried'"
+
 const rowsOf = (store, tripId) => store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? ORDER BY created_at, try_number', tripId)
 
 function makeTrip(store, request, track, version, { parentTripId = null, parentStepRowId = null, inputs = {}, now }) {
@@ -456,7 +478,7 @@ export function valuesOf(store, trip) {
   return out
 }
 
-const latestRow = (store, tripId, stepId) => store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'stale' ORDER BY created_at DESC, try_number DESC LIMIT 1", tripId, stepId)[0] || null
+const latestRow = (store, tripId, stepId) => store.objects(`SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status NOT IN (${NOT_LIVE}) ORDER BY created_at DESC, try_number DESC LIMIT 1`, tripId, stepId)[0] || null
 
 function projectFolder(store, projectId) {
   if (!projectId) return ''
@@ -574,15 +596,20 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     const earlier = row.try > 1 && inputs.findings && (step.leaves || []).includes('commit') ? ownerJob(store, trip.id, step.id, bot.id, String(inputs.base || '')) : null
     if (earlier) {
       const said = `Sent back to you, round ${row.try}: a later step failed. Carry on in this same job, on this same branch and folder${inputs.base ? `, from commit ${String(inputs.base).slice(0, 40)}` : ''}. Fix each blocking item below and prove each one fixed; keep what already works. If an item is wrong, do not change code for it: write NO CHANGE NEEDED: <item> and the evidence. Close the job again with your closing lines.\n\n## Findings from the last check: fix these\n${words(inputs.findings, VALUE_CHARS)}${inputs.note ? `\n\n## The owner's note\n${words(inputs.note, VALUE_CHARS)}` : ''}\n\n<!-- botyard-send-back: ${row.try - 1} ${step.id} -->`
-      patchJob(store, earlier.id, { status: 'todo', comment: said }, { now, actor: ENGINE })
+      // Sent back once under the try's key: a restart before the try was saved does not write the round on it twice.
+      once(store, `${row.id}:send-back`, { tripId: trip.id, rowId: row.id, kind: 'send-back' }, () => { patchJob(store, earlier.id, { status: 'todo', comment: said }, { now, actor: ENGINE }); return { jobId: earlier.id } }, now)
       return { ...row, status: 'working', jobId: earlier.id, jobCode: earlier.identifier, botId: bot.id, sentBack: true, startedAt: iso(now) }
     }
-    const job = createJob(store, request.companyId, {
+    // The job is made once under the try's key: an engine that stopped before the try was saved finds it again.
+    const job = once(store, `${row.id}:job`, { tripId: trip.id, rowId: row.id, kind: 'job' }, () => {
+      const made = createJob(store, request.companyId, {
       title: `${request.title} · ${step.title}${row.try > 1 ? ` (round ${row.try})` : ''}`.slice(0, 500), description: `${botJobText(step, inputs)}\n\n${TRACK_MARK} ${trip.id}/${step.id}/${row.try}`,
       projectId: request.projectId, parentId: request.jobId, assigneeAgentId: bot.id, status: 'todo',
       ...(step.model ? { assigneeAdapterOverrides: { model: step.model } } : {}),
       ...(/^[\w][\w./-]{0,199}$/.test(String(inputs.base || '')) ? { baseRef: String(inputs.base) } : {}),
-    }, { now, actor: ENGINE })
+      }, { now, actor: ENGINE })
+      return { id: made.id, identifier: made.identifier }
+    }, now)
     return { ...row, status: 'working', jobId: job.id, jobCode: job.identifier, botId: bot.id, startedAt: iso(now) }
   }
   if (step.kind === 'script') {
@@ -596,12 +623,20 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     const env = {
       ...process.env, BOTYARD_STEP_OUT: path.join(dir, 'out.json'), BOTYARD_TRIP_ID: trip.id, BOTYARD_REQUEST_JOB: request.jobCode || request.jobId, BOTYARD_STEP_ID: step.id,
       BOTYARD_TRACK_TOOLS: TRACK_TOOLS, BOTYARD_PROJECT_FOLDER: projectFolder(store, request.projectId), BOTYARD_MAIN: version.main, BOTYARD_REQUEST_TITLE: request.title,
+      // The try's idempotency key, and the trip's file where a script keeps the side effects it already had (release-lib.mjs).
+      BOTYARD_STEP_KEY: `${trip.id}/${step.id}/${row.try}`, BOTYARD_EFFECTS: path.join(dataDir, 'trips', trip.id, 'effects.json'),
     }
     for (const [name, value] of Object.entries(inputs)) if (NAME.test(name) && typeof value !== 'object') env[envName(name)] = String(value).slice(0, VALUE_CHARS)
     const { command, args } = shellOf(step.command)
     const spec = { runId: row.id, command, args, cwd, env, promptFile: '', logFile: path.join(dir, 'log.ndjson'), resultFile: path.join(dir, 'result.json'), pidFile: path.join(dir, 'pid.json'), timeoutSec: step.timeoutSec, graceSec: 10 }
-    fs.writeFileSync(path.join(dir, 'spec.json'), JSON.stringify(spec))
-    io.startKeeper(path.join(dir, 'spec.json'))
+    // At most once: the start is kept before the keeper is, so a restart in between never starts the script twice.
+    // A keeper that never came up is a lost try, which the step's retry rule may try again.
+    const key = `${row.id}:script`
+    if (!store.row('SELECT key FROM effects WHERE key = ?', key)) {
+      fs.writeFileSync(path.join(dir, 'spec.json'), JSON.stringify(spec))
+      keepEffect(store, key, { tripId: trip.id, rowId: row.id, kind: 'script', result: { folder: dir } }, now)
+      io.startKeeper(path.join(dir, 'spec.json'))
+    }
     return { ...row, status: 'working', folder: dir, cwd, startedAt: iso(now) }
   }
   if (step.kind === 'gate') {
@@ -610,7 +645,7 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     const tried = store.rows('SELECT DISTINCT step_id FROM trip_steps WHERE trip_id = ?', trip.id).map((r) => r.step_id)
     const failedStep = store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND status = 'failed' ORDER BY created_at DESC LIMIT 1", trip.id)[0]?.stepId || ''
     const asked = gateCard(version, step, { ...row, beforeLeaves: before?.snapshot?.leaves || {}, tried, failedStep }, trip, request, inputs)
-    const card = openCardFor(store, request, trip, asked, now)
+    const card = once(store, `${row.id}:card`, { tripId: trip.id, rowId: row.id, kind: 'card' }, () => ({ id: openCardFor(store, request, trip, asked, now).id }), now)
     // The trip's own page asks the same question in the same words as the card.
     return { ...row, status: 'working', cardId: card.id, ask: { prompt: asked.payload.prompt, accept: asked.payload.acceptLabel, reject: asked.payload.rejectLabel }, startedAt: iso(now) }
   }
@@ -620,7 +655,7 @@ async function startStep(store, trip, request, version, step, row, values, { dat
   const innerVersion = versionOf(store, inner.id, inner.version)
   const missing = innerVersion.inputs.filter((n) => inputs[n] === undefined)
   if (missing.length) return { stuck: `Step "${step.id}" runs "${step.track}", which needs ${missing.join(', ')}` }
-  const child = makeTrip(store, request, inner, innerVersion, { parentTripId: trip.id, parentStepRowId: row.id, inputs, now })
+  const child = once(store, `${row.id}:trip`, { tripId: trip.id, rowId: row.id, kind: 'trip' }, () => ({ id: makeTrip(store, request, inner, innerVersion, { parentTripId: trip.id, parentStepRowId: row.id, inputs, now }).id }), now)
   return { ...row, status: 'working', childTripId: child.id, startedAt: iso(now) }
 }
 
@@ -953,7 +988,7 @@ async function pollStep(store, step, row, { io, now }) {
     if (!result) {
       const pid = readJson(path.join(row.folder, 'pid.json'))?.keeper
       if (io.alive(pid) || now - Date.parse(row.startedAt) < LOST_AFTER_MS) return null
-      return { verdict: 'fail', findings: 'The script\'s keeper stopped without leaving a result' }
+      return { verdict: 'fail', findings: 'The script\'s keeper stopped without leaving a result', error: 'lost' }
     }
     const out = readJson(path.join(row.folder, 'out.json')) || {}
     const said = out.verdict ? verdictOf(out.verdict) : null
@@ -967,7 +1002,7 @@ async function pollStep(store, step, row, { io, now }) {
     const stdout = tailOf(path.join(row.folder, 'log.ndjson'), 'stdout')
     const stderr = tailOf(path.join(row.folder, 'log.ndjson'), 'stderr')
     const findings = verdict === 'fail' ? words(out.findings || [result.timedOut ? `Stopped at its time limit of ${step.timeoutSec} s.` : `Ended with code ${result.exitCode}.`, stderr, stdout].filter(Boolean).join('\n'), VALUE_CHARS) : ''
-    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode }
+    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode, ...(result.timedOut ? { error: 'timeout' } : {}) }
   }
   if (step.kind === 'gate') {
     const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
@@ -997,22 +1032,7 @@ async function pollStep(store, step, row, { io, now }) {
 function goTo(store, trip, version, target, handoff, now) {
   const order = new Map(version.steps.map((s, n) => [s.id, n]))
   for (const row of rowsOf(store, trip.id)) {
-    if (row.status !== 'stale' && order.get(row.stepId) >= order.get(target)) {
-      // A job still working on a step that starts over is let go of.
-      if (row.status === 'working' && row.jobId) {
-        const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
-        if (job && !['done', 'cancelled'].includes(job.status)) patchJob(store, job.id, { status: 'cancelled' }, { now, actor: ENGINE })
-      }
-      if (row.status === 'working' && row.cardId) {
-        const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
-        if (card?.status === 'pending') store.put('cards', { ...card, status: 'cancelled', result: { outcome: 'withdrawn' }, resolvedAt: iso(now), updatedAt: iso(now) }, { position: store.row('SELECT position FROM cards WHERE id = ?', card.id).position })
-      }
-      if (row.status === 'working' && row.childTripId) {
-        const child = store.object('SELECT raw FROM trips WHERE id = ?', row.childTripId)
-        if (child && MOVING.includes(child.status)) putTrip(store, { ...child, status: 'stopped', reason: 'Its step started over', endedAt: iso(now) }, now)
-      }
-      putRow(store, { ...row, status: 'stale', staleAt: iso(now) }, now)
-    }
+    if (row.status !== 'stale' && row.status !== 'retried' && order.get(row.stepId) >= order.get(target)) letGo(store, row, now)
   }
   // A step that makes a commit goes on from the last one a passing try of it left, whoever sent the work back.
   const step = version.steps.find((s) => s.id === target)
@@ -1020,11 +1040,37 @@ function goTo(store, trip, version, target, handoff, now) {
   return { ...trip, current: target, handoff: { step: target, ...handoff, ...(base ? { base } : {}) } }
 }
 
+/** A try that will not be read any more: the job, card or inner trip still at work on it is let go of, and it is dropped. */
+function letGo(store, row, now) {
+  // A job still working on a step that starts over is let go of.
+  if (row.status === 'working' && row.jobId) {
+    const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
+    if (job && !['done', 'cancelled'].includes(job.status)) patchJob(store, job.id, { status: 'cancelled' }, { now, actor: ENGINE })
+  }
+  if (row.status === 'working' && row.cardId) {
+    const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
+    if (card?.status === 'pending') store.put('cards', { ...card, status: 'cancelled', result: { outcome: 'withdrawn' }, resolvedAt: iso(now), updatedAt: iso(now) }, { position: store.row('SELECT position FROM cards WHERE id = ?', card.id).position })
+  }
+  if (row.status === 'working' && row.childTripId) {
+    const child = store.object('SELECT raw FROM trips WHERE id = ?', row.childTripId)
+    if (child && MOVING.includes(child.status)) putTrip(store, { ...child, status: 'stopped', reason: 'Its step started over', endedAt: iso(now) }, now)
+  }
+  putRow(store, { ...row, status: 'stale', staleAt: iso(now) }, now)
+}
+
+/**
+ * A trip that stops: what is still at work or waiting is let go of; every try that ended keeps what it left, so a
+ * replay from a later step reads it and nothing before that step runs again.
+ */
+function letGoOfAll(store, trip, now) {
+  for (const row of rowsOf(store, trip.id)) if (row.status === 'working' || row.status === 'waiting') letGo(store, row, now)
+}
+
 /** A trip that ends here: every step at work is let go of, the request is stopped, and the reason is kept. */
 function stopped(store, trip, version, reason, now) {
-  const after = goTo(store, trip, version, version.steps[0].id, {}, now)
+  letGoOfAll(store, trip, now)
   if (!trip.parentTripId) putRequest(store, { ...requestOr404(store, trip.requestId), status: 'stopped' }, now)
-  return { ...after, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
+  return { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
 }
 
 /**
@@ -1060,7 +1106,7 @@ function route(store, trip, version, step, row, outcome, now) {
     const reason = row.snapshot.findings || 'Not landed'
     const target = version.steps.find((s) => s.id === refused.reviewStep)?.id || version.steps.find((s) => s.ruling)?.id
     if (!target) return { ...trip, status: 'stuck', reason: words(reason, 500) }
-    const tries = store.row('SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ?', trip.id, target).n
+    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, target).n
     if (tries >= (Number(version.maxTries) || MAX_TRIES)) return { ...trip, status: 'stuck', reason: words(`${reason.split('\n')[0]} "${target}" was already tried ${tries} times.`, 500) }
     return goTo(store, trip, version, target, refused.reviewStep === target ? {} : { findings: reason }, now)
   }
@@ -1083,7 +1129,7 @@ function route(store, trip, version, step, row, outcome, now) {
   // Going back to a step tried as often as a trip may: the trip stops trying and waits for a person.
   if (outcome === 'fail' && order.indexOf(line.to) <= order.indexOf(step.id)) {
     const most = Number(version.maxTries) || MAX_TRIES
-    const tries = store.row('SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ?', trip.id, line.to).n
+    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, line.to).n
     if (tries >= most) return { ...trip, status: 'stuck', reason: words(`"${line.to}" was tried ${tries} times and "${step.id}" still failed: ${findings}`, 500) }
   }
   const back = outcome === 'fail' && order.indexOf(line.to) <= order.indexOf(step.id) && line.rounds
@@ -1127,6 +1173,8 @@ function finish(store, trip, request, now) {
     const step = versionOf(store, trip.trackId, trip.version)?.steps.find((s) => s.id === row.stepId)
     const old = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!step?.leaves.includes('commit') || old?.status !== 'done') continue
+    if (effectOf(store, `${row.id}:superseded`)) continue
+    keepEffect(store, `${row.id}:superseded`, { tripId: trip.id, rowId: row.id, kind: 'comment', result: { jobId: old.id } }, now)
     addComment(store, old.id, { body: `Superseded: a later round of this request landed in ${trip.commit ? `main (${String(trip.commit).slice(0, 12)})` : 'main'}. This round's branch is kept as it is.` }, { now, actor: ENGINE, quiet: true })
     patchJob(store, old.id, { status: 'cancelled' }, { now, actor: ENGINE })
   }
@@ -1154,7 +1202,7 @@ async function moveTrip(store, tripId, ctx) {
   const step = version.steps.find((s) => s.id === trip.current)
   let row = latestRow(store, trip.id, step.id)
   if (!row) {
-    const tries = store.row('SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ?', trip.id, step.id).n
+    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, step.id).n
     const handed = trip.handoff?.step === step.id ? trip.handoff : {}
     const inputs = {}
     for (const name of HANDED) if (handed[name]) inputs[name] = words(handed[name], VALUE_CHARS)
@@ -1164,6 +1212,8 @@ async function moveTrip(store, tripId, ctx) {
     trip = tripOr404(store, trip.id)
   }
   if (row.status === 'waiting') {
+    // A try that is a retry waits out its backoff.
+    if (row.notBefore && Date.parse(row.notBefore) > now) return false
     const values = valuesOf(store, trip)
     const missing = step.needs.filter((n) => values[n] === undefined && row.inputs?.[n] === undefined)
     if (missing.length) {
@@ -1193,8 +1243,16 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'working') {
     const result = await pollStep(store, step, row, ctx)
     if (!result) return false
-    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}) }
+    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
+    if (step.kind === 'script' && row.folder) takeScriptEffects(store, path.join(path.dirname(row.folder), 'effects.json'), { tripId: trip.id, rowId: row.id }, now)
+    // A failure the step's retry rule covers is tried again after its backoff, as the same round, before any line is taken.
+    const again = row.status === 'failed' ? retryAfter(version, step, row, now) : null
+    if (again) {
+      putRow(store, { ...row, status: 'retried', retry: { attempt: again.attempt, waitSec: again.waitSec } }, now)
+      putRow(store, { id: randomUUID(), tripId: trip.id, requestId: request.id, stepId: step.id, kind: step.kind, title: step.title, try: row.try, attempt: again.attempt, notBefore: again.notBefore, status: 'waiting', inputs: row.inputs || {}, snapshot: null, createdAt: iso(now) }, now)
+      return false
+    }
     putRow(store, row, now)
     if (step.onlyFor === 'public') recordReview(store, request, trip, step, row, now)
   }
@@ -1242,13 +1300,13 @@ export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(
  */
 export function settleLeftovers(store, { now = Date.now() } = {}) {
   const settled = []
-  const ended = store.objects("SELECT ts.raw AS raw FROM trip_steps ts JOIN jobs j ON j.id = ts.job_id WHERE ts.status IN ('passed', 'failed', 'stale') AND j.status NOT IN ('done', 'cancelled')")
+  const ended = store.objects("SELECT ts.raw AS raw FROM trip_steps ts JOIN jobs j ON j.id = ts.job_id WHERE ts.status IN ('passed', 'failed', 'stale', 'retried') AND j.status NOT IN ('done', 'cancelled')")
   for (const row of ended) {
     const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!job || ['done', 'cancelled'].includes(job.status)) continue
     // A job sent back for another round is at work again under a newer try: it is not left over.
     if (store.row("SELECT id FROM trip_steps WHERE job_id = ? AND status IN ('working', 'waiting') LIMIT 1", job.id)) continue
-    const why = row.status === 'passed' ? 'its round passed' : row.status === 'stale' ? 'the work went back to an earlier step' : `its round ended NOT MET${row.snapshot?.findings ? `: ${words(String(row.snapshot.findings).split('\n')[0], 300)}` : ''}`
+    const why = row.status === 'passed' ? 'its round passed' : row.status === 'retried' ? 'the step is being tried again' : row.status === 'stale' ? 'the work went back to an earlier step' : `its round ended NOT MET${row.snapshot?.findings ? `: ${words(String(row.snapshot.findings).split('\n')[0], 300)}` : ''}`
     addComment(store, job.id, { body: `Closed by the track: ${why}. The track goes on in a later round or step; this job holds nothing more to do.` }, { now, actor: ENGINE, quiet: true })
     patchJob(store, job.id, { status: 'cancelled' }, { now, actor: ENGINE })
     settled.push(job.identifier)
@@ -1300,10 +1358,9 @@ export function stopTrip(store, tripId, { now = Date.now(), actor, reason = '' }
   ownerOnly(actor, 'stops a trip')
   const trip = tripOr404(store, tripId)
   if (['done', 'stopped'].includes(trip.status)) throw new Refused(409, `This trip is already ${trip.status}`)
-  const version = versionOf(store, trip.trackId, trip.version)
-  // Every step still working is let go of, as on a rerun from the first step, but nothing starts again.
-  const after = goTo(store, trip, version, version.steps[0].id, {}, now)
-  putTrip(store, { ...after, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500) || 'Stopped by the owner', endedAt: iso(now) }, now)
+  // Every step still working is let go of and nothing starts again; what the steps that ended left is kept for a replay.
+  letGoOfAll(store, trip, now)
+  putTrip(store, { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500) || 'Stopped by the owner', endedAt: iso(now) }, now)
   if (!trip.parentTripId) {
     const request = requestOr404(store, trip.requestId)
     putRequest(store, { ...request, status: 'stopped' }, now)
@@ -1327,6 +1384,7 @@ export function rerunTrip(store, tripId, body = {}, { now = Date.now(), actor } 
   const found = words(body.findings, VALUE_CHARS)
   const next = goTo(store, trip, version, step.id, { ...(said ? { note: said } : {}), ...(found ? { findings: found } : {}) }, now)
   putTrip(store, { ...next, status: 'running', reason: '', endedAt: null, pausedAt: null, reruns: (trip.reruns || 0) + 1 }, now)
+  journal(store, { tripId: trip.id, stepId: step.id }, 'replayed', { from: trip.status, note: said || '', by: actor?.agent ? { agent: actor.agent } : { user: actor?.user || '' } }, now)
   if (reopened && !trip.parentTripId) {
     const request = requestOr404(store, trip.requestId)
     if (request.status !== 'working') putRequest(store, { ...request, status: 'working', finishedAt: null }, now)
@@ -1334,6 +1392,20 @@ export function rerunTrip(store, tripId, body = {}, { now = Date.now(), actor } 
     if (job && ['done', 'cancelled', 'blocked'].includes(job.status)) patchJob(store, job.id, { status: 'in_progress' }, { now, actor: ENGINE })
   }
   return tripOr404(store, tripId)
+}
+
+/**
+ * Replay a request from a step: its newest trip runs again from there (a failed, stuck or stopped one opens again),
+ * keeping what every step before it left, so nothing before it runs or is paid for again, and no side effect of a
+ * step before it is had twice. Named by the request, or by its job (LH-12).
+ */
+export function replayRequest(store, ref, body = {}, ctx = {}) {
+  const request = store.object('SELECT raw FROM requests WHERE id = ?', ref)
+    || store.object('SELECT r.raw AS raw FROM requests r JOIN jobs j ON j.id = r.job_id WHERE j.id = ? OR j.identifier = ? ORDER BY r.created_at DESC LIMIT 1', ref, ref)
+  if (!request) throw new Refused(404, 'Request not found')
+  const trip = store.objects('SELECT raw FROM trips WHERE request_id = ? AND parent_trip_id IS NULL ORDER BY created_at DESC LIMIT 1', request.id)[0]
+  if (!trip) throw new Refused(409, 'This request has no trip to replay')
+  return rerunTrip(store, trip.id, body, ctx)
 }
 
 /**
@@ -1400,7 +1472,7 @@ export function tripView(store, tripId) {
   const rows = rowsOf(store, trip.id).map((row) => ({ ...row, cost: costOfRow(store, row) }))
   const steps = version.steps.map((step) => {
     const tries = rows.filter((r) => r.stepId === step.id)
-    const live = tries.filter((r) => r.status !== 'stale').at(-1) || null
+    const live = tries.filter((r) => r.status !== 'stale' && r.status !== 'retried').at(-1) || null
     return { ...step, state: live?.status || (trip.current === step.id && trip.status === 'running' ? 'waiting' : 'not-started'), latest: live, tries, cost: tries.reduce((sum, r) => addCost(sum, r.cost), { ...ZERO }) }
   })
   const children = store.rows('SELECT id FROM trips WHERE parent_trip_id = ?', trip.id).map((r) => r.id)
@@ -1450,6 +1522,7 @@ export const TRACK_WRITES = [
   route_('POST', `/trips/${one}/resume`, (s, p, b, c) => [200, resumeTrip(s, p[0], c)]),
   route_('POST', `/trips/${one}/stop`, (s, p, b, c) => [200, stopTrip(s, p[0], { ...c, reason: b.reason })]),
   route_('POST', `/trips/${one}/rerun`, (s, p, b, c) => [200, rerunTrip(s, p[0], b, c)]),
+  route_('POST', `/requests/${one}/replay`, (s, p, b, c) => [200, replayRequest(s, p[0], b, c)]),
   route_('POST', `/trips/${one}/gate`, (s, p, b, c) => [200, answerGate(s, p[0], b, c)]),
 ]
 
@@ -1459,6 +1532,8 @@ const READS = [
   [`/companies/${one}/requests`, (s, p, q) => listRequests(s, p[0], q)],
   [`/requests/${one}`, (s, p) => getRequest(s, p[0])],
   [`/trips/${one}`, (s, p) => tripView(s, p[0])],
+  // The step journal and the side effects a trip had, by key (journal.mjs).
+  [`/trips/${one}/journal`, (s, p) => ({ journal: journalOf(s, p[0]), effects: effectsOf(s, p[0]) })],
 ].map(([pattern, act]) => [new RegExp(`^${pattern}$`), act])
 
 /** The answer for a track path, or null when it is not one. */
