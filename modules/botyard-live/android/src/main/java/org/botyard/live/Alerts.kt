@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -17,6 +18,7 @@ object Alerts {
   const val STATUS_CHANNEL = "botyard-status"
   const val DECISION_CHANNEL = "botyard-decisions"
   const val STATUS_ID = 4201
+  const val REPLY = "reply"
   private const val GROUP = "botyard-decisions"
 
   fun channels(context: Context) {
@@ -65,7 +67,23 @@ object Alerts {
 
   fun idOf(key: String) = key.hashCode() and 0x7fffffff
 
-  /** One decision's alert: its words; a tap opens the app. */
+  private fun answer(context: Context, d: JSONObject, verb: String, label: String, option: String = "", reply: Boolean = false): Notification.Action {
+    val intent = Intent(context, AnswerActivity::class.java)
+      .setAction("org.botyard.live.ANSWER.${d.getString("key")}.$verb.$option")
+      .putExtra("decision", d.toString())
+      .putExtra("verb", verb)
+      .putExtra("option", option)
+      .putExtra("label", label)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+    // A reply's text is written into the intent by the system, so that one must stay mutable.
+    val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (reply && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+    val pending = PendingIntent.getActivity(context, (d.getString("key") + verb + option).hashCode(), intent, flags)
+    val action = Notification.Action.Builder(null, label, pending)
+    if (reply) action.addRemoteInput(RemoteInput.Builder(REPLY).setLabel("Why not?").build())
+    return action.build()
+  }
+
+  /** One decision's alert: its words, and the answers it can take here. */
   fun decision(context: Context, d: JSONObject, note: String = ""): Notification {
     val kind = d.optString("kind")
     val b = builder(context, DECISION_CHANNEL)
@@ -77,6 +95,25 @@ object Alerts {
       .setAutoCancel(true)
       .setGroup(GROUP)
       .setContentIntent(openApp(context, idOf(d.getString("key"))))
+    if (kind == "approval" || kind == "confirm") {
+      b.addAction(answer(context, d, "yes", d.optString("yes", "Yes")))
+      b.addAction(answer(context, d, "no", d.optString("no", "No")))
+      b.addAction(answer(context, d, "no", "${d.optString("no", "No")}, saying why", reply = true))
+    } else {
+      val options = d.optJSONArray("options")
+      if (options != null) for (i in 0 until minOf(3, options.length())) {
+        val o = options.getJSONObject(i)
+        b.addAction(answer(context, d, "pick", o.getString("label"), o.getString("id")))
+      }
+    }
     return b.build()
+  }
+
+  /** A short word after an answer went in; it goes away by itself. */
+  fun done(context: Context, key: String, text: String) {
+    val n = builder(context, DECISION_CHANNEL).setSmallIcon(icon(context)).setContentTitle(text).setAutoCancel(true)
+      .setGroup(GROUP).setOnlyAlertOnce(true)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) n.setTimeoutAfter(4_000)
+    context.getSystemService(NotificationManager::class.java).notify(idOf(key), n.build())
   }
 }
