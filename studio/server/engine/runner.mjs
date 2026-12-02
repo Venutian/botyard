@@ -26,6 +26,7 @@ import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
 import { sandboxSettings } from './sandbox.mjs'
+import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { guardRun } from './guard.mjs'
 import { forReplay } from './evals.mjs'
@@ -392,6 +393,9 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     HOME: env.HOME || (process.platform === 'win32' ? env.USERPROFILE : undefined), PATH: pathOf(env) || undefined, LANG: env.LANG || 'C.UTF-8', USER: env.USER, SHELL: env.SHELL, SSH_AUTH_SOCK: env.SSH_AUTH_SOCK, XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR, DISPLAY: env.DISPLAY, WAYLAND_DISPLAY: env.WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS,
     // Git wrapper configuration (read by crew/agy-bin/git).
     BOTYARD_GIT_ALLOW: env.BOTYARD_GIT_ALLOW, BOTYARD_GIT_MAIN_ONLY: env.BOTYARD_GIT_MAIN_ONLY,
+    // Who its commits are signed as: its first name and the yard's address, through the environment only, never a
+    // `git config` (git-identity.mjs). A bot's own settings may name another.
+    ...identityEnv(agent.name, yardIdentity({ env })),
     ...toolEnv,
     // A free-model bot gets the providers' keys the owner pasted on the setup page; its own variables win.
     ...(agent.adapterType === 'opencode_local' ? providerKeys(dataDir) : {}),

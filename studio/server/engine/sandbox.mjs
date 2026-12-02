@@ -265,6 +265,11 @@ export function sandboxPlan(input, deps = {}) {
     way(p)
     words.push(kind === 'w' ? '--bind' : '--ro-bind', p, p)
   }
+  // The repository's shared config stays read-only: a worktree shares it with the main checkout, so a run's
+  // `git config user.name` would change who everyone in that repository commits as (git-identity.mjs). The rest of
+  // the git folder stays writable for commits, and the worktree's own config (`git config --worktree`) too.
+  const shared = git ? path.join(canon(git), 'config') : ''
+  if (shared && exists(shared) && [...write].some((w) => inside(shared, w))) words.push('--ro-bind', shared, shared)
   for (const p of hidden) way(p)
   for (const p of hidden) words.push(...(isDir(p) ? ['--perms', '0555', '--tmpfs', p] : ['--ro-bind', '/dev/null', p]))
   // The session bus, when opened: only its socket is put back, not the rest of the session's folder.
@@ -277,7 +282,7 @@ export function sandboxPlan(input, deps = {}) {
   // The ways out of the run through the desktop session are not passed in.
   const outEnv = { ...env }
   for (const key of ['SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'GNOME_KEYRING_CONTROL', ...(settings.sessionBus ? [] : ['DBUS_SESSION_BUS_ADDRESS'])]) delete outEnv[key]
-  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
+  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
 }
 
 /** The one line a run's record carries about how it was held. */

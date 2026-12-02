@@ -28,6 +28,7 @@ import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { storeFile } from '../engine/names.mjs'
 import { runSettings } from '../engine/boundary.mjs'
 import { probeFile, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
+import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -249,8 +250,41 @@ export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), 
   },
 })
 
+/** Every project folder the store knows, read-only. */
+async function projectFolders(file) {
+  if (!fs.existsSync(file)) return []
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return db.prepare('SELECT cwd FROM project_workspaces').all().map((r) => r.cwd).filter(Boolean)
+  } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * No project repo signs commits as someone else (engine/git-identity.mjs): a repository's own user.name or user.email
+ * that differs from the yard's is what a bot's `git config` left there, and it changes who everyone in that repo
+ * commits as, the owner included. No AI: git's own config, read.
+ */
+export const gitIdentityProbe = ({ folders = () => projectFolders(storeFile(dataDir())), yard = () => yardIdentity() } = {}) => ({
+  id: 'git-identity', title: 'Commit identity of the project repos', ms: 10_000,
+  run: async () => {
+    const title = 'Commit identity of the project repos'
+    const who = yard()
+    if (!who.email && !who.name) return row('git-identity', title, 'not_checked', 'The yard has no commit identity: your global git user.name and user.email are not set.', 'Set them: git config --global user.name "Your Name" and git config --global user.email "you@example.com" (a GitHub no-reply address keeps yours private).')
+    const list = await folders()
+    const bad = driftedRepos(list, who)
+    const yardText = `${who.name || '(any name)'} <${who.email || 'any address'}>`
+    if (!bad.length) return row('git-identity', title, 'ready', `${list.length ? 'No project repo' : 'No project yet'} sets a commit identity other than the yard's, ${yardText}. Bots sign through their run's environment.`)
+    const differs = (b) => [b.name && who.name && b.name !== who.name ? `config user.name "${who.name}"` : '', b.email && who.email && b.email.toLowerCase() !== who.email.toLowerCase() ? `config user.email "${who.email}"` : ''].filter(Boolean)
+    const fix = bad.map((b) => differs(b).map((c) => `git -C ${b.repo} ${c}`).join(' && ')).join('; ')
+    return row('git-identity', title, 'needs_setup', `${bad.length} repo${bad.length === 1 ? '' : 's'} commit${bad.length === 1 ? 's' : ''} as someone else, for everyone working in ${bad.length === 1 ? 'it' : 'them'}: ${bad.map((b) => `${b.repo} (${b.name || who.name} <${b.email || who.email}>)`).join(', ')}. The yard's identity is ${yardText}.`, `Set it back: ${fix}. Bots never need a repo's user.* (they sign through their environment); a setting of a run's own goes in its worktree's config.`)
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), sandboxProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), sandboxProbe(), gitIdentityProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

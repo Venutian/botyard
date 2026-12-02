@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, signalUnit } from './boundary.mjs'
 import { canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
+import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
 const BOTYARD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -58,9 +59,22 @@ let sweeping = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
+/**
+ * The repository's shared git identity as the run found it (git-identity.mjs). The sandbox keeps that file read-only;
+ * a run without it (no bubblewrap, switched off, another system) has any user.* change it made put back at its end.
+ */
+let gitConfig = ''
+let gitIdentity = null
+try { gitConfig = sharedConfigOf(spec.cwd); if (gitConfig && fs.existsSync(gitConfig)) gitIdentity = identityIn(gitConfig) } catch { gitIdentity = null }
 function finish(exitCode, signal, error = '') {
   if (ended) return
   ended = true
+  if (gitIdentity) {
+    try {
+      const back = putBack(gitConfig, gitIdentity)
+      if (back.length) write('stderr', `Botyard put back the repository's shared git identity this run changed (${back.join('; ')}). A run signs its commits through its environment; a setting of its own goes in its worktree's config (git config --worktree).\n`)
+    } catch { /* the repository went away */ }
+  }
   const result = { runId: spec.runId, exitCode, signal: signal || null, timedOut, cancelled, error, startedAt, finishedAt: new Date().toISOString(), logBytes: bytes, unit, hidden: hidden.length, ...(unbounded ? { unbounded } : {}), ...(held ? { sandbox: held, sandboxed: heldBy } : {}) }
   log.end(() => {
     // The result is written first, so the engine books the run at once; the scope is ended after.
