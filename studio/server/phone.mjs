@@ -48,6 +48,7 @@ import {
 } from './lib/engine.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot, startPreviews } from './lib/previews.mjs'
 import { artifactList, documentRevisions, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
+import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { liveSessions as readLiveSessions } from './lib/sessions.mjs'
 import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
 import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
@@ -99,6 +100,26 @@ function sendImage(res, { type, bytes }) {
     'X-Content-Type-Options': 'nosniff',
   })
   res.end(bytes)
+}
+
+/** A file of a project folder, read in place: the route checked the path before anything was opened. */
+const projectFile = (root, rel) => ({ ...locateProjectFile({ root, path: rel }), download: true })
+
+/** The small picture for the library's grid: made here when it is a PNG, the file itself otherwise. */
+const projectThumb = (root, rel) => readThumb(locateProjectFile({ root, path: rel }))
+
+/** A file's bytes, the whole of it or the slice a `Range` header asked for (audio and video seek). */
+function sendFile(res, file, download, req) {
+  const head = { 'Content-Type': file.type, 'Cache-Control': 'max-age=300', 'X-Content-Type-Options': 'nosniff' }
+  if (download) head['Content-Disposition'] = 'attachment'
+  const asked = rangeOf(req?.headers?.range, file.size)
+  if (!asked) {
+    res.writeHead(416, { 'Content-Range': `bytes */${file.size}`, ...head })
+    return res.end()
+  }
+  const bytes = readSlice(file, asked)
+  res.writeHead(asked.whole ? 200 : 206, { ...head, 'Content-Length': bytes.length, ...(asked.whole ? {} : { 'Content-Range': `bytes ${asked.start}-${asked.end}/${file.size}`, 'Accept-Ranges': 'bytes' }) })
+  return res.end(bytes)
 }
 
 /** The address the app reached this PC on, so links it gets back work from wherever it is. */
@@ -727,6 +748,11 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       }
       if (pathname === '/v1/timers' && req.method === 'GET') return send(res, 200, { timers: await timers() })
       if (pathname === '/v1/library' && req.method === 'GET') return send(res, 200, await artifactList({ cursor: q('cursor'), kind: q('kind') || 'all', ...options }))
+      // The projects' own files: the art, voice and sound folders, read in place through a path-checked
+      // route (lib/project-files.mjs). The phone plays them straight off the disk, a range at a time.
+      if (pathname === '/v1/library/files' && req.method === 'GET') return send(res, 200, projectFiles({ cursor: q('cursor'), kind: q('kind') || 'all', q: q('q'), project: q('project'), refresh: q('refresh') }))
+      if (pathname === '/v1/library/file' && req.method === 'GET') return sendFile(res, projectFile(q('root'), q('path')), q('download'), req)
+      if (pathname === '/v1/library/thumb' && req.method === 'GET') return sendFile(res, projectThumb(q('root'), q('path')), '', req)
       // Connectors: what is connected and who may use it. Adding one and signing in happen on the PC,
       // where the service sends the owner back to.
       if (pathname === '/v1/connectors' && req.method === 'GET') {

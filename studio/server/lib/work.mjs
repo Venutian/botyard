@@ -431,7 +431,7 @@ const CURSOR = /^[A-Za-z0-9_=-]{1,400}$/
 /** What the crew made, newest first: pictures, files and documents, each with its job. */
 export async function artifactList({ cursor = '', kind = 'all', ...options } = {}) {
   if (cursor && !CURSOR.test(cursor)) throw new EngineError(400, 'That is not a page')
-  if (!['all', 'image', 'document', 'file', 'text', 'video'].includes(kind)) throw new EngineError(400, 'That is not a kind of file')
+  if (!['all', 'image', 'audio', 'document', 'file', 'text', 'video'].includes(kind)) throw new EngineError(400, 'That is not a kind of file')
   const id = await companyId(options)
   const q = new URLSearchParams({ limit: String(ARTIFACTS_PAGE), kind, ...(cursor ? { cursor } : {}) })
   const [page, n] = await Promise.all([

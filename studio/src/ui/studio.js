@@ -26,7 +26,7 @@ import { FeedView, feedFrameHtml } from './run-feed.js'
 import { usageHtml } from './usage.js'
 import { chipLevel, chipText, runningHtml } from './running.js'
 import { connectorNewScreen, connectorScreen, connectorsScreen } from './studio-connect.js'
-import { changesHtml, docHistory, jobScreen, jobsScreen, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
+import { changesHtml, docHistory, filesScreen, jobScreen, jobsScreen, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
 import './lightbox.js'
 import './shape.css'
 import { shapeMethods } from './studio-shape-acts.js'
@@ -715,6 +715,7 @@ export class Studio {
       const part = e.target.dataset.part
       if (this._shapeSubmit(e.target)) return
       if (part === 'jobs-filter') { this._jobs.filter.q = e.target.elements.q.value.trim(); this._jobs.page = 0; return this._loadJobs(true) }
+      if (part === 'files-filter' && this._files) return this._filesFilter({ q: e.target.elements.q.value.trim() })
       if (part === 'job-edit') return this._saveJob(e.target)
       if (part === 'routine-add') return this._addRoutine(e.target)
       if (part === 'goal') return this._saveGoal(e.target)
@@ -735,6 +736,7 @@ export class Studio {
       if (e.target.closest('[data-part="bot-edit"], [data-part="bot-add"], .when')) return
       if (['connector-level', 'connector-write', 'connector-owner'].includes(e.target.dataset.part)) return this._connectorAccess()
       if (e.target.dataset.part === 'skill-file' && this._skill) return this.openSkill(this._skill.id, e.target.value)
+      if (e.target.dataset.files === 'project') return this._filesFilter({ project: e.target.value })
       const pick = e.target.dataset.jobs
       if (pick) { this._jobs.filter[pick] = e.target.value; this._jobs.page = 0; return this._loadJobs() }
       const filter = e.target.closest('[data-filter]')?.dataset.filter
@@ -1970,15 +1972,53 @@ setView(view) {
 
   openLibrary(shelf = this._shelf || 'made') {
     this._shelf = shelf
-    this._openSheet('library', 'Library', shelf === 'skills' ? 'The skills the crew can be given' : 'What the crew made, newest first', { wide: true })
+    this._openSheet('library', 'Library', shelf === 'skills' ? 'The skills the crew can be given' : shelf === 'files' ? 'The art, voice and sound of every project, in its own folders' : 'What the crew made, newest first', { wide: true })
     this._reopen = () => this.openLibrary(shelf)
     const seq = ++this._sheetSeq
     if (shelf === 'skills') {
       this._fill('library', seq, () => call('/api/studio/skills'), ({ skills }) => { this._skills = skills; return skillsScreen(skills) })
       return
     }
+    if (shelf === 'files') { this._files = { kind: 'all', q: '', project: '', items: [], next: '' }; this._loadFiles(); return }
     this._made = { items: [], next: '' }
     this._fill('library', seq, () => call('/api/studio/artifacts'), (page) => { this._made = { items: page.items, next: page.next }; return madeScreen(page.items, { more: Boolean(page.next) }) })
+  }
+
+  /** The projects' own files: a page of them, kept so More, a filter or a search carries on from here. */
+  _loadFiles() {
+    const col = this._colOf('library')
+    if (!col || !this._files) return
+    const { kind, q, project, items, next } = this._files
+    const seq = ++this._sheetSeq
+    const url = new URLSearchParams({ kind, ...(q ? { q } : {}), ...(project ? { project } : {}), ...(next ? { cursor: next } : {}) })
+    this._fill('library', seq, () => call(`/api/studio/project-files?${url}`), (page) => {
+      this._files = { kind, q, project, items: next ? [...items, ...page.items] : page.items, next: page.next, projects: page.projects, kinds: page.kinds, roots: page.roots, total: page.total, builtAt: page.builtAt }
+      return filesScreen(this._files)
+    })
+  }
+
+  /** A kind chip, the project picker or the search box: the list starts again from the top. */
+  _filesFilter(changed) {
+    if (!this._files) return
+    Object.assign(this._files, changed, { items: [], next: '' })
+    this._loadFiles()
+  }
+
+  /** The play button on a voice line, a sound or music: it plays where it stands. */
+  _filesPlay(el) {
+    const track = el.closest('.pf-card')?.querySelector('audio, video')
+    if (!track) return
+    if (track.paused) track.play().catch(() => {})
+    else track.pause()
+  }
+
+  /** The set's back and forward buttons: the file beside this one in the same group plays instead. */
+  _filesStep(el) {
+    const card = el.closest('.pf-card')
+    const list = [...(card?.parentElement?.querySelectorAll('audio, video') || [])]
+    const at = list.indexOf(card?.querySelector('audio, video'))
+    const next = list[at + Number(el.dataset.by)]
+    if (next) { next.scrollIntoView({ block: 'center', behavior: 'smooth' }); next.play().catch(() => {}) }
   }
 
   async _madeMore() {
@@ -2817,6 +2857,10 @@ setView(view) {
     if (act === 'routine-remove') { this._routineRemove(id); return true }
     if (act === 'shelf') { this._stack = []; this.openLibrary(el.dataset.shelf); return true }
     if (act === 'made-more') { this._madeMore(); return true }
+    if (act === 'files-kind') { this._filesFilter({ kind: el.dataset.kind }); return true }
+    if (act === 'files-more') { this._loadFiles(); return true }
+    if (act === 'pf-play') { this._filesPlay(el); return true }
+    if (act === 'pf-step') { this._filesStep(el); return true }
     if (act === 'unclip') { el.previousElementSibling?.classList.remove('clip'); el.remove(); return true }
     if (act === 'open-skill') { this._go(() => this.openSkill(id)); return true }
     if (act === 'skill-edit') { this.openSkill(this._skill.id, this._skill.file.path, { editing: true }); return true }
