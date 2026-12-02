@@ -11,7 +11,7 @@ const v4 = (address) => ({ family: 'IPv4', internal: false, address })
 
 test('only 100.64.0.0/10 is a tailnet address', () => {
   for (const a of ['100.64.0.1', '100.101.102.103', '100.127.255.254']) assert.ok(isTailnetAddress(a), a)
-  for (const a of ['100.63.0.1', '100.128.0.1', '10.0.0.1', '192.168.1.2', '', null, '100.64.0']) assert.equal(isTailnetAddress(a), false, String(a))
+  for (const a of ['100.63.0.1', '100.128.0.1', '10.0.0.1', '192.168.1.2', '', null, '100.64.0']) assert.equal(isTailnetAddress(a), false, String(a)) // release-check: allow
 })
 
 test('the tailnet address is found, Tailscale\'s own interface first, and none when there is none', () => {

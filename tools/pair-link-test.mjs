@@ -56,6 +56,6 @@ console.log('pairing link tests pass')
   const got = parsePairLink(`botyard://connect?host=192.168.1.20%3A5288&code=${code}&tailnet=100.90.1.2%3A5288`)
   assert.equal(got.tailnet, '100.90.1.2:5288')
   assert.equal(parsePairLink(`botyard://connect?host=192.168.1.20%3A5288&code=${code}&tailnet=evil.example.com%3A80`).tailnet, undefined)
-  assert.equal(parsePairLink(`botyard://connect?host=192.168.1.20%3A5288&code=${code}&tailnet=100.200.1.2%3A5288`).tailnet, undefined)
+  assert.equal(parsePairLink(`botyard://connect?host=192.168.1.20%3A5288&code=${code}&tailnet=100.200.1.2%3A5288`).tailnet, undefined) // release-check: allow
 }
 console.log('pair-link tailnet: ok')

@@ -33,7 +33,7 @@ test('a new topic is long and random, and switching on makes one', () => {
 test('the settings refuse a guessable public topic, a password in the address, and never show the token', () => {
   const file = temp()
   assert.throws(() => writeNtfy(file, { topic: 'short' }), /24 letters/)
-  assert.throws(() => writeNtfy(file, { server: 'https://me:pw@ntfy.example.org' }), /no name or password/)
+  assert.throws(() => writeNtfy(file, { server: 'https://me:pw@ntfy.example.org' }), /no name or password/) // release-check: allow
   assert.throws(() => writeNtfy(file, { server: 'ftp://x' }), /address like/)
   const view = writeNtfy(file, { server: 'https://push.example.org/', topic: 'crew-pushes-01', token: 'tk_abc123', on: true })
   assert.equal(view.server, 'https://push.example.org')

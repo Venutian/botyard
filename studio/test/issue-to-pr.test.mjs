@@ -26,7 +26,7 @@ test('every project starts with both switches off, and a switch keeps the other 
 test('a project\'s repo is read from its github.com remote, and nothing else', () => {
   assert.equal(repoFromUrl('https://github.com/lighthouse/lamp.git'), 'lighthouse/lamp')
   assert.equal(repoFromUrl('git@github.com:lighthouse/lamp.git'), 'lighthouse/lamp')
-  assert.equal(repoFromUrl('https://x-access-token@github.com/lighthouse/lamp'), 'lighthouse/lamp')
+  assert.equal(repoFromUrl('https://x-access-token@github.com/lighthouse/lamp'), 'lighthouse/lamp') // release-check: allow
   assert.equal(repoFromUrl('https://gitlab.com/lighthouse/lamp.git'), '')
   assert.equal(repoFromUrl('https://github.com/lighthouse/lamp/extra'), '')
 })
