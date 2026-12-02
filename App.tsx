@@ -6,6 +6,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { claimDevice, connectFromLink, Connection, faceSource, getFaces, getFirstRun, hello, onPC } from './src/api';
 import { tooOld } from './src/door';
 import { holdsLink } from './src/pairLink';
+import { isTailnet } from './src/connection';
+import { openPlace } from './src/openLink';
 import { UpdateScreen } from './src/screens/Update';
 import { setSharedFaces } from './src/mascot/look';
 import { ChatBot } from './src/api';
@@ -22,22 +24,25 @@ import { SetupScreen } from './src/screens/Setup';
 import { leaving } from './src/ui/form';
 import { ChatScreen } from './src/screens/Chat';
 import { ConnectScreen } from './src/screens/Connect';
-import { CONNECTION_KEY, startNotifications, stopNotifications } from './src/notify';
+import { CONNECTION_KEY, liveConfig, startNotifications, stopNotifications } from './src/notify';
 import { ChangesScreen } from './src/screens/Changes';
 import { ReviewScreen } from './src/screens/Review';
 import { TrayScreen } from './src/screens/Tray';
+import { PushScreen } from './src/screens/Push';
 import { ReviewsScreen } from './src/screens/Reviews';
 import { HomeScreen } from './src/screens/Home';
 import { DevicesScreen } from './src/screens/Devices';
+import { ScreenScreen } from './src/screens/Screen';
 import { CardRulesScreen } from './src/screens/CardRules';
 import { RoutinesScreen } from './src/screens/Routines';
 import { TracksScreen } from './src/screens/Tracks';
 import { LaunchScreen } from './src/screens/Launch';
 import { TripScreen } from './src/screens/Trip';
+import { TripReviewScreen } from './src/screens/TripReview';
 import { JobScreen, NewJobScreen } from './src/screens/Job';
 import { ImprovementsScreen } from './src/screens/Improvements';
 import { EngramNoteScreen, EngramScreen } from './src/screens/Engram';
-import { OwnPageScreen } from './src/screens/OwnPage';
+import { OwnPageScreen, StatusScreen, TraceScreen } from './src/screens/OwnPage';
 import { ModelsScreen } from './src/screens/Models';
 import { BotsScreen } from './src/screens/Crew';
 import { JobsScreen } from './src/screens/Jobs';
@@ -150,8 +155,11 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'improvements' ? <ImprovementsScreen connection={connection} nav={nav} /> : null}
       {route.name === 'engram' ? <EngramScreen connection={connection} nav={nav} /> : null}
       {route.name === 'engramNote' ? <EngramNoteScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
+      {route.name === 'status' ? <StatusScreen connection={connection} nav={nav} /> : null}
       {route.name === 'own' ? <OwnPageScreen key={route.page} page={route.page} title={route.title} connection={connection} nav={nav} /> : null}
       {route.name === 'devices' ? <DevicesScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'push' ? <PushScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'screen' ? <ScreenScreen connection={connection} nav={nav} /> : null}
       {route.name === 'card-rules' ? <CardRulesScreen connection={connection} nav={nav} /> : null}
       {route.name === 'new' ? <NewJobScreen connection={connection} crew={crew} nav={nav} /> : null}
       {route.name === 'bot' ? <BotScreen key={route.botId} botId={route.botId} connection={connection} crew={crew} nav={nav} /> : null}
@@ -166,6 +174,8 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'tracks' ? <TracksScreen connection={connection} nav={nav} /> : null}
       {route.name === 'launch' ? <LaunchScreen connection={connection} nav={nav} product={route.product} /> : null}
       {route.name === 'trip' ? <TripScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
+      {route.name === 'trace' ? <TraceScreen key={`${route.run ?? ''}${route.trip ?? ''}`} run={route.run} trip={route.trip} connection={connection} nav={nav} /> : null}
+      {route.name === 'tripReview' ? <TripReviewScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
     </Animated.View>
   );
 }
@@ -202,6 +212,19 @@ function Studio({ connection, onForget }: { connection: Connection; onForget: ()
     offered.current = true;
     getFirstRun(connection).then((first) => first.show && setStack((current) => (current.length ? current : [{ name: 'firstRun' }]))).catch(() => undefined);
   }, [connection]);
+  // A tap on the home-screen widget or on a push opens `botyard://open/<place>` (src/openLink.ts).
+  useEffect(() => {
+    if (WEB) return;
+    const go = (url: string | null) => {
+      const place = openPlace(url);
+      if (!place) return;
+      if (place.tab) setTab(place.tab);
+      setStack(place.route ? [place.route] : []);
+    };
+    Linking.getInitialURL().then(go).catch(() => undefined);
+    const subscription = Linking.addEventListener('url', ({ url }) => go(url));
+    return () => subscription.remove();
+  }, []);
   // A job link in any message opens that job here.
   const openJob = useCallback((ref: string) => nav.push({ name: 'job', id: ref }), [nav]);
 
@@ -354,14 +377,15 @@ function Root() {
   useEffect(() => {
     if (WEB || !connection) return;
     let heard = false;
-    const ask = () => hello(connection).then(({ away, edge, features }) => {
+    const ask = () => hello(connection).then(({ away, tailnet, edge, features }) => {
       heard = true;
       // The edge only over HTTPS, so the key never crosses the internet readable.
       const cloud = edge && /^https:\/\/[a-z0-9.-]+$/.test(edge.host) && /^[0-9a-f]{64}$/.test(edge.gate) ? edge : undefined;
       const current = latest.current;
       // What the door can do is kept with the connection: the app signs its requests on home Wi-Fi once the door reads signatures.
-      if ((away ?? undefined) !== current?.away || JSON.stringify(cloud) !== JSON.stringify(current?.edge) || JSON.stringify(features) !== JSON.stringify(current?.features)) {
-        amend({ away: away ?? undefined, edge: cloud, features });
+      const tail = isTailnet(tailnet) ? (tailnet as string) : undefined;
+      if ((away ?? undefined) !== current?.away || tail !== current?.tailnet || JSON.stringify(cloud) !== JSON.stringify(current?.edge) || JSON.stringify(features) !== JSON.stringify(current?.features)) {
+        amend({ away: away ?? undefined, tailnet: tail, edge: cloud, features });
       }
     }).catch(() => undefined);
     ask();
@@ -373,11 +397,12 @@ function Root() {
     };
   }, [connection, amend]);
 
-  const paired = Boolean(connection);
+  // The live line gets the door's details again when a way or a feature changes, never on every render.
+  const doorDetails = connection ? liveConfig(connection) : '';
   useEffect(() => {
-    if (WEB || !paired) return;
-    (p.notify ? startNotifications() : stopNotifications()).catch(() => undefined);
-  }, [paired, p.notify]);
+    if (WEB || !ready) return;
+    (p.notify && doorDetails ? startNotifications(latest.current ?? undefined) : stopNotifications()).catch(() => undefined);
+  }, [ready, doorDetails, p.notify]);
 
   return (
     <View style={[styles.fill, { backgroundColor: t.app }]}>

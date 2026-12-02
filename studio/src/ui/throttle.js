@@ -10,6 +10,7 @@ const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&am
 
 export const LEVELS = ['sprint', 'run', 'jog', 'walk', 'crawl', 'stop']
 export const NAMES = { sprint: 'Sprint', run: 'Run', jog: 'Jog', walk: 'Walk', crawl: 'Crawl', stop: 'Stop' }
+export const UNKNOWN = "Pace unknown: can't read the setting"
 export const CONFIRM = 'Pause all heavy work and stop new builds? The lead bot and checks keep running. You can resume any time.'
 const STOP = '<svg class="ld-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>'
 // What each level means comes from the server (`about`, studio/server/lib/throttle.mjs SAYS), the one source the phone reads too.
@@ -23,7 +24,9 @@ export function throttleHtml(state, ui = {}) {
   const now = state?.now || ''
   const full = now === 'stop'
   // The line says what the buttons cannot: Stop's paused jobs, a day and night set apart, or what went wrong.
-  const split = Boolean(state?.day && state?.night && state.day !== state.night)
+  const unknown = !now
+  // The line always says the pace and what it means; an unreadable setting says so, in amber, never a blank.
+  const line = unknown ? UNKNOWN : state?.line || NAMES[now]
   const seg = LEVELS.map((id) => {
     const on = id === now
     return `<button type="button" role="radio" aria-checked="${on}" tabindex="${on || (!now && id === 'run') ? 0 : -1}" class="ld-seg ld-${id}${on ? ' on' : ''}" data-level="${id}" title="${esc(hint(state, id))}"${ui.busy ? ' aria-disabled="true"' : ''}>${id === 'stop' ? STOP : ''}<span>${NAMES[id]}</span></button>`
@@ -32,7 +35,7 @@ export function throttleHtml(state, ui = {}) {
   return `<span class="ld-label" id="ld-label" title="${esc(state?.labelSays || '')}">${esc(state?.label || 'Pace')}</span>
 <div class="ld-group${full ? ' is-full' : ''}" role="radiogroup" aria-labelledby="ld-label">${seg}</div>
 ${resume}<button type="button" class="ld-more" data-act="load-more" aria-expanded="${Boolean(ui.more)}" aria-controls="ld-pop" title="Set day and night apart" aria-label="Day and night settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
-<span class="ld-line" role="status" aria-live="polite" title="${esc(ui.error || state?.line || '')}">${esc(ui.error || (full || split || state?.note ? state?.line : '') || '')}</span>
+<span class="ld-line${unknown ? ' ld-unknown' : ''}" role="status" aria-live="polite" title="${esc(ui.error || line)}">${esc(ui.error || line)}</span>
 `
 }
 
@@ -66,7 +69,10 @@ export function mountThrottle(host, { call, layer = host, every = 30_000 } = {})
     layer.style.right = `${Math.max(8, Math.round(home.right - at.right))}px`
   }
   const refresh = async () => {
-    try { state = await call('/api/studio/throttle'); ui.error = '' } catch (err) { if (state) ui.error = err.message || 'The load could not be read' }
+    try { state = await call('/api/studio/throttle'); ui.error = '' } catch (err) {
+      if (state && !state.unknown) ui.error = err.message || 'The load could not be read'
+      else { state = { configured: true, now: '', unknown: true, line: UNKNOWN }; ui.error = '' }
+    }
     draw()
   }
   const set = async (level) => {

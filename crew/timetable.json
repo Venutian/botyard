@@ -89,6 +89,21 @@
       "on": true
     },
     {
+      "name": "github-issues",
+      "kind": "timer",
+      "what": "Turns labelled GitHub issues into jobs and posts each job's progress on its issue, for projects where you switched it on. Uses no AI.",
+      "command": [
+        "{node}",
+        "{repo}/studio/tools/github-issues.mjs"
+      ],
+      "cwd": "{repo}",
+      "every": "5m",
+      "after": "finish",
+      "first": "3m",
+      "limit": "5m",
+      "on": true
+    },
+    {
       "name": "free-scout",
       "kind": "timer",
       "what": "Looks for new free models every morning, tests them and adds the ones that work.",

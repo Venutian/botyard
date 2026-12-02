@@ -106,3 +106,29 @@ assert.equal(slim.blocks[1].items.length, 1)
 assert.equal(slim.blocks[2].quiet, true)
 assert.equal(slim.blocks[3].note, 'usual 5 kr')
 console.log('own view slim: ok')
+
+// A code change: files, hunks and coloured lines, cut to what the phone draws; anything odd in a line is left out.
+const change = readView({ blocks: [
+  { kind: 'diff', title: 'The change', files: [
+    { path: 'src/lamp.js', status: 'changed', added: 1, removed: 1, hunks: [{ header: '@@ -1,2 +1,2 @@', lines: [
+      { m: ' ', o: 1, n: 1, t: [['k', 'const'], ['', ' a = '], ['n', '1']] },
+      { m: '-', o: 2, n: null, t: [['s', "'red'"]] },
+      { m: '+', o: null, n: 2, t: [['s', "'amber'"], ['x', ' odd'], [1, 'num'], 'loose'] },
+      { m: '?', o: 3, n: 3, t: [] },
+    ] }] },
+    { path: '', hunks: [] },
+    { path: 'big.js', added: 4000, hunks: [{ header: '@@', lines: Array.from({ length: 4000 }, (_, i) => ({ m: '+', n: i + 1, t: [['', 'x'.repeat(500)]] })) }] },
+  ] },
+  { kind: 'diff', files: [] },
+] })
+assert.deepEqual(change.blocks.map((b) => b.kind), ['diff'])
+const [lamp, big] = change.blocks[0].files
+assert.equal(change.blocks[0].files.length, 2, 'a file needs a path')
+assert.deepEqual(lamp.hunks[0].lines.map((l) => l.m), [' ', '-', '+'], 'an unknown mark is left out')
+assert.deepEqual(lamp.hunks[0].lines[2].t, [['s', "'amber'"], ['', ' odd'], ['', 'num']], 'an unknown colour is plain; a piece that is not a pair is left out')
+assert.equal(lamp.hunks[0].lines[1].n, null)
+assert.equal(big.hunks[0].lines.length, 2997, 'past 3000 lines the rest is not drawn')
+assert.equal(big.cut, true)
+assert.equal(change.blocks[0].cut, true)
+assert.equal(big.hunks[0].lines[0].t[0][1].length, 400, 'a long line is cut')
+console.log('own view diff: ok')

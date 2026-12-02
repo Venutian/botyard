@@ -6,7 +6,7 @@ import {
 } from '../api';
 import { Crew, handsOf, leadOf, Nav } from '../crew';
 import { BotBadge } from '../mascot/BotBadge';
-import { portraitOf } from '../mascot/look';
+import { Portrait, portraitOf } from '../mascot/look';
 import { readable } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
@@ -152,13 +152,14 @@ export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Que
   );
 }
 
-export function ConfirmCard({ question, onAccept, onReject, busy }: { question: Extract<Question, { kind: 'confirm' }>; onAccept: () => void; onReject: () => void; busy: boolean }) {
+export function ConfirmCard({ question, onAccept, onReject, busy, onReview }: { question: Extract<Question, { kind: 'confirm' }>; onAccept: () => void; onReject: () => void; busy: boolean; onReview?: () => void }) {
   const { t } = useLook();
   return (
     <View style={[styles.question, { backgroundColor: t.card, borderColor: t.accent, borderWidth: t.hair }]}>
       <Txt size={12} weight={700} color={t.accentText}>Needs your yes or no</Txt>
       <Txt size={16} weight={600}>{question.title}</Txt>
       {question.prompt ? <Txt size={14} color={t.ink2}>{question.prompt}</Txt> : null}
+      {question.reviewTrip && onReview ? <Button label="Look at the change first" kind="quiet" onPress={onReview} /> : null}
       <View style={styles.pair}>
         <View style={styles.flex}><Button label={question.accept} onPress={onAccept} busy={busy} /></View>
         <View style={styles.flex}><Button label={question.reject} kind="danger" onPress={onReject} busy={busy} /></View>
@@ -244,7 +245,7 @@ function Doc({ doc, job, connection, onRestored }: { doc: JobMore['documents'][n
 }
 
 /** What the PC's job page has beyond the phone's first read: where it sits, documents, runs and cost. */
-function JobExtras({ more, nav, job, connection, onChange }: { more: JobMore; nav: Nav; job: string; connection: Connection; onChange: () => void }) {
+function JobExtras({ more, nav, job, connection, onChange, face }: { more: JobMore; nav: Nav; job: string; connection: Connection; onChange: () => void; face: (name?: string) => Portrait | null }) {
   const { t } = useLook();
   return (
     <>
@@ -265,7 +266,7 @@ function JobExtras({ more, nav, job, connection, onChange }: { more: JobMore; na
         <>
           <Label>{`Runs, ${more.runs.filter((r) => r.failed).length} failed`}</Label>
           <Group>
-            {more.runs.map((run, index) => <RunLine key={run.id} run={run} showBot last={index === more.runs.length - 1} onOpen={() => nav.push({ name: 'run', id: run.id })} />)}
+            {more.runs.map((run, index) => <RunLine key={run.id} run={run} showBot who={face(run.bot)} last={index === more.runs.length - 1} onOpen={() => nav.push({ name: 'run', id: run.id })} />)}
           </Group>
         </>
       ) : null}
@@ -336,6 +337,14 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
 
   const confirm = (title: string, message: string, label: string, work: () => Promise<unknown>) => ask(title, message, label, () => act(work), 'Keep going');
 
+  // Whose the job is, and whose each run was, drawn in the bot's own paint, the same colour the PC shows it in.
+  const faceOf = (name?: string) => {
+    if (!name) return null;
+    const bot = crew.bots?.find((b) => b.name === name);
+    return portraitOf(bot ?? { name }, bot ? p.bots[bot.id] : undefined);
+  };
+  const jobBot = job?.bot ? faceOf(job.bot) : null;
+
   const closed = job?.status === 'done' || job?.status === 'cancelled';
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
@@ -344,7 +353,13 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
         {!job ? (error ? <Txt color={t.bad}>{error}</Txt> : <ActivityIndicator color={t.accent} />) : (
           <>
             <Txt size={26} weight={700}>{job.title}</Txt>
-            <Txt size={14} color={t.ink2}>{[job.ref, STATUS_WORDS[job.status] ?? job.status, job.project, job.bot].filter(Boolean).join(', ')}</Txt>
+            {jobBot ? (
+              <View style={styles.head}>
+                <BotBadge who={jobBot} size={30} tag={false} />
+                <Txt size={13} weight={700} color={readable(jobBot.colour, [t.app, t.card], 4.5, t.dark ? '#ffffff' : '#000000')} numberOfLines={1} style={styles.flex}>{jobBot.name}</Txt>
+              </View>
+            ) : null}
+            <Txt size={14} color={t.ink2}>{[job.ref, STATUS_WORDS[job.status] ?? job.status, job.project].filter(Boolean).join(', ')}</Txt>
             <Words words={[STATUS_WORDS[job.status] ?? job.status]} />
 
             {more?.blockedBy.length ? (
@@ -375,7 +390,7 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
                 {question.kind === 'choice' ? (
                   <ChoiceCard question={question} busy={acting} onAnswer={(answers) => act(() => answerQuestion(connection, id, question.id, answers))} />
                 ) : (
-                  <ConfirmCard question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} />
+                  <ConfirmCard question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} onReview={question.reviewTrip ? () => nav.push({ name: 'tripReview', id: question.reviewTrip as string }) : undefined} />
                 )}
                 {/* "Always for this kind": the answer saved as a standing rule, after a look at what it would have answered. */}
                 <AlwaysFor question={question} connection={connection} jobId={id} busy={acting} onSaved={() => act(async () => undefined)} />
@@ -417,7 +432,7 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
             ) : null}
 
             {job.description ? <Markdown text={job.description} ink={t.ink} size={15} /> : null}
-            {more ? <JobExtras more={more} nav={nav} job={id} connection={connection} onChange={loadMore} /> : null}
+            {more ? <JobExtras more={more} nav={nav} job={id} connection={connection} onChange={loadMore} face={faceOf} /> : null}
             <Label>Updates</Label>
             {job.comments.length === 0 ? <Txt color={t.ink2}>No updates yet.</Txt> : null}
             {job.comments.map((comment) => {
@@ -454,6 +469,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   page: { gap: 12, paddingHorizontal: 18 },
   update: { alignItems: 'flex-start', flexDirection: 'row', gap: 8 },
+  head: { alignItems: 'center', flexDirection: 'row', gap: 8 },
   updateBody: { borderRadius: 16, flex: 1, gap: 4, padding: 12 },
   flex: { flex: 1 },
   play: { alignItems: 'center', borderRadius: 18, flexDirection: 'row', gap: 12, minHeight: 64, paddingHorizontal: 14, paddingVertical: 10 },

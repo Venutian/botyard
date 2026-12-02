@@ -884,6 +884,7 @@ def main():
     loops = Loops()
     looped = 0
     retried = 0
+    crashed = False
     # The session's context size at its last step end, whether it brings history from before this start, and the last
     # handover comment of this run (the state a fresh session after a context error starts from).
     size, carried, handed = 0, carries_session(args), None
@@ -1051,6 +1052,20 @@ def main():
                 prompt = guards.RETRY.format(why=failed[:80])
             loops = Loops()
             continue
+        # OpenCode itself crashed (the Bun runtime, a signal): it exits non-zero with no provider error. Ending the run
+        # here restarted the whole job and lost its tokens (week to 30 Nov: 8.0M wasted on 3 Fred runs). Once per run it
+        # goes on in the same session on the next model; a second crash fails the run as before.
+        if code and not failed and not ran_out and session and not crashed:
+            crashed = True
+            nxt, bots = next_working(fallback, bots, avoid_family=None)
+            if nxt:
+                note(f'The free builder crashed (exit {code}) on {model}; going on with {nxt}, same session')
+                sys.stderr.write(f'OpenCode exited with {code} on {model}; continuing the same session on {nxt}.\n')
+                args, model = with_model(args, nxt, session), nxt
+                claim(model)
+                prompt = CONTINUE
+                loops = Loops()
+                continue
         if not code:
             retried = 0
         # A run that ended on the provider's error (403 region, 429, a daily cap) is the model failing, not

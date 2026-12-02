@@ -1,18 +1,113 @@
-/** Shown instead of everything else when the PC's Botyard no longer answers an app this old. */
-import { Linking, StyleSheet, View } from 'react-native';
+/**
+ * Updating the phone app from Botyard's published releases (src/update.ts says whether one is newer).
+ *
+ * The app looks when it starts and again when it comes to the front after a few hours. A newer app shows as one
+ * small offer on Home; a press downloads the APK and hands it to Android's package installer, which asks the
+ * owner to confirm (and, the first time, to let Botyard install apps). The pairing is kept: it is the same app.
+ * The too-old screen below uses the same press, for when the PC's Botyard no longer answers this app.
+ */
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { APP_VERSION } from '../door';
 import { BotBadge } from '../mascot/BotBadge';
 import { portraitOf } from '../mascot/look';
 import { useLook } from '../theme/prefs';
 import { Button, Title, Txt } from '../ui/kit';
+import { Apk, newerApk } from '../update';
 
 const HOST = portraitOf({ name: 'Lead', role: 'lead' });
 const APP_PAGE = 'https://github.com/Venutian/botyard/releases/latest';
+const AGAIN_MS = 4 * 60 * 60 * 1000;
+const ANDROID = Platform.OS === 'android';
 
+// ── one look at the releases, shared by every screen that shows it ─────────────────────────
+
+type State = { apk: Apk | null; busy: boolean; progress: number; problem: string };
+let state: State = { apk: null, busy: false, progress: 0, problem: '' };
+let lookedAt = 0;
+const listeners = new Set<() => void>();
+const set = (change: Partial<State>) => {
+  state = { ...state, ...change };
+  listeners.forEach((tell) => tell());
+};
+const subscribe = (tell: () => void) => {
+  listeners.add(tell);
+  return () => { listeners.delete(tell); };
+};
+
+function look(force = false) {
+  if (!ANDROID || (!force && Date.now() - lookedAt < AGAIN_MS)) return;
+  lookedAt = Date.now();
+  newerApk(APP_VERSION).then((apk) => set({ apk }), () => { lookedAt = 0; });
+}
+
+/** Download the newer APK and open Android's installer on it. */
+async function install() {
+  const apk = state.apk;
+  if (!apk || state.busy) return;
+  set({ busy: true, progress: 0, problem: '' });
+  try {
+    const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+    const IntentLauncher = require('expo-intent-launcher') as typeof import('expo-intent-launcher');
+    const file = `${FileSystem.cacheDirectory}${apk.name}`;
+    const have = await FileSystem.getInfoAsync(file);
+    if (!have.exists || (apk.size && have.size !== apk.size)) {
+      const download = FileSystem.createDownloadResumable(apk.url, file, {}, ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
+        set({ progress: totalBytesExpectedToWrite > 0 ? totalBytesWritten / totalBytesExpectedToWrite : 0 });
+      });
+      const done = await download.downloadAsync();
+      if (!done || done.status !== 200) throw new Error('The download did not finish.');
+    }
+    await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+      data: await FileSystem.getContentUriAsync(file),
+      type: 'application/vnd.android.package-archive',
+      flags: 1, // FLAG_GRANT_READ_URI_PERMISSION: the installer may read the file
+    });
+    set({ busy: false });
+  } catch (err) {
+    set({ busy: false, problem: `${err instanceof Error ? err.message : String(err)} You can get it from the release page instead.` });
+  }
+}
+
+/** The newest published phone app when it is newer than this one, looked for at start and every few hours. */
+function useAppUpdate() {
+  const now = useSyncExternalStore(subscribe, () => state, () => state);
+  useEffect(() => {
+    look();
+    const front = AppState.addEventListener('change', (s) => s === 'active' && look());
+    return () => front.remove();
+  }, []);
+  return now;
+}
+
+const label = (s: State) => (s.busy ? (s.progress ? `Downloading ${Math.round(s.progress * 100)}%` : 'Downloading…') : `Install version ${s.apk?.version}`);
+
+/** One small offer on Home when a newer app is out; nothing otherwise. */
+export function UpdateOffer() {
+  const { t } = useLook();
+  const s = useAppUpdate();
+  const [later, setLater] = useState('');
+  if (!s.apk || later === s.apk.version) return null;
+  return (
+    <View style={[styles.offer, { backgroundColor: t.card, borderRadius: t.r.button }]}>
+      <Txt size={14} weight={600}>A newer Botyard app is out ({s.apk.version})</Txt>
+      <Txt size={13} color={t.ink2}>Android asks you to confirm the install. Your pairing is kept.</Txt>
+      {s.problem ? <Txt size={13} color={t.bad} accessibilityLiveRegion="polite">{s.problem}</Txt> : null}
+      <View style={styles.row}>
+        <Button label={label(s)} disabled={s.busy} onPress={install} />
+        {s.problem ? <Button label="Release page" kind="quiet" onPress={() => { Linking.openURL(APP_PAGE).catch(() => undefined); }} /> : <Button label="Later" kind="quiet" onPress={() => setLater(s.apk?.version || '')} />}
+      </View>
+    </View>
+  );
+}
+
+/** Shown instead of everything else when the PC's Botyard no longer answers an app this old. */
 export function UpdateScreen({ onAgain }: { onAgain: () => void }) {
   const { t } = useLook();
   const insets = useSafeAreaInsets();
+  const s = useAppUpdate();
+  useEffect(() => look(true), []);
   return (
     <View style={[styles.page, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 32 }]}>
       <View style={styles.hero}>
@@ -20,7 +115,9 @@ export function UpdateScreen({ onAgain }: { onAgain: () => void }) {
       </View>
       <Title>Update the app</Title>
       <Txt color={t.ink2}>This app (version {APP_VERSION}) is too old for the Botyard on your PC. Install the newest app, then open it again. Your pairing is kept.</Txt>
-      <Button label="Open the release page" onPress={() => { Linking.openURL(APP_PAGE).catch(() => undefined); }} />
+      {s.problem ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">{s.problem}</Txt> : null}
+      {s.apk ? <Button label={label(s)} disabled={s.busy} onPress={install} /> : null}
+      <Button label="Open the release page" kind={s.apk ? 'quiet' : 'primary'} onPress={() => { Linking.openURL(APP_PAGE).catch(() => undefined); }} />
       <Button label="Try again" kind="quiet" onPress={onAgain} />
     </View>
   );
@@ -29,4 +126,6 @@ export function UpdateScreen({ onAgain }: { onAgain: () => void }) {
 const styles = StyleSheet.create({
   page: { flex: 1, gap: 14, paddingHorizontal: 22 },
   hero: { alignItems: 'center', marginBottom: 12 },
+  offer: { gap: 6, marginTop: 12, padding: 14 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 },
 });

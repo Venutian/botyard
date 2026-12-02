@@ -8,7 +8,9 @@ import './marks-page.js'
 import './marks-record.js'
 import './tray.js'
 import './tracks.css'
+import './review.css'
 import './launch.css'
+import './status.css'
 import { CrewMap } from './crew-map.js'
 import { DESCRIBE } from './describe.js'
 import { BrainMap } from './brain-map.js'
@@ -16,7 +18,7 @@ import { claudeChip } from './usage.js'
 import { isDecision, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
 import { alwaysHtml, rulesHtml, scopeFrom, tryHtml } from './card-rules-view.js'
-import { botStyle, learnColours } from './crew-colours.js'
+import { botFace, botStyle, learnColours } from './crew-colours.js'
 import { markdown } from './markdown.js'
 import { loadOwnPages, mountOwnPage, ownDock, ownName, ownTools } from './own-pages.js'
 import { rankProjects } from './rank.js'
@@ -25,12 +27,15 @@ import { FeedView, feedFrameHtml } from './run-feed.js'
 import { usageHtml } from './usage.js'
 import { chipLevel, chipText, runningHtml } from './running.js'
 import { connectorNewScreen, connectorScreen, connectorsScreen } from './studio-connect.js'
-import { changesHtml, docHistory, jobScreen, jobsScreen, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
+import { changesHtml, docHistory, filesScreen, jobScreen, jobsScreen, kitJob, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
 import './lightbox.js'
 import './shape.css'
 import { shapeMethods } from './studio-shape-acts.js'
 import { trackMethods } from './studio-tracks.js'
+import { reviewMethods } from './studio-review.js'
 import { launchMethods } from './studio-launch.js'
+import { statusMethods } from './studio-status.js'
+import { mountTrace, traceMethods } from './trace-view.js'
 import { readWhen } from './studio-shape.js'
 import { mountThrottle } from './throttle.js'
 import { busyWords, copyTag, jobsTitle } from './copies-view.js'
@@ -138,6 +143,7 @@ const DOCK = [
   { id: 'attention', name: 'Needs you', icon: 'bell', group: 'now', key: '1' },
   { id: 'work', name: 'Work', icon: 'work', group: 'now', key: '2' },
   { id: 'projects', name: 'Projects', icon: 'rooms', group: 'now', key: '3' },
+  { id: 'status', name: 'Status', icon: 'status', screen: true, group: 'now', title: 'Status: what the crew is doing, where every project stands, whether everything works' },
   { id: 'bots', name: 'Crew', icon: 'bots', screen: true, group: 'crew', title: 'The crew: who runs on what, and how their runs go', key: '4' },
   { id: 'chats', name: 'Chats', icon: 'chat', screen: true, group: 'crew', key: '5' },
   { id: 'runs', name: 'Runs', icon: 'runs', screen: true, group: 'crew', key: '6' },
@@ -208,6 +214,7 @@ const ICONS = {
   back: svg('<path d="m14 6-6 6 6 6"/>'),
   clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
   launch: svg('<path d="M12 3c3 2.5 4.5 6 4.5 10H7.5C7.5 9 9 5.5 12 3z"/><path d="M7.5 13 5 16.5h3M16.5 13l2.5 3.5h-3M10 18.5h4M11 21h2"/><circle cx="12" cy="9.5" r="1.5"/>'),
+  status: svg('<path d="M4 20V12M10 20V6M16 20v-6M22 20V4"/>'),
   track: svg('<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h7a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h7"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   bots: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/>'),
@@ -496,6 +503,8 @@ export class Studio {
   /** One of the owner's own pages, on the sheet. Its script draws it; the sheet is the map's. */
   openOwnPage(name) {
     const page = (this._ownPages || []).find((p) => p.name === name)
+    // A page that adds to the Status page has no screen of its own: its old address opens Status.
+    if (page?.status) return void this.openStatus()
     if (!page) return
     const id = `own:${name}`
     const body = this._openSheet(id, page.title, page.does || '', { wide: page.wide })
@@ -684,10 +693,12 @@ export class Studio {
       const el = e.target.closest('[data-act],[data-bot],[data-verb],[data-line],[data-routine]')
       if (!el) return void recordClick(e.target)
       if (el.dataset.routine && !el.dataset.act) return this._go(() => this.openRoutine(el.dataset.routine))
-      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._launchAct(el) || this._connectAct(el) || this._shapeAct(el)) return
+      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._reviewAct(el) || this._launchAct(el) || this._statusAct(el) || this._connectAct(el) || this._shapeAct(el)) return
       if (el.dataset.act === 'close-sheet') return this.closeSheet()
       if (el.dataset.act === 'pause') return this.pause(el.dataset.bot)
       if (el.dataset.act === 'shelve') return this.shelve(el.dataset.project)
+      if (el.dataset.act === 'kit') return this._kitJob(el.dataset.project, el.dataset.title)
+      if (el.dataset.act === 'github-switch') return this._githubSwitch(el)
       if (el.dataset.act === 'rank') return this.rank(el.dataset.project, Number(el.dataset.by))
       if (el.dataset.act === 'routine') return this._routine(el.dataset.id, el.dataset.do)
       if (el.dataset.act === 'job') return this._jobAct(el.dataset.do)
@@ -711,6 +722,7 @@ export class Studio {
       const part = e.target.dataset.part
       if (this._shapeSubmit(e.target)) return
       if (part === 'jobs-filter') { this._jobs.filter.q = e.target.elements.q.value.trim(); this._jobs.page = 0; return this._loadJobs(true) }
+      if (part === 'files-filter' && this._files) return this._filesFilter({ q: e.target.elements.q.value.trim() })
       if (part === 'job-edit') return this._saveJob(e.target)
       if (part === 'routine-add') return this._addRoutine(e.target)
       if (part === 'goal') return this._saveGoal(e.target)
@@ -731,6 +743,7 @@ export class Studio {
       if (e.target.closest('[data-part="bot-edit"], [data-part="bot-add"], .when')) return
       if (['connector-level', 'connector-write', 'connector-owner'].includes(e.target.dataset.part)) return this._connectorAccess()
       if (e.target.dataset.part === 'skill-file' && this._skill) return this.openSkill(this._skill.id, e.target.value)
+      if (e.target.dataset.files === 'project') return this._filesFilter({ project: e.target.value })
       const pick = e.target.dataset.jobs
       if (pick) { this._jobs.filter[pick] = e.target.value; this._jobs.page = 0; return this._loadJobs() }
       const filter = e.target.closest('[data-filter]')?.dataset.filter
@@ -744,7 +757,7 @@ export class Studio {
   _sheetKey(e) {
     {
       // A table row that opens something opens on Enter too.
-      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-act]')) { e.preventDefault(); this._crewAct(e.target) || this._workAct(e.target) || this._tracksAct(e.target) || this._launchAct(e.target) || this._connectAct(e.target) || this._shapeAct(e.target); return }
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-act]')) { e.preventDefault(); this._crewAct(e.target) || this._workAct(e.target) || this._tracksAct(e.target) || this._reviewAct(e.target) || this._launchAct(e.target) || this._connectAct(e.target) || this._shapeAct(e.target); return }
       // Typing a number must not fire the map's own keys.
       if (e.target.closest('input,textarea,select')) e.stopPropagation()
       if (e.key === 'Escape' && !this.sheet.querySelector('.sheet-confirm').hidden) { e.stopPropagation(); this._confirmAsk(null); return }
@@ -866,7 +879,18 @@ export class Studio {
   }
 
   /** What waits on the owner's own word: approvals to give, questions to answer, jobs to look at. */
+  /** The bot behind one card, by its name as the crew lists it: '' when nobody is. */
+  _cardBot(a) {
+    const m = this.view?.manager
+    if (!m) return ''
+    if (a.botId) return m.bots.find((b) => b.id === a.botId)?.name || ''
+    if (a.id) return m.lines.find((l) => l.id === a.id)?.bot || ''
+    return m.bots.find((b) => b.name === a.title)?.name || ''
+  }
+
   _asks() {
+    // The bot a card is the bot's own: the one that asked it in its chat, the one on the job it is
+    // about, or the one that stopped (a card with nothing to open names the bot itself).
     // The same failure many times over is one line with a count: ten "The checker run failed" hide the one ask that matters.
     const seen = new Map()
     for (const a of this._needs || []) {
@@ -905,11 +929,13 @@ export class Studio {
         ? `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="false" title="Back to the list">Restore</button>`
         : `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="true" title="Put away; it comes back if anything new is asked">Archive</button>`}</span>`
       const tone = { approval: 'warn', question: 'warn', review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
-      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span>${a.times > 1 ? ` ${a.times} times` : ''}</span><b>${esc(plainWords(a.title))}</b>${a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}`
+      // Whose the card is: the bot that asked it, or the bot the job it is about belongs to.
+      const who = this._cardBot(a)
+      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}${botFace(who)}<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span>${a.times > 1 ? ` ${a.times} times` : ''}</span><b>${esc(plainWords(a.title))}</b>${a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}`
       // Only what waits for the owner's own answer wears the stripes; the rest is news to look at.
-      const cls = `ask ${a.read ? 'read' : 'unread'} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
+      const cls = `ask ${a.read ? 'read' : 'unread'} ${who ? 'bot' : ''} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
       if (a.kind === 'approval') {
-        return `<div class="${cls} approval" data-card="${n}">${label}<span class="pair"><button class="btn primary" data-act="approve" data-id="${esc(a.id)}">Approve</button><button class="btn ghost" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div>`
+        return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${label}<span class="pair"><button class="btn primary" data-act="approve" data-id="${esc(a.id)}">Approve</button><button class="btn ghost" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div>`
       }
       // A question asked in a chat is answered in that chat; one on a job, on the job's page.
       // A bot that stopped on an error opens its page, where it can start fresh or be paused.
@@ -923,7 +949,7 @@ export class Studio {
       const goLine = go ? `<small class="go">${esc(go)} →</small>` : ''
       // A question is also answered right here, into the tray, to send with the others at once (tray.js).
       const here = a.kind === 'question' && !a.archived && (a.id || a.botId) ? `<button class="btn small tray-here" data-act="tray-answer" ${a.botId ? `data-bot="${esc(a.botId)}"` : `data-job="${esc(a.id)}"`} data-title="${esc(a.title)}">Answer here</button>` : ''
-      return `<div class="${cls}" data-card="${n}">${open ? `<button class="ask-open" ${open}>${label}${goLine}</button>` : `<div class="ask-open">${label}</div>`}${here}${sort}</div>`
+      return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${open ? `<button class="ask-open" ${open}>${label}${goLine}</button>` : `<div class="ask-open">${label}</div>`}${here}${sort}</div>`
     }
     // "Needs you" holds only what waits for the owner's answer; the rest is news, listed under "Also going on".
     const decide = live.filter(isDecision)
@@ -1302,8 +1328,8 @@ setView(view) {
     if (known && (known.loading || Date.now() - known.at < 60_000)) return
     this._projectInfo.set(id, { ...known, loading: true })
     try {
-      const page = await call(`/api/studio/project?id=${encodeURIComponent(id)}`)
-      this._projectInfo.set(id, { page, at: Date.now() })
+      const [page, github] = await Promise.all([call(`/api/studio/project?id=${encodeURIComponent(id)}`), call(`/api/studio/github-issues?project=${encodeURIComponent(id)}`).catch(() => null)])
+      this._projectInfo.set(id, { page: { ...page, github }, at: Date.now() })
     } catch (err) {
       this._projectInfo.set(id, { page: known?.page || null, at: Date.now() })
       if (!known?.page) this.actions.toast(err.message || 'The project could not be read', 'err')
@@ -1336,6 +1362,22 @@ setView(view) {
     return `Without one, the lead works from what the project is and its own plan and notes, and briefs nothing toward a finish line.${rank} Set a goal to give the crew one.`
   }
 
+  /** Switch a project's GitHub issues or pull requests on or off (docs/issue-to-pr.md). */
+  async _githubSwitch(el) {
+    const id = el.dataset.project
+    try {
+      const github = await call('/api/studio/github-issues', { project: id, [el.dataset.switch]: el.checked })
+      const known = this._projectInfo.get(id)
+      if (known?.page) this._projectInfo.set(id, { ...known, page: { ...known.page, github } })
+      this.actions.toast(el.checked ? (el.dataset.switch === 'prs' ? 'Its work now ends as pull requests' : `Issues labelled "${github.label}" become jobs`) : 'Switched off')
+    } catch (err) {
+      el.checked = !el.checked
+      this.actions.toast(err.message, 'err')
+    }
+    this._last.project = null
+    this._putProject()
+  }
+
   /** Draw the project page again from what is known; live parts change with every poll. */
   _putProject() {
     const col = this._colOf('project')
@@ -1358,6 +1400,8 @@ setView(view) {
       + projectPlan(info?.page?.plan)
       + (info?.page ? projectExtras(info.page) : '')
       + `<h3>Reviews</h3><div class="acts"><button class="btn ghost" data-act="reviews" data-project="${esc(p.id)}" data-title="${esc(name)}">Every piece approved or sent back, with its marks</button></div>`
+      + githubHtml(p.id, info?.page?.github)
+      + `<h3>Marketing</h3><div class="acts"><button class="btn" data-act="kit" data-project="${esc(p.id)}" data-title="${esc(name)}">Make the marketing kit</button></div>`
       + `<h3>Its place</h3><div class="acts">${shelved ? '' : `<button class="btn" data-act="rank" data-by="-1" data-project="${esc(name)}" ${at === 0 ? 'disabled' : ''}>Rank higher</button><button class="btn" data-act="rank" data-by="1" data-project="${esc(name)}" ${at === live.length - 1 ? 'disabled' : ''}>Rank lower</button>`}</div>
         <div class="acts"><button class="btn" data-act="fly" data-project="${esc(name)}">Show its bay</button><button class="btn ${shelved ? 'primary' : ''}" data-act="shelve" data-project="${esc(name)}" aria-pressed="${shelved}">${shelved ? 'Take off the shelf' : 'Put on the shelf'}</button></div>
         <div class="acts"><button class="btn ghost" data-act="project-edit" data-project="${esc(name)}">Name, folder, archive…</button></div>`
@@ -1532,6 +1576,21 @@ setView(view) {
       const job = await call('/api/studio/job', { action: 'add', title: field('title'), description: field('description'), ...(field('projectId') ? { projectId: field('projectId') } : {}), ...(field('botId') ? { botId: field('botId') } : {}) })
       this.actions.toast(`Job given${job.ref ? ` (${job.ref})` : ''}`)
       this.closeSheet()
+      this.actions.refresh()
+    } catch (err) {
+      this.actions.toast(err.message || 'The job was not given', 'err')
+    }
+    this._adding = false
+  }
+
+  /** One tap opens one marketing-kit job for the project (kitJob): no card, the kit's own gates stay. */
+  async _kitJob(projectId, name) {
+    if (this._adding) return
+    this._adding = true
+    const { body, artist } = kitJob(this.view?.manager.bots || [], projectId, name)
+    try {
+      const job = await call('/api/studio/job', body)
+      this.actions.toast(`Kit job given${job.ref ? ` (${job.ref})` : ''}${artist ? ` to ${artist.name}` : ''}`)
       this.actions.refresh()
     } catch (err) {
       this.actions.toast(err.message || 'The job was not given', 'err')
@@ -1746,7 +1805,11 @@ setView(view) {
     const { filter, page } = this._jobs
     const seq = ++this._sheetSeq
     const q = new URLSearchParams({ pile: filter.pile, page: String(page), ...(filter.project ? { project: filter.project } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.q ? { q: filter.q } : {}) })
-    this._fill('jobs', seq, () => call(`/api/studio/jobs?${q}`), (data) => jobsScreen({ filter, data })).then((data) => {
+    this._fill('jobs', seq, () => call(`/api/studio/jobs?${q}`), (data) => {
+      // The crew's colours, from the same list: a row is drawn in the bot's own paint.
+      learnColours(data.bots)
+      return jobsScreen({ filter, data })
+    }).then((data) => {
       if (data && focus) this._colOf('jobs')?.el.querySelector('input.search')?.focus()
     })
   }
@@ -1949,15 +2012,53 @@ setView(view) {
 
   openLibrary(shelf = this._shelf || 'made') {
     this._shelf = shelf
-    this._openSheet('library', 'Library', shelf === 'skills' ? 'The skills the crew can be given' : 'What the crew made, newest first', { wide: true })
+    this._openSheet('library', 'Library', shelf === 'skills' ? 'The skills the crew can be given' : shelf === 'files' ? 'The art, voice and sound of every project, in its own folders' : 'What the crew made, newest first', { wide: true })
     this._reopen = () => this.openLibrary(shelf)
     const seq = ++this._sheetSeq
     if (shelf === 'skills') {
       this._fill('library', seq, () => call('/api/studio/skills'), ({ skills }) => { this._skills = skills; return skillsScreen(skills) })
       return
     }
+    if (shelf === 'files') { this._files = { kind: 'all', q: '', project: '', items: [], next: '' }; this._loadFiles(); return }
     this._made = { items: [], next: '' }
     this._fill('library', seq, () => call('/api/studio/artifacts'), (page) => { this._made = { items: page.items, next: page.next }; return madeScreen(page.items, { more: Boolean(page.next) }) })
+  }
+
+  /** The projects' own files: a page of them, kept so More, a filter or a search carries on from here. */
+  _loadFiles() {
+    const col = this._colOf('library')
+    if (!col || !this._files) return
+    const { kind, q, project, items, next } = this._files
+    const seq = ++this._sheetSeq
+    const url = new URLSearchParams({ kind, ...(q ? { q } : {}), ...(project ? { project } : {}), ...(next ? { cursor: next } : {}) })
+    this._fill('library', seq, () => call(`/api/studio/project-files?${url}`), (page) => {
+      this._files = { kind, q, project, items: next ? [...items, ...page.items] : page.items, next: page.next, projects: page.projects, kinds: page.kinds, roots: page.roots, total: page.total, builtAt: page.builtAt }
+      return filesScreen(this._files)
+    })
+  }
+
+  /** A kind chip, the project picker or the search box: the list starts again from the top. */
+  _filesFilter(changed) {
+    if (!this._files) return
+    Object.assign(this._files, changed, { items: [], next: '' })
+    this._loadFiles()
+  }
+
+  /** The play button on a voice line, a sound or music: it plays where it stands. */
+  _filesPlay(el) {
+    const track = el.closest('.pf-card')?.querySelector('audio, video')
+    if (!track) return
+    if (track.paused) track.play().catch(() => {})
+    else track.pause()
+  }
+
+  /** The set's back and forward buttons: the file beside this one in the same group plays instead. */
+  _filesStep(el) {
+    const card = el.closest('.pf-card')
+    const list = [...(card?.parentElement?.querySelectorAll('audio, video') || [])]
+    const at = list.indexOf(card?.querySelector('audio, video'))
+    const next = list[at + Number(el.dataset.by)]
+    if (next) { next.scrollIntoView({ block: 'center', behavior: 'smooth' }); next.play().catch(() => {}) }
   }
 
   async _madeMore() {
@@ -2010,6 +2111,7 @@ setView(view) {
     if (id === 'routines') return void this.openRoutines()
     if (id === 'tracks') return void this.openTracks()
     if (id === 'launch') return void this.openLaunch()
+    if (id === 'status') return void this.openStatus()
     if (id === 'setup') return void this.openSetup()
     if (id === 'connectors') return void this.openConnectors()
     if (id === 'bots') return void this.openBots()
@@ -2081,11 +2183,14 @@ setView(view) {
     <p class="hint">Each one has its own key to the studio. Removing one locks it out at once.</p>
     <div data-part="settings-devices"><p class="none">Reading…</p></div>
     <div class="acts"><button class="btn" type="button" data-act="first-open" data-step="phone">Pair a phone</button></div>
+    <h3>Pushes to the phone</h3>
+    <div data-part="settings-ntfy"><p class="none">Reading…</p></div>
     <h3>Company</h3>
     <div data-part="settings-company"><p class="none">Reading…</p></div>`
     this._shelved = new Set(g.shelved || [])
     this._putSettingsCrew()
     this._loadDevices()
+    this._loadNtfy()
     this._loadCompany()
   }
 
@@ -2653,6 +2758,7 @@ setView(view) {
     }
     if (card.kind === 'confirm') {
       return `<div class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${card.question.prompt ? `<p class="prompt">${esc(card.question.prompt)}</p>` : ''}
+        ${card.question.reviewTrip ? `<p><button class="btn" data-act="open-review" data-id="${esc(card.question.reviewTrip)}">Look at the change first</button></p>` : ''}
         <div class="row"><button class="btn primary" data-verb="accept">${esc(card.question.accept)}</button><button class="btn ghost" data-verb="reject">${esc(card.question.reject)}</button></div>${alwaysHtml(card)}</div>`
     }
     // A bot asked for a service: it is connected on the Connectors page, and the card is settled here.
@@ -2752,6 +2858,7 @@ setView(view) {
     if (act === 'open-bot') { this._go(() => this.openBot(id)); return true }
     if (act === 'crew-map') { this.closeSheet(); this.closeSheet(); this.setHome('map'); return true }
     if (act === 'open-run') { this._go(() => this.openRun(id)); return true }
+    if (act === 'open-trace') { this._go(() => this.openTrace()); return true }
     if (act === 'open-job') { this._go(() => this.openJob(id)); return true }
     if (act === 'models') { this._go(() => this.openMoney()); return true }
     if (act === 'improve-filter') { this._improve = el.dataset.status || ''; this.openImprovements(); return true }
@@ -2773,6 +2880,7 @@ setView(view) {
     if (act === 'runs-view') { this._runs.view = el.dataset.view; this._runs.page = 0; this._loadRuns(); return true }
     if (act === 'page') { this._runs.page += Number(el.dataset.by); this._loadRuns(); return true }
     if (act === 'reset') { this._resetBot(); return true }
+    if (act === 'bot-evals') { this._evalBot(); return true }
     if (act === 'rollback') { this._rollback(id); return true }
     return false
   }
@@ -2795,6 +2903,10 @@ setView(view) {
     if (act === 'routine-remove') { this._routineRemove(id); return true }
     if (act === 'shelf') { this._stack = []; this.openLibrary(el.dataset.shelf); return true }
     if (act === 'made-more') { this._madeMore(); return true }
+    if (act === 'files-kind') { this._filesFilter({ kind: el.dataset.kind }); return true }
+    if (act === 'files-more') { this._loadFiles(); return true }
+    if (act === 'pf-play') { this._filesPlay(el); return true }
+    if (act === 'pf-step') { this._filesStep(el); return true }
     if (act === 'unclip') { el.previousElementSibling?.classList.remove('clip'); el.remove(); return true }
     if (act === 'open-skill') { this._go(() => this.openSkill(id)); return true }
     if (act === 'skill-edit') { this.openSkill(this._skill.id, this._skill.file.path, { editing: true }); return true }
@@ -2901,7 +3013,11 @@ setView(view) {
     const load = view === 'runs'
       ? () => call(`/api/studio/runs?${q}`).then((d) => { this._runBots = d.bots; return d })
       : async () => ({ ...(await call(`/api/studio/activity?${q}`)), bots: this._runBots || (await call('/api/studio/runs').then((d) => (this._runBots = d.bots))) })
-    this._fill('runs', seq, load, (data) => runsScreen({ view, filter, data }))
+    this._fill('runs', seq, load, (data) => {
+      // The crew's colours, from the same list: a run row is drawn in the bot's own paint.
+      learnColours(data.bots)
+      return runsScreen({ view, filter, data })
+    })
   }
 
   async openRun(id) {
@@ -2915,6 +3031,13 @@ setView(view) {
     // When a run it was following ends, the page is read again for how it ended.
     this._followRun(col.el.querySelector('[data-part="run-feed"]'), run, here, () => { if (here()) { this.cur = col; this._navigating = true; try { this.openRun(id) } finally { this._navigating = false } } })
     col.el.querySelector('.col-head strong').textContent = `${run.bot}${run.job ? ` on ${run.job.ref}` : ''}`
+    // The run's trace under it, once it has ended: its model and tool calls in time order (trace-view.js).
+    if (!run.live) {
+      const spot = document.createElement('section')
+      spot.className = 'trace-spot'
+      col.el.querySelector('.sheet-body').append(spot)
+      mountTrace(spot, { run: id }, { call })
+    }
     col.el.querySelector('.col-head p').textContent = `${run.state}${run.at ? `, ${new Date(run.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}`
   }
 
@@ -2988,6 +3111,20 @@ setView(view) {
     })
   }
 
+  _evalBot() {
+    const b = this._botPage
+    if (!b) return
+    const cost = b.evalsFree ? 'It runs on free models.' : `It runs on ${esc(b.engine || 'a paid engine')}, so this uses paid tokens.`
+    this._confirmAsk(`<b>Replay past jobs with ${esc(b.name)}?</b> It gets the default set of finished jobs again, each in a throwaway worktree, and its work is graded by the tests the real fix made pass. ${cost} Nothing starts while the Pace is at Stop.`, 'Replay', async () => {
+      try {
+        await call('/api/studio/bot', { bot: b.id, action: 'evals' })
+        this.actions.toast(`${b.name}'s replays start on the engine's next turn`)
+      } catch (err) {
+        this.actions.toast(err.message || 'That did not work', 'err')
+      }
+    })
+  }
+
   _rollback(revision) {
     const b = this._botPage
     const rev = b?.revisions.find((r) => r.id === revision)
@@ -3021,5 +3158,18 @@ setView(view) {
 }
 
 Object.assign(Studio.prototype, shapeMethods({ call, STAGE }))
+/** A project's GitHub switches, on its page: both off until the owner turns them on. */
+function githubHtml(id, g) {
+  if (!g) return ''
+  const repo = g.repo ? `<code>${esc(g.repo)}</code>` : ''
+  return `<h3>GitHub issues</h3>${g.repo ? '' : '<p class="hint">Its folder has no GitHub remote, so there are no issues to read.</p>'}
+    <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="issues" data-project="${esc(id)}" ${g.issues ? 'checked' : ''} ${g.repo ? '' : 'disabled'}> Open issues labelled <b>${esc(g.label)}</b> on ${repo || 'its repo'} become jobs; progress is posted on the issue</label>
+    <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="prs" data-project="${esc(id)}" ${g.prs ? 'checked' : ''} ${g.repo ? '' : 'disabled'}> The work ends as a pull request with GitHub's checks, not merged here</label>
+    ${g.taken?.length ? `<p class="hint">Taken: ${g.taken.slice(-8).map((t) => esc(`${t.issue.split('/').pop()}${t.job ? ` as ${t.job}` : ''}${t.refused ? ' (not started)' : ''}`)).join(', ')}</p>` : ''}`
+}
+
 Object.assign(Studio.prototype, trackMethods({ call }))
+Object.assign(Studio.prototype, reviewMethods({ call }))
 Object.assign(Studio.prototype, launchMethods({ call }))
+Object.assign(Studio.prototype, statusMethods({ call }))
+Object.assign(Studio.prototype, traceMethods({ call }))

@@ -36,6 +36,8 @@ import { fromThisComputer } from './lib/local-call.mjs'
 import { devicesFile, readDevices } from './lib/devices.mjs'
 import { configDir, dataDir, keysDir, studioRoot } from './lib/home.mjs'
 import { DOOR_PORT, doorFile, localAddresses, pairPhone, readDoor } from './lib/pairing.mjs'
+import { ntfyFile, ntfyView, publish, readNtfy, testPush, writeNtfy } from './lib/ntfy.mjs'
+import { tailnetAddress, tailnetName } from './lib/tailnet.mjs'
 import { setupAct, setupState } from './lib/setup.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { startTimetable, stopTimetable, timetableAct, timetableState } from './lib/timetable.mjs'
@@ -50,7 +52,7 @@ const MAP_PATHS = new Set(['health', 'state'])
 const HEALTH_PATHS = new Set(['/api/health/checks', '/api/health/check'])
 /** A bot's call to a connector: /api/mcp/<connector>/<the bot's pass>. The gateway in api.mjs answers it. */
 export const GATEWAY_PATH = /^\/api\/mcp\/[a-z0-9-]+\/[\w-]+$/
-const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle'])
+const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test'])
 const MAX_BODY = 64 * 1024
 
 
@@ -93,6 +95,7 @@ async function pairing(req, res, door) {
     return send(res, 200, {
       open: Boolean(door?.isOpen()), port: Number(process.env.BOTYARD_PHONE_PORT) || Number(settings.BOTYARD_PHONE_PORT) || DOOR_PORT,
       addresses: localAddresses(), phones: readDevices(devicesFile()).devices.length, why: door?.why() || '',
+      tailnet: tailnetAddress(), tailnetName: await tailnetName(),
     })
   }
   if (req.method !== 'POST') return send(res, 405, { error: 'Use GET or POST' })
@@ -125,6 +128,18 @@ async function mine(req, res, url, door) {
       if (req.method !== 'POST') return send(res, 405, { error: 'Use GET or POST' })
       const [status, body] = await throttleAct(await readBody(req), { setBy: 'owner (page)' })
       return send(res, status, body)
+    } catch (err) { return send(res, 400, { error: String(err?.message || err).slice(0, 200) }) }
+  }
+  if (url.pathname === '/api/studio/ntfy' || url.pathname === '/api/studio/ntfy/test') {
+    try {
+      const file = ntfyFile()
+      if (url.pathname === '/api/studio/ntfy' && req.method === 'GET') return send(res, 200, ntfyView(file))
+      if (req.method !== 'POST') return send(res, 405, { error: 'Use GET or POST' })
+      if (url.pathname === '/api/studio/ntfy') return send(res, 200, writeNtfy(file, await readBody(req)))
+      const settings = readNtfy(file)
+      if (!settings.topic) return send(res, 409, { error: 'Turn pushes on first' })
+      await publish(settings, testPush(settings))
+      return send(res, 200, { ok: true })
     } catch (err) { return send(res, 400, { error: String(err?.message || err).slice(0, 200) }) }
   }
   if (url.pathname === '/api/studio/pair') {
@@ -219,9 +234,11 @@ export async function createStudio({ env = process.env, demo = false, engine = t
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-demo-'))
     closers.push(async () => fs.rmSync(home, { recursive: true, force: true }))
     Object.assign(env, { BOTYARD_DEMO: '1', BOTYARD_HOME: home, BOTYARD_ENGINE_RUNS: 'off' })
-    for (const own of ['BOTYARD_DATA', 'BOTYARD_API_URL', 'BOTYARD_BRAIN_DIR', 'BOTYARD_CREW_FOLDER', 'BOTYARD_KEYS', 'BOTYARD_GUARD_DIR', 'BOTYARD_DEVICES_FILE', 'BOTYARD_EDGE_FILE', 'BOTYARD_AWAY_FILE', 'BOTYARD_PREVIEW_ROOT']) delete env[own]
+    for (const own of ['BOTYARD_ID', 'BOTYARD_DATA', 'BOTYARD_API_URL', 'BOTYARD_BRAIN_DIR', 'BOTYARD_CREW_FOLDER', 'BOTYARD_KEYS', 'BOTYARD_GUARD_DIR', 'BOTYARD_DEVICES_FILE', 'BOTYARD_EDGE_FILE', 'BOTYARD_AWAY_FILE', 'BOTYARD_PREVIEW_ROOT']) delete env[own]
     // Its engine takes any free port, so the demo runs beside a Botyard that is already going.
     env.BOTYARD_ENGINE_PORT ||= String(await freePort())
+    // Made-up readers, so the Status page has sample progress to show.
+    env.BOTYARD_STATUS_READERS = fileURLToPath(new URL('../tools/sample-status', import.meta.url))
     phone = false
   }
   // Every other folder is asked of lib/home.mjs by the module that needs it.

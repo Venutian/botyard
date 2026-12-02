@@ -24,6 +24,24 @@ export async function storeTool(kind, name, args, fetcher = fetch) {
 /** The stores this release goes to: those it has an id for. */
 export const storesOf = () => [input('package') && 'play', input('bundle') && 'appstore'].filter(Boolean)
 
+/**
+ * Have a side effect once in this trip (a store upload, a release sent for review): the first time `work` runs and
+ * what it gives back is kept under `name` in the trip's effects file (BOTYARD_EFFECTS); a later try of the step, after
+ * a restart or on a replay, gets the kept answer and `work` does not run. The engine takes the file into its store.
+ */
+export async function once(name, work, { file = process.env.BOTYARD_EFFECTS || '' } = {}) {
+  const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {} } catch { return {} } }
+  if (file && Object.hasOwn(read(), name)) return read()[name].result
+  const result = await work()
+  if (file) {
+    const kept = read()
+    kept[name] = { result: result ?? null, at: new Date().toISOString(), step: process.env.BOTYARD_STEP_KEY || '' }
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(kept, null, 1))
+    fs.renameSync(`${file}.tmp`, file)
+  }
+  return result
+}
+
 /** Say the step's result and end. */
 export function done(out) {
   if (process.env.BOTYARD_STEP_OUT) fs.writeFileSync(process.env.BOTYARD_STEP_OUT, JSON.stringify(out))

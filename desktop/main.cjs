@@ -9,15 +9,19 @@
  * of Botyard it carries, with its own built-in Node.js, and stops it again when the window closes.
  * A bot in the middle of a run is never stopped by that: each run has a keeper process of its own.
  */
-const { app, BaseWindow, ipcMain, Menu, shell, WebContentsView } = require('electron')
+const { app, BaseWindow, ipcMain, Menu, net, shell, WebContentsView } = require('electron')
 const { execFile, execFileSync, spawn } = require('node:child_process')
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+const { updater } = require('./update.cjs')
 
 const BAR_HEIGHT = 46
 const CHECK_MS = 5000
+/** How long one look at /api/health may take, and how many misses in a row mean Botyard is really down. */
+const ANSWER_MS = 5000
+const MISSES_DOWN = 3
 const PORT = Number(process.env.PORT) || 5274
 const ORIGIN = `http://127.0.0.1:${PORT}`
 
@@ -34,6 +38,8 @@ let child = null
 /** Why the last start did not work, in words, for the bar and the help page. */
 let problem = ''
 const logDir = () => path.join(app.getPath('logs'), 'botyard')
+/** A newer Botyard, downloaded and checked, waiting for the owner's restart (update.cjs). */
+let updates = null
 
 /** Where the Botyard this app carries is: inside the app once installed, beside this folder in a clone. */
 function carried() {
@@ -70,7 +76,7 @@ function fullPath() {
 /** Does Botyard answer on its port? Something else answering there is not Botyard. */
 function answers(url) {
   return new Promise((resolve) => {
-    const req = http.get(url, { timeout: 2000 }, (res) => {
+    const req = http.get(url, { timeout: ANSWER_MS }, (res) => {
       let body = ''
       res.setEncoding('utf8')
       res.on('data', (chunk) => { if (body.length < 4096) body += chunk })
@@ -153,9 +159,20 @@ function showProblem(other = false) {
   entry.view?.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
 }
 
+let checking = false
 async function refresh() {
+  if (checking) return
+  checking = true
+  try { await check() } finally { checking = false }
+}
+
+async function check() {
   for (const entry of Object.values(VIEWS)) {
-    const up = await answers(entry.origin + entry.health)
+    const said = await answers(entry.origin + entry.health)
+    // A busy Botyard can be slow to answer. Only MISSES_DOWN misses in a row mean it is down, so one slow
+    // answer never marks it down and then reloads the map the owner is looking at when the next one comes.
+    entry.misses = said === false ? (entry.misses || 0) + 1 : 0
+    const up = said === false && entry.up === true && entry.misses < MISSES_DOWN ? true : said
     if (up === true && entry.up !== true) entry.view.webContents.loadURL(entry.origin)
     if (up === 'other' && entry.up !== 'other') { problem = `Port ${PORT} is taken by another program.`; showProblem(true) }
     if (up === false && !entry.tried) {
@@ -175,6 +192,7 @@ function sendState() {
     // Still waiting on a start made in the last 60 seconds (the first start builds nothing, but a slow disk can take a while).
     starting: !up && !problem && Date.now() - startedAt < 60000,
     problem: up ? '' : problem,
+    update: updates?.ready ? { version: updates.ready.version, how: updates.ready.how } : null,
     tabs: Object.entries(VIEWS).map(([name, entry]) => ({ name, label: entry.label, up: entry.up === true })),
   })
 }
@@ -258,6 +276,8 @@ ipcMain.on('start', () => {
   sendState()
 })
 
+ipcMain.on('update', () => updates?.apply())
+
 ipcMain.on('logs', () => {
   fs.mkdirSync(logDir(), { recursive: true })
   shell.openPath(logDir())
@@ -283,5 +303,19 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null)
     createWindow()
+    // Only an installed app updates itself: a clone is updated with git.
+    if (app.isPackaged && !process.env.BOTYARD_NO_UPDATE) {
+      updates = updater({
+        app,
+        shell,
+        fetch: net.fetch,
+        current: app.getVersion(),
+        // The Mac's disk image goes where the owner finds it again; the other files are only passed through.
+        dir: process.platform === 'darwin' ? app.getPath('downloads') : path.join(app.getPath('temp'), 'botyard-update'),
+        onChange: sendState,
+        log: (line) => console.log(line),
+      })
+      updates.start()
+    }
   })
 }

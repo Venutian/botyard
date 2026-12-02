@@ -10,7 +10,9 @@ import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
 import { Button, Chips, Field, GlassButton, Group, Hazard, Hinted, Label, Row, styles as kit, Title, Toggle, Txt, useTap } from '../ui/kit';
 import { IconName, isIcon } from '../ui/Icon';
-import { alpha } from '../theme/color';
+import { alpha, mix, readable } from '../theme/color';
+import { BotBadge } from '../mascot/BotBadge';
+import { Portrait } from '../mascot/look';
 
 const REFRESH_MS = 20_000;
 const LIMITS = [1, 2, 5, 10, 20, 50].map((m) => ({ id: String(m * 1_000_000), name: `${m}M` }));
@@ -108,7 +110,7 @@ export function SortButton({ label, onPress }: { label: string; onPress: () => v
   );
 }
 
-export function NeedsYouCard({ item, connection, onDone, onOpen, onMark }: { item: NeedsYou; connection: Connection; onDone: () => void; onOpen: (item: NeedsYou) => void; onMark?: (item: NeedsYou, change: { read?: boolean; archived?: boolean }) => void }) {
+export function NeedsYouCard({ item, connection, onDone, onOpen, onMark, who }: { item: NeedsYou; connection: Connection; onDone: () => void; onOpen: (item: NeedsYou) => void; onMark?: (item: NeedsYou, change: { read?: boolean; archived?: boolean }) => void; /** The bot the card is about, when it names one: its colour on the edge, its face by the words. */ who?: Portrait | null }) {
   const { p, t } = useLook();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -127,6 +129,8 @@ export function NeedsYouCard({ item, connection, onDone, onOpen, onMark }: { ite
   };
   const tag = { approval: 'Approval', question: 'Question for you', blocked: 'Blocked', review: 'Ready to review', failed: 'Failed', other: 'For you' }[item.kind];
   const tone = item.kind === 'failed' || item.kind === 'blocked' ? t.bad : item.kind === 'question' ? t.accentText : t.warn;
+  // The bot the card is about wears the edge; the state keeps its word in colour, so the two never fight for it.
+  const paint = who ? readable(who.colour, [t.card, t.app], 3, t.ink) : undefined;
   return (
     <Pressable
       accessibilityRole={item.kind === 'approval' || !item.id ? undefined : 'button'}
@@ -135,14 +139,17 @@ export function NeedsYouCard({ item, connection, onDone, onOpen, onMark }: { ite
       onPress={() => onOpen(item)}
       style={[
         styles.card,
-        { backgroundColor: item.read ? 'transparent' : t.card, borderColor: t.outline ? t.ink : tone, borderLeftWidth: 4, borderWidth: t.outline ? 2 : 0, boxShadow: item.read ? undefined : t.shadow },
+        { backgroundColor: who && !item.read ? mix(who.colour, t.card, 0.1) : item.read ? 'transparent' : t.card, borderColor: t.outline ? t.ink : paint ?? tone, borderLeftColor: paint ?? tone, borderLeftWidth: 4, borderWidth: t.outline ? 2 : 0, boxShadow: item.read ? undefined : t.shadow },
         // A plate: small corners, and hazard stripes along the top while it is new.
-        t.plates && { borderRadius: t.r.card, borderWidth: item.read ? StyleSheet.hairlineWidth : 0, borderLeftWidth: item.read ? StyleSheet.hairlineWidth : 0, overflow: 'hidden', borderColor: t.line },
+        t.plates && { borderRadius: t.r.card, borderWidth: item.read ? StyleSheet.hairlineWidth : 0, borderLeftWidth: item.read ? StyleSheet.hairlineWidth : paint ? 4 : 0, overflow: 'hidden', borderColor: t.line, borderLeftColor: paint ?? t.line },
         t.plates && !item.read && styles.striped,
       ]}
     >
       {t.plates && !item.read ? <Hazard /> : null}
-      <Txt size={12} weight={700} color={tone}>{item.read || t.plates ? '' : '● '}{tag}</Txt>
+      <View style={styles.cardHead}>
+        {who ? <BotBadge who={who} size={22} tag={false} /> : null}
+        <Txt size={12} weight={700} color={tone} style={kit.flex}>{item.read || t.plates ? '' : '● '}{tag}</Txt>
+      </View>
       {p.explain && tag && (DESCRIBE.status as Record<string, string>)[tag] ? <Txt size={13} color={t.ink2}>{(DESCRIBE.status as Record<string, string>)[tag]}</Txt> : null}
       <Txt size={16} weight={item.read ? 400 : 600} color={item.read ? t.ink2 : undefined}>{item.title}</Txt>
       {item.detail ? <Txt size={14} color={t.ink2}>{item.detail}</Txt> : null}
@@ -178,6 +185,7 @@ const MAIN: Section[] = [
   { title: 'Runs', short: 'Every run, and why one failed', detail: 'Every run and why one failed; who did what', icon: 'activity', route: { name: 'runs' } },
 ];
 const MORE: Section[] = [
+  { title: 'Status', short: '', detail: 'What the crew is doing, where every project stands, and whether everything works', icon: 'check', route: { name: 'status' } },
   { title: 'Models', short: '', detail: 'Who runs on what, free models, and the week by bot', icon: 'chip', route: { name: 'models' } },
   { title: 'Tracks', short: '', detail: 'How each request moves step by step, what waits for you, and what it cost', icon: 'route', route: { name: 'tracks' } },
   { title: 'Launch', short: '', detail: 'Every product on every store and channel: where it stands, and what it waits on', icon: 'rocket', route: { name: 'launch' } },
@@ -186,6 +194,7 @@ const MORE: Section[] = [
   { title: 'Library', short: '', detail: 'Pictures, documents and files the crew made', icon: 'book', route: { name: 'library' } },
   { title: 'Connectors', short: '', detail: 'Services the crew may use, who may use each, and the sign-ins', icon: 'plug', route: { name: 'connectors' } },
   { title: 'Company', short: '', detail: 'Members and open invites', icon: 'people', route: { name: 'company' } },
+  { title: 'PC screen', short: '', detail: 'See the PC\'s screen, view only, after your fingerprint', icon: 'image', route: { name: 'screen' } },
   { title: 'Setup', short: '', detail: 'What the studio needs to run: free models, your AI sign-ins, keys', icon: 'sliders', route: { name: 'setup' } },
 ];
 
@@ -246,7 +255,7 @@ export function StudioScreen({ connection, nav }: { connection: Connection; nav:
   const [ownPages, setOwnPages] = useState<OwnPage[]>([]);
   useEffect(() => {
     let live = true;
-    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone)); }).catch(() => undefined);
+    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone && !p.status)); }).catch(() => undefined);
     return () => { live = false; };
   }, [connection]);
 
@@ -342,6 +351,7 @@ const styles = StyleSheet.create({
   indent: { marginLeft: 4 },
   stack: { gap: 8 },
   card: { borderRadius: 18, gap: 4, padding: 14 },
+  cardHead: { alignItems: 'center', flexDirection: 'row', gap: 6 },
   striped: { paddingTop: 21 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 10 },
   sort: { flexDirection: 'row', gap: 8, justifyContent: 'flex-end', marginBottom: -8, marginTop: 0 },

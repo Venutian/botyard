@@ -47,3 +47,30 @@ export function botStyle(name) {
   const { paint, ink } = botColour(name)
   return `--bot:${paint};--bot-ink:${ink}`
 }
+
+/** Whether the crew's colours know this name: the owner's own lines and the crews' scripts do not. */
+export function isBot(name) {
+  return paints.has(String(name || ''))
+}
+
+/**
+ * A row's paint as an inline style, and nothing at all for a name the crew does not know: a row
+ * nobody is on stays plain, rather than wearing a grey that is not its own.
+ */
+export function rowPaint(name) {
+  return isBot(name) ? botStyle(name) : ''
+}
+
+const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": String.fromCharCode(38) + '#39;' })[c])
+const hueOf = (name) => [...String(name)].reduce((hue, c) => (hue * 31 + c.charCodeAt(0)) % 360, 0)
+
+/**
+ * The bot's face beside a title: its initial on its own paint, the plate every row draws from
+ * `--bot`. A row nobody is on keeps the plate and leaves it plain, so the rows line up whichever
+ * are worked on.
+ */
+export function botFace(name) {
+  const said = String(name || '').trim()
+  if (!isBot(said)) return '<i class="face empty" aria-hidden="true"></i>'
+  return `<i class="face plain" style="--hue:${hueOf(said)};${botStyle(said)}" aria-hidden="true">${esc(said.slice(0, 1))}</i>`
+}

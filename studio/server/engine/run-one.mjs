@@ -6,7 +6,9 @@
  * or its engine does not kill a bot in the middle of its work.
  *
  * Usage: node run-one.mjs <spec.json>
- * The spec: { runId, command, args, cwd, env, promptFile, logFile, resultFile, pidFile, timeoutSec, graceSec, limits, hide, bounded }
+ * The spec: { runId, command, args, cwd, env, promptFile, logFile, resultFile, pidFile, timeoutSec, graceSec, limits, hide, bounded, sandbox }
+ * `sandbox` ({ on, home, network, read, write, gvisor, adapterType, dataDir, extraRead }) holds the tool in a sandbox
+ * (sandbox.mjs) when bubblewrap is installed; the result says how the run was held (`sandbox`, one line).
  * On Linux the tool is started in a scope of its own (boundary.mjs): what it starts cannot leave it, it has its own
  * memory, swap and task limits, and when the tool ends everything still in the scope is stopped. The keeper itself
  * stays outside the scope, so it is there to write the result and end the scope.
@@ -15,8 +17,21 @@
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, signalUnit } from './boundary.mjs'
+import { canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
+import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
+
+/** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
+const BOTYARD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const onPath = (name, env) => {
+  for (const dir of String(env?.PATH || '').split(':').filter(Boolean)) {
+    try { if (fs.statSync(path.join(dir, name)).isFile()) return path.join(dir, name) } catch { /* not here */ }
+  }
+  return ''
+}
 
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const startedAt = new Date().toISOString()
@@ -36,15 +51,31 @@ let cancelled = false
 let unit = ''
 let hidden = []
 let unbounded = ''
+/** How the run was held: one line for its record, and the places, for whoever looks closer. */
+let held = ''
+let heldBy = null
 let exitedAt = 0
 let sweeping = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
+/**
+ * The repository's shared git identity as the run found it (git-identity.mjs). The sandbox keeps that file read-only;
+ * a run without it (no bubblewrap, switched off, another system) has any user.* change it made put back at its end.
+ */
+let gitConfig = ''
+let gitIdentity = null
+try { gitConfig = sharedConfigOf(spec.cwd); if (gitConfig && fs.existsSync(gitConfig)) gitIdentity = identityIn(gitConfig) } catch { gitIdentity = null }
 function finish(exitCode, signal, error = '') {
   if (ended) return
   ended = true
-  const result = { runId: spec.runId, exitCode, signal: signal || null, timedOut, cancelled, error, startedAt, finishedAt: new Date().toISOString(), logBytes: bytes, unit, hidden: hidden.length, ...(unbounded ? { unbounded } : {}) }
+  if (gitIdentity) {
+    try {
+      const back = putBack(gitConfig, gitIdentity)
+      if (back.length) write('stderr', `Botyard put back the repository's shared git identity this run changed (${back.join('; ')}). A run signs its commits through its environment; a setting of its own goes in its worktree's config (git config --worktree).\n`)
+    } catch { /* the repository went away */ }
+  }
+  const result = { runId: spec.runId, exitCode, signal: signal || null, timedOut, cancelled, error, startedAt, finishedAt: new Date().toISOString(), logBytes: bytes, unit, hidden: hidden.length, ...(unbounded ? { unbounded } : {}), ...(held ? { sandbox: held, sandboxed: heldBy } : {}) }
   log.end(() => {
     // The result is written first, so the engine books the run at once; the scope is ended after.
     fs.writeFileSync(`${spec.resultFile}.tmp`, JSON.stringify(result))
@@ -66,11 +97,44 @@ try {
   if (!found.found) throw Object.assign(new Error(`spawn ${spec.command} ENOENT`), { code: 'ENOENT' })
   const can = spec.bounded === false ? { ok: false, why: 'Switched off in the settings' } : canBound({ env: spec.env })
   if (!can.ok) unbounded = can.why
-  const inside = bounded(found.command, found.args, { runId: spec.runId, limits: spec.limits || {}, hide: spec.hide || [], can })
+  // The sandbox: on Linux with bubblewrap, unless the owner switched it off. Without bubblewrap the run starts as before.
+  let env = spec.env
+  let plan = null
+  let refused = false
+  const box = spec.sandbox && typeof spec.sandbox === 'object' ? spec.sandbox : null
+  // `bwrap` in the spec names the program (a test gives '' to be a computer without it).
+  const bwrap = typeof box?.bwrap === 'string' ? box.bwrap : process.platform === 'linux' ? onPath('bwrap', process.env) || onPath('bwrap', spec.env) : ''
+  if (box && box.on !== false) {
+    if (!bwrap) held = sandboxLine({ why: process.platform === 'linux' ? 'bubblewrap is not installed' : 'sandboxing needs Linux' })
+    else {
+      plan = sandboxPlan({
+        cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
+        runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
+      })
+      // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
+      const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), id: String(spec.runId || '') }) })
+      if (!fit.ok) {
+        held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
+        write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)
+        plan = null
+        refused = true
+      }
+    }
+    if (plan) {
+      const settings = sandboxSettings({ sandbox: box })
+      env = plan.env
+      const runsc = settings.gvisor && settings.network === 'closed' ? onPath('runsc', process.env) : ''
+      plan.tool = runsc ? 'gvisor' : 'bubblewrap'
+      plan.runsc = runsc
+      held = sandboxLine({ tool: plan.tool, network: plan.network, home: plan.home, write: plan.write, sessionBus: plan.sessionBus })
+      heldBy = { tool: plan.tool, network: plan.network, home: plan.home, write: plan.write, hidden: plan.hidden.length, sessionBus: plan.sessionBus }
+    }
+  } else if (box) held = sandboxLine({ why: 'switched off in the settings' })
+  const inside = bounded(found.command, found.args, { runId: spec.runId, limits: spec.limits || {}, hide: spec.hide || [], can, bwrap: refused ? '' : bwrap, sandbox: plan, runsc: plan?.runsc || '' })
   unit = inside.unit
   hidden = inside.hidden
   const start = { ...found, command: inside.command, args: inside.args }
-  child = spawn(start.command, start.args, { cwd: spec.cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true, ...start.options })
+  child = spawn(start.command, start.args, { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true, ...start.options })
 } catch (err) {
   const why = notStarted(spec.command, err)
   write('stderr', `${why}\n`)

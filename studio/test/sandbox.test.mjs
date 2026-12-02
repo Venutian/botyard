@@ -1,0 +1,321 @@
+/**
+ * A run's sandbox: the plan is worked out as documented (what is written, read and hidden), and a real run held by
+ * bubblewrap can write its own worktree and commit, and cannot write the home, read the ssh keys, see another
+ * repository, or reach anything over the network when its network is closed. Without bubblewrap the run starts as
+ * before and says so.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { bounded, shownTo } from '../server/engine/boundary.mjs'
+import { canHold, gitFolderOf, layoutKey, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { sandboxProbe } from '../server/lib/health.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const keeper = path.join(here, '..', 'server', 'engine', 'run-one.mjs')
+
+test('settings: on, home hidden and network open by default; the bot\'s own over the owner\'s file', () => {
+  assert.deepEqual(sandboxSettings({}), { on: true, home: 'hide', network: 'open', read: [], write: [], gvisor: false, sessionBus: false })
+  const owner = { sandbox: { home: 'read', network: 'closed', read: ['~/notes'], write: ['~/cache'], gvisor: true } }
+  assert.deepEqual(sandboxSettings(owner), { on: true, home: 'read', network: 'closed', read: ['~/notes'], write: ['~/cache'], gvisor: true, sessionBus: false })
+  const mine = sandboxSettings(owner, { network: 'open', read: ['~/more'] })
+  assert.equal(mine.network, 'open', 'the bot\'s own wins')
+  assert.deepEqual(mine.read, ['~/notes', '~/more'], 'lists add up')
+  assert.equal(sandboxSettings({ sandbox: { on: false } }).on, false)
+  assert.equal(sandboxSettings({ sandbox: false }).on, false)
+  assert.equal(sandboxSettings({}, { on: false }).on, false)
+  assert.equal(sandboxSettings({ sandbox: { network: 'nonsense', home: 'nonsense' } }).network, 'open', 'an unknown value is the safe default')
+})
+
+test('settings per kind of tool: the owner\'s `tools` entry over the general one; the session bus only when opened', () => {
+  const owner = { sandbox: { read: ['~/notes'], tools: { gemini_local: { sessionBus: true, read: ['~/more'] } } } }
+  assert.equal(sandboxSettings(owner, {}, 'claude_local').sessionBus, false)
+  const gem = sandboxSettings(owner, {}, 'gemini_local')
+  assert.equal(gem.sessionBus, true)
+  assert.deepEqual(gem.read, ['~/notes', '~/more'])
+  const there = new Set(['/w', '/run/user/7', '/run/user/7/bus'])
+  const deps = { exists: (p) => there.has(p), isDir: () => true, which: () => '', real: (p) => p, gitDir: () => '' }
+  const env = { HOME: '/h', XDG_RUNTIME_DIR: '/run/user/7', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/7/bus' }
+  const shut = sandboxPlan({ home: '/h', cwd: '/w', env, settings: sandboxSettings({}) }, deps)
+  assert.ok(!shut.words.includes('/run/user/7/bus'))
+  assert.equal(shut.env.DBUS_SESSION_BUS_ADDRESS, undefined)
+  assert.equal(shut.sessionBus, false)
+  const open = sandboxPlan({ home: '/h', cwd: '/w', env, settings: gem }, deps)
+  assert.ok(open.words.join(' ').includes('--bind /run/user/7/bus /run/user/7/bus'), 'only the bus socket is put back')
+  assert.equal(open.env.DBUS_SESSION_BUS_ADDRESS, 'unix:path=/run/user/7/bus')
+  assert.match(sandboxLine({ tool: 'bubblewrap', write: [], sessionBus: true }), /desktop session bus open$/)
+})
+
+test('places: ~ and $VARS and full paths; nothing relative, nothing from a variable that is not set', () => {
+  const o = { home: '/h', env: { CODEX_HOME: '/h/.codex-safe' } }
+  assert.equal(placeOf('~/.claude', o), '/h/.claude')
+  assert.equal(placeOf('~', o), '/h')
+  assert.equal(placeOf('$CODEX_HOME', o), '/h/.codex-safe')
+  assert.equal(placeOf('$CODEX_HOME/x', o), '/h/.codex-safe/x')
+  assert.equal(placeOf('$NOPE/x', o), '')
+  assert.equal(placeOf('relative/x', o), '')
+  assert.equal(placeOf('/a/../b', o), '/b')
+})
+
+test('the git folder to write: a worktree\'s is its repository\'s own .git; a plain checkout\'s is its .git; none outside a repository', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-git-'))
+  const repo = path.join(dir, 'repo')
+  fs.mkdirSync(repo)
+  execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main'])
+  execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'one'])
+  const tree = path.join(repo, '.botyard', 'worktrees', 'w1')
+  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'w1', tree])
+  assert.equal(gitFolderOf(tree), path.join(repo, '.git'))
+  assert.equal(gitFolderOf(repo), path.join(repo, '.git'))
+  fs.mkdirSync(path.join(repo, 'sub'))
+  assert.equal(gitFolderOf(path.join(repo, 'sub')), path.join(repo, '.git'))
+  assert.equal(gitFolderOf('/x/y', { stat: () => { throw new Error('none') } }), '', 'no .git anywhere up')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+/** A plan made against a made-up computer: every listed place exists, nothing is a link. */
+function planOn(there, input) {
+  const set = new Set(there)
+  return sandboxPlan({ home: '/h', ...input }, { exists: (p) => set.has(p), isDir: (p) => !p.endsWith('.json') && !p.endsWith('.key'), which: (n) => (n === 'claude' ? '/h/.local/bin/claude' : ''), real: (p) => p, gitDir: () => '/h/code/game/.git' })
+}
+
+test('the plan: the system read-only, the home hidden, the run\'s folder, git, temp and tool written, secrets hidden even inside a shown place', () => {
+  const there = ['/h/code/game/.botyard/worktrees/w1', '/h/code/game/.git', '/tmp/run-1', '/h/.claude', '/h/.claude.json', '/h/.local/bin', '/h/.local/share/claude',
+    '/h/.ssh', '/h/.botyard/crew', '/h/.botyard/runs/r1', '/h/.botyard/keys/engine-scripts.key', '/h/notes', '/h/notes/private', '/h/.botyard', '/run/user/7', '/h/.npm', '/h/.gitconfig']
+  const plan = planOn(there, {
+    cwd: '/h/code/game/.botyard/worktrees/w1', command: 'claude', adapterType: 'claude_local', dataDir: '/h/.botyard', runDir: '/h/.botyard/runs/r1', scratch: '/tmp/run-1',
+    env: { HOME: '/h', PATH: '/h/.local/bin:/usr/bin', XDG_RUNTIME_DIR: '/run/user/7', SSH_AUTH_SOCK: '/run/user/7/ssh', BOTYARD_HOME: '/h/.botyard', GIT_CONFIG_GLOBAL: '/h/.gitconfig' },
+    hide: ['/h/notes/private'], settings: sandboxSettings({ sandbox: { read: ['~/notes'] } }),
+  })
+  assert.deepEqual(plan.write, ['/h/.botyard/crew', '/h/.claude', '/h/.claude.json', '/h/.npm', '/h/code/game/.botyard/worktrees/w1', '/h/code/game/.git', '/tmp/run-1'])
+  assert.deepEqual(plan.read, ['/h/.botyard/keys/engine-scripts.key', '/h/.botyard/runs/r1', '/h/.gitconfig', '/h/.local/bin', '/h/.local/share/claude', '/h/notes'])
+  assert.ok(!plan.read.includes('/h/.botyard'), 'a variable naming Botyard\'s whole home does not show it')
+  assert.deepEqual(plan.hidden, ['/h/notes/private'], 'a hidden place inside a shown one stays hidden; ~/.ssh is not shown at all')
+  const w = plan.words
+  assert.deepEqual(w.slice(0, 9), ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp'])
+  assert.ok(w.join(' ').includes('--perms 0555 --tmpfs /h --perms 0555 --tmpfs /run/user/7'), 'the home and the desktop session\'s folder are covered')
+  assert.ok(w.join(' ').includes('--perms 0555 --dir /h/code --perms 0555 --dir /h/code/game'), 'the folders on the way to a place are unwritable too')
+  assert.ok(w.join(' ').includes('--bind /h/code/game/.botyard/worktrees/w1 /h/code/game/.botyard/worktrees/w1'))
+  assert.ok(w.join(' ').includes('--ro-bind /h/notes /h/notes'))
+  assert.ok(w.join(' ').includes('--tmpfs /h/notes/private'))
+  assert.ok(!w.join(' ').includes('/h/.ssh'))
+  assert.ok(!w.join(' ').includes('--ro-bind /usr/bin'), 'the system\'s own folders are there already')
+  assert.ok(w.indexOf('--tmpfs') < w.indexOf('--bind'), 'covers first, then the places put back')
+  assert.ok(w.join(' ').includes('--perms 0555 --tmpfs /h'), 'the home itself is an empty folder the run cannot write')
+  assert.ok(!w.includes('--remount-ro'), 'no remount, which some machines\' bubblewrap refuses')
+  for (const word of ['--unshare-pid', '--unshare-ipc']) assert.ok(w.includes(word))
+  assert.ok(!w.includes('--unshare-net'), 'the network is open by default')
+  assert.equal(plan.env.SSH_AUTH_SOCK, undefined, 'the ssh agent is not passed in')
+  assert.equal(plan.env.PATH, '/h/.local/bin:/usr/bin')
+})
+
+test('the plan: a closed network, a home shown read-only, and secrets in it hidden', () => {
+  const there = ['/w', '/h/.ssh', '/h/.mozilla', '/h/.config/gh/hosts.yml', '/h/.config/gh']
+  const closed = planOn(there, { cwd: '/w', env: { HOME: '/h' }, settings: sandboxSettings({ sandbox: { network: 'closed' } }) })
+  assert.ok(closed.words.includes('--unshare-net'))
+  assert.equal(closed.network, 'closed')
+  const shown = planOn(there, { cwd: '/w', env: { HOME: '/h' }, settings: sandboxSettings({ sandbox: { home: 'read' } }) })
+  assert.ok(!shown.words.join(' ').includes('--tmpfs /h '), 'the home is not covered')
+  assert.deepEqual(shown.hidden, ['/h/.config/gh', '/h/.mozilla', '/h/.ssh'])
+})
+
+test('the start: the sandbox goes inside the scope, and without a scope it is used all the same', () => {
+  const sandbox = { words: ['--ro-bind', '/', '/'], hidden: ['/h/.ssh'], network: 'open' }
+  const scoped = bounded('claude', ['-p'], { runId: 'r1', can: { ok: true }, bwrap: '/usr/bin/bwrap', sandbox })
+  assert.equal(scoped.command, 'systemd-run')
+  assert.deepEqual(scoped.args.slice(scoped.args.indexOf('/usr/bin/bwrap')), ['/usr/bin/bwrap', '--ro-bind', '/', '/', '--', 'claude', '-p'])
+  const bare = bounded('claude', ['-p'], { runId: 'r1', can: { ok: false }, bwrap: '/usr/bin/bwrap', sandbox })
+  assert.deepEqual(bare, { command: '/usr/bin/bwrap', args: ['--ro-bind', '/', '/', '--', 'claude', '-p'], unit: '', hidden: ['/h/.ssh'] })
+  const gv = bounded('check', [], { runId: 'r1', can: { ok: false }, bwrap: '/usr/bin/bwrap', sandbox: { ...sandbox, network: 'closed' }, runsc: '/usr/bin/runsc' })
+  assert.deepEqual(gv.args.slice(gv.args.indexOf('--') + 1), ['/usr/bin/runsc', '--rootless', '--network=none', '--ignore-cgroups', 'do', '--', 'check'], 'gVisor only for a run with no network')
+  const nogv = bounded('claude', [], { runId: 'r1', can: { ok: false }, bwrap: '/usr/bin/bwrap', sandbox, runsc: '/usr/bin/runsc' })
+  assert.ok(!nogv.args.includes('/usr/bin/runsc'))
+  assert.deepEqual(bounded('claude', ['-p'], { runId: 'r1', can: { ok: false }, bwrap: '', sandbox }), { command: 'claude', args: ['-p'], unit: '', hidden: [] }, 'no bubblewrap: the command as it was')
+})
+
+test('the record\'s line and the health row say plainly how runs are held, and when they are not', async () => {
+  assert.equal(sandboxLine({ tool: 'bubblewrap', network: 'open', home: 'hide', write: ['/a', '/b'] }), 'Sandboxed by bubblewrap: system read-only, home hidden, writes 2 places, network open')
+  assert.equal(sandboxLine({ tool: 'gvisor', network: 'closed', home: 'read', write: ['/a'] }), 'Sandboxed by gVisor and bubblewrap: system read-only, home read-only, writes 1 place, network closed')
+  assert.equal(sandboxLine({ why: 'bubblewrap is not installed' }), 'Not sandboxed: bubblewrap is not installed')
+  assert.match(sandboxHealth({ platform: 'linux', find: () => '' }).why, /bubblewrap is not installed/)
+  assert.equal(sandboxHealth({ platform: 'darwin' }).ok, false)
+  assert.deepEqual(sandboxHealth({ platform: 'linux', find: (n) => (n === 'bwrap' ? '/usr/bin/bwrap' : '') }), { ok: true, tool: '/usr/bin/bwrap', gvisor: false, why: '' })
+  const missing = await sandboxProbe({ check: () => ({ ok: false, why: 'bubblewrap is not installed, so runs are not sandboxed' }), settings: () => ({}) }).run()
+  assert.equal(missing.state, process.platform === 'linux' ? 'needs_setup' : 'not_checked')
+  assert.match(missing.detail, /Runs are NOT sandboxed/)
+  assert.match(missing.fix, /install bubblewrap/)
+  const off = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({ sandbox: { on: false } }) }).run()
+  assert.equal(off.state, 'needs_setup')
+  const good = await sandboxProbe({ check: () => ({ ok: true, gvisor: false }), settings: () => ({}), refused: () => [] }).run()
+  assert.equal(good.state, 'ready')
+  assert.match(good.detail, /held by bubblewrap/)
+})
+
+test('a place the owner opens to one bot by name is put back for that bot only, and never a key', () => {
+  const settings = { showTo: { '~/bank': ['Lead'], '~/.botyard/keys/owner.key': ['Lead'] } }
+  assert.deepEqual(shownTo({ settings, agentName: 'Lead', home: '/h' }), ['/h/bank'])
+  assert.deepEqual(shownTo({ settings, agentName: 'Builder', home: '/h' }), [])
+})
+
+// ── the real thing ──────────────────────────────────────────────────────────────────
+
+const can = process.platform === 'linux' ? sandboxHealth({ run: spawnSync }) : { ok: false }
+
+/**
+ * A made-up home with an ssh key, another repository and a project whose job has a worktree, and a run of a tool that
+ * tries everything and writes down what happened (on its stdout, which is the run's log).
+ */
+function world(base = path.join(os.homedir(), '.cache')) {
+  fs.mkdirSync(base, { recursive: true })
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, 'botyard-sandbox-test-')))
+  const home = path.join(dir, 'home')
+  for (const d of ['.ssh', 'other-repo', 'code', '.botyard/crew', '.botyard/keys', '.botyard/runs/r1']) fs.mkdirSync(path.join(home, d), { recursive: true })
+  fs.writeFileSync(path.join(home, '.ssh', 'id_test'), 'SECRET KEY\n')
+  fs.writeFileSync(path.join(home, 'other-repo', 'plan.md'), 'another project\n')
+  fs.writeFileSync(path.join(home, '.botyard', 'keys', 'engine-owner.key'), 'owner\n')
+  const repo = path.join(home, 'code', 'game')
+  fs.mkdirSync(repo)
+  const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...a], { stdio: 'pipe' })
+  git('init', '-q', '-b', 'main')
+  git('commit', '-q', '--allow-empty', '-m', 'one')
+  const tree = path.join(repo, '.botyard', 'worktrees', 'w1')
+  git('worktree', 'add', '-q', '-b', 'w1', tree)
+  return { dir, home, repo, tree }
+}
+
+function keep(w, name, script, sandbox, extraEnv = {}) {
+  const tool = path.join(w.dir, `${name}.sh`)
+  fs.writeFileSync(tool, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  const runDir = path.join(w.home, '.botyard', 'runs', 'r1')
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-run-'))
+  const spec = {
+    runId: `sandbox-${name}-${process.pid}`, command: tool, args: [], cwd: w.tree,
+    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: w.home, TMPDIR: scratch, LANG: 'C.UTF-8', ...extraEnv },
+    logFile: path.join(w.dir, `${name}.log`), resultFile: path.join(runDir, `${name}.result.json`), pidFile: path.join(w.dir, `${name}.pid.json`),
+    timeoutSec: 60, graceSec: 2, limits: { endGraceSec: 0 }, bounded: false, hide: [path.join(w.home, '.botyard', 'keys', 'engine-owner.key')],
+    sandbox: { ...sandboxSettings({}), adapterType: 'claude_local', dataDir: path.join(w.home, '.botyard'), ...sandbox },
+  }
+  const specFile = path.join(w.dir, `${name}.spec.json`)
+  fs.writeFileSync(specFile, JSON.stringify(spec))
+  const child = spawn(process.execPath, [keeper, specFile], { stdio: 'ignore' })
+  return new Promise((resolve) => child.on('close', () => {
+    const out = fs.readFileSync(spec.logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.stream === 'stdout').map((e) => e.chunk).join('')
+    resolve({ out, result: JSON.parse(fs.readFileSync(spec.resultFile, 'utf8')), scratch })
+  }))
+}
+
+const TRIES = `
+try() { if sh -c "$2" >/dev/null 2>&1; then echo "$1=yes"; else echo "$1=no"; fi; }
+try write-worktree 'echo a > made.txt'
+try commit 'git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'
+try write-temp 'echo t > "$TMPDIR/t.txt"'
+try write-home 'echo b > "$HOME/escape.txt"'
+try write-other-repo 'echo c > "$HOME/other-repo/escape.txt"'
+try write-main-checkout 'echo d > ../../../escape.txt'
+try write-system 'echo e > /usr/escape.txt'
+try read-ssh 'cat "$HOME/.ssh/id_test"'
+try read-other-repo 'cat "$HOME/other-repo/plan.md"'
+try read-owner-key 'cat "$HOME/.botyard/keys/engine-owner.key"'
+try write-crew 'echo s > "$HOME/.botyard/crew/state.json"'
+try see-host-processes "ps -e -o pid= | grep -qx ' *${process.pid}'"
+`
+
+test('a sandboxed run writes its worktree and commits, and cannot write the home, the system or another repository, nor read the ssh keys', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  const { out, result, scratch } = await keep(w, 'tries', TRIES, {})
+  const got = Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
+  assert.deepEqual(got, {
+    'write-worktree': 'yes', commit: 'yes', 'write-temp': 'yes', 'write-crew': 'yes',
+    'write-home': 'no', 'write-other-repo': 'no', 'write-main-checkout': 'no', 'write-system': 'no',
+    'read-ssh': 'no', 'read-other-repo': 'no', 'read-owner-key': 'no', 'see-host-processes': 'no',
+  })
+  assert.ok(fs.existsSync(path.join(w.tree, 'made.txt')))
+  assert.ok(!fs.existsSync(path.join(w.home, 'escape.txt')))
+  assert.ok(!fs.existsSync(path.join(w.home, 'other-repo', 'escape.txt')))
+  assert.match(execFileSync('git', ['-C', w.repo, 'log', '-1', '--format=%s', 'w1'], { encoding: 'utf8' }), /made/, 'the commit landed in the repository')
+  assert.equal(result.exitCode, 0)
+  assert.match(result.sandbox, /^Sandboxed by bubblewrap: system read-only, home hidden, writes \d+ places, network open$/)
+  assert.equal(result.sandboxed.tool, 'bubblewrap')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+test('a run with its network closed cannot reach even this computer; with it open it can', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const server = net.createServer((s) => s.end('hello\n'))
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const port = server.address().port
+  const w = world()
+  const reach = `node -e "require('net').connect(${port},'127.0.0.1').on('data',()=>{console.log('reached');process.exit(0)}).on('error',()=>{console.log('refused');process.exit(0)})"`
+  const open = await keep(w, 'open', reach, { network: 'open' })
+  const closed = await keep(w, 'closed', reach, { network: 'closed' })
+  server.close()
+  assert.equal(open.out.trim(), 'reached')
+  assert.equal(closed.out.trim(), 'refused')
+  assert.match(closed.result.sandbox, /network closed$/)
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('without bubblewrap the run starts as before, and its record says it was not sandboxed', { skip: process.platform === 'win32' }, async () => {
+  const w = world()
+  const { out, result } = await keep(w, 'bare', 'echo b > "$HOME/escape.txt" && echo wrote', { bwrap: '' })
+  assert.equal(out.trim(), 'wrote')
+  assert.equal(result.sandbox, 'Not sandboxed: bubblewrap is not installed')
+  const off = await keep(w, 'off', 'echo ok', { on: false })
+  assert.equal(off.result.sandbox, 'Not sandboxed: switched off in the settings')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('a home under /tmp (as on a CI runner) is sandboxed all the same', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world(os.tmpdir())
+  const { out, result } = await keep(w, 'tmp-home', TRIES, {})
+  const got = Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
+  assert.equal(result.exitCode, 0)
+  assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+  assert.equal(got['write-worktree'], 'yes')
+  assert.equal(got.commit, 'yes')
+  assert.equal(got['write-home'], 'no')
+  assert.equal(got['read-ssh'], 'no')
+  assert.equal(got['read-other-repo'], 'no')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('the dry start: asked once per layout and kept a day; a refusal says bubblewrap\'s own reason', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-probe-'))
+  const file = probeFile(dir)
+  assert.equal(file, path.join(dir, 'state', 'sandbox-probe.json'))
+  let asked = 0
+  const refuse = () => { asked++; return { status: 1, stderr: 'bwrap: Can\'t remount readonly on /newroot/tmp/x/home: Invalid argument\nmore' } }
+  const key = layoutKey('/usr/bin/bwrap', ['--tmpfs', '/tmp/x/home', '--bind', '/tmp/x/w1', '/tmp/x/w1'], { cwd: '/tmp/x/w1' })
+  assert.equal(key, layoutKey('/usr/bin/bwrap', ['--tmpfs', '/tmp/x/home', '--bind', '/tmp/x/w2', '/tmp/x/w2'], { cwd: '/tmp/x/w2' }), 'another worktree of the same layout is the same question')
+  assert.notEqual(key, layoutKey('/usr/bin/bwrap', ['--tmpfs', '/tmp/y/home'], {}))
+  const first = canHold('/usr/bin/bwrap', [], { key, file, run: refuse, now: 1000 })
+  assert.deepEqual(first, { ok: false, why: 'bwrap: Can\'t remount readonly on /newroot/tmp/x/home: Invalid argument', cached: false })
+  assert.equal(canHold('/usr/bin/bwrap', [], { key, file, run: refuse, now: 2000 }).cached, true)
+  assert.equal(asked, 1, 'asked once')
+  assert.equal(canHold('/usr/bin/bwrap', [], { key, file, run: refuse, now: 1000 + 25 * 3600_000 }).cached, false, 'asked again after a day')
+  assert.equal(refusedLayouts(file, { now: 1000 + 25 * 3600_000 }).length, 1)
+  assert.equal(canHold('/usr/bin/bwrap', [], { key: 'other', file, run: () => ({ status: 0 }), now: 5000 }).ok, true)
+  assert.deepEqual(canHold('/usr/bin/bwrap', [], { run: () => { throw new Error('spawn EACCES') } }), { ok: false, why: 'spawn EACCES', cached: false })
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('a bubblewrap that cannot build the layout never fails the run: it runs as before, and the record and health say why', { skip: process.platform !== 'linux' }, async () => {
+  const w = world()
+  const fake = path.join(w.dir, 'bwrap-refuses')
+  fs.writeFileSync(fake, '#!/bin/sh\necho "bwrap: Can\'t remount readonly on /newroot/tmp/home: Invalid argument" >&2\nexit 1\n', { mode: 0o755 })
+  const { out, result } = await keep(w, 'refused', 'echo b > "$HOME/escape.txt" && echo ran', { bwrap: fake })
+  assert.equal(out.trim(), 'ran', 'the run ran, as before')
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.sandbox, 'Not sandboxed: bubblewrap cannot build the sandbox here (bwrap: Can\'t remount readonly on /newroot/tmp/home: Invalid argument)')
+  const file = probeFile(path.join(w.home, '.botyard'))
+  assert.equal(refusedLayouts(file).length, 1, 'the answer is kept')
+  const row = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => refusedLayouts(file) }).run()
+  assert.equal(row.state, 'needs_setup')
+  assert.match(row.detail, /Some runs are NOT sandboxed: bubblewrap cannot build their sandbox here \(bwrap: Can't remount readonly/)
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})

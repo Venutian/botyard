@@ -13,13 +13,14 @@ const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' 
 export const known = <T extends string>(value: unknown, values: readonly T[]): T | 'other' =>
   (typeof value === 'string' && (values as readonly string[]).includes(value) ? (value as T) : 'other');
 
-export type HelloAnswer = { away: string | null; edge: { host: string; gate: string } | null; version: string; features: string[] };
+export type HelloAnswer = { away: string | null; tailnet: string | null; edge: { host: string; gate: string } | null; version: string; features: string[] };
 /** The door's hello. An older door sends no version and no features: then it has none. */
 export function readHello(raw: unknown): HelloAnswer {
   const h = obj(raw);
   const edge = obj(h?.edge);
   return {
     away: typeof h?.away === 'string' && h.away ? h.away : null,
+    tailnet: typeof h?.tailnet === 'string' && h.tailnet ? h.tailnet : null,
     edge: edge && typeof edge.host === 'string' && typeof edge.gate === 'string' ? { host: edge.host, gate: edge.gate } : null,
     version: text(h?.version),
     features: list(h?.features).filter((f): f is string => typeof f === 'string'),

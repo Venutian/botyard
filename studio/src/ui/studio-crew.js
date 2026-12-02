@@ -3,7 +3,7 @@
  * sent, so the Studio class only fetches, routes clicks and asks for confirms. Every screen answers
  * one question at the top and keeps the rest to one table.
  */
-import { botStyle } from './crew-colours.js'
+import { botFace, botStyle, rowPaint } from './crew-colours.js'
 import { busyWords, copyTag } from './copies-view.js'
 import { markdown } from './markdown.js'
 import { feedFrameHtml } from './run-feed.js'
@@ -93,6 +93,7 @@ export function botScreen(b, live) {
     ['Engine', `${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}<small>${esc(b.why)}</small>`],
     ['Used', `${tokens(b.today.tokens)} today, ${tokens(b.week.tokens)} in 7 days${b.week.cents ? `, $${(b.week.cents / 100).toFixed(2)}` : ''}`],
     ['Wasted', b.waste?.runs ? `${wasteCell(b.waste)}${b.waste.causes.length ? `<small>${esc(b.waste.causes.map((c) => `${c.text} ${c.count}×`).join('; '))}</small>` : ''}` : '<span class="dim">No runs in the last day</span>'],
+    ['Evals', b.evals ? `${b.evals.worse ? `<span class="state bad">Worse than before</span> ` : ''}${esc(b.evals.text)}${b.evals.worse ? `<small>${esc(b.evals.worse)}</small>` : ''}${b.evals.others?.length ? `<small>Before: ${esc(b.evals.others.join('; '))}</small>` : ''}` : '<span class="dim">Not replayed yet</span>'],
     ['Reports to', esc(b.reportsTo || 'Nobody: it leads the crew') + (b.reports.length ? `<small>${esc(b.reports.join(', '))} report${b.reports.length === 1 ? 's' : ''} to it</small>` : '')],
   ]
   const ins = b.instructions
@@ -111,6 +112,7 @@ export function botScreen(b, live) {
       <button class="btn" data-act="bot-rules" data-id="${esc(b.id)}">${ins?.managed === false ? 'Read' : 'Edit'} its instructions</button>
       <button class="btn" data-act="reset" title="${b.sessions} saved conversation${b.sessions === 1 ? '' : 's'}">Start fresh conversations</button>
       <button class="btn ghost" data-act="bot-runs" data-id="${esc(b.id)}">All its runs</button>
+      <button class="btn ghost" data-act="bot-evals" data-id="${esc(b.id)}" title="Give it past jobs again and grade them by their tests">Replay past jobs</button>
     </div>
     <h3>${b.runs.length ? `Last ${b.runs.length} run${b.runs.length === 1 ? '' : 's'}` : 'Runs'}</h3>${runs}
     ${instructions}
@@ -135,9 +137,9 @@ export function editSummary(before, after) {
 // ── Runs and activity ───────────────────────────────────────────────────────────
 
 export function runRowHtml(r, withBot = true, withJob = true) {
-  return `<tr class="go-row ${r.failed ? 'failed' : ''}" data-act="open-run" data-id="${esc(r.id)}" tabindex="0">
+  return `<tr class="go-row bot-row tint" style="${rowPaint(r.bot)}" data-act="open-run" data-id="${esc(r.id)}" tabindex="0">
     <td class="t">${esc(when(r.at))}</td>
-    ${withBot ? `<td class="nowrap run-bot">${esc(r.bot)}</td>` : ''}
+    ${withBot ? `<td class="nowrap run-bot">${botFace(r.bot)}${esc(r.bot)}</td>` : ''}
     ${withJob ? `<td class="job">${r.job ? `<b>${esc(r.job.ref)}</b> ${esc(r.job.title)}` : '<span class="dim">No job</span>'}</td>` : ''}
     <td><span class="state ${r.failed ? 'bad' : r.status === 'running' ? 'go' : ''}">${esc(r.state)}</span>${r.why ? `<small>${esc(r.why)}</small>` : ''}</td>
     <td class="n took">${esc(duration(r.seconds))}</td>
@@ -152,15 +154,16 @@ export function runsScreen({ view, filter, data }) {
   const bots = data.bots || []
   const head = `<div class="filters">
     <div class="seg" role="tablist">${[['runs', 'Runs'], ['activity', 'Activity']].map(([id, name]) => `<button role="tab" aria-selected="${view === id}" class="${view === id ? 'on' : ''}" data-act="runs-view" data-view="${id}">${name}</button>`).join('')}</div>
+    <button class="btn ghost" data-act="open-trace">Where the week went</button>
     <label>Bot <select data-filter="bot"><option value="">Everyone</option>${bots.map((b) => `<option value="${esc(b.id)}" ${filter.bot === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
     ${view === 'runs' ? `<label>Ended <select data-filter="status">${STATUS_FILTERS.map(([id, name]) => `<option value="${id}" ${filter.status === id ? 'selected' : ''}>${name}</option>`).join('')}</select></label>` : ''}
   </div>`
   const pager = data.pages > 1 ? `<div class="pager"><button class="btn ghost" data-act="page" data-by="-1" ${data.page === 0 ? 'disabled' : ''}>Newer</button><span>Page ${data.page + 1} of ${data.pages}</span><button class="btn ghost" data-act="page" data-by="1" ${data.page >= data.pages - 1 ? 'disabled' : ''}>Older</button></div>` : ''
   if (view === 'activity') {
     const items = data.items || []
-    return head + (items.length ? `<table class="grid activity"><tbody>${items.map((i) => `<tr>
+    return head + (items.length ? `<table class="grid activity"><tbody>${items.map((i) => `<tr class="go-row bot-row tint" style="${rowPaint(i.who)}">
       <td class="t">${esc(when(i.at))}</td>
-      <td><b>${esc(i.who)}</b> ${esc(i.what)} ${i.job ? `<button class="link" data-act="open-job" data-id="${esc(i.job.id)}">${esc(i.job.ref)}</button> <span class="dim">${esc(i.job.title)}</span>` : ''}${i.to ? ` for ${esc(i.to)}` : ''}${i.times > 1 ? ` <span class="dim">(${i.times} times)</span>` : ''}${i.run ? ` <button class="link" data-act="open-run" data-id="${esc(i.run)}">See the run</button>` : ''}</td>
+      <td>${botFace(i.who)}<b>${esc(i.who)}</b> ${esc(i.what)} ${i.job ? `<button class="link" data-act="open-job" data-id="${esc(i.job.id)}">${esc(i.job.ref)}</button> <span class="dim">${esc(i.job.title)}</span>` : ''}${i.to ? ` for ${esc(i.to)}` : ''}${i.times > 1 ? ` <span class="dim">(${i.times} times)</span>` : ''}${i.run ? ` <button class="link" data-act="open-run" data-id="${esc(i.run)}">See the run</button>` : ''}</td>
     </tr>`).join('')}</tbody></table>` : '<p class="none">Nothing happened in the last week.</p>') + pager
   }
   const runs = data.runs || []
@@ -316,6 +319,7 @@ export function runScreen(r) {
     ['Started', `${esc(when(r.at))}${r.started ? `, ${esc(r.started.toLowerCase())}` : ''}${r.seconds != null ? `; took ${esc(duration(r.seconds))}` : ''}`],
     ['Used', `${tokens(r.tokens)} tokens${r.cached ? `, ${tokens(r.cached)} read from cache` : ''}${r.usd ? `; $${r.usd.toFixed(2)} at API prices` : ''}`],
     ...(r.model ? [['Model', esc(r.model)]] : []),
+    ...(r.sandbox ? [['Held', `<span class="${/^Not sandboxed/.test(r.sandbox) ? 'warn' : ''}">${esc(r.sandbox)}</span>`]] : []),
   ]
   return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     <div class="acts"><button class="btn" data-act="open-bot" data-id="${esc(r.botId)}">${esc(r.bot)}'s page</button></div>

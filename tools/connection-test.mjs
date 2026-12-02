@@ -77,4 +77,14 @@ await assert.rejects(
   /Cannot reach the studio/,
 )
 
+// A tailnet (Tailscale or Headscale) comes after WireGuard and before Cloudflare, and only a 100.64/10 address counts.
+{
+  const all = ways({ host: '192.168.1.20:5288', away: '10.0.0.1:5288', tailnet: '100.90.1.2:5288', edge: { host: 'https://studio.example.org', gate: 'g' } })
+  assert.deepEqual(all.map((w) => w.name), ['home', 'away', 'tailnet', 'edge'])
+  assert.equal(all[2].base, 'http://100.90.1.2:5288')
+  assert.equal(wayLabel('tailnet'), 'Tailscale')
+  assert.deepEqual(ways({ host: '192.168.1.20:5288', tailnet: 'example.com:80' }).map((w) => w.name), ['home'])
+  assert.match(unreachable({ host: '192.168.1.20:5288', tailnet: '100.90.1.2:5288' }), /turn Tailscale on/)
+}
+
 console.log('connection tests pass')

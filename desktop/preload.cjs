@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld('studio', {
   reload: () => ipcRenderer.send('reload'),
   start: () => ipcRenderer.send('start'),
   logs: () => ipcRenderer.send('logs'),
+  update: () => ipcRenderer.send('update'),
   onState: (handler) => ipcRenderer.on('state', (_event, state) => handler(state)),
 })

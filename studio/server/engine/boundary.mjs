@@ -120,6 +120,12 @@ export function hiddenFor({ dataDir, adapterType = '', agentName = '', settings 
   return out
 }
 
+/** The places the owner's `showTo` opens to this bot by name: in its sandbox they are put back, read-only. */
+export function shownTo({ settings = {}, agentName = '', home = os.homedir() } = {}) {
+  if (!agentName || !settings.showTo || typeof settings.showTo !== 'object') return []
+  return Object.entries(settings.showTo).filter(([, names]) => Array.isArray(names) && names.includes(agentName)).map(([place]) => full(place, home)).filter((p) => p && !p.includes(`${path.sep}keys${path.sep}`))
+}
+
 /** bubblewrap's words that leave everything as it is except the hidden places: a folder reads as empty, a file as nothing. */
 export function hideWords(places, { isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } } } = {}) {
   const words = ['--dev-bind', '/', '/']
@@ -130,13 +136,22 @@ export function hideWords(places, { isDir = (p) => { try { return fs.statSync(p)
 /**
  * The command that starts a run's tool inside its boundary.
  * @param can what canBound said; @param limits from limitsOf; @param hide full paths from hiddenFor
+ * @param sandbox a plan from sandbox.mjs sandboxPlan: the run is started inside it when bubblewrap is here, scope or not
+ * @param runsc gVisor's program when the owner switched it on and it is installed
  * @returns {{ command, args, unit, hidden }} `unit` is '' when no scope is made, `hidden` the places really hidden
  */
-export function bounded(command, args, { runId, limits = {}, hide = [], can = { ok: false }, bwrap = onPath('bwrap'), isDir } = {}) {
+export function bounded(command, args, { runId, limits = {}, hide = [], can = { ok: false }, bwrap = onPath('bwrap'), isDir, sandbox = null, runsc = '' } = {}) {
   let cmd = command
   let words = [...args]
   let hidden = []
-  if (hide.length && bwrap && can.ok) {
+  if (sandbox?.words && bwrap) {
+    // The run's sandbox (sandbox.mjs), with or without a scope around it. gVisor goes inside it for a run with no
+    // network: such a run is a check, and gVisor keeps what it writes in its own overlay.
+    const inner = runsc && sandbox.network === 'closed' ? [runsc, '--rootless', '--network=none', '--ignore-cgroups', 'do', '--', cmd] : [cmd]
+    words = [...sandbox.words, '--', ...inner, ...words]
+    cmd = bwrap
+    hidden = [...(sandbox.hidden || [])]
+  } else if (hide.length && bwrap && can.ok) {
     words = [...hideWords(hide, { isDir }), '--', cmd, ...words]
     cmd = bwrap
     hidden = [...hide]

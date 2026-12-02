@@ -129,9 +129,36 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   swap limit (2 GB) and task limit (8192). A run that goes past its memory is stopped by the
   system; the rest of the computer is not slowed by it.
 - **Browsers.** A run keeps at most eight browsers open; past that the oldest is closed.
-- **What it cannot see.** With bubblewrap installed, the files in the keys folder (all but the
-  scripts' own key) and the places you list read as empty inside the run. This is the system
-  refusing, not a rule the bot is asked to follow.
+- **Its sandbox** (`engine/sandbox.mjs`). With bubblewrap installed (Linux; free, in every distribution), every
+  bot run is held in a sandbox, scope or not. The system is read-only. Your home is hidden: the run sees an empty,
+  read-only home with only what it needs put back: its tool's program (read-only) and its tool's own settings and
+  cache (`~/.claude` and `~/.claude.json` for Claude, `~/.codex` or `$CODEX_HOME` for Codex, `~/.local/share/opencode`
+  and `~/.cache/opencode` for OpenCode, `~/.gemini` for Gemini), the folders on its PATH, the files its settings name,
+  the crew folder, its own run folder and the scripts' key. It writes only the job's worktree, the repository's `.git`
+  (so it can commit) except its shared `config`, which stays read-only, its own temp folder, its tool's folders and
+  the package caches (`~/.npm`, `~/.cache/pip`).
+  Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
+  profiles, the key ring; the ssh agent and the desktop session bus are not passed in. The keys folder (all but the
+  scripts' own key) and the places you list read as empty. The run has its own process and message-queue namespaces,
+  so it sees only its own programs. The network is open by default, since the models need it; a run whose wake says
+  `network: "closed"`, or a bot or a track step set so, has none at all (not even the engine's API): that is for checks.
+  gVisor (`runsc`), when installed and switched on, is added for runs with no network. Each layout is first tried
+  with a dry start (`bwrap … true`), once per layout a day (`state/sandbox-probe.json`): a machine whose bubblewrap
+  cannot build it (a mount it refuses, user namespaces switched off) runs the bot as before rather than failing it,
+  and says so. Each run's record says how it
+  was held ("Sandboxed by bubblewrap: …", or "Not sandboxed: …" with why), and the health checklist has a **Run
+  sandbox** row that says plainly when runs are not sandboxed. This is the system refusing, not a rule the bot is
+  asked to follow.
+- **Who its commits are signed as** (`engine/git-identity.mjs`). Every run gets its identity through its
+  environment only: `GIT_AUTHOR_NAME`/`EMAIL` and `GIT_COMMITTER_NAME`/`EMAIL` are its bot's first name and the yard's
+  address (`BOTYARD_GIT_NOREPLY`, else your own global `user.email`; a bot's own settings may name another). Git reads
+  them before any config, so a run never needs `git config user.*`. A worktree shares its repository's `config` with
+  the main checkout, so a run that set one there would change who everyone in that repository commits as, you
+  included: in the sandbox that file is read-only, and a run without the sandbox has any `user.*` change it made put
+  back when it ends (its log says so). A setting of a run's own goes in its worktree's config
+  (`git config --worktree`, with `extensions.worktreeConfig` on). The health checklist's **Commit identity of the
+  project repos** row names any project repo whose own `user.name` or `user.email` differs from the yard's (your
+  global ones), with the commands that set it back.
 - **How many at once.** `maxRuns` holds the whole crew to that many runs; a chat with the owner is
   never held by it. 0, the default, leaves only each bot's own limit.
 - **Budgets** (`engine/watch.mjs`). A wake does not start a run while its work is over budget: the paid
@@ -157,6 +184,19 @@ Settings are in `config/runs.json` in Botyard's home, all optional:
 `showTo` leaves a hidden place open to the bots named for it, by exact name: the one bot whose job
 needs it. A key is never opened this way.
 
+The sandbox is set in the same file, all optional:
+
+```json
+{ "sandbox": { "on": true, "home": "hide", "network": "open", "read": ["~/notes"], "write": ["~/shared-cache"],
+  "gvisor": false, "sessionBus": false, "tools": { "gemini_local": { "sessionBus": true } } } }
+```
+
+`home: "read"` shows the whole home read-only (secrets still hidden) instead of hiding it. `read` and `write` put
+places back for every run; `tools.<kind>` adds settings for one kind of tool. `sessionBus: true` passes the desktop
+session bus in, which a tool that keeps its sign-in in the key ring needs; it opens every secret in the key ring to
+that tool, so set it only for the kind that needs it. A bot's own settings may carry `sandbox` too, over these.
+`on: false` switches the sandbox off. A track's script step runs as it is, unless it has `sandbox` of its own.
+
 A bot's own settings may carry `limits` with the first five. Where there is no systemd (macOS,
 Windows, a container) a run starts as before and the engine's sweep of leftover programs
 (`engine/leftovers.mjs`) is the only clean-up; the run's result then says why it had no boundary.
@@ -181,7 +221,8 @@ Rows are only added, never changed.
 the engine, the store (opened read only, one trivial query), the timetable (the age of its last
 tick), the phone's door on this computer, the Cloudflare way where `config/edge.json` is (a request
 to its address must reach the door's gate), the WireGuard way where it is set up, each AI tool the
-Setup page knows, the free models (one answered in the last day), disk space in the home folder, and
+Setup page knows, the free models (one answered in the last day), the run sandbox, the commit identity of
+the project repos (none signs as someone other than the yard), disk space in the home folder, and
 memory and swap (Linux). Each row is `ready`, `needs_setup` with a `fix` sentence, or `not_checked`:
 set up, but not asked whether it works. Nothing is green that was not asked.
 
@@ -237,6 +278,10 @@ that POST to the page's own server, then read the view again) and `fold` (shut u
 item's `tone` may be `good`, `bad` or `warn`. The app leaves out anything else, cuts long words and
 lists, and lets a button call only a plain path on the page's own server. The whole list, with each
 block's fields, is at the top of `src/ownView.ts`; the web preview's Sales page is an example.
+
+**A page that adds to Status.** Put `"status": true` in `page.json` and have the server file answer
+`GET /status` with `{ "blocks": [...] }`: the blocks join Botyard's Status page, on the PC and the phone, and
+the page needs no script and has no entry of its own (`docs/status.md`).
 
 **An own page is code you trust.** Its server file runs with everything Botyard itself may do on
 this computer, and its script runs inside the map. Botyard loads nothing unless the folder is there,

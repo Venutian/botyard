@@ -9,6 +9,7 @@ import { readFace, staleStudioView, studioView } from './lib/studio.mjs'
 import { guardFolder, readGuard, writeGuard } from './lib/guard.mjs'
 import { MAX_ATTACH_BYTES, EngineError, call, companyId, crewOf, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, attachmentFile, cancelJob, chatList, decideApproval, jobWorkspace, pauseRoutine, removeRoutine, reopenJob, resumeRoutine, routineList, runRoutine, chatThread, pauseBot, rejectQuestion, resumeBot, sendChat, settleConnectCard, stopJob, studioSummary, uploadAttachment, uploadChatPicture } from './lib/engine.mjs'
 import { artifactList, documentRevisions, editJob, jobIdOf, jobList, jobPage, projectPage, saveGoal, restoreDocument, routinePage, saveDocument, saveSkillFile, setRoutineSchedule, skillFile, skillList } from './lib/work.mjs'
+import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { changeDetail } from './lib/changes.mjs'
 import { readTimers } from './lib/library.mjs'
 import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
@@ -16,7 +17,7 @@ import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { crewFolder, readModels } from './lib/models.mjs'
 import { runningNow } from './lib/heavy.mjs'
 import { jobNames } from './lib/crew.mjs'
-import { activityPage, botList, botPage, improvementsView, instructionsDiff, moneyView, resetBotSession, restoreInstructions, rollbackBot, runDetail, runList, saveInstructions, tokenWindows } from './lib/crew.mjs'
+import { activityPage, askBotEvals, botList, botPage, improvementsView, instructionsDiff, moneyView, resetBotSession, restoreInstructions, rollbackBot, runDetail, runList, saveInstructions, tokenWindows } from './lib/crew.mjs'
 import { openrouterLeft, usageRows } from './lib/usage.mjs'
 import { readPlans } from './lib/plans.mjs'
 import { syncGithub } from './lib/github-sync.mjs'
@@ -34,7 +35,12 @@ import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.m
 import { guidedChange } from './lib/chapters.mjs'
 import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
+import { traceView } from './lib/trace-view.mjs'
+import { reviewAct, reviewOf } from './lib/diff-review.mjs'
+import { projectIssues, switchIssues } from './lib/github-issues.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
+import { statusView } from './lib/status.mjs'
+import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
 import { botBehind } from './engine/caller.mjs'
 
@@ -67,6 +73,26 @@ function send(res, status, body) {
   sendJson(res, status, body)
 }
 
+/** A file of a project folder, read in place: the route checked the path before anything was opened. */
+const projectFile = (root, rel) => ({ ...locateProjectFile({ root, path: rel }), download: true })
+
+/** The small picture for the library's grid: made here when it is a PNG, the file itself otherwise. */
+const projectThumb = (root, rel) => readThumb(locateProjectFile({ root, path: rel }))
+
+/** A file's bytes, the whole of it or the slice a `Range` header asked for (audio and video seek). */
+function sendFile(res, file, download, req) {
+  const head = { 'Content-Type': file.type, 'Cache-Control': 'max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" }
+  if (download) head['Content-Disposition'] = 'attachment'
+  const asked = rangeOf(req?.headers?.range, file.size)
+  if (!asked) {
+    res.writeHead(416, { 'Content-Range': `bytes */${file.size}`, ...head })
+    return res.end()
+  }
+  const bytes = readSlice(file, asked)
+  res.writeHead(asked.whole ? 200 : 206, { ...head, 'Content-Length': bytes.length, ...(asked.whole ? {} : { 'Content-Range': `bytes ${asked.start}-${asked.end}/${file.size}`, 'Accept-Ranges': 'bytes' }) })
+  return res.end(bytes)
+}
+
 const readJsonBody = (req, limit) => readJson(req, limit)
 /** An upload: past its size the answer says so in the words a person understands. */
 const readRawBody = (req, limit) => readBytes(req, limit).catch((err) => { throw err.status === 413 ? new EngineError(413, 'Files are limited to 10 MB') : err })
@@ -97,7 +123,17 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/tracks' && read) return send(res, 200, await tracksPage())
     // Launch (docs/launch.md): every product on every channel, read from the channels themselves.
     if (url.pathname === '/api/studio/launch' && read) return send(res, 200, await launchView())
+    // Status (docs/status.md): every project's progress, read by its own reader script.
+    // With the crew's sections and what the owner's own pages add to it (lib/status-crew.mjs).
+    if (url.pathname === '/api/studio/status' && read) {
+      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1' }), crewStatus()])
+      return send(res, 200, { ...view, blocks })
+    }
+    // Trace: a run's timeline, a trip's steps, and where the week went (lib/trace-view.mjs), in the phone's view format.
+    if (url.pathname === '/api/studio/trace' && read) return send(res, 200, await traceView(Object.fromEntries(url.searchParams)))
     if (url.pathname === '/api/studio/trip' && read) return send(res, 200, await tripPage(url.searchParams.get('id') || ''))
+    // The look at the whole change before it lands (docs/diff-review.md).
+    if (url.pathname === '/api/studio/review' && read) return send(res, 200, await reviewOf(url.searchParams.get('trip') || ''))
     if (url.pathname === '/api/studio/job' && read) return send(res, 200, await jobPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/chats' && read) return send(res, 200, { chats: await chatList() })
     if (url.pathname === '/api/studio/settings' && read) return send(res, 200, readGuard(guardFolder()))
@@ -173,9 +209,16 @@ async function studioRoute(req, res, url) {
       return res.end(file.bytes)
     }
     if (url.pathname === '/api/studio/project' && read) return send(res, 200, await projectPage(q('id')))
+    // GitHub issues into jobs, and the work back as pull requests: per project, off until switched on (docs/issue-to-pr.md).
+    if (url.pathname === '/api/studio/github-issues' && read) return send(res, 200, await projectIssues(q('project')))
     if (url.pathname === '/api/studio/routine' && read) return send(res, 200, await routinePage(q('id')))
     if (url.pathname === '/api/studio/timers' && read) return send(res, 200, { timers: await readTimers() })
     if (url.pathname === '/api/studio/artifacts' && read) return send(res, 200, await artifactList({ cursor: q('cursor'), kind: q('kind') || 'all' }))
+    // The projects' own files: the art, voice and sound folders, read in place through a path-checked
+    // route (lib/project-files.mjs). No file is ever copied: a picture's thumbnail is cached outside git.
+    if (url.pathname === '/api/studio/project-files' && read) return send(res, 200, projectFiles({ cursor: q('cursor'), kind: q('kind') || 'all', q: q('q'), project: q('project'), refresh: q('refresh') }))
+    if (url.pathname === '/api/studio/project-file' && read) return sendFile(res, projectFile(q('root'), q('path')), q('download'), req)
+    if (url.pathname === '/api/studio/project-thumb' && read) return sendFile(res, projectThumb(q('root'), q('path')), '', req)
     if (url.pathname === '/api/studio/skills' && read) return send(res, 200, { skills: await skillList() })
     if (url.pathname === '/api/studio/skill/file' && read) return send(res, 200, await skillFile(q('id'), q('path')))
     if (url.pathname === '/api/studio/devices' && read) return send(res, 200, { devices: readDevices(devicesFile()).devices.map(deviceView) })
@@ -214,7 +257,7 @@ async function studioRoute(req, res, url) {
       return send(res, 201, await uploadChatPicture(q('bot'), { name: q('name'), type, bytes }))
     }
     // Instructions, documents and skill files can run to a few hundred kilobytes; everything else is a line or two.
-    const big = ['/api/studio/marks', '/api/studio/tray', '/api/studio/instructions', '/api/studio/document', '/api/studio/skill', '/api/studio/job', '/api/studio/bot'].includes(url.pathname)
+    const big = ['/api/studio/review', '/api/studio/marks', '/api/studio/tray', '/api/studio/instructions', '/api/studio/document', '/api/studio/skill', '/api/studio/job', '/api/studio/bot'].includes(url.pathname)
     const body = await readJsonBody(req, big ? 1024 * 1024 : 64 * 1024)
     // The owner's override of a finding: only the map's own page on this machine gets here (the guards above).
     const finding = url.pathname.match(/^\/api\/studio\/improvements\/(IMP-\d{1,6})$/)
@@ -224,6 +267,7 @@ async function studioRoute(req, res, url) {
       if (body.action === 'tell') tellState({ product: String(body.product || ''), channel: String(body.channel || ''), state: String(body.state || ''), tone: String(body.tone || ''), next: String(body.next || ''), waits: String(body.waits || '') })
       return send(res, 200, await launchView({ force: body.action === 'check' }))
     }
+    if (url.pathname === '/api/studio/review' && req.method === 'POST') return changed(res, 200, await reviewAct(String(body.trip || ''), { action: String(body.action || ''), note: String(body.note || ''), comments: body.comments }))
     if (url.pathname === '/api/studio/trip' && req.method === 'POST') return changed(res, 200, await tripAct(String(body.id || ''), { action: String(body.action || ''), step: String(body.step || ''), to: String(body.to || ''), note: String(body.note || '') }))
     if (url.pathname === '/api/studio/chat' && req.method === 'POST') return send(res, 200, await sendChat(body.bot, body.text, randomUUID(), { pictures: body.pictures }))
     if (url.pathname === '/api/studio/job' && req.method === 'POST' && body.action === 'add') return send(res, 201, await addJob(body))
@@ -276,6 +320,7 @@ async function studioRoute(req, res, url) {
       if (body.action === 'move') return changed(res, 200, await moveProject(id, body.folder, { init: body.init === true }))
       if (body.action === 'archive' || body.action === 'restore') return changed(res, 200, await archiveProject(id, body.action === 'archive'))
     }
+    if (url.pathname === '/api/studio/github-issues' && req.method === 'POST') return send(res, 200, await switchIssues(String(body.project || ''), body))
     // Repos of the owner's GitHub that look like projects: a dry list first, then the add.
     if (url.pathname === '/api/studio/github-sync' && req.method === 'POST') return changed(res, 200, await syncGithub({ add: body.action === 'add' }))
     if (url.pathname === '/api/studio/first-run' && req.method === 'POST') {
@@ -304,6 +349,7 @@ async function studioRoute(req, res, url) {
       return send(res, 200, await (body.action === 'pause' ? pauseBot : resumeBot)(body.bot))
     }
     // The page asks for a confirm before each of these; the server takes the request as meant.
+    if (url.pathname === '/api/studio/bot' && req.method === 'POST' && body.action === 'evals') return send(res, 200, askBotEvals(String(body.bot || '')))
     if (url.pathname === '/api/studio/bot' && req.method === 'POST' && body.action === 'reset') return send(res, 200, await resetBotSession(String(body.bot || '')))
     if (url.pathname === '/api/studio/bot' && req.method === 'POST' && body.action === 'rollback') return send(res, 200, await rollbackBot(String(body.bot || ''), String(body.revision || '')))
     if (url.pathname === '/api/studio/instructions' && req.method === 'POST' && body.action === 'save') return send(res, 200, await saveInstructions(String(body.bot || ''), { content: body.content, baseRevisionId: body.base ?? null }))

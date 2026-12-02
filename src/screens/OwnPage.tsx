@@ -1,11 +1,12 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Connection, getOwnView, ownCall } from '../api';
+import { Connection, getOwnView, getStatus, getTrace, ownCall } from '../api';
 import { Nav } from '../crew';
-import { Block, Open, Tone, viewPath, withOpen } from '../ownView';
+import { Block, Open, OwnView, Tone, viewPath, withOpen } from '../ownView';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
+import { DiffView } from '../ui/Diff';
 import { Button, Chips, Field, Group, Label, styles as kit, Txt, useTap } from '../ui/kit';
 import { Markdown } from '../ui/Markdown';
 import { Line, Page, useLoad } from '../ui/page';
@@ -19,11 +20,11 @@ type OnOpen = (opened: Open) => void;
  * item with `open` opens it with a few choices at once (a category, a shop), and Back steps back through them
  * before it leaves the page. A button calls the page's own server and reads the view again.
  */
-export function OwnPageScreen({ connection, nav, page, title }: { connection: Connection; nav: Nav; page: string; title: string }) {
+export function OwnPageScreen({ connection, nav, page, title, read }: { connection: Connection; nav: Nav; page: string; title: string; read?: (choices: Record<string, string>) => Promise<OwnView> }) {
   const [choices, setChoices] = useState<Record<string, string>>({});
   const before = useRef<Record<string, string>[]>([]);
   const [depth, setDepth] = useState(0);
-  const { data, error, load } = useLoad(() => getOwnView(connection, page, choices), [connection, page, choices]);
+  const { data, error, load } = useLoad(() => (read ? read(choices) : getOwnView(connection, page, choices)), [connection, page, choices, read]);
   // Every new view keeps the one before it, so Back can return to it.
   const now = useRef(choices);
   now.current = choices;
@@ -64,6 +65,24 @@ export function OwnPageScreen({ connection, nav, page, title }: { connection: Co
   );
 }
 
+/**
+ * The Status page: the studio's own view (server/lib/status-crew.mjs) in the same blocks as an own page's, so the
+ * phone shows what the PC's Status page shows. A page that only adds to Status opens this too (App.tsx).
+ */
+export function StatusScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
+  const read = useCallback(() => getStatus(connection), [connection]);
+  return <OwnPageScreen connection={connection} nav={nav} page="" title="Status" read={read} />;
+}
+
+/**
+ * The Trace view (server/lib/trace-view.mjs): where the week went, or one run's or trip's timeline, in the same
+ * blocks as the PC's. It opens on the run or trip it was given; a row opens another, and Back steps back to it.
+ */
+export function TraceScreen({ connection, nav, run, trip }: { connection: Connection; nav: Nav; run?: string; trip?: string }) {
+  const read = useCallback((choices: Record<string, string>) => getTrace(connection, Object.keys(choices).length ? choices : { ...(run ? { run } : {}), ...(trip ? { trip } : {}) }), [connection, run, trip]);
+  return <OwnPageScreen connection={connection} nav={nav} page="" title="Trace" read={read} />;
+}
+
 function useTone() {
   const { t } = useLook();
   return (tone: Tone, fallback = t.ink) => (tone === 'good' ? t.good : tone === 'bad' ? t.bad : tone === 'warn' ? t.warn : fallback);
@@ -82,7 +101,7 @@ function Tappable({ opened, onOpen, label, style, children }: { opened: Open | n
 /** Colours for shares, apart from one another on a light and a dark plate. */
 const SHARES = ['#4f7fe8', '#e0913a', '#3fae84', '#c75a9c', '#8a6be0', '#d4b33c', '#3aa7c4', '#d0604f', '#7c9a3c', '#8c8f96'];
 
-function BlockView({ block, choose, onOpen, connection, page, reload }: { block: Block; choose: Choose; onOpen: OnOpen; connection: Connection; page: string; reload: () => Promise<void> }) {
+export function BlockView({ block, choose, onOpen, connection, page, reload }: { block: Block; choose: Choose; onOpen: OnOpen; connection: Connection; page: string; reload: () => Promise<void> }) {
   const { t } = useLook();
   const ink = useTone();
   switch (block.kind) {
@@ -191,6 +210,8 @@ function BlockView({ block, choose, onOpen, connection, page, reload }: { block:
       return <Actions items={block.items} connection={connection} page={page} reload={reload} />;
     case 'form':
       return <Form block={block} connection={connection} page={page} reload={reload} />;
+    case 'diff':
+      return <DiffView title={block.title} files={block.files} cut={block.cut} />;
     case 'fold':
       return <Fold title={block.title}>{block.blocks.map((inner, i) => <BlockView key={`${inner.kind}-${i}`} block={inner} choose={choose} onOpen={onOpen} connection={connection} page={page} reload={reload} />)}</Fold>;
   }

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Connection, Digest, DigestCard, FeedItem, Flow, FlowWindow, getDigest, getFlow, getManager, getOwnPages, OwnPage, getTray, JobPile, Manager, markCards, ManagerBot, ManagerProject, NeedsYou, StepState, TrayItem, WorkLine } from '../api';
+import { BotNow, Connection, Digest, DigestCard, FeedItem, Flow, FlowWindow, getDigest, getFlow, getManager, getNow, getOwnPages, OwnPage, getTray, JobPile, Manager, markCards, ManagerBot, ManagerProject, NeedsYou, StepState, TrayItem, WorkLine } from '../api';
 import { BotBadge } from '../mascot/BotBadge';
 import { Portrait, portraitOf } from '../mascot/look';
 import { readable } from '../theme/color';
@@ -18,6 +18,7 @@ import { Button, Chips, GlassButton, Group, Hinted, Label, Sign, styles as kit, 
 import { Tag } from '../ui/page';
 import { clock } from '../ui/time';
 import { NeedsYouCard } from './Studio';
+import { UpdateOffer } from './Update';
 import { TrayBar } from './Tray';
 
 const REFRESH_MS = 15_000;
@@ -95,7 +96,18 @@ function lineState(line: WorkLine, stalled: boolean, t: Theme): { word: string; 
  * A line of work: the bot on it with its face, name and colour, what is happening in a word, the job, and the five
  * steps by name. One nobody is on says so.
  */
-const LineRow = memo(function LineRow({ line, who, stalled, onOpen }: { line: WorkLine; who: Portrait | null; stalled?: boolean; onOpen: (id: string) => void }) {
+/** What a working bot is doing now and the files it changed, under its line or on a row of its own. */
+function NowLine({ now }: { now: BotNow }) {
+  const { t } = useLook();
+  return (
+    <>
+      <Txt size={13} weight={600} color={t.good} numberOfLines={2}>{now.doing}</Txt>
+      {now.files.length ? <Txt size={12} color={t.ink3} numberOfLines={2}>{`Changed: ${now.files.join(', ')}`}</Txt> : null}
+    </>
+  );
+}
+
+const LineRow = memo(function LineRow({ line, who, stalled, now, onOpen }: { line: WorkLine; who: Portrait | null; stalled?: boolean; now?: BotNow; onOpen: (id: string) => void }) {
   const { t } = useLook();
   const state = lineState(line, Boolean(stalled), t);
   const colour = who?.colour ? readable(who.colour, [t.card], 3, t.ink) : t.line;
@@ -118,6 +130,7 @@ const LineRow = memo(function LineRow({ line, who, stalled, onOpen }: { line: Wo
       <Txt size={15} weight={600} numberOfLines={2}>{line.title}</Txt>
       <Txt size={12} color={t.ink3} numberOfLines={1}>{line.ref} · {line.project}</Txt>
       {line.note ? <Txt size={13} color={tone} numberOfLines={2}>{line.note}{line.fixes ? `, ${plural(line.fixes, 'fix', 'fixes')} so far` : ''}</Txt> : null}
+      {now ? <NowLine now={now} /> : null}
       <Steps steps={line.steps} />
     </Pressable>
   );
@@ -169,6 +182,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const [flow, setFlow] = useState<Flow | null>(null);
   const [flowWindow, setFlowWindow] = useState<FlowWindow>('now');
   const windowRef = useRef<FlowWindow>('now');
+  const [now, setNow] = useState<BotNow[]>([]);
   const scroller = useRef<ScrollView>(null);
   const needsAt = useRef(0);
 
@@ -188,6 +202,8 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
       getFlow(connection, windowRef.current).then(setFlow);
       // The answers held in the tray, the same ones the PC map holds.
       getTray(connection).then((tray) => setTray(tray.items)).catch(() => undefined);
+      // What each working bot is doing this minute; an older door has none and nothing is shown.
+      getNow(connection).then(setNow);
       // The decision digest; an older door has none and nothing is shown.
       getDigest(connection).then(setDigest).catch(() => undefined);
       AsyncStorage.setItem(STORE_KEY, JSON.stringify(next)).catch(() => undefined);
@@ -249,7 +265,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const [ownPages, setOwnPages] = useState<OwnPage[]>([]);
   useEffect(() => {
     let live = true;
-    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone)); }).catch(() => { if (live) setOwnPages([]); });
+    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone && !p.status)); }).catch(() => { if (live) setOwnPages([]); });
     return () => { live = false; };
   }, [connection]);
 
@@ -281,10 +297,16 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const stalled = open.filter(isStalled);
   // Each bot's colour by its name, the one its robot wears: a line is coloured by the bot on it.
   const faces = new Map(view.bots.map((b) => [b.name, portraitOf(b, p.bots[b.id])]));
+  // A card is the bot's that asked it, when it names one: the same faces as a line's, so its colour is one source.
+  const cardFace = (item: NeedsYou) => { const bot = item.botId ? crew.bots?.find((b) => b.id === item.botId) : undefined; return bot ? portraitOf(bot, p.bots[bot.id]) : null; };
   // A run is going on these; the rest of what moves waits for a bot. Working first, so the top of the list is what is happening.
   const isWorking = (line: WorkLine) => line.steps.includes('now') && !line.steps.includes('failed');
   const working = moving.filter(isWorking);
   const stoppedLines = moving.filter((line) => line.steps.includes('failed'));
+  // Each working line gets its bot's run: the one on that very job, else the bot's only run.
+  const nowOf = (line: WorkLine) => now.find((r) => r.name === line.bot && r.job === line.id) ?? (now.filter((r) => r.name === line.bot).length === 1 ? now.find((r) => r.name === line.bot) : undefined);
+  const shownNow = new Set(working.map(nowOf).filter(Boolean));
+  const otherNow = now.filter((r) => !shownNow.has(r));
   const waitingLines = moving.filter((line) => !isWorking(line) && !line.steps.includes('failed'));
   const feed = allFeed ? view.feed : view.feed.slice(0, SHOWN_FEED);
   const cards = view.needsYou.map((item) => ({ ...item, ...(item.key ? marks[item.key] : undefined) }));
@@ -316,10 +338,12 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
         </View>
       </View>
       {error ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">Showing the last update. {error}</Txt> : null}
+      <UpdateOffer />
 
-      {/* The owner's other views, one tap from the top: Engram (the notes) and the owner's own pages on screens of their own. */}
+      {/* The owner's other views, one tap from the top: Engram (the notes), Status, and the owner's own pages on screens of their own. */}
       <View style={styles.views}>
         <ViewButton icon="sparkle" label="Engram" onPress={() => nav.push({ name: 'engram' })} />
+        <ViewButton icon="check" label="Status" onPress={() => nav.push({ name: 'status' })} />
         {ownPages.map((page) => <ViewButton key={page.name} icon={isIcon(page.icon) ? page.icon : 'book'} label={page.title} onPress={() => nav.push({ name: 'own', page: page.name, title: page.title })} />)}
       </View>
 
@@ -341,7 +365,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
             </Pressable>
           </Hinted>
         ) : null}
-        {decisions.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} />)}
+        {decisions.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} who={cardFace(item)} />)}
       </View>
 
       {view.trouble.length ? <Label>{`Problems (${view.trouble.length})`}</Label> : null}
@@ -363,7 +387,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
 
       {others.length ? <Label>Also going on</Label> : null}
       <View style={styles.stack}>
-        {others.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} />)}
+        {others.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} who={cardFace(item)} />)}
       </View>
 
       {archivedCards.length ? (
@@ -375,7 +399,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
       ) : null}
       {showArchived ? (
         <View style={styles.stack}>
-          {archivedCards.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} />)}
+          {archivedCards.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} who={cardFace(item)} />)}
         </View>
       ) : null}
 
@@ -393,9 +417,15 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
         </ScrollView>
       ) : null}
       {open.length === 0 ? <Txt color={t.ink2} style={styles.indent}>No open work.</Txt> : null}
-      {working.length ? <Txt size={12} weight={700} color={t.good} style={styles.groupName}>{`WORKING NOW · ${working.length}`}</Txt> : null}
+      {working.length || otherNow.length ? <Txt size={12} weight={700} color={t.good} style={styles.groupName}>{`WORKING NOW · ${working.length + otherNow.length}`}</Txt> : null}
       <View style={styles.stack}>
-        {working.map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} onOpen={openJob} />)}
+        {working.map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} now={nowOf(line)} onOpen={openJob} />)}
+        {otherNow.map((r) => (
+          <Pressable key={r.run} accessibilityRole="button" onPress={() => r.job && openJob(r.job)} style={({ pressed }) => [styles.card, { backgroundColor: t.card, borderRadius: t.r.card }, pressed && kit.dim]}>
+            <Txt size={13} weight={700} color={t.ink2} numberOfLines={1}>{r.name}</Txt>
+            <NowLine now={r} />
+          </Pressable>
+        ))}
       </View>
       {stoppedLines.length ? <Txt size={12} weight={700} color={t.bad} style={styles.groupName}>{`STOPPED · ${stoppedLines.length}`}</Txt> : null}
       <View style={styles.stack}>

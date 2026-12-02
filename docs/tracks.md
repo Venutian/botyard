@@ -99,10 +99,47 @@ trip (`waivers`: who, the reason, what was waived), on the land step's try, and 
 - **Resume** goes on from where it stopped.
 - **Rerun from a step** keeps every snapshot before that step and runs it again (and what follows).
   A late failure does not pay for the early steps again. The owner can add context to the rerun.
+- **Replay a request** (`POST /api/requests/<request or job code>/replay` with `{ "step": "…", "note": "…" }`)
+  is the same rerun, named by the request: its newest trip runs again from that step, whether it failed,
+  is stuck or was stopped. Stopping a trip lets go of the step at work but keeps what every ended step
+  left, so a replay never runs the steps before it again.
+
+## Steps that survive a restart
+
+The engine keeps each try of each step in the store, so an engine that stops in the middle of a job goes
+on from the last step that ended when it starts again; nothing before it runs again. Three things make
+that safe (`engine/journal.mjs`):
+
+- **The step journal** (`step_journal`): every change of a try is a line, with what went in when it
+  started, what came out when it ended, the try (round), the attempt and the time. A start of the engine
+  writes a `resumed` line for each trip still moving, and a replay writes `replayed` with who and the note.
+  Read it at `GET /api/trips/<id>/journal`.
+- **Retry rules.** Each kind of step has a rule: how many attempts, the first wait (`backoffSec`), how
+  much longer each wait is (`factor`), and which failures it covers (`on`): `error` (the step never got to
+  answer: its script's keeper died with no result, as on a restart of the PC), `timeout` (also a step that
+  ran out of time), or `fail` (any failure, for a flaky step). A retry is the same round, so it does not
+  use up the step's five tries, and it is tried before any fail line is taken. A gate is never retried.
+
+  | Kind | Attempts | First wait | On |
+  |---|---|---|---|
+  | script | 2 | 30 s | error |
+  | bot, track | 1 | | |
+
+  A track changes them for a kind (`"retry": { "script": { "attempts": 3, "backoffSec": 30, "factor": 2 } }`)
+  or for one step (`"retry": { "attempts": 1 }` on the step). The built-in crew and release tracks give
+  scripts three attempts.
+- **Idempotency keys** (`effects`). A step's side effects are kept under a key made from its try: the job a
+  bot step makes, the round written on a job sent back, the start of a script, the owner's card at a gate,
+  an inner trip. A try started again after a restart finds its key and does not have the effect twice. A
+  script is started at most once a try: its start is kept before its keeper is. Scripts get the key as
+  `BOTYARD_STEP_KEY`, and keep their own side effects in the trip's file named by `BOTYARD_EFFECTS` with
+  `once(name, work)` from `track-tools/release-lib.mjs`: the release scripts upload a bundle, release to a
+  track and send for review once each, and the engine takes what they kept into `effects` when the step
+  ends. `land.mjs` merges nothing that is already in main.
 
 ## Store
 
-Five tables, each row with its whole object kept as JSON next to the columns that are searched:
+Seven tables, each row with its whole object kept as JSON next to the columns that are searched:
 
 | Table | One row is | Key columns |
 |---|---|---|
@@ -111,6 +148,8 @@ Five tables, each row with its whole object kept as JSON next to the columns tha
 | `requests` | a job asked for, on a track | id, company, project, job, track, status, cost |
 | `trips` | one run of a track version for a request | id, request, track, version, status, parent trip and step |
 | `trip_steps` | one try of one step in a trip: its inputs, its snapshot, its job, its cost | id, trip, step, try, status |
+| `step_journal` | one change of one try: queued, started, passed, failed, retried, dropped, resumed, replayed | id, trip, try row, step, event, try, attempt, time |
+| `effects` | a side effect a step had, under its idempotency key, and what it left | key, trip, try row, kind |
 
 ## Built in
 
@@ -120,7 +159,8 @@ Five tables, each row with its whole object kept as JSON next to the columns tha
   studio asks for; a lead bot writes the brief when they are missing), a build, the tests, a check by
   another bot, back to the builder with the findings when a check fails (two rounds), a ruling when the
   rounds are used, the owner only when the ruling asks (a spend, deleting unmerged work, a final store
-  release, final art, a sign-in), and the landing in main. Its bots
+  release, final art, a sign-in), an optional look at the whole change before it lands (`land_review`: `owner` or
+  `ruler`, see [diff review](diff-review.md)), and the landing in main, or a pull request ([issue to PR](issue-to-pr.md)). Its bots
   are named by role: `$builder`, `$checker` and `$lead` are inputs, which a studio fills once as the
   track's **defaults** (saved as its own copy) or a request names. A request may give `test_command`.
 - **release-app** — a product's release to the stores: build, listing, art and score by bots, the

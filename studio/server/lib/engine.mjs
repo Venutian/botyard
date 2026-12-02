@@ -289,6 +289,8 @@ function attentionSoon(id, options) {
       })
     return seen.running
   }
+  // The phone's live line asks for a fresh feed (about 50 ms on the engine), so a card is not up to 20 s late.
+  if (options?.fresh) return refresh().then(() => seen.items || { items: [] })
   if (seen.items && Date.now() - seen.at < ATTENTION_TTL_MS) return Promise.resolve(seen.items)
   const running = refresh()
   if (seen.items) return Promise.resolve(seen.items)
@@ -431,6 +433,8 @@ export function questionView(interaction) {
       prompt: payload?.prompt || interaction.summary || '',
       accept: payload?.acceptLabel || 'Yes',
       reject: payload?.rejectLabel || 'No',
+      // A card about work ready to land opens the look at its whole change (docs/diff-review.md).
+      ...(/^[\w-]{1,80}$/.test(String(payload?.diffReview?.tripId || '')) ? { reviewTrip: String(payload.diffReview.tripId) } : {}),
     }
   }
   return null

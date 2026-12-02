@@ -208,7 +208,7 @@ export function productRepo(repo, { env = process.env, beside = path.join(repoRo
   const want = path.basename(named)
   const folder = path.join(root, want)
   if (hasGit(folder)) return folder
-  // The plan's name may not match the folder's case (a plan says acme/Fasten, the folder is fasten).
+  // The plan's name may not match the folder's case (a plan says acme/exampleapp, the folder is exampleapp).
   try {
     const found = fs.readdirSync(root).find((one) => one.toLowerCase() === want.toLowerCase())
     const other = found ? path.join(root, found) : ''

@@ -1,0 +1,2 @@
+// Sample reader for the made-up yard (npm run demo): printed numbers are fixtures, not measured.
+console.log(JSON.stringify({ project: "Signal Kit", headline: "Buttons and forms shipped; colours not yet", done: ["Buttons", "Form fields"], left: [{ what: "colour sets to publish", number: 2 }], percent: 50, percentHow: "2 of 4 parts shipped", nextStep: "Publish the colour sets", waits: "owner", updated: new Date().toISOString() }))
