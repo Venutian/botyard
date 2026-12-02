@@ -436,3 +436,26 @@ test('the front door answers each path, with or without /api, and refuses the re
   store.close()
 })
 
+
+test('the job list filters, orders and pages in the store as it did in code: letters, plugin operations, settled times', () => {
+  const store = openStore(':memory:')
+  const at = (d) => `2026-11-${d}T00:00:00.000Z`
+  const job = (n, extra) => store.put('jobs', page(`5${n}000000-0000-4000-8000-000000000000`, n, `Job ${n}`, extra))
+  job(1, { priority: 'low', description: '😀'.repeat(1300), updatedAt: at(10) })
+  job(2, { priority: 'urgent', updatedAt: at(11) })
+  job(3, { originKind: 'plugin:crew:operation', updatedAt: at(12) })
+  job(4, { originKind: 'plugin:crew:operation:sync', updatedAt: at(12) })
+  job(5, { originKind: 'PLUGIN:crew:operation', updatedAt: at(12) })
+  job(6, { status: 'done', completedAt: at(20), updatedAt: at(21) })
+  job(7, { status: 'cancelled', cancelledAt: null, updatedAt: at(19) })
+  job(8, { status: 'done', completedAt: '', updatedAt: at(22), assigneeAgentId: null })
+  const codes = (query) => read.jobs(store, CO, query).map((j) => j.identifier)
+  assert.deepEqual(codes({}), ['LH-8', 'LH-6', 'LH-7', 'LH-5', 'LH-1', 'LH-2'], 'priority, then newest; a plugin operation is left out, its name in capitals is not one')
+  assert.deepEqual(codes({ limit: '2', offset: '1' }), ['LH-6', 'LH-7'])
+  assert.deepEqual(codes({ settledSince: at(20) }), ['LH-8', 'LH-6'], 'settled since: done at, else changed at')
+  assert.deepEqual(codes({ assigneeAgentId: 'null' }), ['LH-8'])
+  const [long] = read.jobs(store, CO, { q: 'Job 1' }).filter((j) => j.identifier === 'LH-1')
+  assert.equal(Array.from(long.description).length, 1200, 'cut by letters, not halves')
+  assert.equal(long.description, '😀'.repeat(1200))
+  assert.equal(long.descriptionTruncated, true)
+})

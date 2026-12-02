@@ -167,7 +167,9 @@ function openCodeSettings(scratch, env) {
   const mine = path.join(home, 'opencode')
   fs.mkdirSync(mine, { recursive: true })
   const source = path.join(env.XDG_CONFIG_HOME || path.join(env.HOME || os.homedir(), '.config'), 'opencode')
-  try { fs.cpSync(source, mine, { recursive: true, force: true }) } catch { /* the owner has no OpenCode settings */ }
+  // The settings are copied; their installed packages (tens of MB) are linked, not copied on every run.
+  try { fs.cpSync(source, mine, { recursive: true, force: true, filter: (from) => from !== path.join(source, 'node_modules') }) } catch { /* the owner has no OpenCode settings */ }
+  try { fs.symlinkSync(path.join(source, 'node_modules'), path.join(mine, 'node_modules')) } catch { /* none, or linked already */ }
   const file = path.join(mine, 'opencode.json')
   let had = {}
   try { had = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* none, or not JSON */ }
@@ -272,6 +274,7 @@ export function providerKeys(dataDir) {
 
 const limitOf = (agent) => Math.min(50, Math.max(1, Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1))
 const liveRuns = (store, where, ...params) => store.objects(`SELECT raw FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params)
+const liveCount = (store, where, ...params) => store.row(`SELECT COUNT(*) AS n FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params).n
 
 /** Why this wake cannot start now, or '' when it can. `skip` means it never will. */
 /** How many runs in a row may end well and leave nothing before the job is stopped (18 Nov: 20 such runs on one job). */
@@ -304,8 +307,8 @@ function hold(store, wake, agent, job, ctx = {}) {
   if (spinning(store, job)) return { spin: `The last ${MOST_EMPTY_RUNS} runs on this job left nothing` }
   if (agent.status === 'paused') return { wait: 'The bot is paused' }
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
-  if (liveRuns(store, 'job_id = ?', job.id).length) return { wait: 'A run is already going on this job' }
-  if (liveRuns(store, 'agent_id = ?', agent.id).length >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
+  if (liveCount(store, 'job_id = ?', job.id)) return { wait: 'A run is already going on this job' }
+  if (liveCount(store, 'agent_id = ?', agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
   // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
   const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
   if (runaway) return { wait: runaway }
@@ -610,7 +613,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     if (held.budget) { noteBudget(store, job, held.budget, now); (report.held ||= []).push({ id: wake.id, why: held.budget.why }) }
     if (held.wait) continue
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
-    if (most > 0 && !job?.conversationAgentId && liveRuns(store, '1 = 1').length >= most) { report.waiting = (report.waiting || 0) + 1; continue }
+    if (most > 0 && !job?.conversationAgentId && liveCount(store, '1 = 1') >= most) { report.waiting = (report.waiting || 0) + 1; continue }
     if (job?.budgetHold) { const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id); delete fresh.budgetHold; store.put('jobs', fresh) }
     try {
       report.started.push(await startRun(store, wake, { dataDir, apiUrl, io, now, env }))

@@ -99,7 +99,9 @@ export const TABLES = {
       // When the job last moved.
       last_activity_at: (raw, x) => stamp(x.list_raw?.lastActivityAt ?? x.lastActivityAt ?? raw.lastActivityAt ?? raw.updatedAt),
     },
-    indexes: [['company_id', 'status'], ['project_id'], ['assignee_agent_id'], ['parent_id'], ['updated_at'], ['identifier'], ['conversation_agent_id'], ['created_at']],
+    // The first index holds every column the job list filters and orders by, so the list never reads a job's long text to choose it.
+    indexes: [['company_id', 'status', 'priority', 'last_activity_at', 'updated_at', 'id', 'project_id', 'assignee_agent_id', 'parent_id', 'conversation_agent_id', 'origin_kind', 'hidden_at', 'harness_kind', 'completed_at', 'cancelled_at'],
+      ['project_id'], ['assignee_agent_id'], ['parent_id'], ['updated_at'], ['identifier'], ['conversation_agent_id'], ['created_at']],
   },
   job_relations: {
     key: ['id'],
@@ -279,6 +281,8 @@ export function openStore(file) {
   // A table added since the store was made is added on open: making one changes nothing that is there.
   db.exec('BEGIN')
   for (const [name, table] of Object.entries(TABLES)) for (const sql of createSql(name, table)) db.exec(sql)
+  // An index a wider one replaced.
+  db.exec('DROP INDEX IF EXISTS "jobs_by_company_id_status"')
   db.exec('COMMIT')
   if (version < SCHEMA_VERSION) {
     // Version 1 is the first: later versions add their steps here, each run once and in order.
