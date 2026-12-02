@@ -17,6 +17,8 @@ import { pathToFileURL } from 'node:url'
 import { answer } from './api.mjs'
 import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse } from './caller.mjs'
 import { notFromHere } from '../lib/local-call.mjs'
+import { paceReader } from './pace.mjs'
+import { throttleState, throttleTool } from '../lib/throttle.mjs'
 import { DEFAULT_PORT, ENGINE_VARS, defaultDataDir, keysDir as keysIn, storeFile } from './names.mjs'
 import { tickRoutines } from './routines.mjs'
 import { tick } from './runner.mjs'
@@ -131,6 +133,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const sweepLeftovers = leftoverSweeper()
   const sweepUnits = unitSweeper()
   let stopped = false
+  // The pace tool named in this engine's own data folder, so an engine on another folder (a test) is never held by the yard's.
+  const paceStopped = paceReader({ read: () => throttleState({ tool: throttleTool({ settingsFile: path.join(dir, 'config', 'pc-load.json'), env: {} }) }) })
   /** One turn of the engine's own work: routines whose time has come, runs that ended, wakes that may start. */
   const turn = async ({ bots = true } = {}) => {
     if (ticking || stopped) return
@@ -138,7 +142,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
     try {
       if (bots) {
         for (const run of tickRoutines(store)) log(`[engine] routine ${run.routineId}: ${run.status}`)
-        const report = await tick(store, { dataDir: dir, apiUrl: address })
+        const report = await tick(store, { dataDir: dir, apiUrl: address, stopped: await paceStopped() })
         for (const run of report.started) log(`[engine] started ${run.id} for ${run.agentId} on ${run.issueId}`)
         for (const run of report.finished) log(`[engine] ${run.status} ${run.id}${run.error ? `: ${run.error}` : ''}`)
         for (const skip of report.skipped) log(`[engine] wake ${skip.id} not started: ${skip.why}`)
