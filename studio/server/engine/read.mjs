@@ -7,7 +7,7 @@
  * rows and their order. Where the API gives the same thing in a shorter shape (a job in a list, a
  * bot in a list, a chat, a run in the run list), the shorter shape is made from the kept one.
  */
-import { unpack } from './store.mjs'
+import { JOB_PAGE_ONLY, unpack } from './store.mjs'
 import { cardAsRead } from './write.mjs'
 
 export class Refused extends Error {
@@ -24,7 +24,6 @@ const JOB_LIST_DEFAULT = 500
 const JOB_LIST_MAX = 1000
 /** A limit of this or more is the crew scripts' "every job" (STANDARDS rule 12): it is not cut to JOB_LIST_MAX. */
 const JOB_LIST_ALL = 100000
-const JOB_LIST_DESCRIPTION = 1200
 const COMMENT_LIST_MAX = 500
 const RUN_LIST_MAX = 1000
 const LIVE_RUN_MAX = 50
@@ -155,34 +154,8 @@ function current(store, page) {
 /** GET /issues/:id, by id or by code. */
 export const job = (store, ref) => current(store, unpack(jobOr404(store, ref).raw))
 
-// What a job's own page adds to its row in the list.
-const JOB_PAGE_ONLY = ['ancestors', 'executionBlocker', 'scheduledRetry', 'blockedBy', 'blocks', 'relatedWork', 'referencedIssueIdentifiers', 'planDocument', 'documentSummaries', 'legacyPlanDocument', 'project', 'goal', 'mentionedProjects', 'currentExecutionWorkspace', 'workProducts', 'linkedCases', 'externalChannelBinding', 'createdFrom']
-// And what a chat, which is the bare job, leaves out on top of that.
+// What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).
 const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
-
-/** Where the first `n` letters of a text end (a pair of UTF-16 halves is one letter), without splitting the whole text. */
-function letterEnd(text, n) {
-  let i = 0
-  for (let k = 0; k < n && i < text.length; k += 1) {
-    i += (text.charCodeAt(i) & 0xfc00) === 0xd800 && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00 ? 2 : 1
-  }
-  return i
-}
-
-/** A job as the list shows it. Kept from the list when the import saw it there, made from its page otherwise. */
-function listed(row) {
-  if (row.list_raw) return JSON.parse(row.list_raw)
-  const page = unpack(row.raw)
-  const text = page.description
-  const end = typeof text === 'string' ? letterEnd(text, JOB_LIST_DESCRIPTION) : 0
-  return {
-    ...omit(page, JOB_PAGE_ONLY),
-    description: typeof text === 'string' ? text.slice(0, end) : text ?? null,
-    descriptionTruncated: typeof text === 'string' && end < text.length,
-    activeRun: null,
-    lastActivityAt: row.last_activity_at,
-  }
-}
 
 /** The shortest shape of a job: what `view=compact` gives. */
 export function compact(issue) {
@@ -387,9 +360,9 @@ export function jobs(store, companyId, query = {}) {
     ids = store.rows(`SELECT id FROM jobs WHERE ${filter} ORDER BY ${RANK_SQL}, COALESCE(last_activity_at, '') DESC, COALESCE(updated_at, '') DESC, id DESC LIMIT ? OFFSET ?`,
       ...params, limit === Infinity ? -1 : limit, offset).map((row) => row.id)
   }
-  // The page's rows, whole: the list's own row when it was kept, else the job's page to make it from.
-  const byId = new Map(store.rows('SELECT id, list_raw, CASE WHEN list_raw IS NULL THEN raw END AS raw, last_activity_at FROM jobs WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)).map((row) => [row.id, row]))
-  const page = ids.map((id) => listed(byId.get(id)))
+  // The page's rows as the list shows them: the store keeps each job's list row beside its page.
+  const byId = new Map(store.rows('SELECT id, list_raw FROM jobs WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)).map((row) => [row.id, row.list_raw]))
+  const page = ids.map((id) => JSON.parse(byId.get(id)))
   return view === 'compact' ? page.map(compact) : page
 }
 

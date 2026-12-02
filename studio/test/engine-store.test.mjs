@@ -149,3 +149,21 @@ test('a store written by a newer Botyard is refused, not guessed at', () => {
   assert.throws(() => openStore(file), /newer Botyard/)
   fs.rmSync(dir, { recursive: true })
 })
+
+test("a job's list row is made when it is written, and a store from before gets its rows once on open", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-store-')), 'studio.db')
+  const store = openStore(file)
+  const page = { id: 'j1', companyId: 'co', title: 'Map', description: 'x'.repeat(1300), updatedAt: '2026-11-10T00:00:00.000Z', ancestors: [{ id: 'p' }], status: 'todo' }
+  store.put('jobs', page)
+  const made = JSON.parse(store.row("SELECT list_raw FROM jobs WHERE id = 'j1'").list_raw)
+  assert.equal(made.description.length, 1200)
+  assert.equal(made.descriptionTruncated, true)
+  assert.equal('ancestors' in made, false)
+  assert.equal(made.lastActivityAt, '2026-11-10T00:00:00.000Z')
+  // As an older Botyard left it: no list row, and no note that the rows were made.
+  store.db.exec("UPDATE jobs SET list_raw = NULL; DELETE FROM meta WHERE key = 'job_list_rows'")
+  store.close()
+  const again = openStore(file)
+  assert.deepEqual(JSON.parse(again.row("SELECT list_raw FROM jobs WHERE id = 'j1'").list_raw), made)
+  again.close()
+})
