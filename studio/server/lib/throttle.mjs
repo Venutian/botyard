@@ -114,15 +114,21 @@ export function aboutLevels(told = {}) {
   })
 }
 
-/** The one line under the control. */
-export function stateLine(s) {
-  if (!s.now) return 'The PC load is not known'
+/** What the bar says when the setting cannot be read: never a blank, never a guess. */
+export const UNKNOWN_LINE = "Pace unknown: can't read the setting"
+
+/** The one line under the control: the pace and what it means, always. */
+export function stateLine(s, told = {}) {
+  if (!s.now) return UNKNOWN_LINE
   if (s.now === 'stop') {
     const held = s.heldGb ? `, ${s.heldGb} GB held` : ''
     return `Stop: ${s.paused} job${s.paused === 1 ? '' : 's'} paused${held}`
   }
   const split = s.day && s.night && s.day !== s.night ? ` (day ${NAMES[s.day]}, night ${NAMES[s.night]})` : ''
-  return s.note ? `${s.note}${split}` : `${NAMES[s.now]}${split}`
+  if (s.note) return `${s.note}${split}`
+  const t = told[s.now] || {}
+  const says = t.nums ? `up to ${t.nums.claude} Claude, ${t.nums.free} free, ${t.nums.heavy} heavy` : String(t.says || SAYS[s.now] || '').replace(/^[A-Za-z]+:\s*/, '')
+  return `${NAMES[s.now]}${says ? `: ${says}` : ''}${split}`
 }
 
 /** What the control shows. `{ configured: false }` when this yard has no throttle tool. */
@@ -132,7 +138,7 @@ export async function throttleState(options = {}) {
   const shown = await runTool(tool, ['show', '--json'], options)
   const { told, ...s } = readShow(shown.ok ? shown.out : '')
   return { configured: true, ...s, levels: LEVELS, label: LABEL, labelSays: LABEL_SAYS, about: aboutLevels(told),
-    line: shown.ok ? stateLine(s) : 'The pace could not be read' }
+    unknown: !s.now, line: shown.ok ? stateLine(s, told) : UNKNOWN_LINE }
 }
 
 /**

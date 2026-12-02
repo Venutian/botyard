@@ -71,8 +71,8 @@ test('show --json is read as the tool prints it: paused is a list of jobs, heldM
   assert.deepEqual([s.now, s.day, s.night, s.paused, s.heldGb], ['stop', 'stop', 'jog', 2, 9.4])
   assert.equal(stateLine(s), 'Stop: 2 jobs paused, 9.4 GB held')
   assert.equal(stateLine(readShow(JSON.stringify({ now: 'stop', day: 'stop', night: 'stop', paused: [{ state: 'ok', rssMB: 1 }], heldMB: 0 }))), 'Stop: 1 job paused')
-  assert.equal(stateLine(readShow(JSON.stringify({ now: 'jog', day: 'jog', night: 'run', paused: [], heldMB: 0 }))), 'Jog (day Jog, night Run)')
-  for (const junk of ['', 'day heavy', '[]', '{"now":"zoom"}', 'null']) assert.equal(stateLine(readShow(junk)), 'The PC load is not known', junk)
+  assert.equal(stateLine(readShow(JSON.stringify({ now: 'jog', day: 'jog', night: 'run', paused: [], heldMB: 0 }))), 'Jog: a little slower (day Jog, night Run)')
+  for (const junk of ['', 'day heavy', '[]', '{"now":"zoom"}', 'null']) assert.equal(stateLine(readShow(junk)), "Pace unknown: can't read the setting", junk)
   // The tool's own line of what the level lets run is shown as it is, control characters taken out.
   const noted = readShow(JSON.stringify({ now: 'run', day: 'run', night: 'run', paused: [], heldMB: 0, note: 'None: up to 6 Claude, 6 free, 4 heavy\n<b>' }))
   assert.equal(stateLine(noted), 'None: up to 6 Claude, 6 free, 4 heavy <b>')
@@ -86,7 +86,8 @@ test('a tool that fails is reported, and the state says so', async () => {
   const [status, body] = await throttleAct({ level: 'run' }, { tool })
   assert.equal(status, 502)
   assert.match(body.error, /broken/)
-  assert.equal((await throttleState({ tool })).line, 'The pace could not be read')
+  assert.equal((await throttleState({ tool })).line, "Pace unknown: can't read the setting")
+  assert.equal((await throttleState({ tool })).unknown, true)
   assert.equal((await throttleState({ tool: fake(FULL).tool })).line, 'Stop: 2 jobs paused, 9.4 GB held')
 })
 
@@ -162,8 +163,8 @@ test('full shows its stop icon, its paused jobs and Resume; the others offer no 
   assert.match(full, /ld-icon/)
   assert.match(full, /Stop: 2 jobs paused, 9\.4 GB held/)
   assert.doesNotMatch(throttleHtml({ configured: true, now: 'crawl', line: 'Crawl' }), /Resume/)
-  // The line only says what the buttons cannot: a plain level shows none, a day and night split or an error does.
-  assert.match(throttleHtml({ configured: true, now: 'crawl', day: 'crawl', night: 'crawl', line: 'Crawl' }), /<span class="ld-line"[^>]*><\/span>/)
+  // The line is never blank: a plain level shows its pace and meaning too.
+  assert.match(throttleHtml({ configured: true, now: 'crawl', day: 'crawl', night: 'crawl', line: 'Crawl: slowest' }), /<span class="ld-line"[^>]*>Crawl: slowest<\/span>/)
   assert.match(throttleHtml({ configured: true, now: 'jog', day: 'jog', night: 'run', line: 'Jog (day Jog, night Run)' }), /day Jog, night Run/)
   assert.match(throttleHtml({ configured: true, now: 'run', line: 'Run' }, { error: 'The load could not be set' }), /could not be set/)
 })
@@ -240,7 +241,7 @@ test('the page port: the owner sets the level, a bot\'s run, a pass or a script 
   assert.equal((await fetchFrom({}, door, post({ level: 'walk' }))).status, 401)
   const phone = await fetchFrom({}, door, post({ level: 'walk' }, { Authorization: `Bearer ${key}` }))
   assert.equal(phone.status, 200, JSON.stringify(phone))
-  assert.equal((await fetchFrom({}, door, { headers: { Authorization: `Bearer ${key}` } })).body.line, 'Crawl')
+  assert.equal((await fetchFrom({}, door, { headers: { Authorization: `Bearer ${key}` } })).body.line.split(':')[0], 'Crawl')
   assert.equal((await fetchFrom({ BOTYARD_RUN_ID: 'run-2' }, door, post({ level: 'stop' }, { Authorization: `Bearer ${key}` }))).status, 403)
   assert.deepEqual(f.sets().slice(-1), ['walk|owner (phone)'])
 })
@@ -270,4 +271,26 @@ test('a press on Resume or the day/night arrow acts as itself, not as the level 
     m.destroy()
     delete globalThis.document
   }
+})
+
+test('the bar for each fixture state: run, stop, split day and night, unreadable', () => {
+  const run = throttleHtml({ configured: true, now: 'run', day: 'run', night: 'run', line: 'Run: up to 6 Claude, 10 free, 4 heavy' })
+  assert.match(run, /aria-checked="true"[^>]*class="ld-seg ld-run on"/)
+  assert.match(run, /Run: up to 6 Claude, 10 free, 4 heavy<\/span>/)
+  assert.match(throttleHtml({ configured: true, now: 'stop', line: 'Stop: 0 jobs paused' }), /ld-seg ld-stop on/)
+  const split = stateLine({ now: 'run', day: 'run', night: 'walk', paused: 0 }, { run: { nums: { claude: 6, free: 10, heavy: 4 } } })
+  assert.equal(split, 'Run: up to 6 Claude, 10 free, 4 heavy (day Run, night Walk)')
+  const bad = throttleHtml({ configured: true, now: '', unknown: true, line: '' })
+  assert.match(bad, /class="ld-line ld-unknown"[^>]*>Pace unknown: can&#39;t read the setting<\/span>/)
+  assert.doesNotMatch(bad, /aria-checked="true"/)
+})
+
+test('the page shows the unreadable bar when the first read fails', async () => {
+  const { mountThrottle } = await import('../src/ui/throttle.js')
+  const el = () => ({ hidden: true, innerHTML: '', dataset: {}, style: {}, addEventListener() {}, getBoundingClientRect: () => ({ bottom: 0, top: 0, right: 0 }), querySelector: () => null, offsetParent: null })
+  const host = el(); const layer = el()
+  globalThis.document ??= { body: { getBoundingClientRect: () => ({ top: 0, right: 0 }) } }
+  const m = mountThrottle(host, { layer, call: async () => { throw new Error('down') }, every: 1e9 })
+  await m.refresh(); m.destroy()
+  assert.match(host.innerHTML, /Pace unknown/)
 })
