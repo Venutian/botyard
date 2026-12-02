@@ -1,8 +1,8 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Connection, getOwnView, ownCall } from '../api';
+import { Connection, getOwnView, getStatus, ownCall } from '../api';
 import { Nav } from '../crew';
-import { Block, Open, Tone, viewPath, withOpen } from '../ownView';
+import { Block, Open, OwnView, Tone, viewPath, withOpen } from '../ownView';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
@@ -19,11 +19,11 @@ type OnOpen = (opened: Open) => void;
  * item with `open` opens it with a few choices at once (a category, a shop), and Back steps back through them
  * before it leaves the page. A button calls the page's own server and reads the view again.
  */
-export function OwnPageScreen({ connection, nav, page, title }: { connection: Connection; nav: Nav; page: string; title: string }) {
+export function OwnPageScreen({ connection, nav, page, title, read }: { connection: Connection; nav: Nav; page: string; title: string; read?: (choices: Record<string, string>) => Promise<OwnView> }) {
   const [choices, setChoices] = useState<Record<string, string>>({});
   const before = useRef<Record<string, string>[]>([]);
   const [depth, setDepth] = useState(0);
-  const { data, error, load } = useLoad(() => getOwnView(connection, page, choices), [connection, page, choices]);
+  const { data, error, load } = useLoad(() => (read ? read(choices) : getOwnView(connection, page, choices)), [connection, page, choices, read]);
   // Every new view keeps the one before it, so Back can return to it.
   const now = useRef(choices);
   now.current = choices;
@@ -62,6 +62,15 @@ export function OwnPageScreen({ connection, nav, page, title }: { connection: Co
       {data?.blocks.map((block, i) => <BlockView key={`${version}-${block.kind}-${i}`} block={block} choose={choose} onOpen={onOpen} connection={connection} page={page} reload={load} />)}
     </Page>
   );
+}
+
+/**
+ * The Status page: the studio's own view (server/lib/status-crew.mjs) in the same blocks as an own page's, so the
+ * phone shows what the PC's Status page shows. A page that only adds to Status opens this too (App.tsx).
+ */
+export function StatusScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
+  const read = useCallback(() => getStatus(connection), [connection]);
+  return <OwnPageScreen connection={connection} nav={nav} page="" title="Status" read={read} />;
 }
 
 function useTone() {
