@@ -20,7 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, signalUnit } from './boundary.mjs'
-import { sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
+import { canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
@@ -86,17 +86,28 @@ try {
   // The sandbox: on Linux with bubblewrap, unless the owner switched it off. Without bubblewrap the run starts as before.
   let env = spec.env
   let plan = null
+  let refused = false
   const box = spec.sandbox && typeof spec.sandbox === 'object' ? spec.sandbox : null
   // `bwrap` in the spec names the program (a test gives '' to be a computer without it).
   const bwrap = typeof box?.bwrap === 'string' ? box.bwrap : process.platform === 'linux' ? onPath('bwrap', process.env) || onPath('bwrap', spec.env) : ''
   if (box && box.on !== false) {
     if (!bwrap) held = sandboxLine({ why: process.platform === 'linux' ? 'bubblewrap is not installed' : 'sandboxing needs Linux' })
     else {
-      const settings = sandboxSettings({ sandbox: box })
       plan = sandboxPlan({
         cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
-        runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings,
+        runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
       })
+      // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
+      const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), id: String(spec.runId || '') }) })
+      if (!fit.ok) {
+        held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
+        write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)
+        plan = null
+        refused = true
+      }
+    }
+    if (plan) {
+      const settings = sandboxSettings({ sandbox: box })
       env = plan.env
       const runsc = settings.gvisor && settings.network === 'closed' ? onPath('runsc', process.env) : ''
       plan.tool = runsc ? 'gvisor' : 'bubblewrap'
@@ -105,7 +116,7 @@ try {
       heldBy = { tool: plan.tool, network: plan.network, home: plan.home, write: plan.write, hidden: plan.hidden.length, sessionBus: plan.sessionBus }
     }
   } else if (box) held = sandboxLine({ why: 'switched off in the settings' })
-  const inside = bounded(found.command, found.args, { runId: spec.runId, limits: spec.limits || {}, hide: spec.hide || [], can, bwrap, sandbox: plan, runsc: plan?.runsc || '' })
+  const inside = bounded(found.command, found.args, { runId: spec.runId, limits: spec.limits || {}, hide: spec.hide || [], can, bwrap: refused ? '' : bwrap, sandbox: plan, runsc: plan?.runsc || '' })
   unit = inside.unit
   hidden = inside.hidden
   const start = { ...found, command: inside.command, args: inside.args }

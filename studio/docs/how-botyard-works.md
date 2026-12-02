@@ -141,7 +141,10 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   scripts' own key) and the places you list read as empty. The run has its own process and message-queue namespaces,
   so it sees only its own programs. The network is open by default, since the models need it; a run whose wake says
   `network: "closed"`, or a bot or a track step set so, has none at all (not even the engine's API): that is for checks.
-  gVisor (`runsc`), when installed and switched on, is added for runs with no network. Each run's record says how it
+  gVisor (`runsc`), when installed and switched on, is added for runs with no network. Each layout is first tried
+  with a dry start (`bwrap … true`), once per layout a day (`state/sandbox-probe.json`): a machine whose bubblewrap
+  cannot build it (a mount it refuses, user namespaces switched off) runs the bot as before rather than failing it,
+  and says so. Each run's record says how it
   was held ("Sandboxed by bubblewrap: …", or "Not sandboxed: …" with why), and the health checklist has a **Run
   sandbox** row that says plainly when runs are not sandboxed. This is the system refusing, not a rule the bot is
   asked to follow.

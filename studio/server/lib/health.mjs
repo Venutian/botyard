@@ -27,7 +27,7 @@ import { dataDir, places } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { storeFile } from '../engine/names.mjs'
 import { runSettings } from '../engine/boundary.mjs'
-import { sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
+import { probeFile, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -234,7 +234,7 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
  * Whether bot runs are sandboxed (engine/sandbox.mjs): bubblewrap installed and able to start a sandbox here. Without
  * it runs still work, as before, but can read and change everything the owner can: the row says so plainly.
  */
-export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()) } = {}) => ({
+export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())) } = {}) => ({
   id: 'sandbox', title: 'Run sandbox',
   run: async () => {
     const title = 'Run sandbox'
@@ -242,6 +242,9 @@ export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), 
     if (!set.on) return row('sandbox', title, 'needs_setup', 'Runs are not sandboxed: the sandbox is switched off in config/runs.json.', 'Remove "sandbox": { "on": false } from config/runs.json in Botyard\'s home.')
     const got = check()
     if (!got.ok) return row('sandbox', title, process.platform === 'linux' ? 'needs_setup' : 'not_checked', `Runs are NOT sandboxed: ${got.why}. Each bot can read and change everything you can.`, 'On Linux, install bubblewrap (sudo apt install bubblewrap, or your distribution\'s package), then check again.')
+    // Runs whose layout this machine's bubblewrap would not build ran as before: said here, with bubblewrap's reason.
+    const no = refused()
+    if (no.length) return row('sandbox', title, 'needs_setup', `Some runs are NOT sandboxed: bubblewrap cannot build their sandbox here (${no[0].why || 'no reason given'}), so they ran as before. ${no.length} layout${no.length === 1 ? '' : 's'} refused in the last day.`, 'Update bubblewrap, or check that unprivileged user namespaces are allowed on this computer, then check again.')
     return row('sandbox', title, 'ready', `Every run is held by bubblewrap: system read-only, home ${set.home === 'read' ? 'read-only' : 'hidden'}, keys hidden, network ${set.network} by default.${got.gvisor ? ` gVisor is installed${set.gvisor ? ' and used for runs with no network' : ' (switch it on with "gvisor": true)'}.` : ''}`)
   },
 })

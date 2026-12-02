@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, shownTo } from '../server/engine/boundary.mjs'
-import { gitFolderOf, placeOf, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { canHold, gitFolderOf, layoutKey, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
 import { sandboxProbe } from '../server/lib/health.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -98,14 +98,16 @@ test('the plan: the system read-only, the home hidden, the run\'s folder, git, t
   assert.deepEqual(plan.hidden, ['/h/notes/private'], 'a hidden place inside a shown one stays hidden; ~/.ssh is not shown at all')
   const w = plan.words
   assert.deepEqual(w.slice(0, 9), ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp'])
-  assert.ok(w.join(' ').includes('--tmpfs /h --tmpfs /run/user/7'), 'the home and the desktop session\'s folder are covered')
+  assert.ok(w.join(' ').includes('--perms 0555 --tmpfs /h --perms 0555 --tmpfs /run/user/7'), 'the home and the desktop session\'s folder are covered')
+  assert.ok(w.join(' ').includes('--perms 0555 --dir /h/code --perms 0555 --dir /h/code/game'), 'the folders on the way to a place are unwritable too')
   assert.ok(w.join(' ').includes('--bind /h/code/game/.botyard/worktrees/w1 /h/code/game/.botyard/worktrees/w1'))
   assert.ok(w.join(' ').includes('--ro-bind /h/notes /h/notes'))
   assert.ok(w.join(' ').includes('--tmpfs /h/notes/private'))
   assert.ok(!w.join(' ').includes('/h/.ssh'))
   assert.ok(!w.join(' ').includes('--ro-bind /usr/bin'), 'the system\'s own folders are there already')
   assert.ok(w.indexOf('--tmpfs') < w.indexOf('--bind'), 'covers first, then the places put back')
-  assert.ok(w.join(' ').includes('--remount-ro /h'), 'the home itself is read-only')
+  assert.ok(w.join(' ').includes('--perms 0555 --tmpfs /h'), 'the home itself is an empty folder the run cannot write')
+  assert.ok(!w.includes('--remount-ro'), 'no remount, which some machines\' bubblewrap refuses')
   for (const word of ['--unshare-pid', '--unshare-ipc']) assert.ok(w.includes(word))
   assert.ok(!w.includes('--unshare-net'), 'the network is open by default')
   assert.equal(plan.env.SSH_AUTH_SOCK, undefined, 'the ssh agent is not passed in')
@@ -149,7 +151,7 @@ test('the record\'s line and the health row say plainly how runs are held, and w
   assert.match(missing.fix, /install bubblewrap/)
   const off = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({ sandbox: { on: false } }) }).run()
   assert.equal(off.state, 'needs_setup')
-  const good = await sandboxProbe({ check: () => ({ ok: true, gvisor: false }), settings: () => ({}) }).run()
+  const good = await sandboxProbe({ check: () => ({ ok: true, gvisor: false }), settings: () => ({}), refused: () => [] }).run()
   assert.equal(good.state, 'ready')
   assert.match(good.detail, /held by bubblewrap/)
 })
@@ -168,8 +170,9 @@ const can = process.platform === 'linux' ? sandboxHealth({ run: spawnSync }) : {
  * A made-up home with an ssh key, another repository and a project whose job has a worktree, and a run of a tool that
  * tries everything and writes down what happened (on its stdout, which is the run's log).
  */
-function world() {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.cache', 'botyard-sandbox-test-')))
+function world(base = path.join(os.homedir(), '.cache')) {
+  fs.mkdirSync(base, { recursive: true })
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, 'botyard-sandbox-test-')))
   const home = path.join(dir, 'home')
   for (const d of ['.ssh', 'other-repo', 'code', '.botyard/crew', '.botyard/keys', '.botyard/runs/r1']) fs.mkdirSync(path.join(home, d), { recursive: true })
   fs.writeFileSync(path.join(home, '.ssh', 'id_test'), 'SECRET KEY\n')
@@ -264,5 +267,55 @@ test('without bubblewrap the run starts as before, and its record says it was no
   assert.equal(result.sandbox, 'Not sandboxed: bubblewrap is not installed')
   const off = await keep(w, 'off', 'echo ok', { on: false })
   assert.equal(off.result.sandbox, 'Not sandboxed: switched off in the settings')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('a home under /tmp (as on a CI runner) is sandboxed all the same', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world(os.tmpdir())
+  const { out, result } = await keep(w, 'tmp-home', TRIES, {})
+  const got = Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
+  assert.equal(result.exitCode, 0)
+  assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+  assert.equal(got['write-worktree'], 'yes')
+  assert.equal(got.commit, 'yes')
+  assert.equal(got['write-home'], 'no')
+  assert.equal(got['read-ssh'], 'no')
+  assert.equal(got['read-other-repo'], 'no')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('the dry start: asked once per layout and kept a day; a refusal says bubblewrap\'s own reason', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-probe-'))
+  const file = probeFile(dir)
+  assert.equal(file, path.join(dir, 'state', 'sandbox-probe.json'))
+  let asked = 0
+  const refuse = () => { asked++; return { status: 1, stderr: 'bwrap: Can\'t remount readonly on /newroot/tmp/x/home: Invalid argument\nmore' } }
+  const key = layoutKey('/usr/bin/bwrap', ['--tmpfs', '/tmp/x/home', '--bind', '/tmp/x/w1', '/tmp/x/w1'], { cwd: '/tmp/x/w1' })
+  assert.equal(key, layoutKey('/usr/bin/bwrap', ['--tmpfs', '/tmp/x/home', '--bind', '/tmp/x/w2', '/tmp/x/w2'], { cwd: '/tmp/x/w2' }), 'another worktree of the same layout is the same question')
+  assert.notEqual(key, layoutKey('/usr/bin/bwrap', ['--tmpfs', '/tmp/y/home'], {}))
+  const first = canHold('/usr/bin/bwrap', [], { key, file, run: refuse, now: 1000 })
+  assert.deepEqual(first, { ok: false, why: 'bwrap: Can\'t remount readonly on /newroot/tmp/x/home: Invalid argument', cached: false })
+  assert.equal(canHold('/usr/bin/bwrap', [], { key, file, run: refuse, now: 2000 }).cached, true)
+  assert.equal(asked, 1, 'asked once')
+  assert.equal(canHold('/usr/bin/bwrap', [], { key, file, run: refuse, now: 1000 + 25 * 3600_000 }).cached, false, 'asked again after a day')
+  assert.equal(refusedLayouts(file, { now: 1000 + 25 * 3600_000 }).length, 1)
+  assert.equal(canHold('/usr/bin/bwrap', [], { key: 'other', file, run: () => ({ status: 0 }), now: 5000 }).ok, true)
+  assert.deepEqual(canHold('/usr/bin/bwrap', [], { run: () => { throw new Error('spawn EACCES') } }), { ok: false, why: 'spawn EACCES', cached: false })
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('a bubblewrap that cannot build the layout never fails the run: it runs as before, and the record and health say why', { skip: process.platform !== 'linux' }, async () => {
+  const w = world()
+  const fake = path.join(w.dir, 'bwrap-refuses')
+  fs.writeFileSync(fake, '#!/bin/sh\necho "bwrap: Can\'t remount readonly on /newroot/tmp/home: Invalid argument" >&2\nexit 1\n', { mode: 0o755 })
+  const { out, result } = await keep(w, 'refused', 'echo b > "$HOME/escape.txt" && echo ran', { bwrap: fake })
+  assert.equal(out.trim(), 'ran', 'the run ran, as before')
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.sandbox, 'Not sandboxed: bubblewrap cannot build the sandbox here (bwrap: Can\'t remount readonly on /newroot/tmp/home: Invalid argument)')
+  const file = probeFile(path.join(w.home, '.botyard'))
+  assert.equal(refusedLayouts(file).length, 1, 'the answer is kept')
+  const row = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => refusedLayouts(file) }).run()
+  assert.equal(row.state, 'needs_setup')
+  assert.match(row.detail, /Some runs are NOT sandboxed: bubblewrap cannot build their sandbox here \(bwrap: Can't remount readonly/)
   fs.rmSync(w.dir, { recursive: true, force: true })
 })

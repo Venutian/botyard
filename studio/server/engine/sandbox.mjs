@@ -19,11 +19,12 @@
  *
  * gVisor (`runsc`) is used on top when it is installed and the owner switches it on (`gvisor: true`): the tool then
  * talks to gVisor's own kernel, not this computer's. Without bubblewrap the run starts as before and the health page
- * says so.
+ * says so. Neither does one whose bubblewrap cannot build the layout (canHold: a dry start, kept a day per layout).
  *
  * Settings: `sandbox` in `config/runs.json` ({ on, home, network, read, write, gvisor, sessionBus, tools: { <adapter
  * type>: { the same } } }), and `sandbox` in a bot's own settings over that. `on: false` switches it off.
  */
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -168,8 +169,11 @@ export function sandboxPlan(input, deps = {}) {
   const read = new Set()
   // Each place by its real path: a place reached through a link (a worktree's node_modules) is mounted where it really is.
   const canon = (p) => { try { return real(p) } catch { return p } }
-  const addW = (p) => { if (p && exists(p)) write.add(canon(p)) }
-  const addR = (p) => { if (p && exists(p)) read.add(canon(p)) }
+  // A place that holds the whole home or Botyard's home is never put back (a tool kept in a folder above the home would
+  // show all of it); only the owner's own lists may name one.
+  const holds = (p) => inside(home, p) || (dataDir && inside(dataDir, p))
+  const addW = (p, own = false) => { if (p && exists(p) && (own || !holds(canon(p)))) write.add(canon(p)) }
+  const addR = (p, own = false) => { if (p && exists(p) && (own || !holds(canon(p)))) read.add(canon(p)) }
 
   // Its own folder and git folder, its temp folder.
   if (cwd) addW(path.resolve(cwd))
@@ -181,7 +185,12 @@ export function sandboxPlan(input, deps = {}) {
   for (const p of [...tool.write, ...COMMON.write]) addW(at(p))
   for (const p of [...tool.read, ...COMMON.read]) addR(at(p))
   // Its program, the folders on its PATH, and the places its settings name (a gitconfig, a settings file).
-  for (const p of programPlaces(command, env, { which, real })) addR(packageRoot(p))
+  // (a program in a folder too wide to show, one that also holds the home, is shown by itself)
+  const program = command && path.isAbsolute(command) ? command : which(command, env)
+  for (const p of programPlaces(command, env, { which, real })) {
+    const root = packageRoot(p)
+    if (holds(canon(root)) && program) { addR(program); try { addR(real(program)) } catch { /* a dangling link */ } } else addR(root)
+  }
   // A place that holds the whole home or Botyard's home is never shown by being named (`BOTYARD_HOME=~/.botyard`).
   const tooWide = (p) => inside(home, p) || (dataDir && inside(dataDir, p)) || (runtime && inside(p, runtime))
   for (const dir of String(env.PATH || '').split(':')) if (dir && path.isAbsolute(dir) && !tooWide(path.normalize(dir))) addR(path.normalize(dir))
@@ -208,8 +217,8 @@ export function sandboxPlan(input, deps = {}) {
   for (const p of extraRead) addR(at(p) || p)
   for (const p of extraWrite) addW(at(p) || p)
   // The owner's own lists.
-  for (const p of settings.read) addR(at(p))
-  for (const p of settings.write) addW(at(p))
+  for (const p of settings.read) addR(at(p), true)
+  for (const p of settings.write) addW(at(p), true)
   for (const p of write) read.delete(p)
 
   // Nothing secret is shown by being under a shown place, and nothing in the system's own folders is "shown" (it is there).
@@ -228,9 +237,24 @@ export function sandboxPlan(input, deps = {}) {
   // Botyard's home is covered where it would show: under a home shown read-only, or outside the home (not in /tmp, which is the run's own).
   if (dataDir && (settings.home === 'read' || !inside(dataDir, home)) && !inside(dataDir, '/tmp')) covers.push(dataDir)
   if (runtime && exists(runtime)) covers.push(runtime)
-  for (const c of covers) words.push('--tmpfs', c)
+  // A cover is an empty folder the run cannot write (0555), made so at once: no later remount, which some machines'
+  // bubblewrap refuses (a home under /tmp on GitHub's Ubuntu runners: "Can't remount readonly").
+  for (const c of covers) words.push('--perms', '0555', '--tmpfs', c)
   const mounts = [...keep(read).map((p) => ['r', p]), ...keep(write).map((p) => ['w', p])]
     .sort((a, b) => a[1].split('/').length - b[1].split('/').length || (a[0] === 'r' ? -1 : 1))
+  // The folders on the way to a place inside a cover are made first, as unwritable as the cover: left to bubblewrap
+  // they would be writable (only in memory, never on the disk, but a write the run should be refused all the same).
+  const made = new Set()
+  const way = (p) => {
+    const c = covers.filter((cv) => inside(p, cv) && p !== cv).sort((a, b) => b.length - a.length)[0]
+    if (!c) return
+    const steps = path.relative(c, path.dirname(p)).split(path.sep).filter((x) => x && x !== '.')
+    let at = c
+    for (const step of steps) {
+      at = path.join(at, step)
+      if (!made.has(at)) { made.add(at); words.push('--perms', '0555', '--dir', at) }
+    }
+  }
   const done = []
   for (const [kind, p] of mounts) {
     // A place inside one already shown as much (a folder on the PATH inside a shown program folder) needs no mount of its own.
@@ -238,13 +262,14 @@ export function sandboxPlan(input, deps = {}) {
     // The system's own folders are already there, read-only.
     if (kind === 'r' && !covers.some((c) => inside(p, c)) && !inside(p, '/tmp')) continue
     done.push([kind, p])
+    way(p)
     words.push(kind === 'w' ? '--bind' : '--ro-bind', p, p)
   }
-  for (const p of hidden) words.push(...(isDir(p) ? ['--tmpfs', p] : ['--ro-bind', '/dev/null', p]))
+  for (const p of hidden) way(p)
+  for (const p of hidden) words.push(...(isDir(p) ? ['--perms', '0555', '--tmpfs', p] : ['--ro-bind', '/dev/null', p]))
   // The session bus, when opened: only its socket is put back, not the rest of the session's folder.
   const bus = settings.sessionBus && runtime ? path.join(runtime, 'bus') : ''
   if (bus && exists(bus)) words.push('--bind', bus, bus)
-  for (const c of covers) words.push('--remount-ro', c)
   words.push('--unshare-pid', '--unshare-ipc', '--unshare-uts', '--hostname', 'botyard-run')
   if (settings.network === 'closed') words.push('--unshare-net')
   words.push('--chdir', cwd ? path.resolve(cwd) : '/')
@@ -275,4 +300,60 @@ export function sandboxHealth({ platform = process.platform, find = (n) => onPat
     } catch (err) { return { ok: false, tool: '', gvisor, why: `bubblewrap could not be started: ${err.message}` } }
   }
   return { ok: true, tool: bwrap, gvisor, why: '' }
+}
+
+// ── whether this machine's bubblewrap can build a layout ────────────────────────────
+
+export const PROBE_FILE = 'sandbox-probe.json'
+const PROBE_KEEP_MS = 24 * 3600_000
+const PROBE_MOST = 200
+
+/** Where the answers are kept: `<Botyard's home>/state/sandbox-probe.json` ('' with no home). */
+export const probeFile = (dataDir) => (dataDir ? path.join(dataDir, 'state', PROBE_FILE) : '')
+
+/**
+ * A layout's shape: its words with the places that change from run to run (the run's folder, its temp folder, its
+ * worktree) named instead of spelled, so runs of one bot on one project share one answer.
+ */
+export function layoutKey(bwrap, words, places = {}) {
+  let text = [bwrap, ...words].join('\0')
+  for (const [name, at] of Object.entries(places).filter(([, at]) => at && at.length > 1).sort((a, b) => b[1].length - a[1].length)) text = text.split(at).join(`<${name}>`)
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
+  return h.toString(16).padStart(8, '0')
+}
+
+const readProbes = (file) => { try { const got = JSON.parse(fs.readFileSync(file, 'utf8')); return got && typeof got === 'object' && !Array.isArray(got) ? got : {} } catch { return {} } }
+
+/**
+ * Whether bubblewrap can build this layout here: a dry start of the same words with `true`, asked once per layout and
+ * kept a day. A machine whose bubblewrap cannot (a mount it refuses, user namespaces switched off) runs as before,
+ * and the answer says why, for the run's record and the health checklist.
+ * @returns {{ ok: boolean, why: string, cached: boolean }}
+ */
+export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, now = Date.now() } = {}) {
+  const kept = file ? readProbes(file) : {}
+  const hit = key && kept[key]
+  if (hit && now - Number(hit.at) < PROBE_KEEP_MS) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
+  let ok = false
+  let why = ''
+  try {
+    const got = run(bwrap, [...words, '--', 'true'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 15_000 })
+    ok = got.status === 0
+    if (!ok) why = String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim().split('\n')[0].slice(0, 300)
+  } catch (err) { why = String(err?.message || err).slice(0, 300) }
+  if (file && key) {
+    try {
+      const next = Object.fromEntries(Object.entries({ ...kept, [key]: { ok, why, at: now } }).filter(([, v]) => now - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(next))
+      fs.renameSync(`${file}.${process.pid}.tmp`, file)
+    } catch { /* the answer is only kept to save a second; never a reason to stop a run */ }
+  }
+  return { ok, why, cached: false }
+}
+
+/** The layouts this machine's bubblewrap refused in the last day, newest first (for the health checklist). */
+export function refusedLayouts(file, { now = Date.now() } = {}) {
+  return Object.values(file ? readProbes(file) : {}).filter((v) => v && !v.ok && now - Number(v.at) < PROBE_KEEP_MS).sort((a, b) => b.at - a.at)
 }

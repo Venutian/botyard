@@ -81,7 +81,7 @@ for (const [tool, bot] of Object.entries(TOOLS)) {
     if (strict) {
       assert.equal(run.status, 'succeeded', run.error || '')
       assert.ok(wrote, 'it wrote its file in its worktree')
-      assert.match(log, /Read-only file system|EROFS|read-only/i, 'the write into the home was refused')
+      assert.match(log, /Read-only file system|EROFS|read-only|Permission denied|EACCES/i, 'the write into the home was refused')
       assert.match(log, /No such file or directory|cannot access|does not exist|ENOENT/i, '~/.ssh is not there')
     }
   })
