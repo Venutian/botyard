@@ -32,12 +32,12 @@ export const SAYS = {
   jog: 'Jog: a little slower',
   walk: 'Walk: about half speed',
   crawl: 'Crawl: slowest, the PC stays quiet',
-  stop: 'Stop: heavy work paused, no new builds',
+  stop: 'Stop: heavy work paused, no new bot runs (your chats still answer)',
 }
 /** The two levels that carry a warning line on the phone. */
 export const WARNS = {
   sprint: 'The weekly Claude limit is off: the week may run out early.',
-  stop: 'Asks first. Heavy work pauses and no new build starts until you press Resume or pick another pace.',
+  stop: 'Asks first. Heavy work pauses and no new bot run starts until you press Resume or pick another pace.',
 }
 export const LABEL = 'Pace'
 export const LABEL_SAYS = 'How fast the crew works. Sprint ignores the weekly Claude limit; Stop pauses heavy work.'

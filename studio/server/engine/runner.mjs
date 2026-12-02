@@ -571,7 +571,8 @@ export function cancelRun(store, runId, { dataDir, io = realIo } = {}) {
 /** How long a run may have no keeper and no result before it is called lost: the keeper needs a moment to start. */
 const LOST_AFTER_MS = 20_000
 
-export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env } = {}) {
+/** `stopped`: the owner's Pace is at Stop (pace.mjs), so no new run starts but the owner's own chats. */
+export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, stopped = false } = {}) {
   const report = { finished: [], started: [], skipped: [] }
   for (const made of liveRuns(store, "status = 'running'")) {
     const dir = path.join(runsDir(dataDir), made.id)
@@ -612,6 +613,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     }
     if (held.budget) { noteBudget(store, job, held.budget, now); (report.held ||= []).push({ id: wake.id, why: held.budget.why }) }
     if (held.wait) continue
+    if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
     if (most > 0 && !job?.conversationAgentId && liveCount(store, '1 = 1') >= most) { report.waiting = (report.waiting || 0) + 1; continue }
     if (job?.budgetHold) { const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id); delete fresh.budgetHold; store.put('jobs', fresh) }
