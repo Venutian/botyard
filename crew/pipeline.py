@@ -47,8 +47,8 @@ API = botyard_home.api()
 STATE = botyard_home.state('pipeline.json')
 CHECK = 'Check '
 RULING = 'Ruling: '
-# How many times a failed build goes back to its builder before the lead decides.
-SEND_BACKS = send_back.MOST
+# How many times a failed check sends the build back to its builder before the lead decides, with the verdict.
+SEND_BACKS = send_back.CHECK_ROUNDS
 PAIRS = botyard_home.state('check-pairs.json')
 ROUND = re.compile(r'^Check \S+ \(round (\d+)\):')
 OUTCOME = re.compile(r'^\W*OUTCOME:\W*(MET|NOT MET|REPORT ONLY)\b', re.I | re.M)

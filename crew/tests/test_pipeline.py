@@ -135,10 +135,10 @@ class Pipeline(unittest.TestCase):
         self.go()
         self.assertEqual(self.titled(f"Check {again['identifier']}")[0]['assigneeAgentId'], 'checker')
 
-    def test_a_proven_fail_goes_back_to_the_same_job_three_times_then_to_the_lead(self):
+    def test_a_proven_fail_goes_back_to_the_same_job_twice_then_to_the_lead_with_the_reason(self):
         self.engine.report(self.build, BUILT)
         self.go()
-        for n in (1, 2, 3):
+        for n in (1, 2):
             check = self.titled('Check ')[-1]
             self.assertEqual(check['title'], f"Check LH-2{' (round ' + str(n) + ')' if n > 1 else ''}: Lighthouse: a hello script")
             self.engine.report(check, PROVEN_FAIL)
@@ -147,19 +147,20 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(self.titled('Fix '), [], 'no new job is opened for a fix')
             self.assertEqual((self.build['status'], self.build['assigneeAgentId']), ('todo', 'builder'), 'the same job goes back to its builder')
             sent = self.engine.comments[self.build['id']][-1]['body']
-            self.assertIn(f'round {n} of 3', sent)
+            self.assertIn(f'round {n} of 2', sent)
             self.assertIn('it prints yesterday', sent)
             self.assertIn('0123456789abcdef', sent, "it carries on from the build's commit")
             self.assertEqual(self.engine.said_to_lead(), [])
             self.engine.report(self.build, BUILT)
             self.go()
-        self.assertEqual(len(self.titled('Check ')), 4, 'each round is checked again')
+        self.assertEqual(len(self.titled('Check ')), 3, 'each round is checked again')
         self.engine.report(self.titled('Check ')[-1], PROVEN_FAIL)
         self.go()
         self.go()
-        self.assertEqual(self.build['status'], 'done', 'not sent back a fourth time')
+        self.assertEqual(self.build['status'], 'done', 'not sent back a third time')
         (told,) = self.engine.said_to_lead()
-        self.assertIn('failed its check after 3 round trips', told)
+        self.assertIn('failed its check after 2 round trips', told)
+        self.assertIn('it prints yesterday', told, "the lead gets the checker's reason")
         self.assertIn('Do not send it back to Builder', told)
 
     def test_a_fail_with_no_proof_is_read_as_notes_and_goes_on_like_a_pass(self):

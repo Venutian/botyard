@@ -31,3 +31,78 @@
 .studio-sheet .st-next b { font-weight: 700; }
 .studio-sheet .st-next.none { color: var(--muted); }
 .studio-sheet .st-when { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+/* The crew's sections and what own pages add (view-blocks.js): the phone's view blocks, in the map's plates. */
+.studio-sheet .vb-view { container-type: inline-size; }
+.studio-sheet .vb-heading { margin: 22px 4px 8px; font: 600 12px/1.2 var(--body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.studio-sheet .vb-view > .vb-heading:first-child { margin-top: 4px; }
+.studio-sheet .vb-hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.studio-sheet .vb-good { color: var(--green); }
+.studio-sheet .vb-bad { color: var(--red); }
+.studio-sheet .vb-warn { color: var(--amber); }
+.studio-sheet .vb-hero { display: flex; flex-direction: column; gap: 2px; margin: 4px 4px 12px; }
+.studio-sheet .vb-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.studio-sheet .vb-big { font: 800 34px/1.1 var(--sign, inherit); letter-spacing: 0.01em; }
+.studio-sheet .vb-hero small { font-size: 13px; color: var(--muted); }
+.studio-sheet .vb-over { margin: 4px 4px 6px; font-size: 14px; }
+.studio-sheet .vb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, calc(50% - 4px)), 1fr)); gap: 8px; margin: 0 0 12px; }
+.studio-sheet .vb-tile { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 2px solid var(--edge); border-radius: 10px; background: var(--raise); min-width: 0; }
+.studio-sheet .vb-value { font: 800 22px/1.1 var(--sign, inherit); font-variant-numeric: tabular-nums; }
+.studio-sheet .vb-tile small { font-size: 12px; color: var(--muted); }
+.studio-sheet .vb-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 0 0 12px; align-items: start; }
+@container (min-width: 760px) { .studio-sheet .vb-grid { grid-template-columns: 1fr 1fr; } }
+@container (max-width: 420px) { .studio-sheet .vb-big { font-size: 26px; } .studio-sheet .vb-value { font-size: 19px; } }
+.studio-sheet .vb-cell { min-width: 0; }
+.studio-sheet .vb-box { padding: 10px 14px; border: 2px solid var(--edge); border-radius: 10px; background: var(--raise); min-width: 0; margin: 0 0 12px; }
+.studio-sheet .vb-cell .vb-box, .studio-sheet .vb-cell .vb-chart { margin: 0; }
+.studio-sheet .vb-box h4, .studio-sheet .vb-chart figcaption { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+.studio-sheet .vb-text { margin: 0 4px 12px; font-size: 14px; line-height: 1.45; }
+.studio-sheet .vb-text.vb-good, .studio-sheet .vb-text.vb-warn, .studio-sheet .vb-text.vb-bad { color: var(--text); padding: 8px 12px; border-left: 4px solid var(--amber); background: var(--raise); border-radius: 4px; }
+.studio-sheet .vb-text.vb-good { border-left-color: var(--green); }
+.studio-sheet .vb-text.vb-bad { border-left-color: var(--red); }
+.studio-sheet .vb-text.vb-quiet { color: var(--muted); font-size: 13px; }
+.studio-sheet .vb-line { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.studio-sheet .vb-line:last-child { border-bottom: 0; }
+.studio-sheet .vb-line > div { flex: 1; min-width: 0; }
+.studio-sheet .vb-line b { font-size: 14px; }
+.studio-sheet .vb-line small { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.studio-sheet .vb-line small.vb-good, .studio-sheet .vb-line small.vb-bad, .studio-sheet .vb-line small.vb-warn { color: var(--text); }
+.studio-sheet .vb-right { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 13px; }
+.studio-sheet .vb-alert { padding: 7px 0; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }
+.studio-sheet .vb-alert:last-child { border-bottom: 0; }
+.studio-sheet .vb-alert summary { cursor: pointer; }
+.studio-sheet .vb-alert p { margin: 6px 0 2px 20px; font-weight: 400; color: var(--muted); line-height: 1.45; }
+.studio-sheet .vb-dot { display: inline-block; width: 10px; height: 10px; border-radius: 5px; background: var(--dim); margin-right: 10px; }
+.studio-sheet .vb-dot.vb-bad { background: var(--red); }
+.studio-sheet .vb-dot.vb-warn { background: var(--amber); }
+.studio-sheet .vb-dot.vb-good { background: var(--green); }
+.studio-sheet .vb-chart { margin: 0 0 12px; min-width: 0; padding: 10px 14px; border: 2px solid var(--edge); border-radius: 10px; background: var(--raise); }
+.studio-sheet .vb-cols { display: flex; align-items: stretch; gap: 6px; height: 150px; }
+.studio-sheet .vb-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; min-width: 0; }
+.studio-sheet .vb-col em { font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.studio-sheet .vb-col .vb-bar { width: 70%; min-height: 2px; background: var(--line-strong); border-radius: 3px 3px 0 0; }
+.studio-sheet .vb-col.vb-on .vb-bar { background: var(--accent); }
+.studio-sheet .vb-col.vb-bad .vb-bar { background: var(--red); }
+.studio-sheet .vb-col small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.studio-sheet .vb-col.vb-on small, .studio-sheet .vb-col.vb-on em { color: var(--text); font-weight: 700; }
+.studio-sheet .vb-note { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.studio-sheet .vb-note b { color: var(--text); }
+.studio-sheet .vb-hbar { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.studio-sheet .vb-hbar:last-child { border-bottom: 0; }
+.studio-sheet .vb-row { display: flex; gap: 8px; align-items: baseline; }
+.studio-sheet .vb-row span { flex: 1; font-weight: 600; }
+.studio-sheet .vb-track { height: 8px; border-radius: 4px; background: var(--sunk); margin: 6px 0 4px; overflow: hidden; }
+.studio-sheet .vb-fill { display: block; height: 100%; background: var(--accent); }
+.studio-sheet .vb-fill.vb-good { background: var(--green); }
+.studio-sheet .vb-fill.vb-bad { background: var(--red); }
+.studio-sheet .vb-fill.vb-warn { background: var(--amber); }
+.studio-sheet .vb-hbar small { font-size: 12px; color: var(--muted); }
+.studio-sheet .vb-scroll { overflow-x: auto; }
+.studio-sheet .vb-table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.studio-sheet .vb-table th, .studio-sheet .vb-table td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.studio-sheet .vb-table th[scope="row"] { text-align: left; position: sticky; left: 0; background: var(--raise); }
+.studio-sheet .vb-table thead th { color: var(--muted); font-weight: 600; }
+.studio-sheet .vb-table td.vb-bad, .studio-sheet .vb-table td.vb-good, .studio-sheet .vb-table td.vb-warn { font-weight: 700; }
+.studio-sheet .vb-list { margin: 0; padding-left: 18px; line-height: 1.5; font-size: 14px; }
+.studio-sheet .vb-fold { margin: 0 4px 12px; }
+.studio-sheet .vb-fold > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.studio-sheet .vb-fold > :not(summary) { margin-top: 6px; }
