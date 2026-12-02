@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <application>
+    <!-- One light stream to the PC's door: decisions and the crew's status line, with no push service. -->
+    <service android:name="org.botyard.live.LiveService" android:exported="false" android:foregroundServiceType="remoteMessaging"/>
+    <!-- Answers a decision from its notification, after the fingerprint. -->
+    <activity android:name="org.botyard.live.AnswerActivity" android:exported="false" android:excludeFromRecents="true"
+      android:noHistory="true" android:taskAffinity="" android:launchMode="singleInstance"
+      android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+    <receiver android:name="org.botyard.live.BootReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+      </intent-filter>
+    </receiver>
+    <receiver android:name="org.botyard.live.LiveWidget" android:exported="false" android:label="Botyard status">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/botyard_live_widget"/>
+    </receiver>
+  </application>
+</manifest>

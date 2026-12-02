@@ -21,7 +21,7 @@ export const MIN_APP = '1.0.0'
 export const UNNAMED_APP = '1.15.0'
 
 /** What this door can do, by name. Add a name when the app has to know; never take one's meaning away. */
-export const FEATURES = ['hello-features', 'pair-code', 'signed-requests', 'app-version']
+export const FEATURES = ['hello-features', 'pair-code', 'signed-requests', 'app-version', 'live']
 
 let version = ''
 /** The service's own version, from its package file. */

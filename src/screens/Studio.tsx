@@ -194,6 +194,7 @@ const MORE: Section[] = [
   { title: 'Library', short: '', detail: 'Pictures, documents and files the crew made', icon: 'book', route: { name: 'library' } },
   { title: 'Connectors', short: '', detail: 'Services the crew may use, who may use each, and the sign-ins', icon: 'plug', route: { name: 'connectors' } },
   { title: 'Company', short: '', detail: 'Members and open invites', icon: 'people', route: { name: 'company' } },
+  { title: 'PC screen', short: '', detail: 'See the PC\'s screen, view only, after your fingerprint', icon: 'image', route: { name: 'screen' } },
   { title: 'Setup', short: '', detail: 'What the studio needs to run: free models, your AI sign-ins, keys', icon: 'sliders', route: { name: 'setup' } },
 ];
 

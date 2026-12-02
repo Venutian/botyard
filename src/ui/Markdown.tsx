@@ -1,5 +1,6 @@
-import { createContext, Fragment, ReactNode, useContext, useMemo } from 'react';
-import { Linking, ScrollView, Text, View } from 'react-native';
+import { createContext, Fragment, ReactNode, useContext, useMemo, useState } from 'react';
+import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { TableChart, tableChart } from '../tableChart';
 import { useLook } from '../theme/prefs';
 
 /** Opens a job in the app by its reference (LH-42); the app's root gives it. */
@@ -86,6 +87,31 @@ function Inline({ text, ink, size }: { text: string; ink: string; size: number }
   );
 }
 
+/** A table of numbers as bars, longest scaled to the full width, with the table itself a tap away. */
+function Charted({ chart, grid, size, ink }: { chart: TableChart; grid: ReactNode; size: number; ink: string }) {
+  const { t, font } = useLook();
+  const [table, setTable] = useState(false);
+  const most = Math.max(...chart.items.map((i) => i.value)) || 1;
+  const small = { color: ink, fontSize: size * 0.82, lineHeight: size * 1.14, ...font(400) };
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={[small, { color: t.ink3 }]}>{`${chart.value} by ${chart.label.toLowerCase()}`}</Text>
+      {table ? grid : chart.items.map((item, n) => (
+        <View key={n} accessible accessibilityLabel={`${item.label}: ${item.shown}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text numberOfLines={1} style={[small, { width: '34%' }]}>{item.label}</Text>
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ backgroundColor: t.accent, borderRadius: 4, height: size * 0.8, width: `${Math.max(2, (item.value / most) * 78)}%` }} />
+            <Text style={small}>{item.shown}</Text>
+          </View>
+        </View>
+      ))}
+      <Pressable accessibilityRole="button" onPress={() => setTable((v) => !v)} hitSlop={8}>
+        <Text style={[small, { color: t.accentText }, font(600)]}>{table ? 'Show as bars' : 'Show the table'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 /** Bots answer in markdown, and the lead reports status as a table, so messages are drawn rather than shown raw. */
 export function Markdown({ text, ink, size }: { text: string; ink: string; size: number }) {
   const { t, font } = useLook();
@@ -123,7 +149,7 @@ export function Markdown({ text, ink, size }: { text: string; ink: string; size:
           const longest = Math.max(...block.rows.map((row) => (row[c] ?? '').replace(/[*`]/g, '').length));
           return Math.round(Math.min(240, Math.max(72, longest * size * 0.82 * 0.56 + 20)));
         });
-        return (
+        const grid = (
           <ScrollView key={index} horizontal showsHorizontalScrollIndicator={false}>
             <View style={{ borderColor: t.line, borderRadius: 10, borderWidth: 1, overflow: 'hidden' }}>
               {block.rows.map((row, r) => (
@@ -138,6 +164,8 @@ export function Markdown({ text, ink, size }: { text: string; ink: string; size:
             </View>
           </ScrollView>
         );
+        const chart = tableChart(block.rows);
+        return chart ? <Charted key={index} chart={chart} grid={grid} size={size} ink={ink} /> : grid;
       }
       default:
         return <Text key={index} selectable style={body}><Inline text={block.text} ink={ink} size={size} /></Text>;

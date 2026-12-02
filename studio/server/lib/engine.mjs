@@ -289,6 +289,8 @@ function attentionSoon(id, options) {
       })
     return seen.running
   }
+  // The phone's live line asks for a fresh feed (about 50 ms on the engine), so a card is not up to 20 s late.
+  if (options?.fresh) return refresh().then(() => seen.items || { items: [] })
   if (seen.items && Date.now() - seen.at < ATTENTION_TTL_MS) return Promise.resolve(seen.items)
   const running = refresh()
   if (seen.items) return Promise.resolve(seen.items)
