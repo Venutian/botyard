@@ -1,7 +1,9 @@
 /**
  * A worktree shares only .git, so it has no node_modules and the studio's scripts die on the first
  * import ("Cannot find package 'three'"). The link tool runs before npm test and npm run build and
- * puts the main checkout's node_modules there. It never installs: a worktree is only ever linked.
+ * puts the main checkout's node_modules there: the studio folder's own, and the app folder beside
+ * it, whose packages the pairing test and the tools beside it use. It never installs: a worktree is
+ * only ever linked.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,20 +20,25 @@ const git = (args, cwd) => {
   return out
 }
 
-/** A repository with one commit and a studio folder holding node_modules, plus a worktree of it. */
-const makeWorktree = (root, { deps = true } = {}) => {
+/** A repository with one commit: an app folder at the root and a studio folder inside it. */
+const makeWorktree = (root, { studioDeps = true, appDeps = true } = {}) => {
   const repo = path.join(root, 'repo')
   const worktree = path.join(root, 'wt')
   git(['init', '-q', '-b', 'main', repo], root)
   fs.mkdirSync(path.join(repo, 'studio'), { recursive: true })
+  fs.writeFileSync(path.join(repo, 'package.json'), '{"name":"botyard-app"}\n')
   fs.writeFileSync(path.join(repo, 'studio', 'package.json'), '{}\n')
   git(['add', '-A'], repo)
   git(['commit', '-q', '-m', 'start'], repo)
   git(['worktree', 'add', '-q', '--detach', worktree], repo)
   // Dependencies are never tracked: the checkout has no node_modules, exactly like a real worktree.
-  if (deps) {
+  if (studioDeps) {
     fs.mkdirSync(path.join(repo, 'studio', 'node_modules', 'three'), { recursive: true })
     fs.writeFileSync(path.join(repo, 'studio', 'node_modules', 'three', 'package.json'), '{"name":"three"}\n')
+  }
+  if (appDeps) {
+    fs.mkdirSync(path.join(repo, 'node_modules', 'qrcode-terminal'), { recursive: true })
+    fs.writeFileSync(path.join(repo, 'node_modules', 'qrcode-terminal', 'package.json'), '{"name":"qrcode-terminal"}\n')
   }
   return { repo, worktree }
 }
@@ -61,6 +68,21 @@ test('a worktree studio folder is linked to the main checkout node_modules, and 
   }
 })
 
+test('the app folder beside the studio is linked too, so the tools that need the app\'s packages have them', () => {
+  const root = inRoot('app')
+  try {
+    const { repo, worktree } = makeWorktree(root)
+    const out = linkTool(path.join(worktree, 'studio'))
+    assert.equal(out.status, 0, out.stderr)
+    const link = path.join(worktree, 'node_modules')
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), "the app's node_modules is a link, not a second install")
+    assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(repo, 'node_modules')))
+    assert.ok(fs.existsSync(path.join(link, 'qrcode-terminal')), 'the packages are there to be used')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a studio folder that already has node_modules of its own keeps it, linked or real', () => {
   const root = inRoot('own')
   try {
@@ -80,11 +102,25 @@ test('a studio folder that already has node_modules of its own keeps it, linked 
 test('with no node_modules to link to it says how to install and stops, rather than die on the first import', () => {
   const root = inRoot('none')
   try {
-    const { worktree } = makeWorktree(root, { deps: false })
+    const { worktree } = makeWorktree(root, { studioDeps: false })
     const out = linkTool(path.join(worktree, 'studio'))
     assert.equal(out.status, 1, 'it stops, so npm test fails on this line and not on the first import')
     assert.match(out.stderr, /npm install/)
     assert.ok(!fs.existsSync(path.join(worktree, 'studio', 'node_modules')), 'no empty link is left behind')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('with no app packages in the main checkout it says where to install them and still links the studio\'s', () => {
+  const root = inRoot('no-app')
+  try {
+    const { worktree } = makeWorktree(root, { appDeps: false })
+    const out = linkTool(path.join(worktree, 'studio'))
+    assert.equal(out.status, 0, out.stderr)
+    assert.match(out.stdout, /npm install/)
+    assert.ok(fs.existsSync(path.join(worktree, 'studio', 'node_modules', 'three')), 'the studio has what it needs')
+    assert.ok(!fs.existsSync(path.join(worktree, 'node_modules')), 'no empty link is left behind')
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
