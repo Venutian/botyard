@@ -172,6 +172,7 @@ esac
       encoding: 'utf8',
       env: { ...process.env, BOTYARD_IN_COMMIT: commit, BOTYARD_IN_REPO: repo, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: '#7 Amber lamp', BOTYARD_REQUEST_JOB: 'LH-1', BOTYARD_STEP_OUT: out, BOTYARD_IN_DELIVER: 'pr', BOTYARD_IN_PR_REPO: 'lh/lamp', BOTYARD_IN_ISSUE: '7', BOTYARD_GH: fakeGh, BOTYARD_PR_CHECKS_EVERY_SEC: '1', BOTYARD_PR_NO_CHECKS_SEC: '0', BOTYARD_PR_CHECKS_WAIT_SEC: '5', ...extra },
     })
+    if (!fs.existsSync(out)) throw new Error(`land.mjs wrote nothing: ${r.stderr}`)
     return { ...JSON.parse(fs.readFileSync(out, 'utf8')), stderr: r.stderr }
   }
   return { repo, remote, commit, log, land, g }

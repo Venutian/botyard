@@ -72,7 +72,8 @@ if (asPr) {
 const tree = spawnSync('git', ['-C', repo, 'merge-tree', '--write-tree', '--name-only', main, commit], { encoding: 'utf8' })
 if (tree.status !== 0) refuse(`The commit does not merge cleanly into ${main}. Bring it up to date with ${main} and settle these:\n${tree.stdout.split('\n').slice(1).filter(Boolean).slice(0, 30).join('\n')}`)
 const treeId = tree.stdout.split('\n')[0].trim()
-const trial = git('commit-tree', treeId, '-p', main, '-p', commit, '-m', 'trial merge')
+// The trial commit is thrown away, so it needs no one's identity: a machine with no git name set still lands.
+const trial = git('-c', 'user.name=Botyard', '-c', 'user.email=botyard@localhost', 'commit-tree', treeId, '-p', main, '-p', commit, '-m', 'trial merge')
 const place = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-land-'))
 let failed = ''
 try {
