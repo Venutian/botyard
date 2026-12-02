@@ -10,6 +10,8 @@
  *               "status": true instead adds sections to the Status page: the server file answers GET /status
  *               with { blocks } (the phone's view format), the page needs no script and has no entry of its
  *               own, and its old address opens the Status page (lib/status-crew.mjs)
+ *               Every page but a status one is on the phone. "phone": true says its server file answers GET /phone with
+ *               its own view (src/ownView.ts); without it the phone opens phoneStub(), which says to open it on the PC
  *   page.js     export function mount(el, tools) { ... }      (in the browser, see src/ui/own-pages.js)
  *   server.mjs  export default async function handle({ method, path, query, body, home, runHelper })
  *               returns { status?, body } for JSON, or { status?, type, text, download? } for a file
@@ -104,7 +106,7 @@ export function ownPages(env = process.env) {
 
 /** What the map is told of a page: where to load it from, never where it is on the disk. */
 const forMap = (p) => ({
-  name: p.name, title: p.title, does: p.does, wide: p.wide, phone: p.phone, icon: p.icon, ...(p.status ? { status: true } : {}),
+  name: p.name, title: p.title, does: p.does, wide: p.wide, phone: !p.status, phoneView: p.phone, icon: p.icon, ...(p.status ? { status: true } : {}),
   script: p.script ? `${OWN_PATH}/${p.name}/files/${path.relative(p.folder, p.script).split(path.sep).join('/')}` : '',
   style: p.style ? `${OWN_PATH}/${p.name}/files/${path.relative(p.folder, p.style).split(path.sep).join('/')}` : '',
 })
@@ -209,6 +211,13 @@ export async function ownCallback(name, params, { env = process.env } = {}) {
   }
 }
 
+/** The phone's view of a page that has none of its own: what it is, and where to see it until it gets one. */
+export const phoneStub = (page) => ({
+  title: page.title,
+  note: page.does,
+  blocks: [{ kind: 'text', text: 'This page has no phone view yet. Open it on the PC; it shows here in full once its server file answers GET /phone and its page.json says "phone": true.', tone: 'warn' }],
+})
+
 export async function ownPagesRequest(req, res, url, { env = process.env, demo = false, runHelper = async () => false } = {}) {
   const rest = url.pathname.slice(OWN_PATH.length).split('/').filter(Boolean)
   // The sample yard is somebody's first look: it shows Botyard, and none of this computer's own pages.
@@ -233,6 +242,7 @@ export async function ownPagesRequest(req, res, url, { env = process.env, demo =
   }
 
   if (rest[1] === 'api') {
+    if (req.method === 'GET' && rest[2] === 'phone' && rest.length === 3 && !page.phone) return json(res, 200, phoneStub(page))
     if (!page.server) return json(res, 404, { error: 'This page has no server file' })
     if (!['GET', 'POST'].includes(req.method)) return json(res, 405, { error: 'Use GET or POST' })
     let body = {}
