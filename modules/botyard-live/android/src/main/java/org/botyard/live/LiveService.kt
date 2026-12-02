@@ -69,8 +69,16 @@ class LiveService : Service() {
 
   private fun watchNetwork() {
     val cb = object : ConnectivityManager.NetworkCallback() {
+      private var now: Network? = null
       // Another network (home Wi-Fi back, or mobile data): the stream may be on a dead route, so start over.
-      override fun onAvailable(network: Network) { current?.disconnect(); synchronized(lock) { lock.notifyAll() } }
+      // Android names the network in use the moment this is registered; that one is no change.
+      override fun onAvailable(network: Network) {
+        val before = now
+        now = network
+        if (before == null || before == network) return
+        current?.disconnect()
+        synchronized(lock) { lock.notifyAll() }
+      }
     }
     getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(cb)
     callback = cb
