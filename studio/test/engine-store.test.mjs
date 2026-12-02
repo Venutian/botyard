@@ -25,7 +25,7 @@ test('a new store has every table, in write-ahead mode, and says which schema it
   assert.equal(store.row('PRAGMA journal_mode').journal_mode, 'wal')
   assert.equal(store.meta('schema_version'), String(SCHEMA_VERSION))
   const indexes = store.rows("SELECT name FROM sqlite_master WHERE type = 'index'").map((r) => r.name)
-  for (const index of ['jobs_by_company_id_status', 'jobs_by_project_id', 'jobs_by_assignee_agent_id', 'jobs_by_parent_id', 'jobs_by_updated_at', 'comments_by_job_id_position', 'runs_by_agent_id_created_at', 'runs_by_job_id_created_at', 'runs_by_company_id_created_at']) {
+  for (const index of ['jobs_by_company_id_status_priority_last_activity_at_updated_at_id_project_id_assignee_agent_id_parent_id_conversation_agent_id_origin_kind_hidden_at_harness_kind_completed_at_cancelled_at', 'jobs_by_project_id', 'jobs_by_assignee_agent_id', 'jobs_by_parent_id', 'jobs_by_updated_at', 'comments_by_job_id_position', 'runs_by_agent_id_created_at', 'runs_by_job_id_created_at', 'runs_by_company_id_created_at']) {
     assert.ok(indexes.includes(index), `${index} is missing`)
   }
   store.close()
@@ -148,4 +148,22 @@ test('a store written by a newer Botyard is refused, not guessed at', () => {
   db.close()
   assert.throws(() => openStore(file), /newer Botyard/)
   fs.rmSync(dir, { recursive: true })
+})
+
+test("a job's list row is made when it is written, and a store from before gets its rows once on open", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-store-')), 'studio.db')
+  const store = openStore(file)
+  const page = { id: 'j1', companyId: 'co', title: 'Map', description: 'x'.repeat(1300), updatedAt: '2026-11-10T00:00:00.000Z', ancestors: [{ id: 'p' }], status: 'todo' }
+  store.put('jobs', page)
+  const made = JSON.parse(store.row("SELECT list_raw FROM jobs WHERE id = 'j1'").list_raw)
+  assert.equal(made.description.length, 1200)
+  assert.equal(made.descriptionTruncated, true)
+  assert.equal('ancestors' in made, false)
+  assert.equal(made.lastActivityAt, '2026-11-10T00:00:00.000Z')
+  // As an older Botyard left it: no list row, and no note that the rows were made.
+  store.db.exec("UPDATE jobs SET list_raw = NULL; DELETE FROM meta WHERE key = 'job_list_rows'")
+  store.close()
+  const again = openStore(file)
+  assert.deepEqual(JSON.parse(again.row("SELECT list_raw FROM jobs WHERE id = 'j1'").list_raw), made)
+  again.close()
 })

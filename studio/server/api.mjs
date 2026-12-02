@@ -9,6 +9,7 @@ import { readFace, staleStudioView, studioView } from './lib/studio.mjs'
 import { guardFolder, readGuard, writeGuard } from './lib/guard.mjs'
 import { MAX_ATTACH_BYTES, EngineError, call, companyId, crewOf, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, attachmentFile, cancelJob, chatList, decideApproval, jobWorkspace, pauseRoutine, removeRoutine, reopenJob, resumeRoutine, routineList, runRoutine, chatThread, pauseBot, rejectQuestion, resumeBot, sendChat, settleConnectCard, stopJob, studioSummary, uploadAttachment, uploadChatPicture } from './lib/engine.mjs'
 import { artifactList, documentRevisions, editJob, jobIdOf, jobList, jobPage, projectPage, saveGoal, restoreDocument, routinePage, saveDocument, saveSkillFile, setRoutineSchedule, skillFile, skillList } from './lib/work.mjs'
+import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { changeDetail } from './lib/changes.mjs'
 import { readTimers } from './lib/library.mjs'
 import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
@@ -36,6 +37,7 @@ import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
 import { statusView } from './lib/status.mjs'
+import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
 import { botBehind } from './engine/caller.mjs'
 
@@ -66,6 +68,26 @@ function note(res, status, body) {
 function send(res, status, body) {
   note(res, status, body)
   sendJson(res, status, body)
+}
+
+/** A file of a project folder, read in place: the route checked the path before anything was opened. */
+const projectFile = (root, rel) => ({ ...locateProjectFile({ root, path: rel }), download: true })
+
+/** The small picture for the library's grid: made here when it is a PNG, the file itself otherwise. */
+const projectThumb = (root, rel) => readThumb(locateProjectFile({ root, path: rel }))
+
+/** A file's bytes, the whole of it or the slice a `Range` header asked for (audio and video seek). */
+function sendFile(res, file, download, req) {
+  const head = { 'Content-Type': file.type, 'Cache-Control': 'max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" }
+  if (download) head['Content-Disposition'] = 'attachment'
+  const asked = rangeOf(req?.headers?.range, file.size)
+  if (!asked) {
+    res.writeHead(416, { 'Content-Range': `bytes */${file.size}`, ...head })
+    return res.end()
+  }
+  const bytes = readSlice(file, asked)
+  res.writeHead(asked.whole ? 200 : 206, { ...head, 'Content-Length': bytes.length, ...(asked.whole ? {} : { 'Content-Range': `bytes ${asked.start}-${asked.end}/${file.size}`, 'Accept-Ranges': 'bytes' }) })
+  return res.end(bytes)
 }
 
 const readJsonBody = (req, limit) => readJson(req, limit)
@@ -99,7 +121,11 @@ async function studioRoute(req, res, url) {
     // Launch (docs/launch.md): every product on every channel, read from the channels themselves.
     if (url.pathname === '/api/studio/launch' && read) return send(res, 200, await launchView())
     // Status (docs/status.md): every project's progress, read by its own reader script.
-    if (url.pathname === '/api/studio/status' && read) return send(res, 200, await statusView({ force: url.searchParams.get('force') === '1' }))
+    // With the crew's sections and what the owner's own pages add to it (lib/status-crew.mjs).
+    if (url.pathname === '/api/studio/status' && read) {
+      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1' }), crewStatus()])
+      return send(res, 200, { ...view, blocks })
+    }
     if (url.pathname === '/api/studio/trip' && read) return send(res, 200, await tripPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/job' && read) return send(res, 200, await jobPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/chats' && read) return send(res, 200, { chats: await chatList() })
@@ -179,6 +205,11 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/routine' && read) return send(res, 200, await routinePage(q('id')))
     if (url.pathname === '/api/studio/timers' && read) return send(res, 200, { timers: await readTimers() })
     if (url.pathname === '/api/studio/artifacts' && read) return send(res, 200, await artifactList({ cursor: q('cursor'), kind: q('kind') || 'all' }))
+    // The projects' own files: the art, voice and sound folders, read in place through a path-checked
+    // route (lib/project-files.mjs). No file is ever copied: a picture's thumbnail is cached outside git.
+    if (url.pathname === '/api/studio/project-files' && read) return send(res, 200, projectFiles({ cursor: q('cursor'), kind: q('kind') || 'all', q: q('q'), project: q('project'), refresh: q('refresh') }))
+    if (url.pathname === '/api/studio/project-file' && read) return sendFile(res, projectFile(q('root'), q('path')), q('download'), req)
+    if (url.pathname === '/api/studio/project-thumb' && read) return sendFile(res, projectThumb(q('root'), q('path')), '', req)
     if (url.pathname === '/api/studio/skills' && read) return send(res, 200, { skills: await skillList() })
     if (url.pathname === '/api/studio/skill/file' && read) return send(res, 200, await skillFile(q('id'), q('path')))
     if (url.pathname === '/api/studio/devices' && read) return send(res, 200, { devices: readDevices(devicesFile()).devices.map(deviceView) })

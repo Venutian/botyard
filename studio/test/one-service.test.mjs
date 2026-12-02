@@ -12,9 +12,13 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { fromThisComputer, whose } from '../server/studio.mjs'
+import { ensurePage } from '../tools/ensure-page.mjs'
 
 const studio = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const built = fs.existsSync(path.join(studio, 'dist', 'index.html'))
+// The page the service hands out is a build: this checkout may never have been built, so it is
+// built here rather than skipped. The service would build it for itself when it starts, but a
+// test that waits for a build inside the test is a test that hangs.
+ensurePage(studio)
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'studio-one-'))
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) }) })
 const until = async (check, ms = 20000) => {
@@ -66,7 +70,7 @@ test('a call handed on by a tunnel or a proxy did not start on this computer', (
   assert.equal(fromThisComputer(req('127.0.0.1', { 'x-botyard-edge': '1' })), false)
 })
 
-test('one process is the whole of Botyard', { skip: built ? false : 'the map is not built in this checkout (npm run build)', timeout: 90000 }, async (t) => {
+test('one process is the whole of Botyard', { timeout: 90000 }, async (t) => {
   const homeDir = temp()
   // A timetable of one small helper, so no script of the real crew is started by a test.
   const table = path.join(homeDir, 'timetable.json')
@@ -188,7 +192,7 @@ test('one process is the whole of Botyard', { skip: built ? false : 'the map is 
   })
 })
 
-test('--demo is the real service on a made-up yard in a home of its own, with no bot started', { skip: built ? false : 'the map is not built in this checkout (npm run build)', timeout: 90000 }, async (t) => {
+test('--demo is the real service on a made-up yard in a home of its own, with no bot started', { timeout: 90000 }, async (t) => {
   const homeDir = temp()
   const demo = await start(homeDir, {}, ['--demo'])
   t.after(() => demo.stop())

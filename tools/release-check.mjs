@@ -240,6 +240,18 @@ export function checkCommits(dir, range) {
   return hits
 }
 
+/** The app's version must be the same in package.json, app.json and src/door.ts (APP_VERSION). */
+export function checkVersions(root) {
+  const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8') } catch { return null } }
+  const seen = {}
+  const pkg = read('package.json'), app = read('app.json'), door = read('src/door.ts')
+  if (pkg) seen['package.json'] = JSON.parse(pkg).version
+  if (app) seen['app.json'] = JSON.parse(app).expo?.version
+  if (door) seen['src/door.ts'] = /APP_VERSION\s*=\s*'([^']+)'/.exec(door)?.[1]
+  if (new Set(Object.values(seen)).size <= 1) return []
+  return [{ kind: 'version', file: 'package.json', what: `version differs: ${Object.entries(seen).map(([f, v]) => `${f} ${v}`).join(', ')}` }]
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   // A commit being made (tools/hooks/commit-msg): its message and who it is made as, so a word the push would refuse
@@ -264,7 +276,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const only = args.filter((arg, i) => !arg.startsWith('--') && !(at >= 0 && i === at + 1))
   const { files, hits, pictures } = check(root, only)
   if (range) hits.push(...checkCommits(root, range))
-  const titles = { names: 'Personal or belonging to one set-up', secrets: 'Looks like a secret', files: 'Should not be tracked' }
+  hits.push(...checkVersions(root))
+  const titles = { names: 'Personal or belonging to one set-up', secrets: 'Looks like a secret', files: 'Should not be tracked', version: 'App version differs between files' }
   for (const kind of Object.keys(titles)) {
     const mine = hits.filter((hit) => hit.kind === kind)
     if (!mine.length) continue

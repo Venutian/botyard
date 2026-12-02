@@ -48,13 +48,19 @@ import {
 } from './lib/engine.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot, startPreviews } from './lib/previews.mjs'
 import { artifactList, documentRevisions, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
+import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { liveSessions as readLiveSessions } from './lib/sessions.mjs'
-import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
+import { OWN_PATH, ownPages, ownPagesRequest } from './lib/own-pages.mjs'
+import { statusView } from './lib/status.mjs'
+import { crewStatus, statusPhone } from './lib/status-crew.mjs'
 import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { liveHub, serveLive } from './lib/live.mjs'
+import { crewNow } from './lib/now.mjs'
+import { screenView } from './lib/screen.mjs'
 // The phone link: one-time pairing codes, signed requests, and the versions each side tells the other.
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
@@ -101,6 +107,26 @@ function sendImage(res, { type, bytes }) {
   res.end(bytes)
 }
 
+/** A file of a project folder, read in place: the route checked the path before anything was opened. */
+const projectFile = (root, rel) => ({ ...locateProjectFile({ root, path: rel }), download: true })
+
+/** The small picture for the library's grid: made here when it is a PNG, the file itself otherwise. */
+const projectThumb = (root, rel) => readThumb(locateProjectFile({ root, path: rel }))
+
+/** A file's bytes, the whole of it or the slice a `Range` header asked for (audio and video seek). */
+function sendFile(res, file, download, req) {
+  const head = { 'Content-Type': file.type, 'Cache-Control': 'max-age=300', 'X-Content-Type-Options': 'nosniff' }
+  if (download) head['Content-Disposition'] = 'attachment'
+  const asked = rangeOf(req?.headers?.range, file.size)
+  if (!asked) {
+    res.writeHead(416, { 'Content-Range': `bytes */${file.size}`, ...head })
+    return res.end()
+  }
+  const bytes = readSlice(file, asked)
+  res.writeHead(asked.whole ? 200 : 206, { ...head, 'Content-Length': bytes.length, ...(asked.whole ? {} : { 'Content-Range': `bytes ${asked.start}-${asked.end}/${file.size}`, 'Accept-Ranges': 'bytes' }) })
+  return res.end(bytes)
+}
+
 /** The address the app reached this PC on, so links it gets back work from wherever it is. */
 const hostOf = (req) => {
   const host = (req.headers.host || '').replace(/:\d+$/, '')
@@ -109,6 +135,12 @@ const hostOf = (req) => {
 
 /** Build links for an app that came through Cloudflare: signed, on the play address. */
 const playLink = (cloud) => (cloud ? (key) => `https://${cloud.play}/open/${key}?g=${signPlay(cloud.gate, key)}` : undefined)
+
+/** The Status page as the phone draws it: the same sections as the map's (lib/status-crew.mjs). */
+async function statusForPhone({ force = false } = {}) {
+  const [view, blocks] = await Promise.all([statusView({ force }), crewStatus()])
+  return statusPhone(view, blocks)
+}
 
 /** A file's own bytes, as the app sends a picture: no JSON around it. */
 async function readBytes(req, limit) {
@@ -192,9 +224,10 @@ const phoneCompany = ({ name, about, code, members, invites }) => ({
   invites: invites.map(({ id, role, expires }) => ({ id, role, expires })),
 })
 
-export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {} }) {
+export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {}, screen = screenView() }) {
   const failures = new Map()
   const seen = new Map()
+  const watched = new Map()
   const nonces = nonceStore()
   const codes = codesFile(devices)
   // Read and archived marks are added as each answer goes out, so a mark shows at once though the
@@ -326,6 +359,19 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       .finally(() => { managerCache.running = null })
     return managerCache.running
   }
+  // The live line the phone's foreground service listens to (lib/live.mjs): one reader for every phone.
+  const live = liveHub({
+    // Its own build each round with a fresh attention feed, so a question card is on the line within one round
+    // and not after the 20 s cache; the screens get the same answer.
+    summary: async () => {
+      const next = await buildSummary({ ...options, fresh: true })
+      Object.assign(summaryCache, { value: next, at: Date.now(), error: null })
+      return sorted(next)
+    },
+    questionsOf: (job) => waitingQuestions({ job }, options),
+    pace: async () => (await throttleState(throttle)).now || '',
+  })
+
   const managerSoon = async (options) => {
     const seen = managerCache
     if (!seen.value) return refreshManager(options)
@@ -533,6 +579,22 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (routineOne && get) return send(res, 200, await routinePage(routineOne[1], options))
       if (docPart && docPart[3] === 'revisions' && get) return send(res, 200, { revisions: await documentRevisions(docPart[1], decodeURIComponent(docPart[2]), options) })
       if (docPart && docPart[3] === 'restore' && post) return send(res, 200, await restoreDocument(docPart[1], decodeURIComponent(docPart[2]), String((await readBody(req)).revision || ''), options))
+      if (pathname === '/v1/live' && req.method === 'GET') return serveLive(req, res, live)
+      // The PC's screen, one picture at a time, view only (lib/screen.mjs). Each phone that looks is logged, once a minute.
+      if (pathname === '/v1/screen' && req.method === 'GET') {
+        if (!screen.on) return send(res, 404, { error: 'The screen view is off on this PC' })
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const who = device ? device.name : 'the shared key'
+        if (Date.now() - (watched.get(who) || 0) > SEEN_EVERY_MS) {
+          watched.set(who, Date.now())
+          console.log(`Screen view: ${who} is looking at this PC's screen${viaEdge ? ' through Cloudflare' : ''}`)
+        }
+        const jpeg = await screen.frame()
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+        return res.end(jpeg)
+      }
+      // What each working bot is doing this minute, from its run's log (lib/now.mjs).
+      if (pathname === '/v1/now' && req.method === 'GET') return send(res, 200, await crewNow(options))
       if (pathname === '/v1/summary' && req.method === 'GET') return send(res, 200, sorted(await summarySoon(options)))
       // The crew map's tree for the phone: who leads, who answers to whom, and the lines between them. The same
       // Needs-you list as the summary, so the owner node's number is the badge's.
@@ -676,6 +738,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, await decideApproval(decision[1], decision[2], body.note, options))
       }
       if (pathname === '/v1/chats' && req.method === 'GET') return send(res, 200, await chatsSoon(options))
+      // Status: Botyard now, every project, the crew's sections and what own pages add (lib/status-crew.mjs).
+      if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1' }))
       if (pathname === '/v1/models' && req.method === 'GET') {
         // Which model every bot runs on, the free models' health and the subscriptions: files and the engine only.
         return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
@@ -727,6 +791,11 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       }
       if (pathname === '/v1/timers' && req.method === 'GET') return send(res, 200, { timers: await timers() })
       if (pathname === '/v1/library' && req.method === 'GET') return send(res, 200, await artifactList({ cursor: q('cursor'), kind: q('kind') || 'all', ...options }))
+      // The projects' own files: the art, voice and sound folders, read in place through a path-checked
+      // route (lib/project-files.mjs). The phone plays them straight off the disk, a range at a time.
+      if (pathname === '/v1/library/files' && req.method === 'GET') return send(res, 200, projectFiles({ cursor: q('cursor'), kind: q('kind') || 'all', q: q('q'), project: q('project'), refresh: q('refresh') }))
+      if (pathname === '/v1/library/file' && req.method === 'GET') return sendFile(res, projectFile(q('root'), q('path')), q('download'), req)
+      if (pathname === '/v1/library/thumb' && req.method === 'GET') return sendFile(res, projectThumb(q('root'), q('path')), '', req)
       // Connectors: what is connected and who may use it. Adding one and signing in happen on the PC,
       // where the service sends the owner back to.
       if (pathname === '/v1/connectors' && req.method === 'GET') {
@@ -748,6 +817,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       // A page of the owner's own (lib/own-pages.mjs): the list, and the page's own calls to its server file.
       // A phone has no use for a page's scripts and styles, so its files are not passed on.
       const own = /^\/v1\/own(\/([a-z0-9][a-z0-9-]{0,31})\/api(\/.*)?)?$/.exec(pathname)
+      // A page that adds to the Status page has no view of its own: its old address answers the Status page.
+      if (own?.[2] && get && (own[3] || '/').startsWith('/phone') && process.env.BOTYARD_DEMO !== '1' && ownPages().pages.some((p) => p.name === own[2] && p.status)) {
+        return send(res, 200, await statusForPhone())
+      }
       if (own && (get || post)) {
         const inner = new URL(`${OWN_PATH}${own[1] || ''}${req.url.slice(req.url.indexOf('?') >= 0 ? req.url.indexOf('?') : req.url.length)}`, 'http://localhost')
         const runHelper = async (name) => {

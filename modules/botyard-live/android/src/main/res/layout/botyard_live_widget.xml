@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/botyard_live_root"
+  android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+  android:gravity="center_vertical" android:paddingHorizontal="14dp" android:background="@drawable/botyard_live_widget_bg">
+  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Botyard"
+    android:textColor="#9aa0a6" android:textSize="11sp"/>
+  <TextView android:id="@+id/botyard_live_line" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Not connected" android:textColor="#f1f3f4" android:textSize="15sp" android:maxLines="1" android:ellipsize="end"/>
+</LinearLayout>

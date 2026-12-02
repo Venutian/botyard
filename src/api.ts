@@ -331,6 +331,10 @@ export async function hello(c: Connection): Promise<HelloAnswer> {
 const asIfSigning = (c: Connection): Connection => ({ ...c, features: ['signed-requests'] });
 
 export const getSummary = async (c: Connection) => withLists<Summary>(await call(c, '/summary'), SUMMARY_LISTS);
+/** What one working bot is doing this minute, in plain words, from its run's log: the last step and the files it changed. */
+export type BotNow = { bot: string; name: string; run: string; job: string; since: number; doing: string; files: string[]; steps: number };
+/** An older door has no such list: nothing is shown then. */
+export const getNow = (c: Connection) => call<{ runs: BotNow[]; at: number }>(c, '/now').then((n) => (Array.isArray(n?.runs) ? n.runs : []), () => [] as BotNow[]);
 export const getManager = async (c: Connection) => withLists<Manager>(await call(c, '/manager'), MANAGER_LISTS);
 
 // ── pairing: from a link (scanned or pasted), or by hand on home Wi-Fi ───────────────────
@@ -503,6 +507,25 @@ async function pictureSource(c: Connection, path: string): Promise<PictureSource
   return found;
 }
 
+/**
+ * One picture of the PC's screen, in a file of its own (`n` names it), for the screen view. Each is its
+ * own signed request, so it works the same on every way to the PC.
+ */
+export async function screenFrame(c: Connection, n: number): Promise<string> {
+  const way = await route(c);
+  const path = '/screen';
+  const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+  const got = await FileSystem.downloadAsync(`${way.base}${doorPath(path)}`, `${FileSystem.cacheDirectory}screen-${n}.jpg`, { headers: doorHeaders(way, c, { method: 'GET', path }) });
+  // Three pictures back is no longer on screen.
+  FileSystem.deleteAsync(`${FileSystem.cacheDirectory}screen-${n - 3}.jpg`, { idempotent: true }).catch(() => undefined);
+  if (got.status === 200) return got.uri;
+  const said = await FileSystem.readAsStringAsync(got.uri).catch(() => '');
+  FileSystem.deleteAsync(got.uri, { idempotent: true }).catch(() => undefined);
+  let data: { error?: string } | null = null;
+  try { data = JSON.parse(said); } catch { /* not JSON */ }
+  throw refusal(data, got.status === 404 ? 'This PC does not show its screen' : `The PC answered ${got.status}`);
+}
+
 /** Where to load a bot's portrait from, the same picture the map shows; null where it cannot be shown. */
 export async function faceSource(c: Connection, name: string) {
   if (Platform.OS !== 'web') {
@@ -584,13 +607,16 @@ export const requestId = () =>
 /** Mark "Needs you" cards read or archived; the map on the PC shows the same marks. */
 /** Pages of the owner's own on the PC (their own-pages folder): the list, and a page's own calls to its server file. */
 /** `phone`: the page's server answers `GET /phone` with a view the app draws (src/ownView.ts). */
-export type OwnPage = { name: string; title: string; does: string; phone?: boolean; icon?: string };
+/** `status`: the page only adds sections to the Status page and has no screen of its own. */
+export type OwnPage = { name: string; title: string; does: string; phone?: boolean; icon?: string; status?: boolean };
 export const getOwnPages = (c: Connection) => call<{ pages: OwnPage[] }>(c, '/own');
 /** A call to one own page's server file, `/own/<page>/api/...`. A studio's own screens use this. */
 export const ownCall = <T>(c: Connection, path: string, method = 'GET', body?: unknown) => {
   if (!/^\/own\/[a-z0-9][a-z0-9-]{0,31}\/api(\/|$)/.test(path)) throw new Error('Not an own page\'s call');
   return call<T>(c, path, method, body);
 };
+/** The Status page (studio server/lib/status-crew.mjs): Botyard now, every project, the crew; drawn like an own page's view. */
+export const getStatus = async (c: Connection) => readView(await call<unknown>(c, '/status'));
 /** A page's phone view, read through `readView` so only what the app knows is drawn. */
 export const getOwnView = async (c: Connection, page: string, choices: Record<string, string>) =>
   readView(await ownCall<unknown>(c, `/own/${page}/api${viewPath(choices)}`));

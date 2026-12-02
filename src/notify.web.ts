@@ -2,3 +2,4 @@
 export const CONNECTION_KEY = 'studio-connection';
 export const startNotifications = async () => false;
 export const stopNotifications = async () => undefined;
+export const liveConfig = (_c?: unknown) => '';
