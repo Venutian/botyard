@@ -85,6 +85,8 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
             ))}
           </Group>
 
+          <Button label="Trace: time and cost of each step and run" kind="quiet" onPress={() => nav.push({ name: 'trace', trip: id })} />
+
           <Label>Change its course</Label>
           <View style={styles.row}>
             {trip.can.pause ? <Button label="Pause" kind="quiet" hint={DESCRIBE.act['Pause run']} busy={busy === 'pause'} disabled={Boolean(busy)} onPress={() => { act('pause'); }} /> : null}

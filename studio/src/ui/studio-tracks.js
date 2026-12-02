@@ -5,6 +5,7 @@
  * mixes in to fetch and act. The diagram is read-only: tracks are edited through the API for now.
  */
 import { esc, when } from './studio-crew.js'
+import { mountTrace } from './trace-view.js'
 
 const KIND = { bot: 'Bot', script: 'Script', gate: 'You', track: 'Track' }
 const STEP_STATE = { passed: ['Passed', 'go'], failed: ['Failed', 'bad'], working: ['Working', 'warn'], waiting: ['Next', 'warn'], 'not-started': ['Not yet', 'dim'] }
@@ -206,6 +207,11 @@ export function trackMethods({ call }) {
       this._trip = trip
       col.el.querySelector('.col-head strong').textContent = trip.request.title
       col.el.querySelector('.sheet-body').innerHTML = tripScreen(trip)
+      // The trip's trace under it: each try of each step and the runs under it, with time and cost (trace-view.js).
+      const spot = document.createElement('section')
+      spot.className = 'trace-spot'
+      col.el.querySelector('.sheet-body').append(spot)
+      mountTrace(spot, { trip: id }, { call })
     },
 
     async _tripAct(action, form) {

@@ -35,6 +35,7 @@ import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.m
 import { guidedChange } from './lib/chapters.mjs'
 import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
+import { traceView } from './lib/trace-view.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
 import { statusView } from './lib/status.mjs'
 import { crewStatus } from './lib/status-crew.mjs'
@@ -126,6 +127,8 @@ async function studioRoute(req, res, url) {
       const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1' }), crewStatus()])
       return send(res, 200, { ...view, blocks })
     }
+    // Trace: a run's timeline, a trip's steps, and where the week went (lib/trace-view.mjs), in the phone's view format.
+    if (url.pathname === '/api/studio/trace' && read) return send(res, 200, await traceView(Object.fromEntries(url.searchParams)))
     if (url.pathname === '/api/studio/trip' && read) return send(res, 200, await tripPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/job' && read) return send(res, 200, await jobPage(url.searchParams.get('id') || ''))
     if (url.pathname === '/api/studio/chats' && read) return send(res, 200, { chats: await chatList() })

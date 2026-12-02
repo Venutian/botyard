@@ -61,6 +61,9 @@ export function RunsScreen({ connection, nav, bot }: { connection: Connection; n
     <Page title={name ? `${name}'s runs` : 'Runs'} onBack={nav.back} onRefresh={current.load} error={current.error} loading={!current.data}>
       <Segmented<View_> value={view} options={[{ id: 'runs', name: 'Runs' }, { id: 'activity', name: 'Activity' }]} onChange={setView} />
       <Txt size={13} color={t.ink2}>{DESCRIBE.runs[view]}</Txt>
+      <Group>
+        <Row title="Where the week went" detail="Cost, tokens and time per bot and per step" onPress={() => nav.push({ name: 'trace' })} last />
+      </Group>
       {view === 'runs' ? <Chips value={status} options={ENDINGS} onChange={setStatus} hints={{ '': DESCRIBE.runs.All, failed: DESCRIBE.runs['Failed or stopped'], running: DESCRIBE.runs.Running, succeeded: DESCRIBE.runs.Done }} /> : null}
       {view === 'runs' && shownRuns.length ? <Words words={shownRuns.map((r) => r.state)} /> : null}
       {view === 'runs' && runs.data ? (
@@ -116,7 +119,8 @@ export function RunScreen({ id, connection, nav }: { id: string; connection: Con
           {run.failed ? <Txt size={15} weight={600} color={t.bad}>{run.why}</Txt> : null}
           <Group>
             {run.job ? <Row title={`${run.job.ref} ${run.job.title}`} detail="Open the job" onPress={() => nav.push({ name: 'job', id: run.job!.id })} /> : null}
-            <Row title={[run.started, run.at ? ago(run.at) : '', seconds(run.seconds)].filter(Boolean).join(', ')} detail={[run.model, run.tokens ? `${tokens(run.tokens)} tokens` : '', run.cached ? `${tokens(run.cached)} cached` : ''].filter(Boolean).join(', ')} last />
+            <Row title={[run.started, run.at ? ago(run.at) : '', seconds(run.seconds)].filter(Boolean).join(', ')} detail={[run.model, run.tokens ? `${tokens(run.tokens)} tokens` : '', run.cached ? `${tokens(run.cached)} cached` : ''].filter(Boolean).join(', ')} />
+            <Row title="Trace" detail="Each model call and tool call, with time and cost" onPress={() => nav.push({ name: 'trace', run: id })} last />
           </Group>
           <Label>{run.trimmed ? 'The end of its log' : 'Its log'}</Label>
           {run.log.length ? (

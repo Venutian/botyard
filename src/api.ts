@@ -617,6 +617,9 @@ export const ownCall = <T>(c: Connection, path: string, method = 'GET', body?: u
 };
 /** The Status page (studio server/lib/status-crew.mjs): Botyard now, every project, the crew; drawn like an own page's view. */
 export const getStatus = async (c: Connection) => readView(await call<unknown>(c, '/status'));
+/** The Trace view (studio server/lib/trace-view.mjs): a run's timeline, a trip's steps, or where the week went; drawn like an own page's view. */
+export const getTrace = async (c: Connection, choices: Record<string, string>) =>
+  readView(await call<unknown>(c, `/trace${viewPath(choices).replace(/^\/phone/, '')}`));
 /** A page's phone view, read through `readView` so only what the app knows is drawn. */
 export const getOwnView = async (c: Connection, page: string, choices: Record<string, string>) =>
   readView(await ownCall<unknown>(c, `/own/${page}/api${viewPath(choices)}`));

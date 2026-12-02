@@ -16,6 +16,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { TRACK_TABLES, TRACK_WHOLE_NUMBERS } from './track-tables.mjs'
 import { MARK_TABLES } from './mark-tables.mjs'
 import { RULE_TABLES } from './rule-tables.mjs'
+import { DURABLE_TABLES, DURABLE_WHOLE_NUMBERS } from './durable-tables.mjs'
 
 export const SCHEMA_VERSION = 1
 
@@ -271,9 +272,11 @@ export const TABLES = {
   ...MARK_TABLES,
   // Standing rules: an answer the owner gave once for every later card of one kind (card-rules.mjs).
   ...RULE_TABLES,
+  // Crash-proof steps and run tracing: the step journal, side effects by key, and spans (journal.mjs, trace.mjs).
+  ...DURABLE_TABLES,
 }
 
-const WHOLE_NUMBERS = new Set(['issue_number', 'issue_counter', 'position', 'latest_revision_number', 'revision_number', 'byte_size', 'log_bytes', 'exit_code', 'input_tokens', 'cached_input_tokens', 'output_tokens', 'is_primary', 'enabled', ...TRACK_WHOLE_NUMBERS])
+const WHOLE_NUMBERS = new Set(['issue_number', 'issue_counter', 'position', 'latest_revision_number', 'revision_number', 'byte_size', 'log_bytes', 'exit_code', 'input_tokens', 'cached_input_tokens', 'output_tokens', 'is_primary', 'enabled', ...TRACK_WHOLE_NUMBERS, ...DURABLE_WHOLE_NUMBERS])
 const sqlType = (name) => (WHOLE_NUMBERS.has(name) ? 'INTEGER' : 'TEXT')
 
 function createSql(name, table) {

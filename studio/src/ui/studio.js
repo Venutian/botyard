@@ -33,6 +33,7 @@ import { shapeMethods } from './studio-shape-acts.js'
 import { trackMethods } from './studio-tracks.js'
 import { launchMethods } from './studio-launch.js'
 import { statusMethods } from './studio-status.js'
+import { mountTrace, traceMethods } from './trace-view.js'
 import { readWhen } from './studio-shape.js'
 import { mountThrottle } from './throttle.js'
 import { busyWords, copyTag, jobsTitle } from './copies-view.js'
@@ -2833,6 +2834,7 @@ setView(view) {
     if (act === 'open-bot') { this._go(() => this.openBot(id)); return true }
     if (act === 'crew-map') { this.closeSheet(); this.closeSheet(); this.setHome('map'); return true }
     if (act === 'open-run') { this._go(() => this.openRun(id)); return true }
+    if (act === 'open-trace') { this._go(() => this.openTrace()); return true }
     if (act === 'open-job') { this._go(() => this.openJob(id)); return true }
     if (act === 'models') { this._go(() => this.openMoney()); return true }
     if (act === 'improve-filter') { this._improve = el.dataset.status || ''; this.openImprovements(); return true }
@@ -3004,6 +3006,13 @@ setView(view) {
     // When a run it was following ends, the page is read again for how it ended.
     this._followRun(col.el.querySelector('[data-part="run-feed"]'), run, here, () => { if (here()) { this.cur = col; this._navigating = true; try { this.openRun(id) } finally { this._navigating = false } } })
     col.el.querySelector('.col-head strong').textContent = `${run.bot}${run.job ? ` on ${run.job.ref}` : ''}`
+    // The run's trace under it, once it has ended: its model and tool calls in time order (trace-view.js).
+    if (!run.live) {
+      const spot = document.createElement('section')
+      spot.className = 'trace-spot'
+      col.el.querySelector('.sheet-body').append(spot)
+      mountTrace(spot, { run: id }, { call })
+    }
     col.el.querySelector('.col-head p').textContent = `${run.state}${run.at ? `, ${new Date(run.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}`
   }
 
@@ -3113,3 +3122,4 @@ Object.assign(Studio.prototype, shapeMethods({ call, STAGE }))
 Object.assign(Studio.prototype, trackMethods({ call }))
 Object.assign(Studio.prototype, launchMethods({ call }))
 Object.assign(Studio.prototype, statusMethods({ call }))
+Object.assign(Studio.prototype, traceMethods({ call }))
