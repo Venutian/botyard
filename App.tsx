@@ -22,7 +22,7 @@ import { SetupScreen } from './src/screens/Setup';
 import { leaving } from './src/ui/form';
 import { ChatScreen } from './src/screens/Chat';
 import { ConnectScreen } from './src/screens/Connect';
-import { CONNECTION_KEY, startNotifications, stopNotifications } from './src/notify';
+import { CONNECTION_KEY, liveConfig, startNotifications, stopNotifications } from './src/notify';
 import { ChangesScreen } from './src/screens/Changes';
 import { ReviewScreen } from './src/screens/Review';
 import { TrayScreen } from './src/screens/Tray';
@@ -373,11 +373,12 @@ function Root() {
     };
   }, [connection, amend]);
 
-  const paired = Boolean(connection);
+  // The live line gets the door's details again when a way or a feature changes, never on every render.
+  const doorDetails = connection ? liveConfig(connection) : '';
   useEffect(() => {
-    if (WEB || !paired) return;
-    (p.notify ? startNotifications() : stopNotifications()).catch(() => undefined);
-  }, [paired, p.notify]);
+    if (WEB || !ready) return;
+    (p.notify && doorDetails ? startNotifications(latest.current ?? undefined) : stopNotifications()).catch(() => undefined);
+  }, [ready, doorDetails, p.notify]);
 
   return (
     <View style={[styles.fill, { backgroundColor: t.app }]}>

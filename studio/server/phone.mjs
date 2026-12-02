@@ -56,6 +56,7 @@ import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { liveHub, serveLive } from './lib/live.mjs'
 // The phone link: one-time pairing codes, signed requests, and the versions each side tells the other.
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
@@ -347,6 +348,13 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       .finally(() => { managerCache.running = null })
     return managerCache.running
   }
+  // The live line the phone's foreground service listens to (lib/live.mjs): one reader for every phone.
+  const live = liveHub({
+    summary: async () => sorted(await refreshSummary(options)),
+    questionsOf: (job) => waitingQuestions({ job }, options),
+    pace: async () => (await throttleState(throttle)).now || '',
+  })
+
   const managerSoon = async (options) => {
     const seen = managerCache
     if (!seen.value) return refreshManager(options)
@@ -554,6 +562,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (routineOne && get) return send(res, 200, await routinePage(routineOne[1], options))
       if (docPart && docPart[3] === 'revisions' && get) return send(res, 200, { revisions: await documentRevisions(docPart[1], decodeURIComponent(docPart[2]), options) })
       if (docPart && docPart[3] === 'restore' && post) return send(res, 200, await restoreDocument(docPart[1], decodeURIComponent(docPart[2]), String((await readBody(req)).revision || ''), options))
+      if (pathname === '/v1/live' && req.method === 'GET') return serveLive(req, res, live)
       if (pathname === '/v1/summary' && req.method === 'GET') return send(res, 200, sorted(await summarySoon(options)))
       // The crew map's tree for the phone: who leads, who answers to whom, and the lines between them. The same
       // Needs-you list as the summary, so the owner node's number is the badge's.

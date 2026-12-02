@@ -4,6 +4,9 @@ import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import * as TaskManager from 'expo-task-manager';
 import { Connection, getSummary, Summary } from './api';
+import { ways } from './connection';
+import { APP_VERSION, has } from './door';
+import Live from '../modules/botyard-live';
 
 export const CONNECTION_KEY = 'studio-connection';
 const TASK = 'studio-check';
@@ -74,14 +77,37 @@ TaskManager.defineTask(TASK, async () => {
   }
 });
 
-export async function startNotifications() {
+/**
+ * What the live line's service needs (modules/botyard-live): every way to the door in the app's order,
+ * the key, and whether the door reads signed requests, so the service follows the app's own rules.
+ */
+export const liveConfig = (c: Connection) => JSON.stringify({
+  ways: ways(c).map(({ base, headers }) => ({ base, headers })),
+  token: c.token,
+  deviceId: c.deviceId ?? '',
+  signed: has(c, 'signed-requests'),
+  app: APP_VERSION,
+});
+
+/**
+ * Alerts for decisions. On a door that has the live line, a foreground service keeps one stream open
+ * and buzzes within seconds; otherwise Android's background check runs about every 15 minutes.
+ */
+export async function startNotifications(c?: Connection) {
   const { granted } = await Notifications.requestPermissionsAsync();
   if (!granted) return false;
   await Notifications.setNotificationChannelAsync(CHANNEL, { name: 'Botyard', importance: Notifications.AndroidImportance.HIGH });
+  if (Live && c && has(c, 'live')) {
+    Live.start(liveConfig(c));
+    if (await TaskManager.isTaskRegisteredAsync(TASK)) await BackgroundTask.unregisterTaskAsync(TASK);
+    return true;
+  }
+  Live?.stop();
   await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: CHECK_MINUTES });
   return true;
 }
 
 export async function stopNotifications() {
+  Live?.stop();
   if (await TaskManager.isTaskRegisteredAsync(TASK)) await BackgroundTask.unregisterTaskAsync(TASK);
 }
