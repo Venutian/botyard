@@ -17,6 +17,7 @@ import path from 'node:path'
 import { places } from './home.mjs'
 import { storeFile } from '../engine/names.mjs'
 import { scoreboard, scoreboardBlock } from './scoreboard.mjs'
+import { evalBlocks, evalBoard, resultsIn } from '../engine/eval-board.mjs'
 
 const MIN = 60e3
 const HOUR = 3600e3
@@ -145,7 +146,7 @@ const chart = (days, title, map, note) => ({ kind: 'chart', title, note, items: 
  * The crew sections, in page order. `q` is a store query (openStore), `health` the checklist's answer,
  * `timers` the timetable's state file, `own` the blocks the owner's own pages add.
  */
-export function crewBlocks({ q, health, timers, own = [], now }) {
+export function crewBlocks({ q, health, timers, own = [], evals = [], now }) {
   const t = now
   const blocks = []
   const live = q(`select r.started_at, r.created_at, a.name, j.identifier ref, j.title from runs r join agents a on a.id = r.agent_id
@@ -197,6 +198,9 @@ export function crewBlocks({ q, health, timers, own = [], now }) {
       tones: [busy.has(b.name) ? 'good' : b.status === 'paused' ? 'warn' : '', b.last && t - ms(b.last) > DAY ? 'warn' : '', '', b.bad > b.ok && b.bad > 2 ? 'bad' : '', b.todo && !busy.has(b.name) ? 'warn' : ''],
     })) })
   }
+
+  // Bot evals (engine/evals.mjs): each bot's pass rate on replayed past jobs, and any "worse than before".
+  blocks.push(...evals)
 
   // 5. While nobody was watching: everything of the last day that you did not start yourself.
   const acts = q(`select a.action, a.actor_type, a.actor_id, a.created_at, g.name who, j.identifier ref, j.title
@@ -270,12 +274,21 @@ export async function crewStatus({
   health = async () => (await import('./health.mjs')).health().rows(),
   timers = () => readJson(path.join(places(env).home, 'timetable-state.json')),
   own = () => (env.BOTYARD_DEMO === '1' ? [] : ownStatusBlocks({ env })),
+  // The crew folder beside the store read here, so a test's store brings its own (or none).
+  evals = () => evalStatus(path.join(path.dirname(db), 'crew', 'evals'), now),
 } = {}) {
   const store = await openStore(db)
   try {
     const [got, extra] = await Promise.all([health().catch(() => null), Promise.resolve().then(own).catch(() => [])])
-    return crewBlocks({ q: store.q, health: got, timers: timers(), own: extra, now })
+    return crewBlocks({ q: store.q, health: got, timers: timers(), own: extra, evals: (() => { try { return evals() } catch { return [] } })(), now })
   } finally { store.close() }
+}
+
+/** The evals section: the board from results.jsonl, or a line saying how many cases wait (none: no section). */
+export function evalStatus(folder, now = Date.now()) {
+  let cases = 0
+  try { cases = fs.readdirSync(path.join(folder, 'cases')).length } catch { return [] }
+  return evalBlocks(evalBoard(resultsIn(folder)), { now, cases })
 }
 
 const WAITS = { crew: 'the crew', owner: 'you', ruling: 'a ruling', nobody: 'nobody' }

@@ -28,6 +28,7 @@ import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary
 import { sandboxSettings } from './sandbox.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { guardRun } from './guard.mjs'
+import { forReplay } from './evals.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
 const run = promisify(execFile)
@@ -333,8 +334,9 @@ function projectFolderMissing(store, job) {
 
 /** Everything a run needs on disk, and its row in the store. @returns the run */
 export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env } = {}) {
-  const agent = store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId)
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '')
+  // A replay (evals.mjs) runs with the instructions it names and may not push; every other run gets its bot as it is.
+  const agent = forReplay(store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId), job)
   const company = store.object('SELECT raw FROM company LIMIT 1') || {}
   // The session this bot left this job in is looked at before the folder is made: a folder that was removed and is cut again
   // is a new checkout, and the conversation about the old one would talk of files that are not there.

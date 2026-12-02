@@ -93,6 +93,7 @@ export function botScreen(b, live) {
     ['Engine', `${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}<small>${esc(b.why)}</small>`],
     ['Used', `${tokens(b.today.tokens)} today, ${tokens(b.week.tokens)} in 7 days${b.week.cents ? `, $${(b.week.cents / 100).toFixed(2)}` : ''}`],
     ['Wasted', b.waste?.runs ? `${wasteCell(b.waste)}${b.waste.causes.length ? `<small>${esc(b.waste.causes.map((c) => `${c.text} ${c.count}×`).join('; '))}</small>` : ''}` : '<span class="dim">No runs in the last day</span>'],
+    ['Evals', b.evals ? `${b.evals.worse ? `<span class="state bad">Worse than before</span> ` : ''}${esc(b.evals.text)}${b.evals.worse ? `<small>${esc(b.evals.worse)}</small>` : ''}${b.evals.others?.length ? `<small>Before: ${esc(b.evals.others.join('; '))}</small>` : ''}` : '<span class="dim">Not replayed yet</span>'],
     ['Reports to', esc(b.reportsTo || 'Nobody: it leads the crew') + (b.reports.length ? `<small>${esc(b.reports.join(', '))} report${b.reports.length === 1 ? 's' : ''} to it</small>` : '')],
   ]
   const ins = b.instructions
@@ -111,6 +112,7 @@ export function botScreen(b, live) {
       <button class="btn" data-act="bot-rules" data-id="${esc(b.id)}">${ins?.managed === false ? 'Read' : 'Edit'} its instructions</button>
       <button class="btn" data-act="reset" title="${b.sessions} saved conversation${b.sessions === 1 ? '' : 's'}">Start fresh conversations</button>
       <button class="btn ghost" data-act="bot-runs" data-id="${esc(b.id)}">All its runs</button>
+      <button class="btn ghost" data-act="bot-evals" data-id="${esc(b.id)}" title="Give it past jobs again and grade them by their tests">Replay past jobs</button>
     </div>
     <h3>${b.runs.length ? `Last ${b.runs.length} run${b.runs.length === 1 ? '' : 's'}` : 'Runs'}</h3>${runs}
     ${instructions}
