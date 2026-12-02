@@ -95,7 +95,11 @@ test('a page says it has a phone view with "phone": true, and only with a server
     assert.deepEqual(problems.map((p) => p.name).sort(), ['no-server', 'odd-phone'])
     await served(y.env, async (get) => {
       const { pages: listed } = await (await get('/api/studio/own')).json()
-      assert.deepEqual(listed.map((p) => [p.name, p.phone, p.icon]), [['desk', false, ''], ['pocket', true, 'bank']])
+      // Every page is on the phone; the one with no view of its own opens a stub that says to open it on the PC.
+      assert.deepEqual(listed.map((p) => [p.name, p.phone, p.phoneView, p.icon]), [['desk', true, false, ''], ['pocket', true, true, 'bank']])
+      const stub = await (await get('/api/studio/own/desk/api/phone')).json()
+      assert.equal(stub.title, 'Desk')
+      assert.match(stub.blocks[0].text, /no phone view yet/)
     })
   } finally { y.done() }
 })
@@ -121,7 +125,7 @@ test('the list tells the map where to load a page from and never where it is on 
     y.page('broken', { title: 'X', script: 'gone.js' })
     await served(y.env, async (get) => {
       const list = await (await get('/api/studio/own')).json()
-      assert.deepEqual(list.pages, [{ name: 'notes', title: 'Notes', does: '', wide: true, phone: false, icon: '', script: '/api/studio/own/notes/files/ui/page.js', style: '/api/studio/own/notes/files/page.css' }])
+      assert.deepEqual(list.pages, [{ name: 'notes', title: 'Notes', does: '', wide: true, phone: true, phoneView: false, icon: '', script: '/api/studio/own/notes/files/ui/page.js', style: '/api/studio/own/notes/files/page.css' }])
       assert.equal(list.problems[0].name, 'broken')
       assert.ok(!JSON.stringify(list).includes(y.home))
       assert.equal((await get('/api/studio/own', { method: 'POST', body: '{}' })).status, 405)
