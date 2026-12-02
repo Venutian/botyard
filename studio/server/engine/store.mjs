@@ -99,7 +99,7 @@ export const TABLES = {
       // When the job last moved.
       last_activity_at: (raw, x) => stamp(x.list_raw?.lastActivityAt ?? x.lastActivityAt ?? raw.lastActivityAt ?? raw.updatedAt),
     },
-    indexes: [['company_id', 'status'], ['project_id'], ['assignee_agent_id'], ['parent_id'], ['updated_at'], ['identifier'], ['conversation_agent_id']],
+    indexes: [['company_id', 'status'], ['project_id'], ['assignee_agent_id'], ['parent_id'], ['updated_at'], ['identifier'], ['conversation_agent_id'], ['created_at']],
   },
   job_relations: {
     key: ['id'],

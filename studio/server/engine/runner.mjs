@@ -26,6 +26,7 @@ import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings } from './boundary.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
+import { guardRun } from './guard.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
 const run = promisify(execFile)
@@ -305,6 +306,9 @@ function hold(store, wake, agent, job, ctx = {}) {
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
   if (liveRuns(store, 'job_id = ?', job.id).length) return { wait: 'A run is already going on this job' }
   if (liveRuns(store, 'agent_id = ?', agent.id).length >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
+  // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
+  const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
+  if (runaway) return { wait: runaway }
   // A budget pauses the work instead of only saying so (watch.mjs): the wake waits until the reason is gone.
   const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
   if (over) return { wait: over.why, budget: over }
