@@ -9,12 +9,13 @@
  * of Botyard it carries, with its own built-in Node.js, and stops it again when the window closes.
  * A bot in the middle of a run is never stopped by that: each run has a keeper process of its own.
  */
-const { app, BaseWindow, ipcMain, Menu, shell, WebContentsView } = require('electron')
+const { app, BaseWindow, ipcMain, Menu, net, shell, WebContentsView } = require('electron')
 const { execFile, execFileSync, spawn } = require('node:child_process')
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+const { updater } = require('./update.cjs')
 
 const BAR_HEIGHT = 46
 const CHECK_MS = 5000
@@ -37,6 +38,8 @@ let child = null
 /** Why the last start did not work, in words, for the bar and the help page. */
 let problem = ''
 const logDir = () => path.join(app.getPath('logs'), 'botyard')
+/** A newer Botyard, downloaded and checked, waiting for the owner's restart (update.cjs). */
+let updates = null
 
 /** Where the Botyard this app carries is: inside the app once installed, beside this folder in a clone. */
 function carried() {
@@ -189,6 +192,7 @@ function sendState() {
     // Still waiting on a start made in the last 60 seconds (the first start builds nothing, but a slow disk can take a while).
     starting: !up && !problem && Date.now() - startedAt < 60000,
     problem: up ? '' : problem,
+    update: updates?.ready ? { version: updates.ready.version, how: updates.ready.how } : null,
     tabs: Object.entries(VIEWS).map(([name, entry]) => ({ name, label: entry.label, up: entry.up === true })),
   })
 }
@@ -272,6 +276,8 @@ ipcMain.on('start', () => {
   sendState()
 })
 
+ipcMain.on('update', () => updates?.apply())
+
 ipcMain.on('logs', () => {
   fs.mkdirSync(logDir(), { recursive: true })
   shell.openPath(logDir())
@@ -297,5 +303,19 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null)
     createWindow()
+    // Only an installed app updates itself: a clone is updated with git.
+    if (app.isPackaged && !process.env.BOTYARD_NO_UPDATE) {
+      updates = updater({
+        app,
+        shell,
+        fetch: net.fetch,
+        current: app.getVersion(),
+        // The Mac's disk image goes where the owner finds it again; the other files are only passed through.
+        dir: process.platform === 'darwin' ? app.getPath('downloads') : path.join(app.getPath('temp'), 'botyard-update'),
+        onChange: sendState,
+        log: (line) => console.log(line),
+      })
+      updates.start()
+    }
   })
 }
