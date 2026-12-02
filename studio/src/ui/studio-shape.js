@@ -446,7 +446,8 @@ export function firstScreen(first, at, x = {}) {
         <div class="acts"><button class="btn primary" data-act="first-pair-done">The phone is connected</button><button class="btn ghost" data-act="first-pair-hide">Hide the code</button></div>`
       : `<form class="fields" data-part="first-pair">
           <div class="two"><label class="stack">Name of the phone<input name="name" maxlength="40" placeholder="Like “My Pixel”" autocomplete="off"></label>
-          ${addresses.length > 1 ? `<label class="stack">This computer's address<select name="host">${addresses.map((a, n) => opt(a, a, n === 0 ? a : '')).join('')}</select></label>` : ''}</div>
+          ${addresses.length > 1 ? `<label class="stack">This computer's address<select name="host">${addresses.map((a, n) => opt(a, a === p?.tailnet ? `${a} (Tailscale)` : a, n === 0 ? a : '')).join('')}</select></label>` : ''}</div>
+          ${p?.tailnet ? `<p class="hint">This computer is on a tailnet at <code>${esc(p.tailnet)}</code>${p.tailnetName ? ` (${esc(p.tailnetName)})` : ''}. A phone with Tailscale on reaches it there away from home, and the pairing code tells the app.</p>` : ''}
           ${p && !addresses.length ? '<p class="flag warn"><i></i><span>This computer is on no network a phone could reach. Connect it to your Wi-Fi, then come back.</span></p>' : ''}
           <div class="acts"><button class="btn ${first.phones ? '' : 'primary'}" type="submit" ${p && !addresses.length ? 'disabled' : ''}>${first.phones ? 'Pair another phone' : 'Make a pairing code'}</button>
           ${done ? '<button class="btn primary" type="button" data-act="first-next">Finish</button>' : skip('phone', 'No phone for now')}</div></form>`}
@@ -454,8 +455,10 @@ export function firstScreen(first, at, x = {}) {
         'Check that the phone is on the same Wi-Fi as this computer, not on mobile data.',
         `The computer's firewall may block the door. Allow incoming connections on port <code>${esc(String(p?.port || 5288))}</code> for your home network (on Windows, say yes when it asks about Botyard).`,
         'The address can change when the computer joins another network. Make a new code; the old phone key can be taken back in Settings, under Phones.',
-        'Away from home, the phone needs WireGuard or a Cloudflare link: see <b>Away from home</b> in the README.',
-      ])}</section>`
+        'Away from home, the phone needs WireGuard, Tailscale or a Cloudflare link: see <b>Away from home</b> in the README.',
+      ])}
+      <h3>Pushes to the phone</h3>
+      <div data-part="pair-ntfy"><p class="none">Reading…</p></div></section>`
   } else if (at === 'project') {
     const have = first.projects.length ? `<p class="flag good"><i></i><span>Projects so far: ${esc(first.projects.map((p) => p.name).join(', '))}.</span></p>` : ''
     body = `<section class="first-step"><h2>Add a project</h2>

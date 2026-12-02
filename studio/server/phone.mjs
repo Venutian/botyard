@@ -29,7 +29,7 @@ import { companySettings } from './lib/company.mjs'
 import { crewFaces, readFace } from './lib/studio.mjs'
 import { ConnectorError, connectorList, loadTools, setAccess, settleHeld } from './lib/connectors.mjs'
 import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
-import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
+import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, todaySpend, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
@@ -60,6 +60,8 @@ import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.m
 import { brainRoute } from './lib/brain.mjs'
 import { liveHub, serveLive } from './lib/live.mjs'
 import { crewNow } from './lib/now.mjs'
+import { ntfyFile, ntfyView, ntfyWatch, publish, readNtfy, testPush, writeNtfy } from './lib/ntfy.mjs'
+import { readTailnet } from './lib/tailnet.mjs'
 import { screenView } from './lib/screen.mjs'
 // The phone link: one-time pairing codes, signed requests, and the versions each side tells the other.
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
@@ -224,7 +226,7 @@ const phoneCompany = ({ name, about, code, members, invites }) => ({
   invites: invites.map(({ id, role, expires }) => ({ id, role, expires })),
 })
 
-export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {}, screen = screenView() }) {
+export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {}, screen = screenView(), ntfy = null, tailnet = () => readTailnet({ port }), fetcher = fetch }) {
   const failures = new Map()
   const seen = new Map()
   const watched = new Map()
@@ -370,7 +372,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
     },
     questionsOf: (job) => waitingQuestions({ job }, options),
     pace: async () => (await throttleState(throttle)).now || '',
+    spend: () => todaySpend(options),
   })
+  // Pushes through ntfy (lib/ntfy.mjs) hang off the same line, so one reader serves the phones and the pushes.
+  const pushes = ntfy ? ntfyWatch({ file: ntfy, join: live.join, fetcher, log: (text) => console.log(text) }) : null
 
   const managerSoon = async (options) => {
     const seen = managerCache
@@ -508,6 +513,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         const cloud = readEdge(edge)
         return send(res, 200, {
           away: tunnel ? `${tunnel.address}:${port}` : null,
+          tailnet: tailnet()?.address || null,
           edge: cloud ? { host: `https://${cloud.studio}`, gate: cloud.gate } : null,
           version: serviceVersion(),
           features: FEATURES,
@@ -667,7 +673,28 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
           current: device?.id || null,
           devices: state.devices.map(deviceView),
           away: tunnel && { address: tunnel.address, up: tunnel.up, changed: tunnel.changed },
+          tailnet: tailnet(),
         })
+      }
+      // Pushes through ntfy: the settings (never the access token) and a test push. The owner's only.
+      if (pathname === '/v1/ntfy' || pathname === '/v1/ntfy/test') {
+        if (!ntfy) return send(res, 404, { error: 'This door sends no pushes' })
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        if (pathname === '/v1/ntfy' && req.method === 'GET') return send(res, 200, ntfyView(ntfy))
+        if (pathname === '/v1/ntfy' && req.method === 'POST') {
+          try {
+            const view = writeNtfy(ntfy, await readBody(req))
+            pushes?.check()
+            return send(res, 200, view)
+          } catch (err) { return send(res, 400, { error: err.message }) }
+        }
+        if (pathname === '/v1/ntfy/test' && req.method === 'POST') {
+          const settings = readNtfy(ntfy)
+          if (!settings.topic) return send(res, 409, { error: 'Turn pushes on first' })
+          try { await publish(settings, testPush(settings), { fetcher }) } catch (err) { return send(res, 502, { error: err.message }) }
+          return send(res, 200, { ok: true })
+        }
+        return send(res, 405, { error: 'Use GET or POST' })
       }
       if (pathname === '/v1/devices' && req.method === 'POST') return send(res, 201, addDevice(devices, (await readBody(req)).name))
       if (pathname === '/v1/devices/retire-shared' && req.method === 'POST') {
@@ -851,6 +878,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
   }
   // The warm-up of the first screen, so a caller can wait for the door to be ready.
   handler.warmed = warmed
+  handler.stop = () => pushes?.stop()
   return handler
 }
 
@@ -863,7 +891,7 @@ export function startPhoneDoor(env = process.env) {
   const port = Number(env.BOTYARD_PHONE_PORT) || 5288
   const previews = previewRoot(env)
   const previewPort = Number(env.BOTYARD_PREVIEW_PORT) || PREVIEW_PORT
-  const server = http.createServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port }))
+  const server = http.createServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port, ntfy: ntfyFile(env) }))
   server.listen(port, host, () => console.log(`Botyard phone door → http://${host}:${port}`))
   startPreviews({ root: previews, host, port: previewPort })
   return server

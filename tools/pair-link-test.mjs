@@ -49,3 +49,13 @@ assert.equal(connectProblem('192.168.1.20:5288', { message: 'Cannot reach the st
 assert.match(connectProblem('192.168.1.20:5288', null), /did not work/)
 
 console.log('pairing link tests pass')
+
+// A tailnet's address in the link (Tailscale or Headscale) is kept, and only a real tailnet address is.
+{
+  const code = 'a'.repeat(64)
+  const got = parsePairLink(`botyard://connect?host=192.168.1.20%3A5288&code=${code}&tailnet=100.90.1.2%3A5288`)
+  assert.equal(got.tailnet, '100.90.1.2:5288')
+  assert.equal(parsePairLink(`botyard://connect?host=192.168.1.20%3A5288&code=${code}&tailnet=evil.example.com%3A80`).tailnet, undefined)
+  assert.equal(parsePairLink(`botyard://connect?host=192.168.1.20%3A5288&code=${code}&tailnet=100.200.1.2%3A5288`).tailnet, undefined)
+}
+console.log('pair-link tailnet: ok')

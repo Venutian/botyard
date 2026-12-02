@@ -52,6 +52,8 @@ export type Route =
   /** A page of the owner's own that has a phone view (screens/OwnPage.tsx). */
   | { name: 'own'; page: string; title: string }
   | { name: 'devices' }
+  /** Pushes through ntfy: on or off, the server and topic, and the link that subscribes the ntfy app. */
+  | { name: 'push' }
   /** The PC's screen, view only, after the fingerprint. */
   | { name: 'screen' }
   | { name: 'card-rules' }

@@ -89,6 +89,30 @@ class Door(val ways: List<Way>, private val token: String, private val deviceId:
     throw last ?: IllegalStateException("No way to the PC")
   }
 
+  /**
+   * The door's live line as it is now: the first line `GET /v1/live` sends, from the first way that
+   * answers. Used to read a card again before answering it from a push.
+   */
+  fun liveLine(): JSONObject? {
+    for (way in ways) {
+      val c = try { open(way, "GET", "/live", readTimeoutMs = 15_000) } catch (_: Exception) { continue }
+      try {
+        if (c.responseCode != 200) continue
+        c.inputStream.bufferedReader().use { reader ->
+          while (true) {
+            val text = reader.readLine() ?: break
+            if (text.startsWith("data: ")) return JSONObject(text.substring(6))
+          }
+        }
+      } catch (_: Exception) {
+        // The next way, if there is one.
+      } finally {
+        c.disconnect()
+      }
+    }
+    return null
+  }
+
   companion object {
     fun sha256(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
     fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }

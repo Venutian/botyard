@@ -2162,11 +2162,14 @@ setView(view) {
     <p class="hint">Each one has its own key to the studio. Removing one locks it out at once.</p>
     <div data-part="settings-devices"><p class="none">Reading…</p></div>
     <div class="acts"><button class="btn" type="button" data-act="first-open" data-step="phone">Pair a phone</button></div>
+    <h3>Pushes to the phone</h3>
+    <div data-part="settings-ntfy"><p class="none">Reading…</p></div>
     <h3>Company</h3>
     <div data-part="settings-company"><p class="none">Reading…</p></div>`
     this._shelved = new Set(g.shelved || [])
     this._putSettingsCrew()
     this._loadDevices()
+    this._loadNtfy()
     this._loadCompany()
   }
 

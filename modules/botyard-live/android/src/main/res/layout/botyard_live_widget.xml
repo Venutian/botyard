@@ -1,8 +1,31 @@
+<!-- Pace, cards waiting, running jobs and today's spend, each a tap into its own screen. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/botyard_live_root"
   android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
-  android:gravity="center_vertical" android:paddingHorizontal="14dp" android:background="@drawable/botyard_live_widget_bg">
-  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Botyard"
-    android:textColor="#9aa0a6" android:textSize="11sp"/>
-  <TextView android:id="@+id/botyard_live_line" android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:text="Not connected" android:textColor="#f1f3f4" android:textSize="15sp" android:maxLines="1" android:ellipsize="end"/>
+  android:paddingLeft="6dp" android:paddingRight="6dp" android:paddingTop="8dp" android:paddingBottom="8dp" android:background="@drawable/botyard_live_widget_bg">
+  <LinearLayout android:id="@+id/botyard_live_head" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:paddingLeft="8dp" android:paddingRight="8dp" android:gravity="center_vertical">
+    <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Botyard"
+      android:textColor="#9aa0a6" android:textSize="12sp"/>
+    <TextView android:id="@+id/botyard_live_state" android:layout_width="wrap_content" android:layout_height="wrap_content"
+      android:text="Not connected" android:textColor="#9aa0a6" android:textSize="12sp" android:maxLines="1"/>
+  </LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+    android:orientation="horizontal" android:layout_marginTop="4dp">
+    <LinearLayout android:id="@+id/botyard_live_pace" style="@style/BotyardLiveCell">
+      <TextView android:id="@+id/botyard_live_pace_value" style="@style/BotyardLiveValue"/>
+      <TextView style="@style/BotyardLiveLabel" android:text="Pace"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/botyard_live_cards" style="@style/BotyardLiveCell">
+      <TextView android:id="@+id/botyard_live_cards_value" style="@style/BotyardLiveValue"/>
+      <TextView style="@style/BotyardLiveLabel" android:text="Cards waiting"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/botyard_live_jobs" style="@style/BotyardLiveCell">
+      <TextView android:id="@+id/botyard_live_jobs_value" style="@style/BotyardLiveValue"/>
+      <TextView style="@style/BotyardLiveLabel" android:text="Running"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/botyard_live_spend" style="@style/BotyardLiveCell">
+      <TextView android:id="@+id/botyard_live_spend_value" style="@style/BotyardLiveValue"/>
+      <TextView android:id="@+id/botyard_live_spend_label" style="@style/BotyardLiveLabel" android:text="Today"/>
+    </LinearLayout>
+  </LinearLayout>
 </LinearLayout>

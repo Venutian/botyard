@@ -6,6 +6,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { claimDevice, connectFromLink, Connection, faceSource, getFaces, getFirstRun, hello, onPC } from './src/api';
 import { tooOld } from './src/door';
 import { holdsLink } from './src/pairLink';
+import { isTailnet } from './src/connection';
+import { openPlace } from './src/openLink';
 import { UpdateScreen } from './src/screens/Update';
 import { setSharedFaces } from './src/mascot/look';
 import { ChatBot } from './src/api';
@@ -26,6 +28,7 @@ import { CONNECTION_KEY, liveConfig, startNotifications, stopNotifications } fro
 import { ChangesScreen } from './src/screens/Changes';
 import { ReviewScreen } from './src/screens/Review';
 import { TrayScreen } from './src/screens/Tray';
+import { PushScreen } from './src/screens/Push';
 import { ReviewsScreen } from './src/screens/Reviews';
 import { HomeScreen } from './src/screens/Home';
 import { DevicesScreen } from './src/screens/Devices';
@@ -154,6 +157,7 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'status' ? <StatusScreen connection={connection} nav={nav} /> : null}
       {route.name === 'own' ? <OwnPageScreen key={route.page} page={route.page} title={route.title} connection={connection} nav={nav} /> : null}
       {route.name === 'devices' ? <DevicesScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'push' ? <PushScreen connection={connection} nav={nav} /> : null}
       {route.name === 'screen' ? <ScreenScreen connection={connection} nav={nav} /> : null}
       {route.name === 'card-rules' ? <CardRulesScreen connection={connection} nav={nav} /> : null}
       {route.name === 'new' ? <NewJobScreen connection={connection} crew={crew} nav={nav} /> : null}
@@ -205,6 +209,19 @@ function Studio({ connection, onForget }: { connection: Connection; onForget: ()
     offered.current = true;
     getFirstRun(connection).then((first) => first.show && setStack((current) => (current.length ? current : [{ name: 'firstRun' }]))).catch(() => undefined);
   }, [connection]);
+  // A tap on the home-screen widget or on a push opens `botyard://open/<place>` (src/openLink.ts).
+  useEffect(() => {
+    if (WEB) return;
+    const go = (url: string | null) => {
+      const place = openPlace(url);
+      if (!place) return;
+      if (place.tab) setTab(place.tab);
+      setStack(place.route ? [place.route] : []);
+    };
+    Linking.getInitialURL().then(go).catch(() => undefined);
+    const subscription = Linking.addEventListener('url', ({ url }) => go(url));
+    return () => subscription.remove();
+  }, []);
   // A job link in any message opens that job here.
   const openJob = useCallback((ref: string) => nav.push({ name: 'job', id: ref }), [nav]);
 
@@ -357,14 +374,15 @@ function Root() {
   useEffect(() => {
     if (WEB || !connection) return;
     let heard = false;
-    const ask = () => hello(connection).then(({ away, edge, features }) => {
+    const ask = () => hello(connection).then(({ away, tailnet, edge, features }) => {
       heard = true;
       // The edge only over HTTPS, so the key never crosses the internet readable.
       const cloud = edge && /^https:\/\/[a-z0-9.-]+$/.test(edge.host) && /^[0-9a-f]{64}$/.test(edge.gate) ? edge : undefined;
       const current = latest.current;
       // What the door can do is kept with the connection: the app signs its requests on home Wi-Fi once the door reads signatures.
-      if ((away ?? undefined) !== current?.away || JSON.stringify(cloud) !== JSON.stringify(current?.edge) || JSON.stringify(features) !== JSON.stringify(current?.features)) {
-        amend({ away: away ?? undefined, edge: cloud, features });
+      const tail = isTailnet(tailnet) ? (tailnet as string) : undefined;
+      if ((away ?? undefined) !== current?.away || tail !== current?.tailnet || JSON.stringify(cloud) !== JSON.stringify(current?.edge) || JSON.stringify(features) !== JSON.stringify(current?.features)) {
+        amend({ away: away ?? undefined, tailnet: tail, edge: cloud, features });
       }
     }).catch(() => undefined);
     ask();

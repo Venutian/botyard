@@ -6,7 +6,12 @@
  * few seconds, works out the line below, and sends it only when it changed. A comment line goes out
  * between, so Cloudflare and the tunnel never close a quiet stream. Nobody listening, nothing runs.
  *
- *   { working, waiting, pace, decisions: [{ key, kind, title, job, id, yes, no, options }] }
+ *   { working, waiting, jobs, pace, spend: { cents, tokens }, decisions: [{ key, kind, title, job, id, yes, no, options }],
+ *     faults: [{ key, title }], done: [{ key, id, title }] }
+ *
+ * `jobs` counts the jobs running now and `spend` is what the crew used today; the home-screen widget
+ * shows both. `faults` (a failed run, a blocked job) and `done` (jobs finished in the last day) are
+ * what ntfy pushes (lib/ntfy.mjs) besides the decisions.
  *
  * `kind` is `approval`, `confirm` or `choice`. A choice gets `options` (at most three, one pick) when it
  * can be answered from a notification; any other choice is opened in the app.
@@ -17,6 +22,8 @@ export const PING_EVERY_MS = 45_000
 export const PACE_EVERY_MS = 30_000
 const MOST_OPTIONS = 3
 const MOST_DECISIONS = 20
+const MOST_FAULTS = 10
+const MOST_DONE = 10
 const MAX_TITLE = 200
 
 const cut = (text, max = MAX_TITLE) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
@@ -33,7 +40,7 @@ function pickable(question) {
  * The line from a summary, its waiting questions and the pace. Pure, so it is tested alone.
  * `questions` maps a needs-you id (a job or a chat) to the questions `waitingQuestions` read for it.
  */
-export function liveView({ summary, questions = new Map(), pace = '' }) {
+export function liveView({ summary, questions = new Map(), pace = '', spend = null }) {
   const needs = (summary?.needsYou || []).filter((n) => !n.archived)
   const decisions = []
   for (const n of needs) {
@@ -55,7 +62,16 @@ export function liveView({ summary, questions = new Map(), pace = '' }) {
   const working = (summary?.bots || []).filter((b) => b.status === 'running').length
   // The app's one Needs-you number (src/crew.ts waitingCount): decision cards that are not archived.
   const waiting = needs.filter((n) => n.kind === 'approval' || n.kind === 'question').length
-  return { working, waiting, pace: pace || '', decisions: decisions.slice(0, MOST_DECISIONS) }
+  // A fault without an id (the token guard's notice, "3 failed runs") is known by its words.
+  const faults = needs.filter((n) => n.kind === 'failed' || n.kind === 'blocked')
+    .map((n) => ({ key: `${n.kind}:${n.id || cut(n.title, 80)}`, title: cut(n.title) })).slice(0, MOST_FAULTS)
+  const done = (summary?.report?.finished || []).filter((f) => f?.id)
+    .map((f) => ({ key: `done:${f.id}`, id: f.id, title: cut(`${f.ref ? `${f.ref} ` : ''}${f.title || ''}`) })).slice(0, MOST_DONE)
+  return {
+    working, waiting, jobs: (summary?.running || []).length, pace: pace || '',
+    spend: { cents: Math.max(0, Math.round(Number(spend?.cents) || 0)), tokens: Math.max(0, Math.round(Number(spend?.tokens) || 0)) },
+    decisions: decisions.slice(0, MOST_DECISIONS), faults, done,
+  }
 }
 
 /** What the question list of one needs-you card is cached by: it is read again only when the card changes. */
@@ -65,10 +81,11 @@ const signature = (n) => `${n.title}|${(n.asks || []).map((a) => a.id).join(',')
  * The shared reader. `summary()` builds a fresh summary, `questionsOf(id)` reads one card's questions,
  * `pace()` reads the pace level. `send(json)` is called on every listener when the line changes.
  */
-export function liveHub({ summary, questionsOf, pace, every = LIVE_EVERY_MS, paceEvery = PACE_EVERY_MS, now = () => Date.now() }) {
+export function liveHub({ summary, questionsOf, pace, spend = async () => null, every = LIVE_EVERY_MS, paceEvery = PACE_EVERY_MS, now = () => Date.now() }) {
   const listeners = new Set()
   const asked = new Map()
   const paced = { at: -Infinity, level: '' }
+  const spent = { at: -Infinity, value: null }
   let last = ''
   let timer = null
   let running = false
@@ -78,6 +95,14 @@ export function liveHub({ summary, questionsOf, pace, every = LIVE_EVERY_MS, pac
     paced.at = now()
     paced.level = await Promise.resolve().then(pace).catch(() => paced.level)
     return paced.level
+  }
+
+  // Today's spend changes slowly and costs the engine a call: read as often as the pace.
+  const readSpend = async () => {
+    if (now() - spent.at < paceEvery) return spent.value
+    spent.at = now()
+    spent.value = await Promise.resolve().then(spend).catch(() => spent.value)
+    return spent.value
   }
 
   const readQuestions = async (needs) => {
@@ -95,7 +120,7 @@ export function liveHub({ summary, questionsOf, pace, every = LIVE_EVERY_MS, pac
   /** One round: read, and tell everyone when the line changed. */
   const tick = async () => {
     const s = await summary()
-    const line = JSON.stringify(liveView({ summary: s, questions: await readQuestions(s?.needsYou || []), pace: await readPace() }))
+    const line = JSON.stringify(liveView({ summary: s, questions: await readQuestions(s?.needsYou || []), pace: await readPace(), spend: await readSpend() }))
     if (line === last) return
     last = line
     for (const send of listeners) send(line)
