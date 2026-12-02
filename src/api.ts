@@ -430,16 +430,31 @@ export const getModels = (c: Connection) => call<Models>(c, '/models');
 
 // ── launch: every product on every channel, read from the channels (docs/launch.md) ──
 export type LaunchCell = { state: string; tone: 'ok' | 'go' | 'look' | 'bad' | 'wait'; how: 'read' | 'told' | 'none'; version: string; detail: string; waits: string; next: string; checkedAt?: number; by?: string };
+/** A channel a product has, with its ids and why they are not accepted, when they are not. */
+export type LaunchPlanChannel = { id: string; name: string; ids: Record<string, string>; problem: string | null };
 export type LaunchRow = {
   canRelease?: boolean; release?: { job: string; status: string; tripId: string; step: string; waits: boolean; tripStatus: string; cost: number } | null;
   name: string; project: string; kind: string; note: string; first: boolean; cells: Record<string, LaunchCell | null>;
+  /** Where this release goes: nothing ticked until the owner chooses. */
+  releaseTo: string[];
+  plan: LaunchPlanChannel[];
   next: { channel: string; text: string; waits: string } | null;
   readiness: { group: string; text: string; state: 'pass' | 'fail' | 'unknown' | 'yours'; detail: string }[];
   history: { at: number; channel: string; from: string; to: string; how: string; by?: string }[];
 };
-export type LaunchBoard = { channels: { id: string; name: string }[]; rows: LaunchRow[]; checkedAt: number; stale: boolean; planFound: boolean; planFile: string };
+export type LaunchBoard = {
+  channels: { id: string; name: string }[]; all: { id: string; name: string }[];
+  fields: Record<string, Record<string, { label: string; hint: string }>>;
+  rows: LaunchRow[]; checkedAt: number; stale: boolean; planFound: boolean; planFile: string;
+};
 export const getLaunch = (c: Connection) => call<LaunchBoard>(c, '/launch');
-export const launchAction = (c: Connection, body: { action: 'check' } | { action: 'tell'; product: string; channel: string; state: string } | { action: 'release'; product: string }) => call<LaunchBoard>(c, '/launch', 'POST', body);
+export type LaunchAction =
+  | { action: 'check' }
+  | { action: 'tell'; product: string; channel: string; state: string }
+  | { action: 'release'; product: string }
+  | { action: 'release-to'; product: string; releaseTo: string[] }
+  | { action: 'channel'; op: 'add' | 'remove' | 'ids'; product: string; channel: string; ids: Record<string, string> };
+export const launchAction = (c: Connection, body: LaunchAction) => call<LaunchBoard>(c, '/launch', 'POST', body);
 
 // ── tracks: how each request moves, and the owner's hand on a trip (docs/tracks.md) ──
 export type TrackStep = { id: string; kind: 'bot' | 'script' | 'gate' | 'track'; title: string; bot?: string; ruling?: boolean; needs: string[]; leaves: string[] };

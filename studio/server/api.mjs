@@ -34,7 +34,7 @@ import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.m
 import { guidedChange } from './lib/chapters.mjs'
 import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
-import { launchView, startRelease, tellState } from './lib/launch.mjs'
+import { channelAct, launchView, setReleaseTo, startRelease, tellState } from './lib/launch.mjs'
 import { statusView } from './lib/status.mjs'
 import { brainRoute } from './lib/brain.mjs'
 import { botBehind } from './engine/caller.mjs'
@@ -225,6 +225,9 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/launch' && req.method === 'POST') {
       if (body.action === 'release') await startRelease(String(body.product || ''))
       if (body.action === 'tell') tellState({ product: String(body.product || ''), channel: String(body.channel || ''), state: String(body.state || ''), tone: String(body.tone || ''), next: String(body.next || ''), waits: String(body.waits || '') })
+      // Where a release goes, and the product's channel list, are the plan's own data (docs/launch.md).
+      if (body.action === 'release-to') setReleaseTo({ product: String(body.product || ''), releaseTo: body.releaseTo })
+      if (body.action === 'channel') channelAct({ op: String(body.op || ''), product: String(body.product || ''), channel: String(body.channel || ''), ids: body.ids })
       return send(res, 200, await launchView({ force: body.action === 'check' }))
     }
     if (url.pathname === '/api/studio/trip' && req.method === 'POST') return changed(res, 200, await tripAct(String(body.id || ''), { action: String(body.action || ''), step: String(body.step || ''), to: String(body.to || ''), note: String(body.note || '') }))

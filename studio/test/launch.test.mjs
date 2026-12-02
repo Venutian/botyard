@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { appleState, checkAll, githubState, launchPage, playState, readState, tellState } from '../server/lib/launch.mjs'
+import { addChannel, appleState, checkAll, githubState, launchPage, playState, readPlan, readState, removeChannel, setIds, setReleaseTo, tellState } from '../server/lib/launch.mjs'
 
 const NOW = Date.parse('2026-11-18T20:00:00Z')
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -148,10 +148,12 @@ test('Prepare release starts one release on the release track per product, with 
   const { startRelease } = await import('../server/lib/launch.mjs')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-rel-'))
   const file = path.join(dir, 's.json')
+  const planFile = path.join(dir, 'plan.json')
   const plan = { found: true, release: { track: 'release-app', inputs: { builder: 'Builder', writer: 'Writer', artist: 'Artist' } }, products: [
     { name: 'Lamp', project: 'Harbour', kind: 'app', channels: { play: { package: 'com.example.lamp' }, appstore: { bundle: 'com.example.lamp' } } },
     { name: 'Site', kind: 'web', channels: { web: { url: 'https://example.test/' } } },
   ] }
+  fs.writeFileSync(planFile, JSON.stringify(plan, null, 1))
   const asked = []
   let status = 'working'
   const fetcher = async (url, init = {}) => {
@@ -164,18 +166,132 @@ test('Prepare release starts one release on the release track per product, with 
     return json({}, 404)
   }
   await assert.rejects(startRelease('Nope', { plan, file, fetcher }), /not in the launch plan/)
-  await assert.rejects(startRelease('Site', { plan, file, fetcher }), /Google Play or the App Store/)
-  const made = await startRelease('Lamp', { plan, file, fetcher, now: NOW })
+  // Nothing pre-selected: a release waits until the owner says where it goes.
+  await assert.rejects(startRelease('Lamp', { plan, file, fetcher }), /Choose where this release goes first/)
+  await assert.rejects(startRelease('Site', { plan, file, fetcher }), /Choose where this release goes first/)
+  setReleaseTo({ product: 'Lamp', releaseTo: ['appstore', 'play'] }, { file: planFile })
+  const chosen = readPlan(planFile)
+  assert.deepEqual(chosen.products.find((p) => p.name === 'Lamp').releaseTo, ['appstore', 'play'])
+  const made = await startRelease('Lamp', { plan: chosen, file, fetcher, now: NOW })
   assert.equal(made.jobCode, 'LH-9')
   assert.equal(asked[0].body.track, 'release-app')
   assert.equal(asked[0].body.projectId, 'p1')
   assert.deepEqual(asked[0].body.inputs, { builder: 'Builder', writer: 'Writer', artist: 'Artist', package: 'com.example.lamp', bundle: 'com.example.lamp' })
+  // The release's words and its record carry the choice.
+  assert.equal(asked[0].body.words, 'Release Lamp to App Store and Google Play.')
   assert.equal(readState(file).releases.Lamp.requestId, 'r1')
+  assert.deepEqual(readState(file).releases.Lamp.releaseTo, ['appstore', 'play'])
+  assert.match(readState(file).history[0].to, /Release LH-9 started, to App Store and Google Play/)
   // One release at a time: while it is on its way, another is refused; once it is done, a new one may start.
-  await assert.rejects(startRelease('Lamp', { plan, file, fetcher }), /already on its way \(LH-9\)/)
+  await assert.rejects(startRelease('Lamp', { plan: chosen, file, fetcher }), /already on its way \(LH-9\)/)
   status = 'done'
-  await startRelease('Lamp', { plan, file, fetcher })
+  await startRelease('Lamp', { plan: chosen, file, fetcher })
   assert.equal(asked.length, 2)
+})
+
+test('the plan is edited on the page: a channel is added with its ids, removed, and an id that is wrong says why', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-plan-'))
+  const file = path.join(dir, 'plan.json')
+  const plan = { found: true, release: { track: 'release-app', inputs: {} }, products: [
+    { name: 'Lamp', kind: 'app', channels: { play: { package: 'com.example.lamp' }, appstore: { bundle: 'com.example.lamp' } } },
+    { name: 'Site', kind: 'web', channels: { web: { url: 'https://example.test/' } } },
+  ] }
+  fs.writeFileSync(file, JSON.stringify(plan, null, 1))
+  // Nothing is pre-selected: with no choice yet every channel a product has is shown.
+  assert.deepEqual(readPlan(file).products.map((p) => p.releaseTo), [[], []])
+  // A new channel needs only its id fields: they are kept, and the rest of the plan with them.
+  addChannel({ product: 'Site', channel: 'github', ids: { repo: 'acme/site' } }, { file })
+  const added = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.deepEqual(added.products.find((p) => p.name === 'Site').channels.github, { repo: 'acme/site' })
+  assert.equal(added.products.find((p) => p.name === 'Lamp').channels.play.package, 'com.example.lamp')
+  // A channel with no API needs no id at all.
+  addChannel({ product: 'Site', channel: 'crazygames', ids: {} }, { file })
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).products.find((p) => p.name === 'Site').channels.crazygames, {})
+  // An id that is wrong says why, and nothing is written.
+  for (const [channel, ids, why] of [
+    ['play', { package: 'com example lamp' }, /letters, digits and dots/],
+    ['appstore', { bundle: 'Lamp' }, /letters, digits and dots/],
+    ['itch', { target: 'lamp' }, /user\/game/],
+    ['steam', { app: 'four eighty' }, /number/],
+  ]) assert.throws(() => addChannel({ product: 'Site', channel, ids }, { file }), why)
+  assert.throws(() => addChannel({ product: 'Site', channel: 'steam', ids: {} }, { file }), /Say its app id first/)
+  assert.throws(() => addChannel({ product: 'Site', channel: 'github', ids: { repo: 'acme/site' } }, { file }), /already on GitHub release/)
+  assert.throws(() => addChannel({ product: 'Nope', channel: 'steam', ids: { app: '480' } }, { file }), /not in the launch plan/)
+  assert.throws(() => addChannel({ product: 'Site', channel: 'nope', ids: {} }, { file }), /no such channel/)
+  // The ids of a channel it already has are set the same way.
+  assert.throws(() => setIds({ product: 'Site', channel: 'web', ids: { url: 'nope' } }, { file }), /https/)
+  setIds({ product: 'Site', channel: 'web', ids: { url: 'https://example.test/site' } }, { file })
+  assert.equal(readPlan(file).products.find((p) => p.name === 'Site').channels.web.url, 'https://example.test/site')
+  assert.throws(() => setIds({ product: 'Site', channel: 'github', ids: { repo: 'acme' } }, { file }), /owner\/name/)
+  assert.throws(() => setIds({ product: 'Site', channel: 'steam', ids: { app: '480' } }, { file }), /is not on that channel/)
+  // Taking a channel off: the choice for the next release goes with it.
+  setReleaseTo({ product: 'Site', releaseTo: ['web', 'github', 'crazygames'] }, { file })
+  removeChannel({ product: 'Site', channel: 'github' }, { file })
+  assert.deepEqual(readPlan(file).products.find((p) => p.name === 'Site').releaseTo, ['web', 'crazygames'])
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).products.find((p) => p.name === 'Site').channels.github, undefined)
+  assert.throws(() => removeChannel({ product: 'Site', channel: 'steam' }, { file }), /is not on that channel/)
+  // The choice names only channels there are and only ones the product has.
+  assert.throws(() => setReleaseTo({ product: 'Site', releaseTo: ['steam'] }, { file }), /is not on Steam: add the channel first/)
+  assert.throws(() => setReleaseTo({ product: 'Site', releaseTo: ['nope'] }, { file }), /no such channel/)
+  setReleaseTo({ product: 'Site', releaseTo: [] }, { file })
+  assert.deepEqual(readPlan(file).products.find((p) => p.name === 'Site').releaseTo, [])
+})
+
+test('a release goes where the owner chose: the page shows only those channels, and nothing else waits', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-to-'))
+  const planFile = path.join(dir, 'plan.json')
+  const file = path.join(dir, 'state.json')
+  const plan = { found: true, products: [
+    { name: 'Lamp', kind: 'app', channels: { play: { package: 'com.example.lamp' } } },
+    { name: 'Site', kind: 'web', channels: { web: { url: 'https://example.test/' }, github: { repo: 'acme/site' } } },
+  ] }
+  fs.writeFileSync(planFile, JSON.stringify(plan, null, 1))
+  const fetcher = async (url) => {
+    if (url === 'https://example.test/') return new Response('<html>', { status: 200 })
+    if (url === 'https://example.test/version.json') return json({ version: '3.1.0' })
+    if (url.startsWith('https://api.github.com/repos/acme/site/releases')) return json([{ draft: true, tag_name: 'v3.2.0' }])
+    return json({}, 404)
+  }
+  const state = await checkAll({ fetcher, useGh: false, now: NOW, plan, file, keys: {} })
+  // No choice yet: every channel's cell is on the row, and the next step is the one that waits first.
+  let page = launchPage({ plan, state, keys: {}, now: NOW })
+  let site = page.rows.find((r) => r.name === 'Site')
+  assert.deepEqual(site.releaseTo, [])
+  assert.equal(site.cells.web.state, 'Live 3.1.0')
+  assert.equal(site.cells.github.state, 'Draft v3.2.0 waits for you')
+  assert.equal(site.next.channel, 'GitHub release')
+  // Chose web only: only web's cell and next steps are left for it, and its draft waits for no one on this page.
+  setReleaseTo({ product: 'Site', releaseTo: ['web'] }, { file: planFile })
+  page = launchPage({ plan: readPlan(planFile), state, keys: {}, now: NOW })
+  site = page.rows.find((r) => r.name === 'Site')
+  assert.deepEqual(site.releaseTo, ['web'])
+  assert.equal(site.cells.web.state, 'Live 3.1.0')
+  assert.equal(site.cells.github, null)
+  assert.equal(site.next, null)
+  // A choice written for a channel the product is not on is not shown either.
+  fs.writeFileSync(planFile, JSON.stringify({ found: true, products: [{ name: 'Site', channels: { web: { url: 'https://example.test/' } }, releaseTo: ['web', 'play', 'nope'] }] }, null, 1))
+  assert.deepEqual(readPlan(planFile).products[0].releaseTo, ['web'])
+  // The picker and the channel edit are on the product page, with nothing ticked until the owner ticks it.
+  fs.writeFileSync(planFile, JSON.stringify(plan, null, 1))
+  const { launchScreen, productScreen } = await import('../src/ui/studio-launch.js')
+  const board = launchPage({ plan: { found: true, products: plan.products }, state, keys: {}, now: NOW })
+  assert.deepEqual(board.all.map((c) => c.id), ['play', 'appstore', 'web', 'github', 'itch', 'steam', 'crazygames', 'poki'])
+  assert.deepEqual(board.fields.web, { url: { label: 'Address', hint: 'https://studio.test' } })
+  const empty = productScreen(board, 'Site')
+  assert.match(empty, /<h3>Release to<\/h3>/)
+  assert.match(empty, /<input type="checkbox" name="to" value="web">/)
+  assert.doesNotMatch(empty, /<input type="checkbox" name="to" value="web" checked>/)
+  assert.match(empty, /Nothing is sent or published/)
+  assert.match(empty, /data-part="launch-channel" data-op="add"[\s\S]*?<option value="play">Google Play<\/option>/)
+  assert.match(empty, /name="ids.url"/)
+  // Two channels ticked: the row shows only those cells, and the picker holds the choice.
+  setReleaseTo({ product: 'Site', releaseTo: ['web', 'github'] }, { file: planFile })
+  const chosen = launchPage({ plan: readPlan(planFile), state, keys: {}, now: NOW })
+  const picked = productScreen(chosen, 'Site')
+  assert.match(picked, /<input type="checkbox" name="to" value="web" checked>/)
+  assert.match(picked, /<input type="checkbox" name="to" value="github" checked>/)
+  assert.match(launchScreen(chosen), /<td class="empty" data-ch="Google Play"><\/td>[\s\S]*?Draft v3\.2\.0 waits for you/)
+  assert.match(launchScreen(chosen), /Release to: Web, GitHub release/)
 })
 
 test('"what changed" is read from a product\'s own repository, keyed by its name, and kept when its repository is not here', async () => {

@@ -43,6 +43,18 @@ export function yoursOf(data) {
   return out
 }
 
+/** The channels a product has: its plan, or the cells it shows when the board was sent without one. */
+const plannedOf = (r, data) => r.plan || data.channels.filter((c) => r.cells[c.id]).map((c) => ({ ...c, ids: {}, problem: null }))
+
+/** The id fields of a channel, as the page knows them: `{ package: { label, hint } }`, none for a channel with no API. */
+const fieldsOf = (data, channel) => data?.fields?.[channel] || {}
+
+/** One id field of a channel, for the forms that add a channel or set its ids. */
+const idFieldHtml = (data, channel, key, value) => {
+  const field = fieldsOf(data, channel)[key]
+  return `<label>${esc(field.label)} <input name="ids.${key}" value="${esc(value || '')}" maxlength="200" placeholder="${esc(field.hint)}"></label>`
+}
+
 function noteOf(c, now) {
   if (c.how === 'told' && c.at) return `<small class="${now - c.at > WEEK ? 'old' : ''}">Told ${esc(ago(c.at))}</small>`
   if (c.detail && c.tone !== 'bad') return `<small>${esc(c.detail)}</small>`
@@ -120,27 +132,62 @@ export function launchScreen(data, { now = Date.now() } = {}) {
     const n = cells.filter((c) => c.waits === 'owner' && c.next).length
     const other = cells.find((c) => c.next && c.waits && c.waits !== 'owner')
     const who = other ? { crew: 'the crew', store: 'the store' }[other.waits] || other.waits : ''
+    const to = r.releaseTo?.length ? `<p class="to">Release to: ${data.channels.filter((c) => r.releaseTo.includes(c.id)).map((c) => esc(c.name)).join(', ')}</p>` : ''
     return `<tr class="go-row" data-act="launch-product" data-name="${esc(r.name)}" tabindex="0">
-      <th scope="row"><b>${esc(r.name)}</b>${r.kind ? `<small>${esc(r.kind)}</small>` : ''}${n ? `<span class="yours-n">${G.yours}${plural(n)}</span>` : ''}${other ? `<p class="crew"><em>Waits for ${esc(who)}:</em> ${esc(other.next)}</p>` : ''}${releaseHtml(r)}${notesHtml(r.name, r.notes)}</th>
+      <th scope="row"><b>${esc(r.name)}</b>${r.kind ? `<small>${esc(r.kind)}</small>` : ''}${n ? `<span class="yours-n">${G.yours}${plural(n)}</span>` : ''}${other ? `<p class="crew"><em>Waits for ${esc(who)}:</em> ${esc(other.next)}</p>` : ''}${to}${releaseHtml(r)}${notesHtml(r.name, r.notes)}</th>
       ${data.channels.map((c) => cellHtml(r.cells[c.id], c.name, now)).join('')}</tr>`
   }).join('')
-  return `${head}${lead}<div class="board-head"><h3>Every product</h3><p class="blank">A blank cell: the product is not on that channel.</p>${key}</div>
+  return `${head}${lead}<div class="board-head"><h3>Every product</h3><p class="blank">A blank cell: the product is not on that channel, or this release does not go there.</p>${key}</div>
     <table class="launch"><thead><tr><th>Product</th>${data.channels.map((c) => `<th>${esc(c.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`
 }
 
 const nextHtml = (n) => (n ? `<small class="next">Next: ${esc(n.text)}${n.waits ? ` <b>Waits for ${esc(n.waits)}</b>` : ''}</small>` : '<small class="next">Nothing waits</small>')
 
+/** Where this release goes: a checkbox per channel the product has, none ticked until the owner ticks it. */
+function releaseToHtml(r, planned) {
+  if (!planned.length) return '<p class="none">No channels in its plan yet: add one below, then say where its release goes.</p>'
+  return `<form class="release-to" data-part="launch-release-to" data-product="${esc(r.name)}">
+    <ul class="pick">${planned.map((c) => `<li><label><input type="checkbox" name="to" value="${esc(c.id)}"${(r.releaseTo || []).includes(c.id) ? ' checked' : ''}> <span>${esc(c.name)}</span></label></li>`).join('')}</ul>
+    <p class="hint">Nothing is sent or published by choosing: this only says where the next release may go. Any send still asks you on a card, naming what you ticked here.</p>
+    <button class="btn" type="button" data-act="launch-release-to">Save where it goes</button></form>`
+}
+
+/** A channel's ids, set on the page, and the way to take the channel off. */
+function channelEditHtml(r, data, c) {
+  const fields = fieldsOf(data, c.id)
+  const ids = Object.keys(fields).length
+    ? `<form class="ids" data-part="launch-channel" data-op="ids" data-product="${esc(r.name)}" data-channel="${esc(c.id)}">
+        ${Object.entries(fields).map(([key]) => idFieldHtml(data, c.id, key, c.ids?.[key])).join('')}
+        <button class="btn" type="button" data-act="launch-channel">Save ids</button></form>`
+    : '<p class="hint">This channel has no ids to set.</p>'
+  return `${ids}<button class="link" type="button" data-act="launch-channel" data-op="remove" data-product="${esc(r.name)}" data-channel="${esc(c.id)}" title="Its cells and its place in this release go with it">Take ${esc(c.name)} off</button>`
+}
+
+/** The form that adds a channel: the ones the product is not on yet, with the chosen one's id fields. */
+function channelAddHtml(r, data, planned) {
+  const rest = (data.all || data.channels).filter((c) => !planned.some((p) => p.id === c.id))
+  if (!rest.length) return ''
+  const first = rest[0].id
+  return `<form class="channel-add" data-part="launch-channel" data-op="add" data-product="${esc(r.name)}" data-first="${esc(first)}">
+    <label>Add a channel <select name="channel" data-act="launch-channel-pick">${rest.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+    <span class="id-fields">${Object.entries(fieldsOf(data, first)).map(([key]) => idFieldHtml(data, first, key, '')).join('')}</span>
+    <button class="btn" type="button" data-act="launch-channel">Add the channel</button></form>`
+}
+
 export function productScreen(data, name) {
   const r = data.rows.find((x) => x.name === name)
   if (!r) return '<p class="none">That product is not in the launch plan.</p>'
-  const cells = data.channels.filter((c) => r.cells[c.id]).map((c) => {
+  const planned = plannedOf(r, data)
+  // A channel this release does not go to keeps its ids and its way off, but its cell waits until it is chosen.
+  const cells = planned.map((c) => {
     const x = r.cells[c.id]
-    const tell = x.how !== 'read' ? `<form class="tell" data-part="launch-tell" data-product="${esc(r.name)}" data-channel="${esc(c.id)}">
+    const tell = x && x.how !== 'read' ? `<form class="tell" data-part="launch-tell" data-product="${esc(r.name)}" data-channel="${esc(c.id)}">
         <label>Where it stands now <input name="state" maxlength="200" placeholder="Like: In QA since Monday"></label>
         <button class="btn" type="button" data-act="launch-tell">Save</button></form>` : ''
-    return `<li><b>${esc(c.name)}</b> <span class="cell ${esc(x.tone || 'wait')} how-${esc(x.how || 'read')}">${esc(x.state)}</span>
-      <small>${esc(HOW[x.how] || '')}${x.checkedAt ? `, ${esc(ago(x.checkedAt))}` : ''}${x.by ? `, by ${esc(x.by)}` : ''}</small>
-      ${x.detail ? `<p class="hint">${esc(x.detail)}</p>` : ''}${x.next ? `<p class="hint">Next: ${esc(x.next)}</p>` : ''}${tell}</li>`
+    return `<li><b>${esc(c.name)}</b>${x ? ` <span class="cell ${esc(x.tone || 'wait')} how-${esc(x.how || 'read')}">${esc(x.state)}</span>` : ' <span class="cell wait how-none">Not in this release</span>'}
+      ${x ? `<small>${esc(HOW[x.how] || '')}${x.checkedAt ? `, ${esc(ago(x.checkedAt))}` : ''}${x.by ? `, by ${esc(x.by)}` : ''}</small>
+      ${x.detail ? `<p class="hint">${esc(x.detail)}</p>` : ''}${x.next ? `<p class="hint">Next: ${esc(x.next)}</p>` : ''}${tell}` : ''}
+      ${c.problem ? `<p class="hint bad">${esc(c.problem)}</p>` : ''}${channelEditHtml(r, data, c)}</li>`
   }).join('')
   const groups = [...new Set(r.readiness.map((i) => i.group))]
   const ready = groups.map((g) => `<h4>${esc(g)}</h4><ul class="ready">${r.readiness.filter((i) => i.group === g).map((i) => `<li class="${esc(i.state)}"><span class="mark">${esc(MARK[i.state] || i.state)}</span>${esc(i.text)}${i.detail ? `<small>${esc(i.detail)}</small>` : ''}</li>`).join('')}</ul>`).join('')
@@ -149,9 +196,11 @@ export function productScreen(data, name) {
     : '<p class="none">Nothing has changed since the first check.</p>'
   return `${r.note ? `<p class="hint">${esc(r.note)}</p>` : ''}
     <p>${nextHtml(r.next)}</p>
+    <h3>Release to</h3>${releaseToHtml(r, planned)}
     ${r.canRelease ? `<h3>Release</h3><div class="acts">${releaseHtml(r)}</div><p class="hint">The crew builds it, writes the store listing, makes and scores the store images; the checks run (listing limits, image sizes, privacy page, version code, store products for payments) and it goes to the stores' testing lanes. Nothing is sent for review before your yes.</p>` : ''}
     ${r.notes ? `<h3>What changed</h3>${notesHtml(r.name, r.notes, { all: true, label: '' })}` : ''}
     <h3>Channels</h3><ul class="launch-cells">${cells || '<li class="none">No channels in its plan yet.</li>'}</ul>
+    <h3>Add a channel</h3>${channelAddHtml(r, data, planned) || '<p class="none">It is on every channel there is.</p>'}
     <h3>Ready for its next release</h3>${ready}
     <h3>History</h3>${history}`
 }
@@ -203,6 +252,48 @@ export function launchMethods({ call }) {
       }
     },
 
+    /** The owner's choice of where a release goes: saved in the plan, and nothing is sent by it. */
+    async _launchReleaseTo(form) {
+      const said = [...new FormData(form).getAll('to')].map(String)
+      try {
+        this._launch = await call('/api/studio/launch', { action: 'release-to', product: form.dataset.product, releaseTo: said })
+        this.openLaunchProduct(form.dataset.product)
+        const col = this._colOf('launch')
+        if (col) col.el.querySelector('.sheet-body').innerHTML = launchScreen(this._launch)
+        const names = said.map((id) => this._launch.channels.find((c) => c.id === id)?.name || id)
+        this.actions.toast(said.length ? `This release goes to ${names.join(', ')}` : 'Nothing ticked: no release goes anywhere yet')
+      } catch (err) {
+        this.actions.toast(err.message, 'err')
+      }
+    },
+
+    /** A product's channel list: add one, take one off, or set its ids. */
+    async _launchChannel(el) {
+      const { op, product } = el.dataset
+      const form = el.closest('form')
+      const said = new FormData(form)
+      const channel = el.dataset.channel || String(said.get('channel') || '')
+      const ids = Object.fromEntries([...said].filter(([k]) => k.startsWith('ids.')).map(([k, v]) => [k.slice(4), String(v)]))
+      try {
+        this._launch = await call('/api/studio/launch', { action: 'channel', op, product, channel, ids })
+        this.openLaunchProduct(product)
+        const col = this._colOf('launch')
+        if (col) col.el.querySelector('.sheet-body').innerHTML = launchScreen(this._launch)
+        const name = this._launch.all.find((c) => c.id === channel)?.name || channel
+        this.actions.toast(op === 'remove' ? `${name} taken off` : op === 'add' ? `${name} added` : 'Ids saved')
+      } catch (err) {
+        this.actions.toast(err.message, 'err')
+      }
+    },
+
+    /** The id fields of the channel the add form's picker shows, from the page's own data. */
+    _launchChannelFields(form, channel) {
+      const box = form?.querySelector('.id-fields')
+      if (!box) return
+      const fields = this._launch?.fields?.[channel] || {}
+      box.innerHTML = Object.entries(fields).map(([key, field]) => `<label>${esc(field.label)} <input name="ids.${key}" maxlength="200" placeholder="${esc(field.hint)}"></label>`).join('') || '<span class="hint">This channel has no ids to set.</span>'
+    },
+
     /** @returns {boolean} whether the click was one of these screens' own */
     _launchAct(el) {
       const { act } = el.dataset
@@ -217,6 +308,9 @@ export function launchMethods({ call }) {
       }
       if (act === 'launch-tell') { this._launchTell(el.closest('form')); return true }
       if (act === 'launch-release') { this._launchRelease(el.dataset.name); return true }
+      if (act === 'launch-release-to') { this._launchReleaseTo(el.closest('form')); return true }
+      if (act === 'launch-channel') { this._launchChannel(el); return true }
+      if (act === 'launch-channel-pick') { this._launchChannelFields(el.closest('form'), el.value); return true }
       // "Show all" opens the rest of a product's notes in place, from the data the page already holds.
       if (act === 'launch-notes') {
         const block = el.closest('.notes')
