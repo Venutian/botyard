@@ -26,6 +26,7 @@
     },
     "files": [
       "main.cjs",
+      "update.cjs",
       "preload.cjs",
       "bar.html"
     ],

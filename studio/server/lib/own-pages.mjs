@@ -7,6 +7,9 @@
  *
  *   page.json   { "title": "Notes", "does": "one line under the title", "script": "page.js",
  *                 "style": "page.css", "server": "server.mjs", "wide": true, "phone": false }
+ *               "status": true instead adds sections to the Status page: the server file answers GET /status
+ *               with { blocks } (the phone's view format), the page needs no script and has no entry of its
+ *               own, and its old address opens the Status page (lib/status-crew.mjs)
  *   page.js     export function mount(el, tools) { ... }      (in the browser, see src/ui/own-pages.js)
  *   server.mjs  export default async function handle({ method, path, query, body, home, runHelper })
  *               returns { status?, body } for JSON, or { status?, type, text, download? } for a file
@@ -63,8 +66,11 @@ export function readOwnPage(dir, name) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return { why: 'its page.json is not an object' }
   const title = text(manifest.title, 24)
   if (!title) return { why: 'its page.json has no "title"' }
-  const script = inside(folder, manifest.script)
-  if (!script || !/\.m?js$/.test(script)) return { why: 'its "script" must name a .js file inside the folder' }
+  if (manifest.status != null && manifest.status !== true && manifest.status !== false) return { why: 'its "status" must be true or false' }
+  const status = manifest.status === true
+  // A page that only adds to the Status page needs no script: it is never opened on its own.
+  const script = status && manifest.script == null ? '' : inside(folder, manifest.script)
+  if ((!status || manifest.script != null) && (!script || !/\.m?js$/.test(script))) return { why: 'its "script" must name a .js file inside the folder' }
   const style = manifest.style == null ? '' : inside(folder, manifest.style)
   if (manifest.style != null && !/\.css$/.test(style)) return { why: 'its "style" must name a .css file inside the folder' }
   const server = manifest.server == null ? '' : inside(folder, manifest.server)
@@ -72,9 +78,10 @@ export function readOwnPage(dir, name) {
   // "phone": true says the server file answers GET /phone with a view the phone app draws (docs: "A page on the phone").
   if (manifest.phone != null && manifest.phone !== true && manifest.phone !== false) return { why: 'its "phone" must be true or false' }
   if (manifest.phone === true && !server) return { why: 'its "phone" needs a "server" file to answer GET /phone' }
+  if (status && !server) return { why: 'its "status" needs a "server" file to answer GET /status' }
   // "icon": one of the phone app's icon names for its tile (an unknown name gets the app's page icon).
   const icon = typeof manifest.icon === 'string' && /^[a-z][a-z-]{0,23}$/.test(manifest.icon) ? manifest.icon : ''
-  return { page: { name, title, does: text(manifest.does, 120), wide: manifest.wide !== false, phone: manifest.phone === true, icon, folder, script, style, server } }
+  return { page: { name, title, does: text(manifest.does, 120), wide: manifest.wide !== false, phone: manifest.phone === true && !status, status, icon, folder, script, style, server } }
 }
 
 /** Every own page of this yard, by name, and the folders that are not pages with why. No folder: none. */
@@ -97,8 +104,8 @@ export function ownPages(env = process.env) {
 
 /** What the map is told of a page: where to load it from, never where it is on the disk. */
 const forMap = (p) => ({
-  name: p.name, title: p.title, does: p.does, wide: p.wide, phone: p.phone, icon: p.icon,
-  script: `${OWN_PATH}/${p.name}/files/${path.relative(p.folder, p.script).split(path.sep).join('/')}`,
+  name: p.name, title: p.title, does: p.does, wide: p.wide, phone: p.phone, icon: p.icon, ...(p.status ? { status: true } : {}),
+  script: p.script ? `${OWN_PATH}/${p.name}/files/${path.relative(p.folder, p.script).split(path.sep).join('/')}` : '',
   style: p.style ? `${OWN_PATH}/${p.name}/files/${path.relative(p.folder, p.style).split(path.sep).join('/')}` : '',
 })
 
@@ -146,7 +153,7 @@ const COPIES = path.join(os.tmpdir(), `botyard-own-pages-${process.pid}`)
  * Node keeps each imported file for good, so the folder is copied under a name that holds its newest
  * change and loaded from there; older copies are deleted.
  */
-async function handlerOf(page) {
+export async function ownHandler(page) {
   const { newest, count } = folderStamp(page.folder)
   const key = `${page.name}-${newest}-${count}`
   const copy = path.join(COPIES, key)
@@ -194,7 +201,7 @@ export async function ownCallback(name, params, { env = process.env } = {}) {
   }
   if (!query.state || !(query.code || query.error)) return { found: true, ok: false }
   try {
-    const out = await (await handlerOf(page))({ method: 'GET', path: route, query, body: {}, home: places(env).home, folder: page.folder })
+    const out = await (await ownHandler(page))({ method: 'GET', path: route, query, body: {}, home: places(env).home, folder: page.folder })
     return { found: true, ok: out?.ok === true }
   } catch (err) {
     console.log(`[own page ${page.name} callback] ${err?.message || err}`)
@@ -231,7 +238,7 @@ export async function ownPagesRequest(req, res, url, { env = process.env, demo =
     let body = {}
     try { if (req.method === 'POST') body = await readBody(req) } catch (err) { return json(res, err.status || 400, { error: err.message }) }
     try {
-      const handle = await handlerOf(page)
+      const handle = await ownHandler(page)
       const out = await handle({
         method: req.method, path: `/${rest.slice(2).join('/')}`, query: Object.fromEntries(url.searchParams),
         body, home: places(env).home, folder: page.folder, runHelper,

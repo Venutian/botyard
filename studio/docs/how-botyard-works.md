@@ -238,6 +238,10 @@ item's `tone` may be `good`, `bad` or `warn`. The app leaves out anything else, 
 lists, and lets a button call only a plain path on the page's own server. The whole list, with each
 block's fields, is at the top of `src/ownView.ts`; the web preview's Sales page is an example.
 
+**A page that adds to Status.** Put `"status": true` in `page.json` and have the server file answer
+`GET /status` with `{ "blocks": [...] }`: the blocks join Botyard's Status page, on the PC and the phone, and
+the page needs no script and has no entry of its own (`docs/status.md`).
+
 **An own page is code you trust.** Its server file runs with everything Botyard itself may do on
 this computer, and its script runs inside the map. Botyard loads nothing unless the folder is there,
 its name is lower-case letters, digits and dashes, `page.json` is valid, and every file it names is

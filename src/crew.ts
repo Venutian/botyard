@@ -47,6 +47,8 @@ export type Route =
   /** Engram: the owner's notes, read-only. */
   | { name: 'engram' }
   | { name: 'engramNote'; id: string }
+  /** Status: Botyard now, every project's progress, the crew, does everything work (screens/OwnPage.tsx draws it). */
+  | { name: 'status' }
   /** A page of the owner's own that has a phone view (screens/OwnPage.tsx). */
   | { name: 'own'; page: string; title: string }
   | { name: 'devices' }

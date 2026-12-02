@@ -36,6 +36,34 @@ const either = (raw, camel) => {
 }
 const col = (camel, as = text) => (raw) => as(either(raw, camel))
 
+// What a job's own page adds to its row in the list.
+export const JOB_PAGE_ONLY = ['ancestors', 'executionBlocker', 'scheduledRetry', 'blockedBy', 'blocks', 'relatedWork', 'referencedIssueIdentifiers', 'planDocument', 'documentSummaries', 'legacyPlanDocument', 'project', 'goal', 'mentionedProjects', 'currentExecutionWorkspace', 'workProducts', 'linkedCases', 'externalChannelBinding', 'createdFrom']
+const JOB_LIST_DESCRIPTION = 1200
+
+/** Where the first `n` letters of a text end (a pair of UTF-16 halves is one letter), without splitting the whole text. */
+function letterEnd(text, n) {
+  let i = 0
+  for (let k = 0; k < n && i < text.length; k += 1) {
+    i += (text.charCodeAt(i) & 0xfc00) === 0xd800 && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00 ? 2 : 1
+  }
+  return i
+}
+
+/** A job as the list shows it, made from its page when it is written: the page-only parts left out, the description cut. */
+function listRowOf(page, lastActivityAt) {
+  const out = {}
+  for (const [k, v] of Object.entries(page)) if (!JOB_PAGE_ONLY.includes(k)) out[k] = v
+  const text = page.description
+  const end = typeof text === 'string' ? letterEnd(text, JOB_LIST_DESCRIPTION) : 0
+  return {
+    ...out,
+    description: typeof text === 'string' ? text.slice(0, end) : text ?? null,
+    descriptionTruncated: typeof text === 'string' && end < text.length,
+    activeRun: null,
+    lastActivityAt,
+  }
+}
+
 /**
  * The tables. `cols` are the plain columns, each with how it is read from the row's object; `more` are
  * further whole objects kept beside `raw` (a second view of the same thing); `packed`
@@ -83,10 +111,12 @@ export const TABLES = {
     indexes: [['project_id']],
   },
   // A job is an "issue" in the API's paths. `raw` is the job's whole page (GET /issues/:id); `list_raw` is the
-  // shorter row the job list gives, which carries a cut description and the last-activity time.
+  // shorter row the job list gives, which carries a cut description and the last-activity time. The import keeps
+  // the list's own row; every other write makes it from the page, so the list never reads a page.
   jobs: {
     key: ['id'],
     more: ['list_raw'],
+    made: { list_raw: (raw, row) => listRowOf(raw, row.last_activity_at) },
     cols: {
       id: col('id'), company_id: col('companyId'), identifier: col('identifier'), issue_number: col('issueNumber', whole), title: col('title'),
       description: col('description'), status: col('status'), priority: col('priority'), parent_id: col('parentId'), project_id: col('projectId'),
@@ -99,7 +129,9 @@ export const TABLES = {
       // When the job last moved.
       last_activity_at: (raw, x) => stamp(x.list_raw?.lastActivityAt ?? x.lastActivityAt ?? raw.lastActivityAt ?? raw.updatedAt),
     },
-    indexes: [['company_id', 'status'], ['project_id'], ['assignee_agent_id'], ['parent_id'], ['updated_at'], ['identifier'], ['conversation_agent_id']],
+    // The first index holds every column the job list filters and orders by, so the list never reads a job's long text to choose it.
+    indexes: [['company_id', 'status', 'priority', 'last_activity_at', 'updated_at', 'id', 'project_id', 'assignee_agent_id', 'parent_id', 'conversation_agent_id', 'origin_kind', 'hidden_at', 'harness_kind', 'completed_at', 'cancelled_at'],
+      ['project_id'], ['assignee_agent_id'], ['parent_id'], ['updated_at'], ['identifier'], ['conversation_agent_id'], ['created_at']],
   },
   job_relations: {
     key: ['id'],
@@ -279,6 +311,14 @@ export function openStore(file) {
   // A table added since the store was made is added on open: making one changes nothing that is there.
   db.exec('BEGIN')
   for (const [name, table] of Object.entries(TABLES)) for (const sql of createSql(name, table)) db.exec(sql)
+  // An index a wider one replaced.
+  db.exec('DROP INDEX IF EXISTS "jobs_by_company_id_status"')
+  // Jobs written before the store made their list rows get them once.
+  if (!db.prepare('SELECT value FROM meta WHERE key = ?').get('job_list_rows')) {
+    const set = db.prepare('UPDATE jobs SET list_raw = ? WHERE id = ?')
+    for (const row of db.prepare('SELECT id, raw, last_activity_at FROM jobs WHERE list_raw IS NULL').all()) set.run(JSON.stringify(listRowOf(JSON.parse(row.raw), row.last_activity_at)), row.id)
+    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('job_list_rows', '1')
+  }
   db.exec('COMMIT')
   if (version < SCHEMA_VERSION) {
     // Version 1 is the first: later versions add their steps here, each run once and in order.
@@ -335,8 +375,9 @@ export function openStore(file) {
         values.push(table.packed ? pack(raw) : JSON.stringify(raw))
       }
       for (const more of table.more || []) {
+        const made = table.made?.[more]
+        values.push(json(extra[more] ?? (made && raw ? made(raw, Object.fromEntries(names.map((n, i) => [n, values[i]]))) : null)))
         names.push(more)
-        values.push(json(extra[more]))
       }
       for (const k of table.key) if (values[names.indexOf(k)] === null) throw new Error(`A ${name} row needs its ${k}`)
       const sql = `INSERT INTO "${name}" (${names.map((n) => `"${n}"`).join(', ')}) VALUES (${names.map(() => '?').join(', ')}) `
