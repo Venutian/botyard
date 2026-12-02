@@ -235,7 +235,23 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
  * Whether bot runs are sandboxed (engine/sandbox.mjs): bubblewrap installed and able to start a sandbox here. Without
  * it runs still work, as before, but can read and change everything the owner can: the row says so plainly.
  */
-export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())) } = {}) => ({
+/**
+ * Runs of the last six hours that stopped saying their tool is not installed ('OpenCode is not installed, ...'): when
+ * the sandbox is on and the tool is there outside it, the sandbox hid it (2 Dec 2026: 113 free-model runs in 4.5 hours).
+ */
+export async function missingToolRuns(file, now = Date.now()) {
+  if (!file || !fs.existsSync(file)) return []
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const since = new Date(now - 6 * 3600_000).toISOString()
+    return db.prepare("SELECT error FROM runs WHERE status = 'failed' AND started_at >= ? AND error LIKE '%is not installed%'").all(since).map((r) => String(r.error))
+  } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())) } = {}) => ({
   id: 'sandbox', title: 'Run sandbox',
   run: async () => {
     const title = 'Run sandbox'
@@ -246,6 +262,8 @@ export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), 
     // Runs whose layout this machine's bubblewrap would not build ran as before: said here, with bubblewrap's reason.
     const no = refused()
     if (no.length) return row('sandbox', title, 'needs_setup', `Some runs are NOT sandboxed: bubblewrap cannot build their sandbox here (${no[0].why || 'no reason given'}), so they ran as before. ${no.length} layout${no.length === 1 ? '' : 's'} refused in the last day.`, 'Update bubblewrap, or check that unprivileged user namespaces are allowed on this computer, then check again.')
+    const gone = await lost()
+    if (gone.length >= 3) return row('sandbox', title, 'needs_setup', `${gone.length} runs in the last six hours stopped because a tool was "not installed" (${flat(gone[0], 90)}). When that tool is installed on this computer, the run's sandbox did not show it.`, 'Check that the tool runs in a shell here; if it does, its folder (or the folder its link points into) is missing from the sandbox: add it to "sandbox": { "read": [...] } in config/runs.json and tell Botyard\'s maintainers.')
     return row('sandbox', title, 'ready', `Every run is held by bubblewrap: system read-only, home ${set.home === 'read' ? 'read-only' : 'hidden'}, keys hidden, network ${set.network} by default.${got.gvisor ? ` gVisor is installed${set.gvisor ? ' and used for runs with no network' : ' (switch it on with "gvisor": true)'}.` : ''}`)
   },
 })

@@ -151,7 +151,7 @@ test('the record\'s line and the health row say plainly how runs are held, and w
   assert.match(missing.fix, /install bubblewrap/)
   const off = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({ sandbox: { on: false } }) }).run()
   assert.equal(off.state, 'needs_setup')
-  const good = await sandboxProbe({ check: () => ({ ok: true, gvisor: false }), settings: () => ({}), refused: () => [] }).run()
+  const good = await sandboxProbe({ check: () => ({ ok: true, gvisor: false }), settings: () => ({}), refused: () => [], lost: async () => [] }).run()
   assert.equal(good.state, 'ready')
   assert.match(good.detail, /held by bubblewrap/)
 })
@@ -338,4 +338,13 @@ test('a program on the PATH that is a link (npm\'s bin) brings its package: insi
   assert.ok(plan.read.includes('/h/.npm-global/lib/node_modules/@scope/tool'), 'a scoped package by its scope and name')
   assert.ok(!plan.read.includes('/h/.npm-global/lib/node_modules'), 'not every package')
   assert.ok(!plan.read.includes('/h'), 'never the home')
+})
+
+test('the health row says so when runs stop because a tool is "not installed" (the sandbox hid it)', async () => {
+  const err = 'OpenCode is not installed, and it is what runs the free models.'
+  const bad = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [err, err, err] }).run()
+  assert.equal(bad.state, 'needs_setup')
+  assert.match(bad.detail, /3 runs in the last six hours/)
+  const fine = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [err] }).run()
+  assert.equal(fine.state, 'ready', 'one failure is not a pattern')
 })
