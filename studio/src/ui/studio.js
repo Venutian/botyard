@@ -26,7 +26,7 @@ import { FeedView, feedFrameHtml } from './run-feed.js'
 import { usageHtml } from './usage.js'
 import { chipLevel, chipText, runningHtml } from './running.js'
 import { connectorNewScreen, connectorScreen, connectorsScreen } from './studio-connect.js'
-import { changesHtml, docHistory, filesScreen, jobScreen, jobsScreen, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
+import { changesHtml, docHistory, filesScreen, jobScreen, jobsScreen, kitJob, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
 import './lightbox.js'
 import './shape.css'
 import { shapeMethods } from './studio-shape-acts.js'
@@ -694,6 +694,7 @@ export class Studio {
       if (el.dataset.act === 'close-sheet') return this.closeSheet()
       if (el.dataset.act === 'pause') return this.pause(el.dataset.bot)
       if (el.dataset.act === 'shelve') return this.shelve(el.dataset.project)
+      if (el.dataset.act === 'kit') return this._kitJob(el.dataset.project, el.dataset.title)
       if (el.dataset.act === 'rank') return this.rank(el.dataset.project, Number(el.dataset.by))
       if (el.dataset.act === 'routine') return this._routine(el.dataset.id, el.dataset.do)
       if (el.dataset.act === 'job') return this._jobAct(el.dataset.do)
@@ -1379,6 +1380,7 @@ setView(view) {
       + projectPlan(info?.page?.plan)
       + (info?.page ? projectExtras(info.page) : '')
       + `<h3>Reviews</h3><div class="acts"><button class="btn ghost" data-act="reviews" data-project="${esc(p.id)}" data-title="${esc(name)}">Every piece approved or sent back, with its marks</button></div>`
+      + `<h3>Marketing</h3><div class="acts"><button class="btn" data-act="kit" data-project="${esc(p.id)}" data-title="${esc(name)}">Make the marketing kit</button></div>`
       + `<h3>Its place</h3><div class="acts">${shelved ? '' : `<button class="btn" data-act="rank" data-by="-1" data-project="${esc(name)}" ${at === 0 ? 'disabled' : ''}>Rank higher</button><button class="btn" data-act="rank" data-by="1" data-project="${esc(name)}" ${at === live.length - 1 ? 'disabled' : ''}>Rank lower</button>`}</div>
         <div class="acts"><button class="btn" data-act="fly" data-project="${esc(name)}">Show its bay</button><button class="btn ${shelved ? 'primary' : ''}" data-act="shelve" data-project="${esc(name)}" aria-pressed="${shelved}">${shelved ? 'Take off the shelf' : 'Put on the shelf'}</button></div>
         <div class="acts"><button class="btn ghost" data-act="project-edit" data-project="${esc(name)}">Name, folder, archive…</button></div>`
@@ -1553,6 +1555,21 @@ setView(view) {
       const job = await call('/api/studio/job', { action: 'add', title: field('title'), description: field('description'), ...(field('projectId') ? { projectId: field('projectId') } : {}), ...(field('botId') ? { botId: field('botId') } : {}) })
       this.actions.toast(`Job given${job.ref ? ` (${job.ref})` : ''}`)
       this.closeSheet()
+      this.actions.refresh()
+    } catch (err) {
+      this.actions.toast(err.message || 'The job was not given', 'err')
+    }
+    this._adding = false
+  }
+
+  /** One tap opens one marketing-kit job for the project (kitJob): no card, the kit's own gates stay. */
+  async _kitJob(projectId, name) {
+    if (this._adding) return
+    this._adding = true
+    const { body, artist } = kitJob(this.view?.manager.bots || [], projectId, name)
+    try {
+      const job = await call('/api/studio/job', body)
+      this.actions.toast(`Kit job given${job.ref ? ` (${job.ref})` : ''}${artist ? ` to ${artist.name}` : ''}`)
       this.actions.refresh()
     } catch (err) {
       this.actions.toast(err.message || 'The job was not given', 'err')
