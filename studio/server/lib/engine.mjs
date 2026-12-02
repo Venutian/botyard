@@ -433,6 +433,8 @@ export function questionView(interaction) {
       prompt: payload?.prompt || interaction.summary || '',
       accept: payload?.acceptLabel || 'Yes',
       reject: payload?.rejectLabel || 'No',
+      // A card about work ready to land opens the look at its whole change (docs/diff-review.md).
+      ...(/^[\w-]{1,80}$/.test(String(payload?.diffReview?.tripId || '')) ? { reviewTrip: String(payload.diffReview.tripId) } : {}),
     }
   }
   return null

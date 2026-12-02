@@ -390,7 +390,9 @@ test('whether work is public is decided from its project and the paths it change
 
 test('the built-in crew track scores public work before landing, and its ruling cannot skip the score', () => {
   const lines = BUILD_TRACK.lines
-  assert.deepEqual(lines.filter((l) => l.to === 'land').map((l) => l.from).sort(), ['owner', 'review'])
+  // The scored review goes on to the look before landing, which is skipped unless the studio sets land_review.
+  assert.deepEqual(lines.filter((l) => l.to === 'land').map((l) => l.from).sort(), ['look', 'owner'])
+  assert.ok(lines.some((l) => l.from === 'review' && l.to === 'look-rule' && l.on === 'pass'))
   assert.ok(lines.some((l) => l.from === 'rule' && l.to === 'review' && l.on === 'pass'))
   assert.ok(lines.some((l) => l.from === 'check' && l.to === 'review' && l.on === 'pass'))
   assert.deepEqual(lines.find((l) => l.from === 'review' && l.on === 'fail'), { from: 'review', to: 'build', on: 'fail', rounds: 2, then: 'rule' })

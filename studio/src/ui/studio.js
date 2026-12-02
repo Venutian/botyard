@@ -8,6 +8,7 @@ import './marks-page.js'
 import './marks-record.js'
 import './tray.js'
 import './tracks.css'
+import './review.css'
 import './launch.css'
 import './status.css'
 import { CrewMap } from './crew-map.js'
@@ -31,6 +32,7 @@ import './lightbox.js'
 import './shape.css'
 import { shapeMethods } from './studio-shape-acts.js'
 import { trackMethods } from './studio-tracks.js'
+import { reviewMethods } from './studio-review.js'
 import { launchMethods } from './studio-launch.js'
 import { statusMethods } from './studio-status.js'
 import { readWhen } from './studio-shape.js'
@@ -690,11 +692,12 @@ export class Studio {
       const el = e.target.closest('[data-act],[data-bot],[data-verb],[data-line],[data-routine]')
       if (!el) return void recordClick(e.target)
       if (el.dataset.routine && !el.dataset.act) return this._go(() => this.openRoutine(el.dataset.routine))
-      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._launchAct(el) || this._statusAct(el) || this._connectAct(el) || this._shapeAct(el)) return
+      if (this._crewAct(el) || this._workAct(el) || this._tracksAct(el) || this._reviewAct(el) || this._launchAct(el) || this._statusAct(el) || this._connectAct(el) || this._shapeAct(el)) return
       if (el.dataset.act === 'close-sheet') return this.closeSheet()
       if (el.dataset.act === 'pause') return this.pause(el.dataset.bot)
       if (el.dataset.act === 'shelve') return this.shelve(el.dataset.project)
       if (el.dataset.act === 'kit') return this._kitJob(el.dataset.project, el.dataset.title)
+      if (el.dataset.act === 'github-switch') return this._githubSwitch(el)
       if (el.dataset.act === 'rank') return this.rank(el.dataset.project, Number(el.dataset.by))
       if (el.dataset.act === 'routine') return this._routine(el.dataset.id, el.dataset.do)
       if (el.dataset.act === 'job') return this._jobAct(el.dataset.do)
@@ -753,7 +756,7 @@ export class Studio {
   _sheetKey(e) {
     {
       // A table row that opens something opens on Enter too.
-      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-act]')) { e.preventDefault(); this._crewAct(e.target) || this._workAct(e.target) || this._tracksAct(e.target) || this._launchAct(e.target) || this._connectAct(e.target) || this._shapeAct(e.target); return }
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-act]')) { e.preventDefault(); this._crewAct(e.target) || this._workAct(e.target) || this._tracksAct(e.target) || this._reviewAct(e.target) || this._launchAct(e.target) || this._connectAct(e.target) || this._shapeAct(e.target); return }
       // Typing a number must not fire the map's own keys.
       if (e.target.closest('input,textarea,select')) e.stopPropagation()
       if (e.key === 'Escape' && !this.sheet.querySelector('.sheet-confirm').hidden) { e.stopPropagation(); this._confirmAsk(null); return }
@@ -1324,8 +1327,8 @@ setView(view) {
     if (known && (known.loading || Date.now() - known.at < 60_000)) return
     this._projectInfo.set(id, { ...known, loading: true })
     try {
-      const page = await call(`/api/studio/project?id=${encodeURIComponent(id)}`)
-      this._projectInfo.set(id, { page, at: Date.now() })
+      const [page, github] = await Promise.all([call(`/api/studio/project?id=${encodeURIComponent(id)}`), call(`/api/studio/github-issues?project=${encodeURIComponent(id)}`).catch(() => null)])
+      this._projectInfo.set(id, { page: { ...page, github }, at: Date.now() })
     } catch (err) {
       this._projectInfo.set(id, { page: known?.page || null, at: Date.now() })
       if (!known?.page) this.actions.toast(err.message || 'The project could not be read', 'err')
@@ -1358,6 +1361,22 @@ setView(view) {
     return `Without one, the lead works from what the project is and its own plan and notes, and briefs nothing toward a finish line.${rank} Set a goal to give the crew one.`
   }
 
+  /** Switch a project's GitHub issues or pull requests on or off (docs/issue-to-pr.md). */
+  async _githubSwitch(el) {
+    const id = el.dataset.project
+    try {
+      const github = await call('/api/studio/github-issues', { project: id, [el.dataset.switch]: el.checked })
+      const known = this._projectInfo.get(id)
+      if (known?.page) this._projectInfo.set(id, { ...known, page: { ...known.page, github } })
+      this.actions.toast(el.checked ? (el.dataset.switch === 'prs' ? 'Its work now ends as pull requests' : `Issues labelled "${github.label}" become jobs`) : 'Switched off')
+    } catch (err) {
+      el.checked = !el.checked
+      this.actions.toast(err.message, 'err')
+    }
+    this._last.project = null
+    this._putProject()
+  }
+
   /** Draw the project page again from what is known; live parts change with every poll. */
   _putProject() {
     const col = this._colOf('project')
@@ -1380,6 +1399,7 @@ setView(view) {
       + projectPlan(info?.page?.plan)
       + (info?.page ? projectExtras(info.page) : '')
       + `<h3>Reviews</h3><div class="acts"><button class="btn ghost" data-act="reviews" data-project="${esc(p.id)}" data-title="${esc(name)}">Every piece approved or sent back, with its marks</button></div>`
+      + githubHtml(p.id, info?.page?.github)
       + `<h3>Marketing</h3><div class="acts"><button class="btn" data-act="kit" data-project="${esc(p.id)}" data-title="${esc(name)}">Make the marketing kit</button></div>`
       + `<h3>Its place</h3><div class="acts">${shelved ? '' : `<button class="btn" data-act="rank" data-by="-1" data-project="${esc(name)}" ${at === 0 ? 'disabled' : ''}>Rank higher</button><button class="btn" data-act="rank" data-by="1" data-project="${esc(name)}" ${at === live.length - 1 ? 'disabled' : ''}>Rank lower</button>`}</div>
         <div class="acts"><button class="btn" data-act="fly" data-project="${esc(name)}">Show its bay</button><button class="btn ${shelved ? 'primary' : ''}" data-act="shelve" data-project="${esc(name)}" aria-pressed="${shelved}">${shelved ? 'Take off the shelf' : 'Put on the shelf'}</button></div>
@@ -2734,6 +2754,7 @@ setView(view) {
     }
     if (card.kind === 'confirm') {
       return `<div class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${card.question.prompt ? `<p class="prompt">${esc(card.question.prompt)}</p>` : ''}
+        ${card.question.reviewTrip ? `<p><button class="btn" data-act="open-review" data-id="${esc(card.question.reviewTrip)}">Look at the change first</button></p>` : ''}
         <div class="row"><button class="btn primary" data-verb="accept">${esc(card.question.accept)}</button><button class="btn ghost" data-verb="reject">${esc(card.question.reject)}</button></div>${alwaysHtml(card)}</div>`
     }
     // A bot asked for a service: it is connected on the Connectors page, and the card is settled here.
@@ -3110,6 +3131,17 @@ setView(view) {
 }
 
 Object.assign(Studio.prototype, shapeMethods({ call, STAGE }))
+/** A project's GitHub switches, on its page: both off until the owner turns them on. */
+function githubHtml(id, g) {
+  if (!g) return ''
+  const repo = g.repo ? `<code>${esc(g.repo)}</code>` : ''
+  return `<h3>GitHub issues</h3>${g.repo ? '' : '<p class="hint">Its folder has no GitHub remote, so there are no issues to read.</p>'}
+    <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="issues" data-project="${esc(id)}" ${g.issues ? 'checked' : ''} ${g.repo ? '' : 'disabled'}> Open issues labelled <b>${esc(g.label)}</b> on ${repo || 'its repo'} become jobs; progress is posted on the issue</label>
+    <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="prs" data-project="${esc(id)}" ${g.prs ? 'checked' : ''} ${g.repo ? '' : 'disabled'}> The work ends as a pull request with GitHub's checks, not merged here</label>
+    ${g.taken?.length ? `<p class="hint">Taken: ${g.taken.slice(-8).map((t) => esc(`${t.issue.split('/').pop()}${t.job ? ` as ${t.job}` : ''}${t.refused ? ' (not started)' : ''}`)).join(', ')}</p>` : ''}`
+}
+
 Object.assign(Studio.prototype, trackMethods({ call }))
+Object.assign(Studio.prototype, reviewMethods({ call }))
 Object.assign(Studio.prototype, launchMethods({ call }))
 Object.assign(Studio.prototype, statusMethods({ call }))

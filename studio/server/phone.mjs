@@ -32,6 +32,8 @@ import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
+import { reviewAct, reviewBlocks, reviewOf } from './lib/diff-review.mjs'
+import { projectIssues, switchIssues } from './lib/github-issues.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
 import { botBehind } from './engine/caller.mjs'
 import { addBot, addProject, addStarterCrew, archiveProject, botSettings, firstRun, firstRunMark, helperAct, helperTimetable, moveProject, nameStudio, newBotChoices, removeBot, removeVariable, renameProject, saveBot, setVariable, setupAct, setupState } from './lib/shape.mjs'
@@ -487,6 +489,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
     const routineAction = /^\/v1\/routines\/([^/]+)\/(run|pause|resume|remove)$/.exec(pathname)
     const trip = /^\/v1\/trips\/([^/]+)$/.exec(pathname)
     const tripDo = /^\/v1\/trips\/([^/]+)\/(approve|back|context|rerun|pause|resume|stop)$/.exec(pathname)
+    const tripReview = /^\/v1\/trips\/([^/]+)\/review$/.exec(pathname)
+    const projectGithub = /^\/v1\/projects\/([\w-]+)\/github$/.exec(pathname)
     const connectorAct = /^\/v1\/connectors\/([a-z0-9-]+)\/(access|check)$/.exec(pathname)
     const connectCard = /^\/v1\/connect-cards\/([^/]+)$/.exec(pathname)
     const deviceRevoke = /^\/v1\/devices\/([^/]+)\/revoke$/.exec(pathname)
@@ -655,6 +659,12 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, await launchView({ force: b.action === 'check' }))
       }
       if (trip && req.method === 'GET') return send(res, 200, await tripPage(decodeURIComponent(trip[1]), options))
+      // A project's GitHub switches: its labelled issues become jobs; its work ends as pull requests. Both off until set.
+      if (projectGithub && req.method === 'GET') return send(res, 200, await projectIssues(projectGithub[1], options))
+      if (projectGithub && req.method === 'POST') return send(res, 200, await switchIssues(projectGithub[1], await readBody(req), options))
+      // The look at the whole change before it lands: the same review as the map's, drawn from view blocks.
+      if (tripReview && req.method === 'GET') { const review = await reviewOf(decodeURIComponent(tripReview[1]), options); return send(res, 200, { review: { tripId: review.tripId, title: review.title, job: review.job, commit: review.commit, main: review.main, gate: review.gate, can: review.can, totals: review.totals }, view: reviewBlocks(review) }) }
+      if (tripReview && req.method === 'POST') { const b = await readBody(req, 256 * 1024); await reviewAct(decodeURIComponent(tripReview[1]), { action: String(b.action || ''), note: String(b.note || ''), comments: b.comments }, options); return send(res, 200, { ok: true }) }
       if (tripDo && req.method === 'POST') { const b = await readBody(req); return send(res, 200, await tripAct(decodeURIComponent(tripDo[1]), { action: tripDo[2], step: String(b.step || ''), to: String(b.to || ''), note: String(b.note || '') }, options)) }
       if (pathname === '/v1/routines' && req.method === 'POST') return send(res, 201, await addRoutine(await readBody(req), options))
       if (routineAction && req.method === 'POST') return send(res, 200, await ROUTINE_ACTIONS[routineAction[2]](routineAction[1], options))

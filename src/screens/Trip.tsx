@@ -38,6 +38,8 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
   const rerunFrom = from || trip?.steps[0]?.id || '';
   const needNote = !note.trim();
   // Marks are made on the work itself: the newest job of a step before the gate, or the request's own job; they go back as the note.
+  // A trip with a commit has a change to read: its diff, the checks and the brief, side by side.
+  const hasWork = Boolean(trip && (trip.commit || trip.steps.some((s) => s.leftNames.includes('commit'))));
   const workJob = gate && trip ? [...trip.steps.slice(0, trip.steps.findIndex((s) => s.id === gate.step))].reverse().find((s) => s.jobId)?.jobId || trip.request.jobId || '' : '';
   return (
     <Page title={trip?.request.title ?? 'Trip'} note={trip ? `${trip.request.job} · ${trip.track.key} v${trip.track.version} · ${trip.request.cost} for the request` : undefined} onBack={nav.back} onRefresh={load} error={error} loading={!trip}>
@@ -55,6 +57,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
             <View style={[styles.gate, { borderColor: t.warn, backgroundColor: t.card }]}>
               <Txt size={16} weight={700}>{`Waits for you: ${gate.title}`}</Txt>
               {gate.ask?.prompt ? <Txt size={14} color={t.ink2}>{gate.ask.prompt}</Txt> : null}
+              {hasWork ? <Button label="Look at the change" kind="quiet" icon="pin" onPress={() => nav.push({ name: 'tripReview', id })} /> : null}
               <Button label={gate.ask?.accept || 'Approve'} hint={DESCRIBE.act['Approve step']} busy={busy === 'approve'} disabled={Boolean(busy)} onPress={() => { act('approve'); }} />
               {workJob ? <Button label="Mark exact places in the work" kind="quiet" icon="pin" hint={DESCRIBE.act['Mark exact places']} disabled={Boolean(busy)} onPress={() => nav.push({ name: 'review', job: workJob })} /> : null}
               <Field label="Note for the work" value={note} onChangeText={setNote} multiline tall maxLength={4000} placeholder="What to change, or what the step should know" />
@@ -68,6 +71,8 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
               ) : null}
             </View>
           ) : null}
+
+          {hasWork && !gate ? <Button label="Look at the change" kind="quiet" onPress={() => nav.push({ name: 'tripReview', id })} /> : null}
 
           <Label>The track</Label>
           <TrackDrawing steps={trip.steps} lines={trip.lines} states={Object.fromEntries(trip.steps.map((s) => [s.id, s.state]))} current={trip.current} title={trip.track.title} />

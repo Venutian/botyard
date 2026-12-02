@@ -12,6 +12,12 @@
  *   - the merged tree is checked out apart, and there the repo's own release check (tools/release-check.mjs,
  *     when the repo has one) and the test command must pass;
  *   - then `git merge --no-ff` into main. Nothing is pushed.
+ *
+ * Delivered as a pull request instead (docs/issue-to-pr.md: BOTYARD_IN_DELIVER=pr, BOTYARD_IN_PR_REPO=owner/name, and
+ * BOTYARD_IN_ISSUE when it came from an issue): the project's folder is not touched. After the same merge and checks
+ * on a trial tree, the commit is pushed to the bot's own branch (botyard/issue-<n>), a pull request is opened (or the
+ * open one reused) that closes the issue, and the step waits for GitHub's checks on it. A failed check is a finding.
+ * Nothing is merged: the request is finished when the owner merges the pull request.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -25,6 +31,15 @@ const repo = env.BOTYARD_IN_REPO || env.BOTYARD_PROJECT_FOLDER || ''
 const main = env.BOTYARD_MAIN || 'main'
 const title = String(env.BOTYARD_REQUEST_TITLE || 'a request').replace(/\s+/g, ' ').slice(0, 120)
 const testCommand = String(env.BOTYARD_IN_TEST_COMMAND || '').trim()
+const asPr = String(env.BOTYARD_IN_DELIVER || '').trim().toLowerCase() === 'pr'
+const prRepo = String(env.BOTYARD_IN_PR_REPO || '').trim()
+const issue = /^\d{1,9}$/.test(String(env.BOTYARD_IN_ISSUE || '').trim()) ? String(env.BOTYARD_IN_ISSUE).trim() : ''
+const jobCode = String(env.BOTYARD_REQUEST_JOB || '').replace(/[^\w-]/g, '').slice(0, 40)
+const prBranch = String(env.BOTYARD_IN_PR_BRANCH || '').trim() || `botyard/${issue ? `issue-${issue}` : (jobCode || 'work').toLowerCase()}`
+const GH = env.BOTYARD_GH || 'gh'
+const waitSec = Math.max(0, Number(env.BOTYARD_PR_CHECKS_WAIT_SEC ?? 1800))
+const everySec = Math.max(1, Number(env.BOTYARD_PR_CHECKS_EVERY_SEC ?? 30))
+const noChecksSec = Math.max(0, Number(env.BOTYARD_PR_NO_CHECKS_SEC ?? 120))
 
 function done(out) {
   if (env.BOTYARD_STEP_OUT) fs.writeFileSync(env.BOTYARD_STEP_OUT, JSON.stringify(out))
@@ -40,13 +55,18 @@ if (!repo || !fs.existsSync(repo)) refuse('The project has no folder to land in.
 if (!ok('cat-file', '-e', `${commit}^{commit}`)) refuse(`Commit ${commit.slice(0, 12)} is not in the project's repository.`)
 if (ok('merge-base', '--is-ancestor', commit, main)) done({ verdict: 'pass', leaves: { commit: git('rev-parse', commit) }, summary: `${commit.slice(0, 12)} is already in ${main}.` })
 
-let branch = ''
-try { branch = git('symbolic-ref', '--short', 'HEAD') } catch { branch = '' }
-if (branch !== main) refuse(`The project's folder is on ${branch || 'no branch'}, not ${main}: nothing was merged.`)
-const changed = git('diff', '--name-only', 'HEAD').split('\n').filter(Boolean)
-const touched = new Set(git('diff', '--name-only', `${main}...${commit}`).split('\n').filter(Boolean))
-const clash = changed.filter((f) => touched.has(f))
-if (clash.length) refuse(`The project's folder has changes to files this merge touches: ${clash.slice(0, 10).join(', ')}. Nothing was merged.`)
+if (asPr) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(prRepo)) refuse('Delivered as a pull request, but no repository is named (owner/name).')
+  if (!/^(?!-)(?!.*\.\.)[\w./-]+$/.test(prBranch)) refuse(`"${prBranch.slice(0, 60)}" cannot be a branch name.`)
+} else {
+  let branch = ''
+  try { branch = git('symbolic-ref', '--short', 'HEAD') } catch { branch = '' }
+  if (branch !== main) refuse(`The project's folder is on ${branch || 'no branch'}, not ${main}: nothing was merged.`)
+  const changed = git('diff', '--name-only', 'HEAD').split('\n').filter(Boolean)
+  const touched = new Set(git('diff', '--name-only', `${main}...${commit}`).split('\n').filter(Boolean))
+  const clash = changed.filter((f) => touched.has(f))
+  if (clash.length) refuse(`The project's folder has changes to files this merge touches: ${clash.slice(0, 10).join(', ')}. Nothing was merged.`)
+}
 
 // The merge, made apart first: conflicts are findings for the builder, and the checks run on what main will be.
 const tree = spawnSync('git', ['-C', repo, 'merge-tree', '--write-tree', '--name-only', main, commit], { encoding: 'utf8' })
@@ -68,6 +88,7 @@ try {
   fs.rmSync(place, { recursive: true, force: true })
 }
 if (failed) refuse(failed)
+if (asPr) await openPr()
 
 const merged = spawnSync('git', ['-C', repo, 'merge', '--no-ff', '--no-edit', '-m', `Merge: ${title}`, commit], { encoding: 'utf8' })
 if (merged.status !== 0) {
@@ -75,3 +96,51 @@ if (merged.status !== 0) {
   refuse(`git merge failed: ${`${merged.stdout}\n${merged.stderr}`.trim().slice(-1500)}`)
 }
 done({ verdict: 'pass', leaves: { commit: git('rev-parse', commit) }, numbers: { merged: 1 }, summary: `Merged ${commit.slice(0, 12)} into ${main} as ${git('rev-parse', '--short', 'HEAD')}. Not pushed.` })
+
+/** gh, with the owner's sign-in kept inside it. */
+function gh(...args) {
+  const r = spawnSync(GH, args, { encoding: 'utf8', timeout: 120_000, env: { ...env, GH_PROMPT_DISABLED: '1' } })
+  return { ok: r.status === 0, out: String(r.stdout || '').trim(), err: String(r.stderr || r.error?.message || '').trim() }
+}
+const sleep = (sec) => new Promise((resolve) => setTimeout(resolve, sec * 1000))
+
+/**
+ * The commit as a pull request: pushed to the bot's own branch (moved on with a lease, never anyone else's), the
+ * pull request opened or reused, then GitHub's checks waited for. Ends the step either way.
+ */
+async function openPr() {
+  const remote = String(env.BOTYARD_IN_PR_REMOTE || 'origin').trim()
+  const had = spawnSync('git', ['-C', repo, 'ls-remote', remote, `refs/heads/${prBranch}`], { encoding: 'utf8', timeout: 120_000 })
+  if (had.status !== 0) refuse(`The remote "${remote}" could not be read: ${String(had.stderr || '').trim().slice(-600)}`)
+  const was = String(had.stdout || '').split(/\s/)[0] || ''
+  const push = spawnSync('git', ['-C', repo, 'push', ...(was ? [`--force-with-lease=refs/heads/${prBranch}:${was}`] : []), remote, `${commit}:refs/heads/${prBranch}`], { encoding: 'utf8', timeout: 600_000 })
+  if (push.status !== 0) refuse(`The push to ${prBranch} failed: ${`${push.stdout}\n${push.stderr}`.trim().slice(-1500)}`)
+  let url = gh('pr', 'list', '--repo', prRepo, '--head', prBranch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""').out
+  if (!url) {
+    const body = [
+      issue ? `Closes #${issue}` : '',
+      `Made by Botyard for ${jobCode || 'a request'}: ${title}.`,
+      'Its tests and checks passed in Botyard before this was opened. Botyard does not merge it: merge it here when it is good.',
+      '<!-- botyard -->',
+    ].filter(Boolean).join('\n\n')
+    const made = gh('pr', 'create', '--repo', prRepo, '--head', prBranch, '--base', main, '--title', title, '--body', body)
+    if (!made.ok) refuse(`The pull request could not be opened: ${made.err.slice(-1500)}`)
+    url = made.out.split('\n').filter((l) => /^https:\/\//.test(l)).pop() || ''
+  }
+  if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url)) refuse(`gh gave no pull request address: "${url.slice(0, 200)}"`)
+  // GitHub's checks on it: all passed, one failed, or none set up (then the passes here are what was checked).
+  const started = Date.now()
+  for (;;) {
+    const read = gh('pr', 'checks', url, '--json', 'name,bucket,link')
+    let checks = []
+    try { checks = read.out ? JSON.parse(read.out) : [] } catch { checks = [] }
+    const failing = checks.filter((c) => c.bucket === 'fail' || c.bucket === 'cancel')
+    if (failing.length) refuse(`GitHub's checks failed on ${url}:\n${failing.map((c) => `- ${c.name}${c.link ? ` (${c.link})` : ''}`).join('\n')}`)
+    const waited = (Date.now() - started) / 1000
+    const pending = checks.filter((c) => c.bucket === 'pending')
+    if (checks.length && !pending.length) done({ verdict: 'pass', leaves: { commit: git('rev-parse', commit), pr: url }, numbers: { checks: checks.length }, summary: `Opened ${url} from ${prBranch}; GitHub's ${checks.length} check${checks.length === 1 ? '' : 's'} passed. Not merged: it is finished when the pull request is merged.` })
+    if (!checks.length && waited >= noChecksSec) done({ verdict: 'pass', leaves: { commit: git('rev-parse', commit), pr: url }, numbers: { checks: 0 }, summary: `Opened ${url} from ${prBranch}; the repository runs no checks on it. Not merged: it is finished when the pull request is merged.` })
+    if (waited >= waitSec) refuse(`GitHub's checks on ${url} did not finish in ${Math.round(waitSec / 60)} minutes: ${pending.map((c) => c.name).join(', ') || 'none started'}.`)
+    await sleep(everySec)
+  }
+}

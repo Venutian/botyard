@@ -35,6 +35,7 @@ import { RoutinesScreen } from './src/screens/Routines';
 import { TracksScreen } from './src/screens/Tracks';
 import { LaunchScreen } from './src/screens/Launch';
 import { TripScreen } from './src/screens/Trip';
+import { TripReviewScreen } from './src/screens/TripReview';
 import { JobScreen, NewJobScreen } from './src/screens/Job';
 import { ImprovementsScreen } from './src/screens/Improvements';
 import { EngramNoteScreen, EngramScreen } from './src/screens/Engram';
@@ -169,6 +170,7 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'tracks' ? <TracksScreen connection={connection} nav={nav} /> : null}
       {route.name === 'launch' ? <LaunchScreen connection={connection} nav={nav} product={route.product} /> : null}
       {route.name === 'trip' ? <TripScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
+      {route.name === 'tripReview' ? <TripReviewScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
     </Animated.View>
   );
 }

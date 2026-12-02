@@ -134,6 +134,7 @@ function gateHtml(gate, workJob = '') {
     ${gate.ask?.prompt ? `<p class="gate-ask">${esc(gate.ask.prompt)}</p>` : ''}
     <div class="gate-acts">
       <button class="btn primary" data-act="trip-gate" data-do="approve">${esc(gate.ask?.accept || 'Approve')}</button>
+      ${gate.tripId ? `<button class="btn" data-act="open-review" data-id="${esc(gate.tripId)}" title="The diff, the test results and the brief, with comments on lines">Look at the change</button>` : ''}
       ${workJob ? `<button class="btn" data-act="review" data-job="${esc(workJob)}" title="Mark exact places in the work; your marks go back as the note">Mark exact places…</button>` : ''}
     </div>
     <form class="fields" data-part="gate-note">
@@ -173,7 +174,9 @@ export function tripScreen(t) {
   </form>`
   // The marks are made on the work itself: the newest job of a step before the gate, or the request's own job.
   const workJob = t.gate ? [...t.steps.slice(0, t.steps.findIndex((s) => s.id === t.gate.step))].reverse().find((s) => s.jobId)?.jobId || r.jobId || '' : ''
-  return `${head}${gateHtml(t.gate, workJob)}
+  const hasWork = Boolean(t.commit || t.steps.some((s) => (s.leftNames || []).includes('commit')))
+  return `${head}${gateHtml(t.gate && hasWork ? { ...t.gate, tripId: t.id } : t.gate, workJob)}
+    ${hasWork && !t.gate ? `<p><button class="btn" data-act="open-review" data-id="${esc(t.id)}">Look at the change</button></p>` : ''}
     <div class="trip-body">
       <div class="trip-drawing">${trackDiagram(t.steps, t.lines, { states, current: t.current, title: t.track.title })}</div>
       <ol class="trip-steps">${t.steps.map(stepHtml).join('')}</ol>

@@ -4,11 +4,12 @@
  * or a form is the phone's, and draws nothing here. Every block is drawn as sent; nothing is worked out.
  */
 import { esc } from './studio-crew.js'
+import { diffHtml } from './studio-review.js'
 
 const tone = (t) => (t === 'good' || t === 'bad' || t === 'warn' ? ` vb-${t}` : '')
 const list = (v) => (Array.isArray(v) ? v : [])
 /** Blocks that read best across the whole width; the rest sit two to a row on a wide sheet. */
-const WIDE = new Set(['heading', 'hero', 'tiles', 'table', 'text'])
+const WIDE = new Set(['heading', 'hero', 'tiles', 'table', 'text', 'diff'])
 
 export function drawBlock(b) {
   if (!b || typeof b !== 'object') return ''
@@ -41,6 +42,7 @@ export function drawBlock(b) {
     case 'table': return `<section class="vb-box">${title}<div class="vb-scroll"><table class="vb-table"><thead><tr><th scope="col"><span class="vb-hide">Name</span></th>${list(b.columns).map((c) => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>
       ${list(b.rows).map((r) => `<tr><th scope="row" class="${tone(r.tone)}">${esc(r.label)}</th>${list(r.cells).map((c, i) => `<td class="${tone(r.tones?.[i])}">${esc(c || '–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`
     case 'list': return `<section class="vb-box">${title}<ul class="vb-list">${list(b.items).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`
+    case 'diff': return `${b.title ? `<h4 class="vb-over">${esc(b.title)}</h4>` : ''}${diffHtml(list(b.files).map((f) => ({ ...f, hunks: list(f.hunks).map((h) => ({ ...h, lines: list(h.lines).map((l) => ({ ...l, t: list(l.t) })) })) })), b.cut)}`
     case 'fold': return `<details class="vb-fold"><summary>${esc(b.title)}</summary>${list(b.blocks).filter((x) => x?.kind !== 'fold').map(drawBlock).join('')}</details>`
     default: return ''
   }
