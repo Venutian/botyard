@@ -27,3 +27,6 @@ __pycache__/
 
 # A worktree may link node_modules to the main checkout: never track the link.
 /node_modules
+
+# Scratch copies the checks and bots leave behind (IMP-180): never tracked, never typechecked
+/tmp/

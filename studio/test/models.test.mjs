@@ -40,7 +40,7 @@ function crew(files = {}) {
   return folder
 }
 
-const read = (folder, extra = {}) => readModels({ folder, agents: async () => AGENTS, now: NOW, ...extra })
+const read = (folder, extra = {}) => readModels({ folder, carried: path.join(folder, 'no-carried-list.py'), agents: async () => AGENTS, now: NOW, ...extra })
 
 test('the FREE list is parsed from the file as written, comments and all', () => {
   const rows = parseFreeList(SETUP_BOTS)
@@ -96,6 +96,13 @@ test('a model set aside stays aside only until its time, then counts by its last
   assert.deepEqual(free.map((m) => m.state), ['answering', 'unchecked', 'unchecked', 'unchecked', 'unchecked', 'aside'])
   assert.equal(health.tone, 'warn')
   assert.match(health.text, /^Mostly fine: 1 of 6 free models answer \(4 not checked yet\), 1 set aside\.$/)
+})
+
+test('a crew folder with no free list of its own reads the one Botyard carries', async () => {
+  const folder = crew()
+  const answer = await readModels({ folder, agents: async () => AGENTS, now: NOW })
+  assert.equal(answer.freeListError, null)
+  assert.ok(answer.free.length > 0)
 })
 
 test('with every file missing the answer still stands, and says the free list is not there', async () => {
