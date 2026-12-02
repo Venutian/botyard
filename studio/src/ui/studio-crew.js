@@ -316,6 +316,7 @@ export function runScreen(r) {
     ['Started', `${esc(when(r.at))}${r.started ? `, ${esc(r.started.toLowerCase())}` : ''}${r.seconds != null ? `; took ${esc(duration(r.seconds))}` : ''}`],
     ['Used', `${tokens(r.tokens)} tokens${r.cached ? `, ${tokens(r.cached)} read from cache` : ''}${r.usd ? `; $${r.usd.toFixed(2)} at API prices` : ''}`],
     ...(r.model ? [['Model', esc(r.model)]] : []),
+    ...(r.sandbox ? [['Held', `<span class="${/^Not sandboxed/.test(r.sandbox) ? 'warn' : ''}">${esc(r.sandbox)}</span>`]] : []),
   ]
   return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     <div class="acts"><button class="btn" data-act="open-bot" data-id="${esc(r.botId)}">${esc(r.bot)}'s page</button></div>

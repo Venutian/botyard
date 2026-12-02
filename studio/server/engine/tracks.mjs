@@ -20,6 +20,7 @@ import { ownerOnly, ownerOrScript } from './caller.mjs'
 import { askText, ownerOf } from './card-kind.mjs'
 import { Refused, addComment, createCard, createJob, note, patchJob, settleCard } from './write.mjs'
 import { readFindings } from './findings.mjs'
+import { sandboxSettings } from './sandbox.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -600,6 +601,9 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     for (const [name, value] of Object.entries(inputs)) if (NAME.test(name) && typeof value !== 'object') env[envName(name)] = String(value).slice(0, VALUE_CHARS)
     const { command, args } = shellOf(step.command)
     const spec = { runId: row.id, command, args, cwd, env, promptFile: '', logFile: path.join(dir, 'log.ndjson'), resultFile: path.join(dir, 'result.json'), pidFile: path.join(dir, 'pid.json'), timeoutSec: step.timeoutSec, graceSec: 10 }
+    // A script step is the owner's own and runs as it is; a step that asks for a sandbox (a check: `sandbox: { network:
+    // "closed" }`) gets one, writing only its folder and the step's own.
+    if (step.sandbox && typeof step.sandbox === 'object') spec.sandbox = { ...sandboxSettings({ sandbox: step.sandbox }), dataDir, extraWrite: [dir] }
     fs.writeFileSync(path.join(dir, 'spec.json'), JSON.stringify(spec))
     io.startKeeper(path.join(dir, 'spec.json'))
     return { ...row, status: 'working', folder: dir, cwd, startedAt: iso(now) }
