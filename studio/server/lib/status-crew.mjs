@@ -1,6 +1,6 @@
 /**
  * The Status page's crew sections (docs/status.md): what the crew is doing now, does everything work, the
- * bots, what happened that you did not start, the week and the timers. Read from Botyard's own store
+ * bots, what happened that you did not start, the week (with its scoreboard, lib/scoreboard.mjs) and the timers. Read from Botyard's own store
  * (read-only), its health checklist and the timetable's state file, and given as blocks in the phone's
  * view format (src/ownView.ts), so the PC and the phone app draw the same sections.
  *
@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { places } from './home.mjs'
 import { storeFile } from '../engine/names.mjs'
+import { scoreboard, scoreboardBlock } from './scoreboard.mjs'
 
 const MIN = 60e3
 const HOUR = 3600e3
@@ -221,9 +222,10 @@ export function crewBlocks({ q, health, timers, own = [], now }) {
   const ok = perDay(q("select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status = 'succeeded' group by d", weekSince))
   const bad = perDay(q("select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status in ('failed','timed_out') and coalesce(error_code, '') <> 'pace_hold' group by d", weekSince))
   const done = perDay(q("select substr(completed_at, 1, 10) d, count(*) n from jobs where completed_at >= ? and status = 'done' group by d", weekSince))
+  blocks.push({ kind: 'heading', text: 'The last seven days' })
+  blocks.push(scoreboardBlock(scoreboard(q, t)))
   if (Object.keys(ok).length || Object.keys(done).length) {
     const failedWeek = days.reduce((s, d) => s + (bad[d] || 0), 0)
-    blocks.push({ kind: 'heading', text: 'The last seven days' })
     blocks.push(chart(days, 'Runs that finished well, a day', ok, `${failedWeek} failed or cut off in the week`))
     blocks.push(chart(days, 'Jobs finished, a day', done, ''))
   }

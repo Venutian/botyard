@@ -56,7 +56,7 @@ test('the crew sections come in page order, with the projects marked after the n
   const own = [{ kind: 'heading', text: 'Mine' }, { kind: 'text', text: 'from my page' }]
   const blocks = await crewStatus({ db: file, now: NOW, health: async () => health, timers: () => timers, own: async () => own })
   assert.deepEqual(kinds(blocks), ['hero', 'tiles', 'projects', '# Mine', 'text', '# Does everything work', 'tiles', 'rows', '# The crew', 'rows', 'table',
-    '# While nobody was watching, 24 hours', 'tiles', 'rows', 'fold', '# The last seven days', 'chart', 'chart', '# Timers', 'alerts', 'fold'])
+    '# While nobody was watching, 24 hours', 'tiles', 'rows', 'fold', '# The last seven days', 'tiles', 'chart', 'chart', '# Timers', 'alerts', 'fold'])
   assert.deepEqual(blocks[0], { kind: 'hero', label: 'Botyard now', value: 'Working: 1 run', tone: 'good', note: 'Builder' })
   const tiles = Object.fromEntries(blocks[1].items.map((t) => [t.label, t.value]))
   assert.deepEqual(tiles, { 'Running now': '1', 'Waiting to start': '1', Blocked: '1', 'Waiting for you': '1', 'Last finished run': '1 h ago' })
