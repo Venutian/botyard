@@ -169,6 +169,15 @@ class Moves(unittest.TestCase):
         self.assertEqual(self.switches(), [])
         self.assertIn('is resting after a 429', said)
 
+    def test_a_provider_whose_rest_is_over_is_not_held_back(self):
+        # free-rest.json keeps an entry only while its wait is still running, so a past time is not a
+        # resting provider and does not hold the builder on a model he is meant to leave.
+        with open(fb.RESTING, 'w') as f:
+            json.dump({'opencode': int(time.time()) - 60}, f)
+        bots, _ = self.run_it(GLM, DEEPSEEK, answers={DEEPSEEK, GLM})
+        self.assertEqual(len(bots.puts), 1)
+        self.assertEqual(len(self.switches()), 1)
+
     def test_an_idle_builder_is_not_moved_back_either(self):
         bots, _ = self.run_it(GLM, DEEPSEEK, runs=False, left=(DEEPSEEK, time.time() - 120),
                               answers={DEEPSEEK, GLM})
