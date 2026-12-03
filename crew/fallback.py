@@ -227,7 +227,8 @@ def try_resting():
 
 def read_json(path):
     try:
-        return json.load(open(path))
+        with open(path) as f:
+            return json.load(f)
     except (OSError, ValueError):
         return {}
 
@@ -237,12 +238,58 @@ def live_runs(agent):
             if r['status'] in ('queued', 'running')]
 
 
+# How long after the free builder left a model before he moves back to it on his own. A model set aside for
+# its limit is tried again two minutes later the first time (free-limits.py's STEPS), answers the one word it
+# is asked and wins as best model again, which moved him off a model that was answering and back to it two
+# minutes later: 35 "moved from" lines in one night's fallback.log, mostly in pairs two minutes apart
+# (19:30 to 19:32, 21:30 to 21:32, 22:31 to 22:33), each one re-running setup() and rewriting his settings
+# through the engine.
+MOVE_BACK = 30 * 60
+LEFT = botyard_home.state('free-left.json')
+# The providers resting after a 429 (free-runner.py's file): a model of theirs only fails a run.
+RESTING = botyard_home.state('free-rest.json')
+
+
+def providers_resting(now=None):
+    """The providers resting after a 429 now, as free-runner.py keeps them."""
+    now = time.time() if now is None else now
+    got = read_json(RESTING)
+    return {p for p, t in (got.items() if isinstance(got, dict) else []) if isinstance(t, (int, float)) and t > now}
+
+
+def left_recently(model, now=None):
+    """When the free builder last left `model`, when that was less than MOVE_BACK ago, else None: he is not
+    moved straight back to a model he has just left."""
+    now = time.time() if now is None else now
+    kept = read_json(LEFT)
+    when = kept.get(model) if isinstance(kept, dict) else None
+    return when if isinstance(when, (int, float)) and 0 < now - when < MOVE_BACK else None
+
+
+def note_left(model, now=None):
+    """Records that the free builder left `model` now, so he is not moved back to it at once. What is older
+    than the window is dropped: this file holds one line per model at most."""
+    now = int(time.time() if now is None else now)
+    kept = read_json(LEFT)
+    rows = {m: t for m, t in (kept.items() if isinstance(kept, dict) else [])
+            if isinstance(t, (int, float)) and 0 < now - t < MOVE_BACK}
+    rows[model] = now
+    with open(LEFT, 'w') as f:
+        json.dump(rows, f)
+
+
 def keep_free_builder_going():
     """The free builder starts each run on the best free model that answers. His model is asked only while
     he has a run, so an idle builder spends nothing; a set-aside model is tried again an hour later. A move
     onto a better model is made only once that model answers: one set aside, or resting with its wait still
     running, or one that does not answer, is not worth the rewrite of every bot's model it costs (1 December
-    2026: 35 "moved from" lines in one day, pairs two minutes apart)."""
+    2026: 35 "moved from" lines in one day, pairs two minutes apart).
+
+    The move itself is debounced (NGE-6023). A model set aside for its limit comes back within minutes, is
+    asked one word and answers, and wins as best model again, which moved him off a model that was
+    answering and back to it two minutes later, every two minutes all night. So he is never moved onto a
+    model that is set aside or whose provider is resting, and not back to one he left less than MOVE_BACK
+    ago unless the model he is on has stopped answering."""
     bots = setup()
     agent = next((a for a in call('GET', f'/companies/{COMPANY}/agents') if bots.BUILDER and a['name'] == bots.BUILDER), None)
     if not agent:
@@ -273,17 +320,32 @@ def keep_free_builder_going():
     # idle builder is never asked for it, and he spends nothing while he has no run. Free-out.json means
     # resting the way the rest of this codebase reads it: setup-bots.py:90 keeps an entry only while its
     # until is still in the future, and try_resting drops the entry once the model answers again, so a
-    # model whose wait is over is a model this builder may be moved onto.
-    aside = bots.free_aside()
-    if now and now not in aside and (want in aside or not free_works(bots, want)):
-        why = f'{want} is resting until ' + time.strftime('%d %b %H:%M', time.localtime(aside[want]['until'])) \
-            if want in aside else f'{want} does not answer'
+    # model whose wait is over is a model this builder may be moved onto. A provider resting after a 429
+    # (free-rest.json) is resting too: its models only fail a run until that rest is over.
+    aside, resting = bots.free_aside(), providers_resting()
+    if now and now not in aside and (want in aside or want.split('/')[0] in resting or not free_works(bots, want)):
+        if want in aside:
+            why = f'{want} is resting until ' + time.strftime('%d %b %H:%M', time.localtime(aside[want]['until']))
+        elif want.split('/')[0] in resting:
+            why = f'{want} is resting after a 429'
+        else:
+            why = f'{want} does not answer'
         print(f'The free builder stays on {now}: {why}')
+        return
+    # NGE-6023: a model set aside for its limit comes back within minutes, answers the one word it is asked
+    # and wins as best model again, which moved him off a model that was answering and back to it two
+    # minutes later. So he is not moved back to one he left less than MOVE_BACK ago unless the model he is
+    # on has stopped answering: set aside, or its own provider resting after a 429.
+    left = left_recently(want)
+    if left and now and now not in aside and now.split('/')[0] not in resting:
+        print(f'The free builder stays on {now}: {want} was left {int((time.time() - left) / 60)} minutes ago')
         return
     existing = {a['name']: a for a in call('GET', f'/companies/{COMPANY}/agents')}
     bots.put(next(b for b in bots.BOTS if b['name'] == bots.BUILDER), existing, existing.get(bots.LEAD or '', {}).get('id'))
     with open(SWITCHES, 'a') as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M')} the free builder moved from {now} to {want}\n")
+    if now:
+        note_left(now)
     # Only his next runs: a live run moves itself in free-runner.py, keeping its session.
     print(f'The free builder moves from {now} to {want}')
 
