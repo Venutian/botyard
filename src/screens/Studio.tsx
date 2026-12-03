@@ -185,6 +185,7 @@ const MAIN: Section[] = [
   { title: 'Runs', short: 'Every run, and why one failed', detail: 'Every run and why one failed; who did what', icon: 'activity', route: { name: 'runs' } },
 ];
 const MORE: Section[] = [
+  { title: 'Status', short: '', detail: 'What the crew is doing, where every project stands, and whether everything works', icon: 'check', route: { name: 'status' } },
   { title: 'Models', short: '', detail: 'Who runs on what, free models, and the week by bot', icon: 'chip', route: { name: 'models' } },
   { title: 'Tracks', short: '', detail: 'How each request moves step by step, what waits for you, and what it cost', icon: 'route', route: { name: 'tracks' } },
   { title: 'Launch', short: '', detail: 'Every product on every store and channel: where it stands, and what it waits on', icon: 'rocket', route: { name: 'launch' } },
@@ -193,6 +194,7 @@ const MORE: Section[] = [
   { title: 'Library', short: '', detail: 'Pictures, documents and files the crew made', icon: 'book', route: { name: 'library' } },
   { title: 'Connectors', short: '', detail: 'Services the crew may use, who may use each, and the sign-ins', icon: 'plug', route: { name: 'connectors' } },
   { title: 'Company', short: '', detail: 'Members and open invites', icon: 'people', route: { name: 'company' } },
+  { title: 'PC screen', short: '', detail: 'See the PC\'s screen, view only, after your fingerprint', icon: 'image', route: { name: 'screen' } },
   { title: 'Setup', short: '', detail: 'What the studio needs to run: free models, your AI sign-ins, keys', icon: 'sliders', route: { name: 'setup' } },
 ];
 
@@ -253,7 +255,7 @@ export function StudioScreen({ connection, nav }: { connection: Connection; nav:
   const [ownPages, setOwnPages] = useState<OwnPage[]>([]);
   useEffect(() => {
     let live = true;
-    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone)); }).catch(() => undefined);
+    getOwnPages(connection).then((r) => { if (live) setOwnPages((r?.pages ?? []).filter((p) => p.phone && !p.status)); }).catch(() => undefined);
     return () => { live = false; };
   }, [connection]);
 

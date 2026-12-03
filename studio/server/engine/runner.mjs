@@ -24,8 +24,12 @@ import { addComment, patchJob } from './write.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
-import { hiddenFor, limitsOf, maxRunsOf, runSettings } from './boundary.mjs'
+import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
+import { sandboxSettings } from './sandbox.mjs'
+import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
+import { guardRun } from './guard.mjs'
+import { forReplay } from './evals.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
 const run = promisify(execFile)
@@ -166,7 +170,9 @@ function openCodeSettings(scratch, env) {
   const mine = path.join(home, 'opencode')
   fs.mkdirSync(mine, { recursive: true })
   const source = path.join(env.XDG_CONFIG_HOME || path.join(env.HOME || os.homedir(), '.config'), 'opencode')
-  try { fs.cpSync(source, mine, { recursive: true, force: true }) } catch { /* the owner has no OpenCode settings */ }
+  // The settings are copied; their installed packages (tens of MB) are linked, not copied on every run.
+  try { fs.cpSync(source, mine, { recursive: true, force: true, filter: (from) => from !== path.join(source, 'node_modules') }) } catch { /* the owner has no OpenCode settings */ }
+  try { fs.symlinkSync(path.join(source, 'node_modules'), path.join(mine, 'node_modules')) } catch { /* none, or linked already */ }
   const file = path.join(mine, 'opencode.json')
   let had = {}
   try { had = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* none, or not JSON */ }
@@ -271,6 +277,7 @@ export function providerKeys(dataDir) {
 
 const limitOf = (agent) => Math.min(50, Math.max(1, Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1))
 const liveRuns = (store, where, ...params) => store.objects(`SELECT raw FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params)
+const liveCount = (store, where, ...params) => store.row(`SELECT COUNT(*) AS n FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params).n
 
 /** Why this wake cannot start now, or '' when it can. `skip` means it never will. */
 /** How many runs in a row may end well and leave nothing before the job is stopped (18 Nov: 20 such runs on one job). */
@@ -303,8 +310,11 @@ function hold(store, wake, agent, job, ctx = {}) {
   if (spinning(store, job)) return { spin: `The last ${MOST_EMPTY_RUNS} runs on this job left nothing` }
   if (agent.status === 'paused') return { wait: 'The bot is paused' }
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
-  if (liveRuns(store, 'job_id = ?', job.id).length) return { wait: 'A run is already going on this job' }
-  if (liveRuns(store, 'agent_id = ?', agent.id).length >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
+  if (liveCount(store, 'job_id = ?', job.id)) return { wait: 'A run is already going on this job' }
+  if (liveCount(store, 'agent_id = ?', agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
+  // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
+  const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
+  if (runaway) return { wait: runaway }
   // A budget pauses the work instead of only saying so (watch.mjs): the wake waits until the reason is gone.
   const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
   if (over) return { wait: over.why, budget: over }
@@ -325,8 +335,9 @@ function projectFolderMissing(store, job) {
 
 /** Everything a run needs on disk, and its row in the store. @returns the run */
 export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env } = {}) {
-  const agent = store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId)
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '')
+  // A replay (evals.mjs) runs with the instructions it names and may not push; every other run gets its bot as it is.
+  const agent = forReplay(store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId), job)
   const company = store.object('SELECT raw FROM company LIMIT 1') || {}
   // The session this bot left this job in is looked at before the folder is made: a folder that was removed and is cut again
   // is a new checkout, and the conversation about the old one would talk of files that are not there.
@@ -382,6 +393,9 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     HOME: env.HOME || (process.platform === 'win32' ? env.USERPROFILE : undefined), PATH: pathOf(env) || undefined, LANG: env.LANG || 'C.UTF-8', USER: env.USER, SHELL: env.SHELL, SSH_AUTH_SOCK: env.SSH_AUTH_SOCK, XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR, DISPLAY: env.DISPLAY, WAYLAND_DISPLAY: env.WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS,
     // Git wrapper configuration (read by crew/agy-bin/git).
     BOTYARD_GIT_ALLOW: env.BOTYARD_GIT_ALLOW, BOTYARD_GIT_MAIN_ONLY: env.BOTYARD_GIT_MAIN_ONLY,
+    // Who its commits are signed as: its first name and the yard's address, through the environment only, never a
+    // `git config` (git-identity.mjs). A bot's own settings may name another.
+    ...identityEnv(agent.name, yardIdentity({ env })),
     ...toolEnv,
     // A free-model bot gets the providers' keys the owner pasted on the setup page; its own variables win.
     ...(agent.adapterType === 'opencode_local' ? providerKeys(dataDir) : {}),
@@ -408,6 +422,8 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     timeoutSec: Number(config.timeoutSec) || DEFAULT_TIMEOUT_SEC, graceSec: Number(config.graceSec) || 15,
     // The run's boundary (boundary.mjs): what it may take, and what it must not see.
     limits: limitsOf(settings, config.limits), hide: hiddenFor({ dataDir, adapterType: agent.adapterType, agentName: agent.name, settings, home: runEnv.HOME }), bounded: settings.bounded !== false,
+    // Its sandbox (sandbox.mjs): the owner's settings, the bot's own, and this run's network ("closed" for a check).
+    sandbox: { ...sandboxSettings(settings, config.sandbox, agent.adapterType), ...(wake.payload?.network === 'closed' ? { network: 'closed' } : {}), adapterType: agent.adapterType, dataDir, extraRead: [instructionsOf(agent).file, ...shownTo({ settings, agentName: agent.name, home: runEnv.HOME })].filter(Boolean) },
     ...(bareOpenCode ? { refuseOn: FREE_REFUSED, refuseWhy: FREE_REFUSED_WHY } : {}),
   }
   const specFile = path.join(runDir, 'spec.json')
@@ -478,6 +494,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
     logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: log.stderr, updatedAt: iso(now),
+    // How the run was held (run-one.mjs): one line the map shows.
+    ...(result.sandbox ? { sandbox: result.sandbox } : {}),
   }
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', made.issueId)
   store.tx(() => {
@@ -564,7 +582,8 @@ export function cancelRun(store, runId, { dataDir, io = realIo } = {}) {
 /** How long a run may have no keeper and no result before it is called lost: the keeper needs a moment to start. */
 const LOST_AFTER_MS = 20_000
 
-export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env } = {}) {
+/** `stopped`: the owner's Pace is at Stop (pace.mjs), so no new run starts but the owner's own chats. */
+export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, stopped = false } = {}) {
   const report = { finished: [], started: [], skipped: [] }
   for (const made of liveRuns(store, "status = 'running'")) {
     const dir = path.join(runsDir(dataDir), made.id)
@@ -605,8 +624,9 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     }
     if (held.budget) { noteBudget(store, job, held.budget, now); (report.held ||= []).push({ id: wake.id, why: held.budget.why }) }
     if (held.wait) continue
+    if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
-    if (most > 0 && !job?.conversationAgentId && liveRuns(store, '1 = 1').length >= most) { report.waiting = (report.waiting || 0) + 1; continue }
+    if (most > 0 && !job?.conversationAgentId && liveCount(store, '1 = 1') >= most) { report.waiting = (report.waiting || 0) + 1; continue }
     if (job?.budgetHold) { const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id); delete fresh.budgetHold; store.put('jobs', fresh) }
     try {
       report.started.push(await startRun(store, wake, { dataDir, apiUrl, io, now, env }))

@@ -108,7 +108,7 @@ export function timeline(store, companyId, { now = Date.now() } = {}) {
   return { actors: [...actors.values()], spans, events, edges, pagination: { limit: 400, offset: 0, hasMore: false } }
 }
 
-const KIND_OF = (type = '') => (type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : type === 'application/pdf' || type.includes('document') ? 'document' : type.startsWith('text/') ? 'text' : 'file')
+const KIND_OF = (type = '') => (type.startsWith('image/') ? 'image' : type.startsWith('audio/') ? 'audio' : type.startsWith('video/') ? 'video' : type === 'application/pdf' || type.includes('document') ? 'document' : type.startsWith('text/') ? 'text' : 'file')
 const PAGE_MAX = 100
 
 /** What the crew made: every file on a job and every job document, newest first, a page at a time. */

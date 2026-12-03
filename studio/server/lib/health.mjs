@@ -16,6 +16,7 @@
  *   GET  /api/health/checks   the rows        POST /api/health/check   every probe again
  *   GET  /v1/health           the same rows, for the phone's door (read only)
  */
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -25,6 +26,9 @@ import { engineBase } from './engine.mjs'
 import { dataDir, places } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { storeFile } from '../engine/names.mjs'
+import { runSettings } from '../engine/boundary.mjs'
+import { probeFile, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
+import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -227,8 +231,78 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
   },
 })
 
+/**
+ * Whether bot runs are sandboxed (engine/sandbox.mjs): bubblewrap installed and able to start a sandbox here. Without
+ * it runs still work, as before, but can read and change everything the owner can: the row says so plainly.
+ */
+/**
+ * Runs of the last six hours that stopped saying their tool is not installed ('OpenCode is not installed, ...'): when
+ * the sandbox is on and the tool is there outside it, the sandbox hid it (2 Dec 2026: 113 free-model runs in 4.5 hours).
+ */
+export async function missingToolRuns(file, now = Date.now()) {
+  if (!file || !fs.existsSync(file)) return []
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const since = new Date(now - 6 * 3600_000).toISOString()
+    return db.prepare("SELECT error FROM runs WHERE status = 'failed' AND started_at >= ? AND error LIKE '%is not installed%'").all(since).map((r) => String(r.error))
+  } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())) } = {}) => ({
+  id: 'sandbox', title: 'Run sandbox',
+  run: async () => {
+    const title = 'Run sandbox'
+    const set = sandboxSettings(settings())
+    if (!set.on) return row('sandbox', title, 'needs_setup', 'Runs are not sandboxed: the sandbox is switched off in config/runs.json.', 'Remove "sandbox": { "on": false } from config/runs.json in Botyard\'s home.')
+    const got = check()
+    if (!got.ok) return row('sandbox', title, process.platform === 'linux' ? 'needs_setup' : 'not_checked', `Runs are NOT sandboxed: ${got.why}. Each bot can read and change everything you can.`, 'On Linux, install bubblewrap (sudo apt install bubblewrap, or your distribution\'s package), then check again.')
+    // Runs whose layout this machine's bubblewrap would not build ran as before: said here, with bubblewrap's reason.
+    const no = refused()
+    if (no.length) return row('sandbox', title, 'needs_setup', `Some runs are NOT sandboxed: bubblewrap cannot build their sandbox here (${no[0].why || 'no reason given'}), so they ran as before. ${no.length} layout${no.length === 1 ? '' : 's'} refused in the last day.`, 'Update bubblewrap, or check that unprivileged user namespaces are allowed on this computer, then check again.')
+    const gone = await lost()
+    if (gone.length >= 3) return row('sandbox', title, 'needs_setup', `${gone.length} runs in the last six hours stopped because a tool was "not installed" (${flat(gone[0], 90)}). When that tool is installed on this computer, the run's sandbox did not show it.`, 'Check that the tool runs in a shell here; if it does, its folder (or the folder its link points into) is missing from the sandbox: add it to "sandbox": { "read": [...] } in config/runs.json and tell Botyard\'s maintainers.')
+    return row('sandbox', title, 'ready', `Every run is held by bubblewrap: system read-only, home ${set.home === 'read' ? 'read-only' : 'hidden'}, keys hidden, network ${set.network} by default.${got.gvisor ? ` gVisor is installed${set.gvisor ? ' and used for runs with no network' : ' (switch it on with "gvisor": true)'}.` : ''}`)
+  },
+})
+
+/** Every project folder the store knows, read-only. */
+async function projectFolders(file) {
+  if (!fs.existsSync(file)) return []
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return db.prepare('SELECT cwd FROM project_workspaces').all().map((r) => r.cwd).filter(Boolean)
+  } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * No project repo signs commits as someone else (engine/git-identity.mjs): a repository's own user.name or user.email
+ * that differs from the yard's is what a bot's `git config` left there, and it changes who everyone in that repo
+ * commits as, the owner included. No AI: git's own config, read.
+ */
+export const gitIdentityProbe = ({ folders = () => projectFolders(storeFile(dataDir())), yard = () => yardIdentity() } = {}) => ({
+  id: 'git-identity', title: 'Commit identity of the project repos', ms: 10_000,
+  run: async () => {
+    const title = 'Commit identity of the project repos'
+    const who = yard()
+    if (!who.email && !who.name) return row('git-identity', title, 'not_checked', 'The yard has no commit identity: your global git user.name and user.email are not set.', 'Set them: git config --global user.name "Your Name" and git config --global user.email "you@example.com" (a GitHub no-reply address keeps yours private).')
+    const list = await folders()
+    const bad = driftedRepos(list, who)
+    const yardText = `${who.name || '(any name)'} <${who.email || 'any address'}>`
+    if (!bad.length) return row('git-identity', title, 'ready', `${list.length ? 'No project repo' : 'No project yet'} sets a commit identity other than the yard's, ${yardText}. Bots sign through their run's environment.`)
+    const differs = (b) => [b.name && who.name && b.name !== who.name ? `config user.name "${who.name}"` : '', b.email && who.email && b.email.toLowerCase() !== who.email.toLowerCase() ? `config user.email "${who.email}"` : ''].filter(Boolean)
+    const fix = bad.map((b) => differs(b).map((c) => `git -C ${b.repo} ${c}`).join(' && ')).join('; ')
+    return row('git-identity', title, 'needs_setup', `${bad.length} repo${bad.length === 1 ? '' : 's'} commit${bad.length === 1 ? 's' : ''} as someone else, for everyone working in ${bad.length === 1 ? 'it' : 'them'}: ${bad.map((b) => `${b.repo} (${b.name || who.name} <${b.email || who.email}>)`).join(', ')}. The yard's identity is ${yardText}.`, `Set it back: ${fix}. Bots never need a repo's user.* (they sign through their environment); a setting of a run's own goes in its worktree's config.`)
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), sandboxProbe(), gitIdentityProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

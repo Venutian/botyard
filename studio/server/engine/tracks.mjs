@@ -20,6 +20,9 @@ import { ownerOnly, ownerOrScript } from './caller.mjs'
 import { askText, ownerOf } from './card-kind.mjs'
 import { Refused, addComment, createCard, createJob, note, patchJob, settleCard } from './write.mjs'
 import { readFindings } from './findings.mjs'
+import { sandboxSettings } from './sandbox.mjs'
+import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
+import { traceStep } from './trace.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -53,6 +56,10 @@ const MOST_ROUNDS = 20
  * which blocks its request's job with the reason, for a person to decide.
  */
 const MAX_TRIES = 5
+/** A pull request on GitHub, as the land step leaves it. */
+const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
+/** How often a request delivered as a pull request asks GitHub whether it was merged. */
+const PR_LOOK_MS = 5 * 60_000
 const VALUE_CHARS = 20_000
 const LOST_AFTER_MS = 20_000
 // A bot step whose last run ended this long ago, with the job still open and no run going or held, was left open.
@@ -84,6 +91,19 @@ export const trackIo = {
       return true
     } catch (err) {
       return err?.code === 1 ? false : null
+    }
+  },
+  /**
+   * true when a pull request the land step opened (docs/issue-to-pr.md) was merged on GitHub, false when it is open
+   * or closed, null when gh cannot say. A squash merge leaves the commit out of main, so the pull request is asked.
+   */
+  async prMerged(url) {
+    if (!PR_URL.test(String(url || ''))) return null
+    try {
+      const out = await exec('gh', ['pr', 'view', url, '--json', 'state', '--jq', '.state'], { timeout: 60_000, env: { ...process.env, GH_PROMPT_DISABLED: '1' } })
+      return out.stdout.trim() === 'MERGED'
+    } catch {
+      return null
     }
   },
   /** The files a commit changes against where it left `branch`, or null when git cannot say. */
@@ -140,6 +160,17 @@ export function checkTrack(body = {}, { trackKeys = [], selfKey = '' } = {}) {
       if (step.kind === 'gate') throw new Refused(400, `Step "${id}": a gate always waits; it cannot run only for public work`)
       out.onlyFor = 'public'
     }
+    // A step for one setting of the track: `onlyIf: "land_review=owner"` runs it only when that input says so.
+    if (step.onlyIf !== undefined) {
+      const [name, value = ''] = String(step.onlyIf).split('=')
+      if (!NAME.test(name) || !known.includes(name)) throw new Refused(400, `Step "${id}": onlyIf names one of the track's inputs, as "name" or "name=value"`)
+      out.onlyIf = value ? `${name}=${words(value, 60)}` : name
+    }
+    // The look at the whole change before it lands (docs/diff-review.md): a gate shows the diff; a bot step reads it.
+    if (step.landReview) {
+      if (step.kind !== 'gate' && step.kind !== 'bot') throw new Refused(400, `Step "${id}": a look before landing is a gate or a bot step`)
+      out.landReview = true
+    }
     if (step.kind === 'bot') {
       if (!String(step.bot || '').trim()) throw new Refused(400, `Step "${id}" is a bot step: say which bot`)
       Object.assign(out, { bot: words(step.bot, 200).trim(), words: words(step.words, 40_000), ruling: Boolean(step.ruling) })
@@ -152,6 +183,10 @@ export function checkTrack(body = {}, { trackKeys = [], selfKey = '' } = {}) {
       Object.assign(out, { command: words(step.command, 4000), timeoutSec: Math.max(5, Math.min(24 * 3600, Number(step.timeoutSec) || 1800)) })
     }
     if (step.kind === 'gate') out.words = words(step.words, 4000)
+    if (step.retry !== undefined) {
+      if (step.kind === 'gate') throw new Refused(400, `Step "${id}" is a gate: it waits for a person and is never retried`)
+      out.retry = checkRetry(step.retry, `Step "${id}"`)
+    }
     if (step.kind === 'track') {
       const key = String(step.track || '')
       if (!key) throw new Refused(400, `Step "${id}" runs another track: say which`)
@@ -214,7 +249,9 @@ export function checkTrack(body = {}, { trackKeys = [], selfKey = '' } = {}) {
   if (lost.length) throw new Refused(400, `No line reaches ${lost.map((id) => `"${id}"`).join(', ')}`)
   const delivers = body.delivers === 'nothing' ? 'nothing' : 'change'
   const main = /^[\w][\w./-]{0,99}$/.test(String(body.main || '')) ? String(body.main) : 'main'
-  return { title: words(body.title, 200), description: words(body.description, 4000), inputs, ...(optional.length ? { optional } : {}), defaults, delivers, main, steps, lines }
+  // Retry rules by kind of step (journal.mjs): kept only when the track gives them, so a track saved before is the same shape.
+  const retry = checkTrackRetry(body.retry)
+  return { title: words(body.title, 200), description: words(body.description, 4000), inputs, ...(optional.length ? { optional } : {}), defaults, delivers, main, steps, lines, ...(retry ? { retry } : {}) }
 }
 
 const sameShape = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -277,15 +314,22 @@ export const SAMPLE_TRACK = {
  * or each request does; the request's words are the brief. Saved again with other defaults, sections or
  * rounds, it is the studio's own.
  */
+/** What the ruler is told when the studio has the ruler look at each change before it lands. */
+const LOOK_WORDS = 'The work passed its checks and is ready to land in main. Look at the whole change as the owner would: run `git diff main...<commit>` in the project\'s folder, read it against the brief, and read the test results. Then end with one verdict. VERDICT: PASS to land it as it is. VERDICT: FAIL to send it back to the builder, followed by one line per thing to change, each as `path:line: what to change` (the line as in the file after the change); these lines are the builder\'s next brief. VERDICT: STOP with the reason, to reject the work: nothing is merged and the request stops.'
+
 export const BUILD_TRACK = {
   key: 'build-check-land',
   title: 'Build, check, land',
   description: 'A bot builds, the tests run, another bot checks; work the public will see is also scored by the reviewer before it lands; a failed check or score goes back to the builder with its findings; the work is finished when it is in main.',
   inputs: ['builder', 'checker', 'lead'],
-  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark'],
+  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark', 'land_review'],
   // The ruling is the ruler's, a bot other than the one that checked, when the studio names one; else the lead's.
   // What counts as public: a project named here, a changed path starting with one of these, or a brief with this mark.
-  defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '' },
+  // A script whose keeper died with no answer (a restart of the PC) is tried again before its fail line is taken.
+  retry: { script: { attempts: 3, backoffSec: 30, factor: 2, on: 'error' } },
+  // land_review: who looks at the whole change before it lands: '' nobody (the passes are enough), "owner" (a card with the
+  // diff, answered by the owner or a standing rule) or "ruler" (the ruler reads the diff and approves, sends back or rejects).
+  defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '', land_review: '' },
   steps: [
     { id: 'brief', kind: 'script', title: 'Brief check', command: 'node "$BOTYARD_TRACK_TOOLS/brief.mjs"', leaves: ['brief'], timeoutSec: 60 },
     { id: 'write-brief', kind: 'bot', bot: '$lead', title: 'Write the brief', needs: ['words'], leaves: ['brief'], words: 'Turn this request into a brief the builder can work from, with every section the brief check named in its findings. Save it as the document `brief`.' },
@@ -295,7 +339,10 @@ export const BUILD_TRACK = {
     { id: 'rule', kind: 'bot', bot: '$ruler', orBot: '$lead', title: 'Ruling', ruling: true, needs: [], leaves: ['verdict'], words: 'A step failed past its rounds. You decide in the owner\'s place: read the findings and the work, then end with one verdict. VERDICT: PASS when the work is good enough as it is (it goes on to land). When the check or the scored review did not pass and you let the work land anyway, add a line WAIVER: what you waive (the check, the review, or both) and why; without that line the land step refuses it, and a waiver that does not name the review does not cover it. VERDICT: FAIL followed by your plan, when it can be fixed: the plan goes to the builder as its note, so name the commit to start from, what to change and how it will be proven. VERDICT: STOP with the reason, when it should not go on. VERDICT: ASK OWNER followed by the options and your pick, only when it needs the owner: a spend, deleting work that is not merged, a final store release, final art or a sign-in. Everything else you decide.' },
     { id: 'review', kind: 'bot', bot: '$reviewer', orBot: '$checker', title: 'Scored review', onlyFor: 'public', needs: ['brief', 'commit'], leaves: ['verdict'], words: 'This work will be seen by the public. Score it against the bar that matches what changed: the page bar for pages, the kit bar for store listings, art and marketing kits, the release bar for release notes and public releases. Look at the real result (screenshots at phone and desktop width for pages), not only the code. End with VERDICT: PASS or VERDICT: FAIL and, on a fail, each thing that must change.' },
     { id: 'owner', kind: 'gate', title: 'The owner decides', words: 'The ruler could not decide this one and asks you, with the options and the pick below.' },
-    { id: 'land', kind: 'script', title: 'Land in main', needs: ['commit'], leaves: ['commit'], command: 'node "$BOTYARD_TRACK_TOOLS/land.mjs"', timeoutSec: 3600 },
+    { id: 'look-rule', kind: 'bot', bot: '$ruler', orBot: '$lead', title: 'Ruler looks at the change', onlyIf: 'land_review=ruler', landReview: true, needs: ['brief', 'commit'], leaves: ['verdict'], words: LOOK_WORDS },
+    { id: 'look', kind: 'gate', title: 'Look at the change', onlyIf: 'land_review=owner', landReview: true, needs: ['commit'], words: 'The work passed its checks and is ready to land. Read the change, the test results and the brief, then approve and land it, send it back with comments on its lines, or reject it.' },
+    // Lands in main, or (deliver=pr, docs/issue-to-pr.md) opens a pull request and leaves its address.
+    { id: 'land', kind: 'script', title: 'Land in main', needs: ['commit'], leaves: ['commit', 'pr'], command: 'node "$BOTYARD_TRACK_TOOLS/land.mjs"', timeoutSec: 3600 },
   ],
   lines: [
     { from: 'brief', to: 'build', on: 'pass' }, { from: 'brief', to: 'write-brief', on: 'fail' },
@@ -303,11 +350,14 @@ export const BUILD_TRACK = {
     { from: 'build', to: 'tests', on: 'pass' }, { from: 'build', to: 'build', on: 'fail', rounds: 1, then: 'rule' },
     { from: 'tests', to: 'check', on: 'pass' }, { from: 'tests', to: 'build', on: 'fail', rounds: 2, then: 'rule' },
     { from: 'check', to: 'review', on: 'pass' }, { from: 'check', to: 'build', on: 'fail', rounds: 2, then: 'rule' },
-    { from: 'review', to: 'land', on: 'pass' }, { from: 'review', to: 'build', on: 'fail', rounds: 2, then: 'rule' },
+    { from: 'review', to: 'look-rule', on: 'pass' }, { from: 'review', to: 'build', on: 'fail', rounds: 2, then: 'rule' },
     // The ruler decides every failure past its rounds: PASS goes on, FAIL sends it back with his plan, STOP ends it,
     // and only ASK OWNER reaches the owner's gate.
     { from: 'rule', to: 'review', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 2, then: 'rule' }, { from: 'rule', to: 'owner', on: 'ask' },
     { from: 'owner', to: 'land', on: 'pass' },
+    // The look before landing, when the studio asks for one: the ruler's comments or the owner's go back to the builder.
+    { from: 'look-rule', to: 'look', on: 'pass' }, { from: 'look-rule', to: 'build', on: 'fail', rounds: 2, then: 'rule' },
+    { from: 'look', to: 'land', on: 'pass' },
     { from: 'land', to: 'build', on: 'fail', rounds: 1, then: 'rule' },
   ],
 }
@@ -327,6 +377,8 @@ export const RELEASE_TRACK = {
   optional: ['reviewer', 'ruler', 'lead', 'package', 'bundle', 'notes', 'rollout', 'watch_hours', 'watch_every_ms', 'live_every_ms', 'regions', 'features'],
   // regions: the countries it ships to, for the store-rules scan (US, GB, DE and SE when none are named); features: what
   // the app does that laws name (personal_data, subscriptions, kids, ai, ...). A failure past its rounds is the ruler's.
+  // The store calls are each kept under a key (release-lib.mjs once), so a retried upload or send is never had twice.
+  retry: { script: { attempts: 3, backoffSec: 60, factor: 2, on: 'error' } },
   defaults: { reviewer: '', ruler: '', lead: '', package: '', bundle: '', notes: '', rollout: '0.2', watch_hours: '20', watch_every_ms: '', live_every_ms: '', regions: '', features: '' },
   steps: [
     { id: 'build', kind: 'bot', bot: '$builder', title: 'Build the release', leaves: ['aab', 'version', 'build', 'ios_build'], words: 'Build this app\'s next release for the stores named below (Google Play when it has a package, the App Store when it has a bundle id). Raise the version and the build number above what each store already holds; commit that raise on this job\'s branch. Build the Android App Bundle (.aab) for release, signed with the app\'s upload key, and, when the app ships on iOS, the iOS build through the app\'s own cloud build, sending it to TestFlight. Leave in your last comment: AAB: <full path of the .aab on this computer>, VERSION: <version name>, BUILD: <build number / version code>, IOS_BUILD: <the iOS build number, or none>.' },
@@ -392,7 +444,17 @@ const tripOr404 = (store, id) => {
 }
 const putTrip = (store, trip, now) => store.put('trips', { ...trip, updatedAt: iso(now) })
 const putRequest = (store, request, now) => store.put('requests', { ...request, updatedAt: iso(now) })
-const putRow = (store, row, now) => store.put('trip_steps', { ...row, updatedAt: iso(now) })
+/** Write a try: the journal says what changed, and the step's span is kept (journal.mjs, trace.mjs). */
+function putRow(store, row, now) {
+  const before = store.row('SELECT status FROM trip_steps WHERE id = ?', row.id)?.status ?? null
+  store.put('trip_steps', { ...row, updatedAt: iso(now) })
+  if (before === row.status) return
+  journalRow(store, before, row, now)
+  try { traceStep(store, row, { cost: ['passed', 'failed', 'retried'].includes(row.status) ? costOfRow(store, row) : null }) } catch { /* a span is never worth a step */ }
+}
+/** A try that is not the step's own any more: dropped when the work went back, or tried again after it failed. */
+const NOT_LIVE = "'stale', 'retried'"
+
 const rowsOf = (store, tripId) => store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? ORDER BY created_at, try_number', tripId)
 
 function makeTrip(store, request, track, version, { parentTripId = null, parentStepRowId = null, inputs = {}, now }) {
@@ -456,7 +518,7 @@ export function valuesOf(store, trip) {
   return out
 }
 
-const latestRow = (store, tripId, stepId) => store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'stale' ORDER BY created_at DESC, try_number DESC LIMIT 1", tripId, stepId)[0] || null
+const latestRow = (store, tripId, stepId) => store.objects(`SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status NOT IN (${NOT_LIVE}) ORDER BY created_at DESC, try_number DESC LIMIT 1`, tripId, stepId)[0] || null
 
 function projectFolder(store, projectId) {
   if (!projectId) return ''
@@ -551,9 +613,17 @@ function shellOf(command) {
 
 const envName = (name) => `BOTYARD_IN_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 
+/** Whether a step's `onlyIf` holds: "name" is any value but '', off, no, 0 or false; "name=value" is that value. */
+export function onlyIfMet(onlyIf, inputs = {}) {
+  const [name, value = ''] = String(onlyIf || '').split('=')
+  const have = String(inputs[name] ?? '').trim().toLowerCase()
+  return value ? have === value.toLowerCase() : Boolean(have) && !['off', 'no', '0', 'false'].includes(have)
+}
+
 /** Start one step's try. Returns the row as it is now. */
 async function startStep(store, trip, request, version, step, row, values, { dataDir, io, now }) {
   const inputs = { ...values, ...(row.inputs || {}) }
+  if (step.onlyIf && !onlyIfMet(step.onlyIf, inputs)) return { ...row, status: 'passed', snapshot: { verdict: 'pass', leaves: {}, findings: '', summary: `Not run: ${step.onlyIf.replace('=', ' is not ')}`, skipped: true }, startedAt: iso(now), finishedAt: iso(now) }
   if (step.onlyFor === 'public') {
     const seen = await publicOf(store, request, version, inputs, io)
     if (!seen.public) return { ...row, status: 'passed', snapshot: { verdict: 'pass', leaves: {}, findings: '', summary: `Not run: ${seen.why}`, skipped: true }, startedAt: iso(now), finishedAt: iso(now) }
@@ -574,15 +644,20 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     const earlier = row.try > 1 && inputs.findings && (step.leaves || []).includes('commit') ? ownerJob(store, trip.id, step.id, bot.id, String(inputs.base || '')) : null
     if (earlier) {
       const said = `Sent back to you, round ${row.try}: a later step failed. Carry on in this same job, on this same branch and folder${inputs.base ? `, from commit ${String(inputs.base).slice(0, 40)}` : ''}. Fix each blocking item below and prove each one fixed; keep what already works. If an item is wrong, do not change code for it: write NO CHANGE NEEDED: <item> and the evidence. Close the job again with your closing lines.\n\n## Findings from the last check: fix these\n${words(inputs.findings, VALUE_CHARS)}${inputs.note ? `\n\n## The owner's note\n${words(inputs.note, VALUE_CHARS)}` : ''}\n\n<!-- botyard-send-back: ${row.try - 1} ${step.id} -->`
-      patchJob(store, earlier.id, { status: 'todo', comment: said }, { now, actor: ENGINE })
+      // Sent back once under the try's key: a restart before the try was saved does not write the round on it twice.
+      once(store, `${row.id}:send-back`, { tripId: trip.id, rowId: row.id, kind: 'send-back' }, () => { patchJob(store, earlier.id, { status: 'todo', comment: said }, { now, actor: ENGINE }); return { jobId: earlier.id } }, now)
       return { ...row, status: 'working', jobId: earlier.id, jobCode: earlier.identifier, botId: bot.id, sentBack: true, startedAt: iso(now) }
     }
-    const job = createJob(store, request.companyId, {
+    // The job is made once under the try's key: an engine that stopped before the try was saved finds it again.
+    const job = once(store, `${row.id}:job`, { tripId: trip.id, rowId: row.id, kind: 'job' }, () => {
+      const made = createJob(store, request.companyId, {
       title: `${request.title} · ${step.title}${row.try > 1 ? ` (round ${row.try})` : ''}`.slice(0, 500), description: `${botJobText(step, inputs)}\n\n${TRACK_MARK} ${trip.id}/${step.id}/${row.try}`,
       projectId: request.projectId, parentId: request.jobId, assigneeAgentId: bot.id, status: 'todo',
       ...(step.model ? { assigneeAdapterOverrides: { model: step.model } } : {}),
       ...(/^[\w][\w./-]{0,199}$/.test(String(inputs.base || '')) ? { baseRef: String(inputs.base) } : {}),
-    }, { now, actor: ENGINE })
+      }, { now, actor: ENGINE })
+      return { id: made.id, identifier: made.identifier }
+    }, now)
     return { ...row, status: 'working', jobId: job.id, jobCode: job.identifier, botId: bot.id, startedAt: iso(now) }
   }
   if (step.kind === 'script') {
@@ -596,12 +671,23 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     const env = {
       ...process.env, BOTYARD_STEP_OUT: path.join(dir, 'out.json'), BOTYARD_TRIP_ID: trip.id, BOTYARD_REQUEST_JOB: request.jobCode || request.jobId, BOTYARD_STEP_ID: step.id,
       BOTYARD_TRACK_TOOLS: TRACK_TOOLS, BOTYARD_PROJECT_FOLDER: projectFolder(store, request.projectId), BOTYARD_MAIN: version.main, BOTYARD_REQUEST_TITLE: request.title,
+      // The try's idempotency key, and the trip's file where a script keeps the side effects it already had (release-lib.mjs).
+      BOTYARD_STEP_KEY: `${trip.id}/${step.id}/${row.try}`, BOTYARD_EFFECTS: path.join(dataDir, 'trips', trip.id, 'effects.json'),
     }
     for (const [name, value] of Object.entries(inputs)) if (NAME.test(name) && typeof value !== 'object') env[envName(name)] = String(value).slice(0, VALUE_CHARS)
     const { command, args } = shellOf(step.command)
     const spec = { runId: row.id, command, args, cwd, env, promptFile: '', logFile: path.join(dir, 'log.ndjson'), resultFile: path.join(dir, 'result.json'), pidFile: path.join(dir, 'pid.json'), timeoutSec: step.timeoutSec, graceSec: 10 }
-    fs.writeFileSync(path.join(dir, 'spec.json'), JSON.stringify(spec))
-    io.startKeeper(path.join(dir, 'spec.json'))
+    // A script step is the owner's own and runs as it is; a step that asks for a sandbox (a check: `sandbox: { network:
+    // "closed" }`) gets one, writing only its folder and the step's own.
+    if (step.sandbox && typeof step.sandbox === 'object') spec.sandbox = { ...sandboxSettings({ sandbox: step.sandbox }), dataDir, extraWrite: [dir] }
+    // At most once: the start is kept before the keeper is, so a restart in between never starts the script twice.
+    // A keeper that never came up is a lost try, which the step's retry rule may try again.
+    const key = `${row.id}:script`
+    if (!store.row('SELECT key FROM effects WHERE key = ?', key)) {
+      fs.writeFileSync(path.join(dir, 'spec.json'), JSON.stringify(spec))
+      keepEffect(store, key, { tripId: trip.id, rowId: row.id, kind: 'script', result: { folder: dir } }, now)
+      io.startKeeper(path.join(dir, 'spec.json'))
+    }
     return { ...row, status: 'working', folder: dir, cwd, startedAt: iso(now) }
   }
   if (step.kind === 'gate') {
@@ -610,7 +696,7 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     const tried = store.rows('SELECT DISTINCT step_id FROM trip_steps WHERE trip_id = ?', trip.id).map((r) => r.step_id)
     const failedStep = store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND status = 'failed' ORDER BY created_at DESC LIMIT 1", trip.id)[0]?.stepId || ''
     const asked = gateCard(version, step, { ...row, beforeLeaves: before?.snapshot?.leaves || {}, tried, failedStep }, trip, request, inputs)
-    const card = openCardFor(store, request, trip, asked, now)
+    const card = once(store, `${row.id}:card`, { tripId: trip.id, rowId: row.id, kind: 'card' }, () => ({ id: openCardFor(store, request, trip, asked, now).id }), now)
     // The trip's own page asks the same question in the same words as the card.
     return { ...row, status: 'working', cardId: card.id, ask: { prompt: asked.payload.prompt, accept: asked.payload.acceptLabel, reject: asked.payload.rejectLabel }, startedAt: iso(now) }
   }
@@ -620,7 +706,7 @@ async function startStep(store, trip, request, version, step, row, values, { dat
   const innerVersion = versionOf(store, inner.id, inner.version)
   const missing = innerVersion.inputs.filter((n) => inputs[n] === undefined)
   if (missing.length) return { stuck: `Step "${step.id}" runs "${step.track}", which needs ${missing.join(', ')}` }
-  const child = makeTrip(store, request, inner, innerVersion, { parentTripId: trip.id, parentStepRowId: row.id, inputs, now })
+  const child = once(store, `${row.id}:trip`, { tripId: trip.id, rowId: row.id, kind: 'trip' }, () => ({ id: makeTrip(store, request, inner, innerVersion, { parentTripId: trip.id, parentStepRowId: row.id, inputs, now }).id }), now)
   return { ...row, status: 'working', childTripId: child.id, startedAt: iso(now) }
 }
 
@@ -656,6 +742,7 @@ const upper = (title) => (title ? title.charAt(0).toUpperCase() + title.slice(1)
  * and a no stops the request. Otherwise a yes goes on and a no sends the work back to the step before the gate.
  */
 export function gateCard(version, step, row, trip, request, inputs) {
+  if (step.landReview && commitIn(inputs.commit) && !inputs.findings) return lookCard(version, step, row, trip, request, inputs)
   const order = version.steps.map((s) => s.id)
   const at = order.indexOf(step.id)
   const before = at > 0 ? version.steps[at - 1] : null
@@ -705,6 +792,44 @@ export function gateCard(version, step, row, trip, request, inputs) {
   }
 }
 
+/**
+ * The card at the look before landing: the whole change waits for a yes. It is a card about merging finished work
+ * (`merge`), so a standing rule for that kind answers it as it answers any other; it has no default, so it never
+ * answers itself after a day. Yes lands it; no sends it back to the step that made it with the reason (the comments
+ * on its lines, from the review sheet); rejecting it stops the request (answerGate's `stop`).
+ */
+export function lookCard(version, step, row, trip, request, inputs) {
+  const at = version.steps.findIndex((s) => s.id === step.id)
+  const maker = version.steps.slice(0, at).filter((s) => s.leaves.includes('commit')).at(-1)
+  const commit = commitIn(inputs.commit)
+  const yes = { label: 'Approve and land', act: 'pass' }
+  const no = maker ? { label: `Send back to ${lower(maker.title)}`, act: 'back', backTo: maker.id } : { label: 'Send back', act: 'back' }
+  const prompt = [
+    step.words || 'The work is ready to land.',
+    `Commit ${commit.slice(0, 12)} into ${version.main || 'main'}.`,
+    `${yes.label}: it is merged into ${version.main || 'main'} now. Not pushed.\n${no.label}: your reason and line comments are its next brief.\nReject: the request stops and nothing is merged.`,
+  ].join('\n\n')
+  return {
+    kind: 'request_confirmation', title: `Ready to land: ${[request.jobCode, request.title].filter(Boolean).join(' ')}`.slice(0, 500), summary: prompt.slice(0, 4000),
+    decisionKind: 'merge', continuationPolicy: 'none', idempotencyKey: `trip-step:${row.id}`,
+    payload: { tripId: trip.id, stepId: step.id, rowId: row.id, prompt: prompt.slice(0, 4000), acceptLabel: yes.label, rejectLabel: no.label, yes, no, findings: '', diffReview: { tripId: trip.id, commit } },
+  }
+}
+
+/**
+ * Line comments as the note work goes back with: one line each, `path:line: what to change`, under the reviewer's
+ * own words. Comments that name no file or say nothing are left out.
+ */
+export function commentsNote(comments = [], said = '') {
+  const lines = (Array.isArray(comments) ? comments : []).slice(0, 200).map((c) => {
+    const file = String(c?.path || '').replace(/[\r\n]/g, '').slice(0, 300)
+    const line = Number.isInteger(Number(c?.line)) && Number(c.line) > 0 ? Number(c.line) : 0
+    const text = words(c?.text, 2000).replace(/\s+/g, ' ').trim()
+    return file && text ? `- ${file}${line ? `:${line}` : ''}${c?.side === 'old' ? ' (before the change)' : ''}: ${text}` : ''
+  }).filter(Boolean)
+  return [String(said || '').trim(), lines.length ? `## Comments on the change\n${lines.join('\n')}` : ''].filter(Boolean).join('\n\n')
+}
+
 /** A ruling's explicit waiver, in its own words: a line "WAIVER: what is waived and why". '' when it has none. */
 export function waiverIn(text) {
   const found = /^\s*[*_`#>-]*\s*waiver[*_`]*\s*:\s*[*_`]*\s*(.+?)\s*$/im.exec(String(text || ''))
@@ -724,7 +849,7 @@ function standingWaiver(store, trip, version) {
 /** A step that lands work in main: the land tool's script. Only this step is guarded. */
 const landsWork = (step) => step?.kind !== 'bot' && /land\.mjs/.test(step?.command || '')
 /** A check: a bot step that gives a verdict and is neither the ruling nor the scored review. */
-const isCheck = (step) => step?.kind === 'bot' && !step.ruling && step.onlyFor !== 'public' && (step.id === 'check' || (step.leaves || []).includes('verdict'))
+const isCheck = (step) => step?.kind === 'bot' && !step.ruling && !step.landReview && step.onlyFor !== 'public' && (step.id === 'check' || (step.leaves || []).includes('verdict'))
 
 /**
  * The land step's own guard (docs/tracks.md, "Nothing lands without its passes"). Work is merged only when
@@ -919,7 +1044,8 @@ async function pollStep(store, step, row, { io, now }) {
     const said = left('verdict') || left('outcome')
     const read = said ? verdictOf(said) || 'fail' : step.ruling || step.leaves.includes('verdict') ? 'fail' : 'pass'
     // ASK OWNER and STOP are a ruler's answers; from any other step they are a fail.
-    let verdict = ['ask', 'stop'].includes(read) && !step.ruling ? 'fail' : read
+    // A look before landing may reject the work (STOP); it never asks the owner.
+    let verdict = ['ask', 'stop'].includes(read) && !step.ruling && !(step.landReview && read === 'stop') ? 'fail' : read
     // A check's finding blocks only with its proof (findings.mjs): a FAIL that proves none of its items is read as notes.
     // Only a FAIL the bot itself said (its verdict document or VERDICT line) is read so; a check that said no verdict
     // stays a fail, and the track's fail line decides.
@@ -953,7 +1079,7 @@ async function pollStep(store, step, row, { io, now }) {
     if (!result) {
       const pid = readJson(path.join(row.folder, 'pid.json'))?.keeper
       if (io.alive(pid) || now - Date.parse(row.startedAt) < LOST_AFTER_MS) return null
-      return { verdict: 'fail', findings: 'The script\'s keeper stopped without leaving a result' }
+      return { verdict: 'fail', findings: 'The script\'s keeper stopped without leaving a result', error: 'lost' }
     }
     const out = readJson(path.join(row.folder, 'out.json')) || {}
     const said = out.verdict ? verdictOf(out.verdict) : null
@@ -967,7 +1093,7 @@ async function pollStep(store, step, row, { io, now }) {
     const stdout = tailOf(path.join(row.folder, 'log.ndjson'), 'stdout')
     const stderr = tailOf(path.join(row.folder, 'log.ndjson'), 'stderr')
     const findings = verdict === 'fail' ? words(out.findings || [result.timedOut ? `Stopped at its time limit of ${step.timeoutSec} s.` : `Ended with code ${result.exitCode}.`, stderr, stdout].filter(Boolean).join('\n'), VALUE_CHARS) : ''
-    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode }
+    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode, ...(result.timedOut ? { error: 'timeout' } : {}) }
   }
   if (step.kind === 'gate') {
     const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
@@ -979,6 +1105,7 @@ async function pollStep(store, step, row, { io, now }) {
     }
     const reason = card.result?.reason || ''
     if (no?.act === 'stop') return { verdict: 'fail', leaves: {}, findings: reason || 'The owner stopped it at the gate', gate: { stop: true } }
+    if (no?.act === 'back' && no.backTo) return { verdict: 'fail', leaves: {}, findings: reason || 'Sent back at the look before landing', gate: { backTo: no.backTo } }
     return { verdict: 'fail', leaves: {}, findings: reason || 'The owner said no at the gate', gateNo: true }
   }
   const child = store.object('SELECT raw FROM trips WHERE id = ?', row.childTripId)
@@ -997,22 +1124,7 @@ async function pollStep(store, step, row, { io, now }) {
 function goTo(store, trip, version, target, handoff, now) {
   const order = new Map(version.steps.map((s, n) => [s.id, n]))
   for (const row of rowsOf(store, trip.id)) {
-    if (row.status !== 'stale' && order.get(row.stepId) >= order.get(target)) {
-      // A job still working on a step that starts over is let go of.
-      if (row.status === 'working' && row.jobId) {
-        const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
-        if (job && !['done', 'cancelled'].includes(job.status)) patchJob(store, job.id, { status: 'cancelled' }, { now, actor: ENGINE })
-      }
-      if (row.status === 'working' && row.cardId) {
-        const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
-        if (card?.status === 'pending') store.put('cards', { ...card, status: 'cancelled', result: { outcome: 'withdrawn' }, resolvedAt: iso(now), updatedAt: iso(now) }, { position: store.row('SELECT position FROM cards WHERE id = ?', card.id).position })
-      }
-      if (row.status === 'working' && row.childTripId) {
-        const child = store.object('SELECT raw FROM trips WHERE id = ?', row.childTripId)
-        if (child && MOVING.includes(child.status)) putTrip(store, { ...child, status: 'stopped', reason: 'Its step started over', endedAt: iso(now) }, now)
-      }
-      putRow(store, { ...row, status: 'stale', staleAt: iso(now) }, now)
-    }
+    if (row.status !== 'stale' && row.status !== 'retried' && order.get(row.stepId) >= order.get(target)) letGo(store, row, now)
   }
   // A step that makes a commit goes on from the last one a passing try of it left, whoever sent the work back.
   const step = version.steps.find((s) => s.id === target)
@@ -1020,11 +1132,37 @@ function goTo(store, trip, version, target, handoff, now) {
   return { ...trip, current: target, handoff: { step: target, ...handoff, ...(base ? { base } : {}) } }
 }
 
+/** A try that will not be read any more: the job, card or inner trip still at work on it is let go of, and it is dropped. */
+function letGo(store, row, now) {
+  // A job still working on a step that starts over is let go of.
+  if (row.status === 'working' && row.jobId) {
+    const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
+    if (job && !['done', 'cancelled'].includes(job.status)) patchJob(store, job.id, { status: 'cancelled' }, { now, actor: ENGINE })
+  }
+  if (row.status === 'working' && row.cardId) {
+    const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
+    if (card?.status === 'pending') store.put('cards', { ...card, status: 'cancelled', result: { outcome: 'withdrawn' }, resolvedAt: iso(now), updatedAt: iso(now) }, { position: store.row('SELECT position FROM cards WHERE id = ?', card.id).position })
+  }
+  if (row.status === 'working' && row.childTripId) {
+    const child = store.object('SELECT raw FROM trips WHERE id = ?', row.childTripId)
+    if (child && MOVING.includes(child.status)) putTrip(store, { ...child, status: 'stopped', reason: 'Its step started over', endedAt: iso(now) }, now)
+  }
+  putRow(store, { ...row, status: 'stale', staleAt: iso(now) }, now)
+}
+
+/**
+ * A trip that stops: what is still at work or waiting is let go of; every try that ended keeps what it left, so a
+ * replay from a later step reads it and nothing before that step runs again.
+ */
+function letGoOfAll(store, trip, now) {
+  for (const row of rowsOf(store, trip.id)) if (row.status === 'working' || row.status === 'waiting') letGo(store, row, now)
+}
+
 /** A trip that ends here: every step at work is let go of, the request is stopped, and the reason is kept. */
 function stopped(store, trip, version, reason, now) {
-  const after = goTo(store, trip, version, version.steps[0].id, {}, now)
+  letGoOfAll(store, trip, now)
   if (!trip.parentTripId) putRequest(store, { ...requestOr404(store, trip.requestId), status: 'stopped' }, now)
-  return { ...after, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
+  return { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
 }
 
 /**
@@ -1060,7 +1198,7 @@ function route(store, trip, version, step, row, outcome, now) {
     const reason = row.snapshot.findings || 'Not landed'
     const target = version.steps.find((s) => s.id === refused.reviewStep)?.id || version.steps.find((s) => s.ruling)?.id
     if (!target) return { ...trip, status: 'stuck', reason: words(reason, 500) }
-    const tries = store.row('SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ?', trip.id, target).n
+    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, target).n
     if (tries >= (Number(version.maxTries) || MAX_TRIES)) return { ...trip, status: 'stuck', reason: words(`${reason.split('\n')[0]} "${target}" was already tried ${tries} times.`, 500) }
     return goTo(store, trip, version, target, refused.reviewStep === target ? {} : { findings: reason }, now)
   }
@@ -1083,7 +1221,7 @@ function route(store, trip, version, step, row, outcome, now) {
   // Going back to a step tried as often as a trip may: the trip stops trying and waits for a person.
   if (outcome === 'fail' && order.indexOf(line.to) <= order.indexOf(step.id)) {
     const most = Number(version.maxTries) || MAX_TRIES
-    const tries = store.row('SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ?', trip.id, line.to).n
+    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, line.to).n
     if (tries >= most) return { ...trip, status: 'stuck', reason: words(`"${line.to}" was tried ${tries} times and "${step.id}" still failed: ${findings}`, 500) }
   }
   const back = outcome === 'fail' && order.indexOf(line.to) <= order.indexOf(step.id) && line.rounds
@@ -1106,13 +1244,18 @@ async function endTrip(store, trip, version, { io, now }) {
   if (version.delivers === 'nothing') return finish(store, trip, request, now)
   const values = valuesOf(store, trip)
   if (!values.commit) return { ...trip, status: 'stuck', reason: 'The track ended but no step left a commit: a request that delivers a change is finished only when its commit is in main' }
-  return checkMain(store, { ...trip, status: 'not-in-main', commit: String(values.commit), repo: String(values.repo || projectFolder(store, request.projectId) || '') }, request, version, { io, now })
+  return checkMain(store, { ...trip, status: 'not-in-main', commit: String(values.commit), repo: String(values.repo || projectFolder(store, request.projectId) || ''), ...(PR_URL.test(String(values.pr || '')) ? { pr: String(values.pr) } : {}) }, request, version, { io, now })
 }
 
 async function checkMain(store, trip, request, version, { io, now }) {
   if (!trip.repo) return { ...trip, status: 'stuck', reason: 'The project has no folder to look for its main branch in' }
   const there = await io.inMain(trip.repo, trip.commit, version.main)
   if (there === true) return finish(store, trip, request, now)
+  // Delivered as a pull request: it is finished when the pull request is merged, whichever way GitHub merged it.
+  if (trip.pr && io.prMerged && !(now - (Date.parse(trip.prCheckedAt || '') || 0) < PR_LOOK_MS)) {
+    if (await io.prMerged(trip.pr) === true) return finish(store, trip, request, now)
+    trip = { ...trip, prCheckedAt: iso(now) }
+  }
   if (request.status !== 'not-in-main') putRequest(store, { ...request, status: 'not-in-main' }, now)
   return { ...trip, status: 'not-in-main', checkedAt: iso(now), reason: there === false ? `Commit ${trip.commit.slice(0, 12)} is not in ${version.main} yet` : `git could not say whether ${trip.commit.slice(0, 12)} is in ${version.main}` }
 }
@@ -1127,6 +1270,8 @@ function finish(store, trip, request, now) {
     const step = versionOf(store, trip.trackId, trip.version)?.steps.find((s) => s.id === row.stepId)
     const old = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!step?.leaves.includes('commit') || old?.status !== 'done') continue
+    if (effectOf(store, `${row.id}:superseded`)) continue
+    keepEffect(store, `${row.id}:superseded`, { tripId: trip.id, rowId: row.id, kind: 'comment', result: { jobId: old.id } }, now)
     addComment(store, old.id, { body: `Superseded: a later round of this request landed in ${trip.commit ? `main (${String(trip.commit).slice(0, 12)})` : 'main'}. This round's branch is kept as it is.` }, { now, actor: ENGINE, quiet: true })
     patchJob(store, old.id, { status: 'cancelled' }, { now, actor: ENGINE })
   }
@@ -1154,7 +1299,7 @@ async function moveTrip(store, tripId, ctx) {
   const step = version.steps.find((s) => s.id === trip.current)
   let row = latestRow(store, trip.id, step.id)
   if (!row) {
-    const tries = store.row('SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ?', trip.id, step.id).n
+    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, step.id).n
     const handed = trip.handoff?.step === step.id ? trip.handoff : {}
     const inputs = {}
     for (const name of HANDED) if (handed[name]) inputs[name] = words(handed[name], VALUE_CHARS)
@@ -1164,6 +1309,8 @@ async function moveTrip(store, tripId, ctx) {
     trip = tripOr404(store, trip.id)
   }
   if (row.status === 'waiting') {
+    // A try that is a retry waits out its backoff.
+    if (row.notBefore && Date.parse(row.notBefore) > now) return false
     const values = valuesOf(store, trip)
     const missing = step.needs.filter((n) => values[n] === undefined && row.inputs?.[n] === undefined)
     if (missing.length) {
@@ -1193,13 +1340,21 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'working') {
     const result = await pollStep(store, step, row, ctx)
     if (!result) return false
-    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}) }
+    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
+    if (step.kind === 'script' && row.folder) takeScriptEffects(store, path.join(path.dirname(row.folder), 'effects.json'), { tripId: trip.id, rowId: row.id }, now)
+    // A failure the step's retry rule covers is tried again after its backoff, as the same round, before any line is taken.
+    const again = row.status === 'failed' ? retryAfter(version, step, row, now) : null
+    if (again) {
+      putRow(store, { ...row, status: 'retried', retry: { attempt: again.attempt, waitSec: again.waitSec } }, now)
+      putRow(store, { id: randomUUID(), tripId: trip.id, requestId: request.id, stepId: step.id, kind: step.kind, title: step.title, try: row.try, attempt: again.attempt, notBefore: again.notBefore, status: 'waiting', inputs: row.inputs || {}, snapshot: null, createdAt: iso(now) }, now)
+      return false
+    }
     putRow(store, row, now)
     if (step.onlyFor === 'public') recordReview(store, request, trip, step, row, now)
   }
   // The step has ended (now, or before a restart came between): take its line.
-  const outcome = row.status === 'passed' ? 'pass' : step.ruling && ['ask', 'stop'].includes(row.snapshot?.verdict) ? row.snapshot.verdict : 'fail'
+  const outcome = row.status === 'passed' ? 'pass' : step.ruling && ['ask', 'stop'].includes(row.snapshot?.verdict) ? row.snapshot.verdict : step.landReview && row.snapshot?.verdict === 'stop' ? 'stop' : 'fail'
   let next = route(store, trip, version, step, row, outcome, now)
   if (next.ended) { delete next.ended; next = await endTrip(store, next, version, ctx) }
   putTrip(store, next, now)
@@ -1242,13 +1397,13 @@ export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(
  */
 export function settleLeftovers(store, { now = Date.now() } = {}) {
   const settled = []
-  const ended = store.objects("SELECT ts.raw AS raw FROM trip_steps ts JOIN jobs j ON j.id = ts.job_id WHERE ts.status IN ('passed', 'failed', 'stale') AND j.status NOT IN ('done', 'cancelled')")
+  const ended = store.objects("SELECT ts.raw AS raw FROM trip_steps ts JOIN jobs j ON j.id = ts.job_id WHERE ts.status IN ('passed', 'failed', 'stale', 'retried') AND j.status NOT IN ('done', 'cancelled')")
   for (const row of ended) {
     const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!job || ['done', 'cancelled'].includes(job.status)) continue
     // A job sent back for another round is at work again under a newer try: it is not left over.
     if (store.row("SELECT id FROM trip_steps WHERE job_id = ? AND status IN ('working', 'waiting') LIMIT 1", job.id)) continue
-    const why = row.status === 'passed' ? 'its round passed' : row.status === 'stale' ? 'the work went back to an earlier step' : `its round ended NOT MET${row.snapshot?.findings ? `: ${words(String(row.snapshot.findings).split('\n')[0], 300)}` : ''}`
+    const why = row.status === 'passed' ? 'its round passed' : row.status === 'retried' ? 'the step is being tried again' : row.status === 'stale' ? 'the work went back to an earlier step' : `its round ended NOT MET${row.snapshot?.findings ? `: ${words(String(row.snapshot.findings).split('\n')[0], 300)}` : ''}`
     addComment(store, job.id, { body: `Closed by the track: ${why}. The track goes on in a later round or step; this job holds nothing more to do.` }, { now, actor: ENGINE, quiet: true })
     patchJob(store, job.id, { status: 'cancelled' }, { now, actor: ENGINE })
     settled.push(job.identifier)
@@ -1300,10 +1455,9 @@ export function stopTrip(store, tripId, { now = Date.now(), actor, reason = '' }
   ownerOnly(actor, 'stops a trip')
   const trip = tripOr404(store, tripId)
   if (['done', 'stopped'].includes(trip.status)) throw new Refused(409, `This trip is already ${trip.status}`)
-  const version = versionOf(store, trip.trackId, trip.version)
-  // Every step still working is let go of, as on a rerun from the first step, but nothing starts again.
-  const after = goTo(store, trip, version, version.steps[0].id, {}, now)
-  putTrip(store, { ...after, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500) || 'Stopped by the owner', endedAt: iso(now) }, now)
+  // Every step still working is let go of and nothing starts again; what the steps that ended left is kept for a replay.
+  letGoOfAll(store, trip, now)
+  putTrip(store, { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500) || 'Stopped by the owner', endedAt: iso(now) }, now)
   if (!trip.parentTripId) {
     const request = requestOr404(store, trip.requestId)
     putRequest(store, { ...request, status: 'stopped' }, now)
@@ -1327,6 +1481,7 @@ export function rerunTrip(store, tripId, body = {}, { now = Date.now(), actor } 
   const found = words(body.findings, VALUE_CHARS)
   const next = goTo(store, trip, version, step.id, { ...(said ? { note: said } : {}), ...(found ? { findings: found } : {}) }, now)
   putTrip(store, { ...next, status: 'running', reason: '', endedAt: null, pausedAt: null, reruns: (trip.reruns || 0) + 1 }, now)
+  journal(store, { tripId: trip.id, stepId: step.id }, 'replayed', { from: trip.status, note: said || '', by: actor?.agent ? { agent: actor.agent } : { user: actor?.user || '' } }, now)
   if (reopened && !trip.parentTripId) {
     const request = requestOr404(store, trip.requestId)
     if (request.status !== 'working') putRequest(store, { ...request, status: 'working', finishedAt: null }, now)
@@ -1334,6 +1489,20 @@ export function rerunTrip(store, tripId, body = {}, { now = Date.now(), actor } 
     if (job && ['done', 'cancelled', 'blocked'].includes(job.status)) patchJob(store, job.id, { status: 'in_progress' }, { now, actor: ENGINE })
   }
   return tripOr404(store, tripId)
+}
+
+/**
+ * Replay a request from a step: its newest trip runs again from there (a failed, stuck or stopped one opens again),
+ * keeping what every step before it left, so nothing before it runs or is paid for again, and no side effect of a
+ * step before it is had twice. Named by the request, or by its job (LH-12).
+ */
+export function replayRequest(store, ref, body = {}, ctx = {}) {
+  const request = store.object('SELECT raw FROM requests WHERE id = ?', ref)
+    || store.object('SELECT r.raw AS raw FROM requests r JOIN jobs j ON j.id = r.job_id WHERE j.id = ? OR j.identifier = ? ORDER BY r.created_at DESC LIMIT 1', ref, ref)
+  if (!request) throw new Refused(404, 'Request not found')
+  const trip = store.objects('SELECT raw FROM trips WHERE request_id = ? AND parent_trip_id IS NULL ORDER BY created_at DESC LIMIT 1', request.id)[0]
+  if (!trip) throw new Refused(409, 'This request has no trip to replay')
+  return rerunTrip(store, trip.id, body, ctx)
 }
 
 /**
@@ -1350,6 +1519,16 @@ export function answerGate(store, tripId, body = {}, { now = Date.now(), actor }
   const request = requestOr404(store, trip.requestId)
   const order = version.steps.map((s) => s.id)
   let action = String(body.action || '')
+  // Comments on lines of the change go with the work as part of the note.
+  if (Array.isArray(body.comments) && body.comments.length) body = { ...body, note: commentsNote(body.comments, body.note) }
+  if (action === 'stop') {
+    // Reject: the request stops here and nothing is merged.
+    const said = words(body.note, VALUE_CHARS).trim() || 'Rejected at the gate'
+    settleCard(store, request.jobId, row.cardId, 'reject', { reason: said }, { now, actor })
+    putRow(store, { ...row, status: 'failed', snapshot: { verdict: 'fail', leaves: {}, findings: said, gate: { stop: true } }, finishedAt: iso(now) }, now)
+    putTrip(store, stopped(store, tripOr404(store, tripId), version, said, now), now)
+    return tripOr404(store, tripId)
+  }
   if (action === 'approve' || (action === 'answer' && body.yes === true)) {
     settleCard(store, request.jobId, row.cardId, 'accept', {}, { now, actor })
     return tripOr404(store, tripId)
@@ -1364,14 +1543,17 @@ export function answerGate(store, tripId, body = {}, { now = Date.now(), actor }
     body = { ...body, action: 'context' }
     action = 'context'
   }
-  if (action !== 'back' && action !== 'context') throw new Refused(400, 'At a gate: approve, answer (yes or no, as the card says), back (to a step, with a note) or context (a note, and the step before the gate runs again)')
+  if (action !== 'back' && action !== 'context') throw new Refused(400, 'At a gate: approve, answer (yes or no, as the card says), back (to a step, with a note or line comments), context (a note, and the step before the gate runs again) or stop (reject it)')
   const said = words(body.note, VALUE_CHARS).trim()
   if (!said) throw new Refused(400, 'Say what to change: a note goes with the work')
-  const to = action === 'context' ? body.to || order[order.indexOf(step.id) - 1] : body.to
+  // At the look before landing, "back" with no step named goes to the step that made the work, as its card says.
+  const backTo = step.landReview ? store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)?.payload?.no?.backTo : ''
+  const to = action === 'context' ? body.to || order[order.indexOf(step.id) - 1] : body.to || backTo
   if (!order.includes(to) || order.indexOf(to) >= order.indexOf(step.id)) throw new Refused(400, `Send the work back to a step before the gate: ${order.slice(0, order.indexOf(step.id)).join(', ') || 'there is none'}`)
   settleCard(store, request.jobId, row.cardId, 'reject', { reason: said }, { now, actor })
   putRow(store, { ...row, status: 'failed', snapshot: { verdict: 'fail', leaves: {}, findings: said, sentBackTo: to, ...(/^[\w-]{1,80}$/.test(String(body.reviewId || '')) ? { reviewId: String(body.reviewId) } : {}) }, finishedAt: iso(now) }, now)
-  const next = goTo(store, tripOr404(store, tripId), version, to, { note: said }, now)
+  // Work sent back from a look at the change goes back as findings, so the builder carries on in its own job and branch.
+  const next = goTo(store, tripOr404(store, tripId), version, to, step.landReview && action === 'back' ? { findings: said } : { note: said }, now)
   putTrip(store, { ...next, status: 'running' }, now)
   return tripOr404(store, tripId)
 }
@@ -1400,11 +1582,39 @@ export function tripView(store, tripId) {
   const rows = rowsOf(store, trip.id).map((row) => ({ ...row, cost: costOfRow(store, row) }))
   const steps = version.steps.map((step) => {
     const tries = rows.filter((r) => r.stepId === step.id)
-    const live = tries.filter((r) => r.status !== 'stale').at(-1) || null
+    const live = tries.filter((r) => r.status !== 'stale' && r.status !== 'retried').at(-1) || null
     return { ...step, state: live?.status || (trip.current === step.id && trip.status === 'running' ? 'waiting' : 'not-started'), latest: live, tries, cost: tries.reduce((sum, r) => addCost(sum, r.cost), { ...ZERO }) }
   })
   const children = store.rows('SELECT id FROM trips WHERE parent_trip_id = ?', trip.id).map((r) => r.id)
   return { ...trip, track: { id: trip.trackId, key: trip.trackKey, version: trip.version, title: version.title, delivers: version.delivers, main: version.main, lines: version.lines }, steps, cost: costOfTrip(store, trip.id), innerTrips: children }
+}
+
+/**
+ * What a look at the whole change needs (docs/diff-review.md): the commit, the project's folder and main line to
+ * compare it in, the brief, and what each check said on this work. The diff itself is read by the service with git.
+ */
+export function tripWork(store, tripId) {
+  const trip = tripOr404(store, tripId)
+  const version = versionOf(store, trip.trackId, trip.version)
+  const request = requestOr404(store, trip.requestId)
+  const values = valuesOf(store, trip)
+  const rows = rowsOf(store, trip.id).filter((r) => r.status !== 'stale')
+  const newest = (id) => rows.filter((r) => r.stepId === id).at(-1) || null
+  const step = version.steps.find((s) => s.id === trip.current)
+  const waiting = trip.status === 'running' && step?.kind === 'gate' && newest(step.id)?.status === 'working' ? newest(step.id) : null
+  // The checks on the work: scripts that do not make or land it (tests, lints), and the bots that judge it.
+  const checks = version.steps.filter((s) => (s.kind === 'script' ? !landsWork(s) && !s.leaves.includes('commit') : s.kind === 'bot' && (isCheck(s) || s.onlyFor === 'public' || s.landReview))).map((s) => {
+    const row = newest(s.id)
+    const snap = row?.snapshot || {}
+    return { id: s.id, title: s.title, kind: s.kind, state: row ? (snap.skipped ? 'skipped' : row.status) : 'not-started', summary: words(snap.summary, 2000), findings: words(snap.findings, 4000), verdict: words(snap.leaves?.verdict, 2000), exitCode: snap.exitCode ?? null, job: row?.jobCode || '' }
+  })
+  return {
+    tripId: trip.id, status: trip.status, title: request.title, job: request.jobCode || '', jobId: request.jobId, projectId: request.projectId || '',
+    folder: projectFolder(store, request.projectId), main: version.main || 'main', commit: commitIn(values.commit), brief: words(values.brief || request.words || '', VALUE_CHARS),
+    // Work sent back from here goes to the step that made it: the last one before the gate that leaves a commit.
+    gate: waiting ? { step: step.id, title: step.title, landReview: Boolean(step.landReview), cardId: waiting.cardId || '', backTo: version.steps.slice(0, version.steps.indexOf(step)).filter((s) => s.leaves.includes('commit')).at(-1)?.id || '' } : null,
+    checks,
+  }
 }
 
 const requestShown = (store, request) => {
@@ -1450,6 +1660,7 @@ export const TRACK_WRITES = [
   route_('POST', `/trips/${one}/resume`, (s, p, b, c) => [200, resumeTrip(s, p[0], c)]),
   route_('POST', `/trips/${one}/stop`, (s, p, b, c) => [200, stopTrip(s, p[0], { ...c, reason: b.reason })]),
   route_('POST', `/trips/${one}/rerun`, (s, p, b, c) => [200, rerunTrip(s, p[0], b, c)]),
+  route_('POST', `/requests/${one}/replay`, (s, p, b, c) => [200, replayRequest(s, p[0], b, c)]),
   route_('POST', `/trips/${one}/gate`, (s, p, b, c) => [200, answerGate(s, p[0], b, c)]),
 ]
 
@@ -1459,6 +1670,9 @@ const READS = [
   [`/companies/${one}/requests`, (s, p, q) => listRequests(s, p[0], q)],
   [`/requests/${one}`, (s, p) => getRequest(s, p[0])],
   [`/trips/${one}`, (s, p) => tripView(s, p[0])],
+  // The step journal and the side effects a trip had, by key (journal.mjs).
+  [`/trips/${one}/journal`, (s, p) => ({ journal: journalOf(s, p[0]), effects: effectsOf(s, p[0]) })],
+  [`/trips/${one}/work`, (s, p) => tripWork(s, p[0])],
 ].map(([pattern, act]) => [new RegExp(`^${pattern}$`), act])
 
 /** The answer for a track path, or null when it is not one. */

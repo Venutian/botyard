@@ -23,6 +23,7 @@ import { addTrigger, createRoutine, patchRoutine, patchTrigger, removeRoutine, r
 import { createCompany, isSetUp, patchCompany } from './studio.mjs'
 import { cancelRun, whoHolds } from './runner.mjs'
 import { TRACK_WRITES, readTracks } from './tracks.mjs'
+import { readTrace } from './trace.mjs'
 import { SIGNAL_WRITES, readSignals } from './signals.mjs'
 import { DIGEST_WRITES, readDigest } from './digest.mjs'
 import { MARK_WRITES, readMarks } from './marks.mjs'
@@ -177,6 +178,9 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
       if (log) return { status: 200, body: runLog(store, log[1], at.searchParams, ctx) }
       const track = readTracks(store, where, Object.fromEntries(at.searchParams))
       if (track) return track
+      // Run traces: a run's and a trip's spans, and where a week went (trace.mjs).
+      const traced = readTrace(store, where, Object.fromEntries(at.searchParams))
+      if (traced) return traced
       const signals = readSignals(store, where, Object.fromEntries(at.searchParams))
       if (signals) return signals
       const digested = readDigest(store, where, ctx)

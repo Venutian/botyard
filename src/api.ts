@@ -19,7 +19,7 @@ export type { Edge, Route, Way } from './connection';
  * `host` is the PC on home Wi-Fi. `away` is the same PC through the WireGuard tunnel, and `edge`
  * through Cloudflare, once each is set up. The PC tells the app both.
  */
-export type Connection = { host: string; token: string; deviceId?: string; away?: string; edge?: Edge; /** What the door said it can do (its hello); not set until it has said. */ features?: string[] };
+export type Connection = { host: string; token: string; deviceId?: string; away?: string; /** The PC on a tailnet (Tailscale or Headscale), `100.x.y.z:5288`. */ tailnet?: string; edge?: Edge; /** What the door said it can do (its hello); not set until it has said. */ features?: string[] };
 
 /** The job a bot holds in its studio. The app tells bots apart by this, never by their names. */
 export type BotRole = 'lead' | 'builder' | 'checker' | 'reviewer' | 'ruler' | 'researcher' | 'general';
@@ -39,7 +39,7 @@ export type QuestionItem = { id: string; prompt: string; multiple: boolean; requ
 /** `rule` is there when the card may get a standing rule: the kind the rule would be for, in words. */
 export type Question =
   | { id: string; kind: 'choice'; title: string; items: QuestionItem[]; rule?: RuleOffer }
-  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer };
+  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer; /** Work ready to land: its trip, to read the whole change first. */ reviewTrip?: string };
 export type Answer = { questionId: string; optionIds: string[]; otherText?: string };
 export type Proof = { id: string; name: string };
 export type Preview = { name: string; ok: boolean; commit: string; builtAt: string; errors: number; note: string; url: string };
@@ -113,7 +113,7 @@ export type Plan =
 export type Routine = { id: string; title: string; paused: boolean; bot: string; project: string; cron: string; when?: string; plan?: Plan | null; nextAt: string | null; lastAt: string | null; lastStatus: string };
 export type Device = { id: string; name: string; createdAt: string; lastSeen: string };
 export type Away = { address: string; up: boolean; changed: boolean };
-export type Devices = { sharedActive: boolean; current: string | null; devices: Device[]; away?: Away | null };
+export type Devices = { sharedActive: boolean; current: string | null; devices: Device[]; away?: Away | null; tailnet?: { address: string } | null };
 export type Summary = {
   /** Set when the door could not reach the engine and is showing the last answer it had. */
   error?: string;
@@ -234,7 +234,7 @@ async function request<T>(way: Route, c: Held, path: string, method: string, bod
 const routes = new Map<string, { at: number; found: Promise<Route> }>();
 AppState.addEventListener('change', (state) => state === 'active' && routes.clear());
 
-const routeKey = (c: Connection) => `${c.host}|${c.away ?? ''}|${c.edge?.host ?? ''}`;
+const routeKey = (c: Connection) => `${c.host}|${c.away ?? ''}|${c.tailnet ?? ''}|${c.edge?.host ?? ''}`;
 
 /**
  * Knocks each way in turn and keeps the first to answer. Each starts after a short head start for
@@ -331,6 +331,10 @@ export async function hello(c: Connection): Promise<HelloAnswer> {
 const asIfSigning = (c: Connection): Connection => ({ ...c, features: ['signed-requests'] });
 
 export const getSummary = async (c: Connection) => withLists<Summary>(await call(c, '/summary'), SUMMARY_LISTS);
+/** What one working bot is doing this minute, in plain words, from its run's log: the last step and the files it changed. */
+export type BotNow = { bot: string; name: string; run: string; job: string; since: number; doing: string; files: string[]; steps: number };
+/** An older door has no such list: nothing is shown then. */
+export const getNow = (c: Connection) => call<{ runs: BotNow[]; at: number }>(c, '/now').then((n) => (Array.isArray(n?.runs) ? n.runs : []), () => [] as BotNow[]);
 export const getManager = async (c: Connection) => withLists<Manager>(await call(c, '/manager'), MANAGER_LISTS);
 
 // ── pairing: from a link (scanned or pasted), or by hand on home Wi-Fi ───────────────────
@@ -339,8 +343,8 @@ export const getManager = async (c: Connection) => withLists<Manager>(await call
  * Hands a pairing code in at the door for this phone's own key, over home Wi-Fi or, when the link
  * carries it, the way in from away from home. The code is used up by the first way that answers.
  */
-async function pairWithCode(link: { host: string; code: string; edge?: Edge }): Promise<Connection> {
-  const base = { host: link.host, edge: link.edge };
+async function pairWithCode(link: { host: string; code: string; edge?: Edge; tailnet?: string }): Promise<Connection> {
+  const base = { host: link.host, edge: link.edge, ...(link.tailnet ? { tailnet: link.tailnet } : {}) };
   let held: Required<Held> | null = null;
   let said: Error | null = null;
   const knock = async (way: Route) => {
@@ -462,11 +466,30 @@ export type TripAction = 'approve' | 'back' | 'context' | 'rerun' | 'pause' | 'r
 export const getTracks = (c: Connection) => call<{ tracks: TrackInfo[]; requests: RequestRow[] }>(c, '/tracks');
 export const getTrip = (c: Connection, id: string) => call<Trip>(c, `/trips/${encodeURIComponent(id)}`);
 export const tripAction = (c: Connection, id: string, action: TripAction, body: { step?: string; to?: string; note?: string } = {}) => call<Trip>(c, `/trips/${encodeURIComponent(id)}/${action}`, 'POST', body);
+/** The look at the whole change before it lands (docs/diff-review.md): drawn from view blocks, answered at the trip's gate. */
+export type TripReview = {
+  review: { tripId: string; title: string; job: string; commit: string; main: string; gate: { step: string; title: string; landReview: boolean } | null; can: { approve: boolean; back: boolean; stop: boolean }; totals: { files: number; added: number; removed: number } };
+  view: unknown;
+};
+/** A project's GitHub switches (docs/issue-to-pr.md): labelled issues become jobs; the work ends as pull requests. Both off until set. */
+export type ProjectGithub = { issues: boolean; prs: boolean; label: string; repo: string; taken: { issue: string; job: string; refused: string; said: string }[] };
+export const getProjectGithub = (c: Connection, id: string) => call<ProjectGithub>(c, `/projects/${encodeURIComponent(id)}/github`);
+export const setProjectGithub = (c: Connection, id: string, body: { issues?: boolean; prs?: boolean }) => call<ProjectGithub>(c, `/projects/${encodeURIComponent(id)}/github`, 'POST', body);
+export type ReviewComment = { path: string; line: number; side: 'new' | 'old'; text: string };
+export const getTripReview = (c: Connection, id: string) => call<TripReview>(c, `/trips/${encodeURIComponent(id)}/review`);
+export const answerTripReview = (c: Connection, id: string, body: { action: 'approve' | 'back' | 'stop'; note?: string; comments?: ReviewComment[] }) => call<{ ok: boolean }>(c, `/trips/${encodeURIComponent(id)}/review`, 'POST', body);
 export type NewRoutine = { title: string; description: string; botId?: string; projectId?: string; plan: Plan; timezone: string };
 export const addRoutine = (c: Connection, routine: NewRoutine) => call(c, '/routines', 'POST', routine);
 export const routineAction = (c: Connection, id: string, action: 'run' | 'pause' | 'resume' | 'remove') => call(c, `/routines/${id}/${action}`, 'POST', {});
 export const setGuard = (c: Connection, guard: Partial<Pick<Guard, 'enabled' | 'limit' | 'weekCeiling' | 'leadCeiling' | 'shelved' | 'ranked'>>) => call<Guard>(c, '/guard', 'POST', guard);
 export const getDevices = (c: Connection) => call<Devices>(c, '/devices');
+/** Pushes through ntfy (studio/server/lib/ntfy.mjs). The access token is sent, never shown back. */
+export type NtfySend = { cards: boolean; done: boolean; faults: boolean };
+export type Ntfy = { on: boolean; server: string; topic: string; hasToken: boolean; details: boolean; public: boolean; send: NtfySend; subscribe: { app: string; web: string } | null };
+export type NtfyChange = Partial<{ on: boolean; server: string; topic: string; token: string; details: boolean; send: Partial<NtfySend> }>;
+export const getNtfy = (c: Connection) => call<Ntfy>(c, '/ntfy');
+export const saveNtfy = (c: Connection, change: NtfyChange) => call<Ntfy>(c, '/ntfy', 'POST', change);
+export const testNtfy = (c: Connection) => call<{ ok: true }>(c, '/ntfy/test', 'POST', {});
 export const claimDevice = (c: Connection, name: string) => call<{ id: string; key: string }>(c, '/devices', 'POST', { name });
 export const revokeDevice = (c: Connection, id: string) => call(c, `/devices/${id}/revoke`, 'POST', {});
 export const retireSharedKey = (c: Connection) => call(c, '/devices/retire-shared', 'POST', {});
@@ -501,6 +524,25 @@ async function pictureSource(c: Connection, path: string): Promise<PictureSource
     });
   pictures.set(uri, { at: Date.now(), found });
   return found;
+}
+
+/**
+ * One picture of the PC's screen, in a file of its own (`n` names it), for the screen view. Each is its
+ * own signed request, so it works the same on every way to the PC.
+ */
+export async function screenFrame(c: Connection, n: number): Promise<string> {
+  const way = await route(c);
+  const path = '/screen';
+  const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+  const got = await FileSystem.downloadAsync(`${way.base}${doorPath(path)}`, `${FileSystem.cacheDirectory}screen-${n}.jpg`, { headers: doorHeaders(way, c, { method: 'GET', path }) });
+  // Three pictures back is no longer on screen.
+  FileSystem.deleteAsync(`${FileSystem.cacheDirectory}screen-${n - 3}.jpg`, { idempotent: true }).catch(() => undefined);
+  if (got.status === 200) return got.uri;
+  const said = await FileSystem.readAsStringAsync(got.uri).catch(() => '');
+  FileSystem.deleteAsync(got.uri, { idempotent: true }).catch(() => undefined);
+  let data: { error?: string } | null = null;
+  try { data = JSON.parse(said); } catch { /* not JSON */ }
+  throw refusal(data, got.status === 404 ? 'This PC does not show its screen' : `The PC answered ${got.status}`);
 }
 
 /** Where to load a bot's portrait from, the same picture the map shows; null where it cannot be shown. */
@@ -584,13 +626,19 @@ export const requestId = () =>
 /** Mark "Needs you" cards read or archived; the map on the PC shows the same marks. */
 /** Pages of the owner's own on the PC (their own-pages folder): the list, and a page's own calls to its server file. */
 /** `phone`: the page's server answers `GET /phone` with a view the app draws (src/ownView.ts). */
-export type OwnPage = { name: string; title: string; does: string; phone?: boolean; icon?: string };
+/** `status`: the page only adds sections to the Status page and has no screen of its own. */
+export type OwnPage = { name: string; title: string; does: string; phone?: boolean; icon?: string; status?: boolean };
 export const getOwnPages = (c: Connection) => call<{ pages: OwnPage[] }>(c, '/own');
 /** A call to one own page's server file, `/own/<page>/api/...`. A studio's own screens use this. */
 export const ownCall = <T>(c: Connection, path: string, method = 'GET', body?: unknown) => {
   if (!/^\/own\/[a-z0-9][a-z0-9-]{0,31}\/api(\/|$)/.test(path)) throw new Error('Not an own page\'s call');
   return call<T>(c, path, method, body);
 };
+/** The Status page (studio server/lib/status-crew.mjs): Botyard now, every project, the crew; drawn like an own page's view. */
+export const getStatus = async (c: Connection) => readView(await call<unknown>(c, '/status'));
+/** The Trace view (studio server/lib/trace-view.mjs): a run's timeline, a trip's steps, or where the week went; drawn like an own page's view. */
+export const getTrace = async (c: Connection, choices: Record<string, string>) =>
+  readView(await call<unknown>(c, `/trace${viewPath(choices).replace(/^\/phone/, '')}`));
 /** A page's phone view, read through `readView` so only what the app knows is drawn. */
 export const getOwnView = async (c: Connection, page: string, choices: Record<string, string>) =>
   readView(await ownCall<unknown>(c, `/own/${page}/api${viewPath(choices)}`));

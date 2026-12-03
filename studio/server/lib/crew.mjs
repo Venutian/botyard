@@ -16,6 +16,8 @@ import { crewFolder, modelLabel } from './models.mjs'
 import { crewLooks } from './looks.mjs'
 import { copyGroups, runningCopy } from './copies.mjs'
 import { runFeed, scrub, toolLine } from './run-feed.mjs'
+import { botEvals, evalBoard, resultsIn } from '../engine/eval-board.mjs'
+import { askReplays } from '../engine/evals.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -394,6 +396,9 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
     // Newest first, whichever way the engine lists them: the page calls the first one current.
     revisions: [...revisions].sort((x, y) => stamp(y.createdAt) - stamp(x.createdAt)).slice(0, SHOWN_REVISIONS).map(revisionView),
     instructions: instructions ?? null,
+    // Its pass rate on replayed past jobs (engine/evals.mjs), and whether a replay costs money.
+    evals: botEvals(evalBoard(resultsIn(path.join(folder, 'evals'))), agent.id, now),
+    evalsFree: agent.adapterType === 'opencode_local',
     // Parts the engine was too slow to give in time: the page asks again in a moment.
     pending: instructions === undefined || skills === undefined,
     at: now,
@@ -505,6 +510,8 @@ export async function runDetail(runId, options = {}) {
     feed: feed.items,
     feedTrimmed: from > 0 || feed.cut > 0,
     logSize: Number(log?.size) || num(run.logBytes),
+    // How the run was held: its sandbox, or why it had none (engine/sandbox.mjs).
+    sandbox: typeof run.sandbox === 'string' ? run.sandbox : '',
   }
 }
 
@@ -595,6 +602,13 @@ function byName(rows, nameOf) {
     out.set(name, row)
   }
   return [...out.values()].filter((r) => r.tokens || r.cents).sort((a, b) => b.tokens - a.tokens)
+}
+
+/** What the crew used since midnight here, all bots together: `{ cents, tokens }`. The home-screen widget shows it. */
+export async function todaySpend({ now = Date.now(), ...options } = {}) {
+  const id = await companyId(options)
+  const rows = await costRange(id, windows(now).today, options)
+  return rows.reduce((sum, r) => ({ cents: sum.cents + num(r.costCents), tokens: sum.tokens + tokensOf(r) }), { cents: 0, tokens: 0 })
 }
 
 /**
@@ -737,4 +751,15 @@ export async function restoreInstructions(botId, { revisionId, baseRevisionId } 
   await call(`${botPath(botId)}/instructions-bundle/restore`, { ...options, method: 'POST', body: { path: entry, revisionId, baseRevisionId: baseRevisionId ?? null } })
   forgetReads()
   return { ok: true }
+}
+
+/**
+ * The owner asks for a bot's replays of the default set (engine/evals.mjs); the engine starts them on its next turn.
+ * The page confirms first, so a bot on a paid engine is asked for here only by the owner's own press.
+ */
+export function askBotEvals(botId, { folder = crewFolder() } = {}) {
+  if (!ID.test(botId)) throw new EngineError(400, 'That is not a bot id')
+  if (!fs.existsSync(path.join(folder, 'evals', 'cases'))) throw new EngineError(409, 'There are no replay cases yet: add one with studio/tools/evals.mjs add')
+  const asked = askReplays(path.dirname(folder), { bot: botId, paid: true, by: 'owner' })
+  return { asked: asked.id }
 }

@@ -132,6 +132,16 @@ def set_free_aside(bots, model, why, until=None):
         json.dump(aside, f, indent=1)
 
 
+def clear_free_aside(bots, model):
+    """A model that answers again is a model the free builder may be moved onto, so its set-aside entry is
+    dropped from free-out.json. The file is read fresh, because set_free_aside writes it from the models
+    still resting and an earlier one in the same loop may have been rewritten there."""
+    out = read_json(bots.FREE_OUT)
+    if isinstance(out, dict) and out.pop(model, None) is not None:
+        with open(bots.FREE_OUT, 'w') as f:
+            json.dump(out, f, indent=1)
+
+
 # Fewer free requests than this left today cannot carry one more run.
 OPENROUTER_SPARE = 10
 
@@ -209,6 +219,7 @@ def try_resting():
         if when.get('until', 0) > time.time() or known == 'up':
             continue
         if free_works(bots, model):
+            clear_free_aside(bots, model)
             print(model, 'answers again')
         elif not outage(bots, model):
             set_free_aside(bots, model, when.get('error') or 'did not answer')
@@ -269,7 +280,10 @@ def note_left(model, now=None):
 
 def keep_free_builder_going():
     """The free builder starts each run on the best free model that answers. His model is asked only while
-    he has a run, so an idle builder spends nothing; a set-aside model is tried again an hour later.
+    he has a run, so an idle builder spends nothing; a set-aside model is tried again an hour later. A move
+    onto a better model is made only once that model answers: one set aside, or resting with its wait still
+    running, or one that does not answer, is not worth the rewrite of every bot's model it costs (1 December
+    2026: 35 "moved from" lines in one day, pairs two minutes apart).
 
     The move itself is debounced (NGE-6023). A model set aside for its limit comes back within minutes, is
     asked one word and answers, and wins as best model again, which moved him off a model that was
@@ -298,14 +312,32 @@ def keep_free_builder_going():
         return
     # Read again: the bots' settings are worked out when setup-bots.py loads, after the set-asides above.
     bots = setup()
+    # A move costs a rewrite of every bot's model through the engine, so it is worth only a model that
+    # answers: one moved onto while it does not fails the run it is given, is set aside again and sends him
+    # straight back, which is what flipped him between two models every two minutes. His own model set aside
+    # or failing is the one exception: he has to move on then, and the best left is the best he can have.
+    # A run asks his own model above and sets it aside when it fails, so not set aside means it answers; an
+    # idle builder is never asked for it, and he spends nothing while he has no run. Free-out.json means
+    # resting the way the rest of this codebase reads it: setup-bots.py:90 keeps an entry only while its
+    # until is still in the future, and try_resting drops the entry once the model answers again, so a
+    # model whose wait is over is a model this builder may be moved onto. A provider resting after a 429
+    # (free-rest.json) is resting too: its models only fail a run until that rest is over.
     aside, resting = bots.free_aside(), providers_resting()
-    if want in aside or want.split('/')[0] in resting:
-        print(f'The free builder stays on {now}: {want} is set aside or resting')
+    if now and now not in aside and (want in aside or want.split('/')[0] in resting or not free_works(bots, want)):
+        if want in aside:
+            why = f'{want} is resting until ' + time.strftime('%d %b %H:%M', time.localtime(aside[want]['until']))
+        elif want.split('/')[0] in resting:
+            why = f'{want} is resting after a 429'
+        else:
+            why = f'{want} does not answer'
+        print(f'The free builder stays on {now}: {why}')
         return
-    # Only a model he is on that stopped answering is worth moving away from; one that answers keeps its
-    # place, so the model it beat is given the rest of its window before it is tried again.
+    # NGE-6023: a model set aside for its limit comes back within minutes, answers the one word it is asked
+    # and wins as best model again, which moved him off a model that was answering and back to it two
+    # minutes later. So he is not moved back to one he left less than MOVE_BACK ago unless the model he is
+    # on has stopped answering: set aside, or its own provider resting after a 429.
     left = left_recently(want)
-    if now and now not in aside and now.split('/')[0] not in resting and left:
+    if left and now and now not in aside and now.split('/')[0] not in resting:
         print(f'The free builder stays on {now}: {want} was left {int((time.time() - left) / 60)} minutes ago')
         return
     existing = {a['name']: a for a in call('GET', f'/companies/{COMPANY}/agents')}

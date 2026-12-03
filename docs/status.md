@@ -1,7 +1,8 @@
-# Status: where every project stands, in numbers
+# Status: what the crew is doing and where every project stands
 
-Botyard's **Status** page answers one question for every project: where does it stand, what is done, what is left
-and how much. The owner reads one screen on a phone or a PC and knows each project's progress. Everything on it is
+Botyard's **Status** page is the one place to see how the yard stands: what the crew is doing now, where every
+project stands (what is done, what is left and how much), whether everything Botyard depends on works, and what
+happened that you did not start. The owner reads one screen on a phone or a PC. Everything on it is
 read by script when the page opens. No bot writes a word of it at run time, and no number is ever typed in by
 hand: a number the script cannot read shows "not measured" with the reason.
 
@@ -17,6 +18,22 @@ hand: a number the script cannot read shows "not measured" with the reason.
 | **waits** | Who the next step waits on: the crew, you (the owner), or a ruling. |
 
 ## What the page shows
+
+From the top:
+
+- **Botyard now**: one line (working, standing still, or how many things need a fix) and the numbers: running now,
+  waiting to start, blocked, waiting for you, the last finished run.
+- **Projects**: one card per project, below.
+- **What your own pages add**: sections from your own pages that say `"status": true` (below).
+- **Does everything work**: Botyard's health checklist (the same checks as Setup), what needs a fix first.
+- **The crew**: what runs now, and each bot's last run, runs kept and failed in 24 hours, and jobs waiting.
+- **While nobody was watching**: what bots, scripts and Botyard started in the last day, and your standing rules
+  for cards.
+- **The last seven days**: runs that finished well and jobs finished, a day.
+- **Timers**: any switched off after failing, and how the last runs went.
+
+Everything but the projects is read from Botyard's own store, its health checks and the timetable's state file
+(`server/lib/status-crew.mjs`), and is the same on the PC and in the phone app (`GET /v1/status`).
 
 One card per project, in the owner's ranking, with: its name; a progress bar and the percent with how it was
 computed; what is done; what is left, with a count on each line; the single next step and who it waits on; and when
@@ -59,3 +76,11 @@ whatever it printed on the way out is refused, so a failed read can never show a
 
 Readers that name one studio's own products are kept beside that studio's own scripts, never in this public
 repository. Botyard runs whatever readers the folder holds and renders them.
+
+## Adding your own sections
+
+A page of your own (see "Pages of your own" in `studio/docs/how-botyard-works.md`) can add sections to the
+Status page instead of having a screen of its own. Put `"status": true` in its `page.json`, with a `"server"`
+file that answers `GET /status` with `{ "blocks": [...] }` in the phone's view format (`src/ownView.ts`). The
+page needs no script and gets no entry on the rail or the phone; its old address opens the Status page. A page
+whose server fails or takes over eight seconds adds one line saying so, and the rest of the page is shown.

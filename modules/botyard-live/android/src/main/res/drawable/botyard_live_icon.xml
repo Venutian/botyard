@@ -1,0 +1,5 @@
+<!-- The yard's hex nut, in one colour, as Android draws notification icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+  <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+    android:pathData="M12,2L20.66,7L20.66,17L12,22L3.34,17L3.34,7Z M12,8.2A3.8,3.8 0,1 0,12 15.8A3.8,3.8 0,1 0,12 8.2Z"/>
+</vector>

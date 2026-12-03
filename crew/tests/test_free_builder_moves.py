@@ -161,13 +161,13 @@ class Moves(unittest.TestCase):
                                  aside={DEEPSEEK: {'until': int(time.time()) + 600}})
         self.assertEqual(bots.puts, [])
         self.assertEqual(self.switches(), [])
-        self.assertIn('is set aside or resting', said)
+        self.assertIn('is resting until', said)
 
     def test_a_provider_resting_after_a_429_is_not_moved_to(self):
         bots, said = self.run_it(GLM, DEEPSEEK, answers={DEEPSEEK, GLM}, resting=['opencode'])
         self.assertEqual(bots.puts, [])
         self.assertEqual(self.switches(), [])
-        self.assertIn('is set aside or resting', said)
+        self.assertIn('is resting after a 429', said)
 
     def test_an_idle_builder_is_not_moved_back_either(self):
         bots, _ = self.run_it(GLM, DEEPSEEK, runs=False, left=(DEEPSEEK, time.time() - 120),

@@ -10,6 +10,7 @@ import {
   aiDetail, botEditScreen, botForm, botNewScreen, changedFields, firstScreen, helpersTable, newBotFields, projectAddForm,
   healthList, projectEditScreen, readBotForm, readWhen, rulesScreen, setupScreen,
 } from './studio-shape.js'
+import { ntfyHtml } from './ntfy-view.js'
 
 /** The pairing link as a code for the phone's camera, drawn here: the link holds a key and never leaves this page. */
 const qrSvg = (text) => {
@@ -464,6 +465,7 @@ export function shapeMethods({ call, STAGE }) {
     async _firstNeeds() {
       const at = this._firstAt
       if (at !== 'phone' && this._pairQr) { this._pairQr = ''; this._pairAt = '' }
+      if (at === 'phone') this._loadNtfy()
       if (['setup', 'chat', 'job'].includes(at) && !this._setup) { this._setup = await call('/api/studio/setup-rows').catch(() => null); this._putFirst() }
       if (at === 'crew' && !this._botNew) { this._botNew = await call('/api/studio/bot/new').catch(() => null); this._putFirst() }
       if (at === 'phone') { this._pair = await call('/api/studio/pair').catch(() => null); this._putFirst() }
@@ -471,6 +473,30 @@ export function shapeMethods({ call, STAGE }) {
       clearTimeout(this._firstWatch)
       const waiting = at === 'chat' && !this._first?.chat?.answered && this._first?.chat
       if (waiting) this._firstWatch = setTimeout(() => { if (this._colOf('first') && this._firstAt === 'chat') this._firstRefresh() }, 6000)
+    },
+
+    // ── pushes through ntfy (ntfy-view.js), in Settings and on the Pair a phone step ──
+
+    /** Reads the ntfy settings and draws them wherever there is a place for them. */
+    async _loadNtfy() {
+      try { this._ntfy = await call('/api/studio/ntfy') } catch (err) { this._ntfy = { error: err.message } }
+      this._putNtfy()
+    },
+
+    _putNtfy() {
+      const v = this._ntfy
+      const qr = v?.on && v.subscribe ? qrSvg(v.subscribe.app) : ''
+      for (const el of this.deck.querySelectorAll('[data-part="settings-ntfy"], [data-part="pair-ntfy"]')) {
+        el.innerHTML = ntfyHtml(v, qr, { short: el.dataset.part === 'pair-ntfy' })
+      }
+    },
+
+    async _ntfySave(change, said = '') {
+      try {
+        this._ntfy = await post('/api/studio/ntfy', change)
+        this._putNtfy()
+        if (said) this.actions.toast(said)
+      } catch (err) { this.actions.toast(err.message || 'Not saved', 'err') }
     },
 
     /** Make a pairing code for one more phone: the door opens with it, if it was closed. */
@@ -510,6 +536,7 @@ export function shapeMethods({ call, STAGE }) {
       this._last.first = html
       this._last.firstAt = this._firstAt
       body.innerHTML = html
+      this._putNtfy()
       if (error) { const form = body.querySelector('[data-part="project-add"]'); if (form) this._projectFormError(form, error) }
     },
 
@@ -708,6 +735,11 @@ export function shapeMethods({ call, STAGE }) {
     _shapeAct(el) {
       const { act, id } = el.dataset
       const go = (open) => { this._go(open); return true }
+      if (act === 'ntfy-on') { this._ntfySave({ on: true }); return true }
+      if (act === 'ntfy-off') { this._ntfySave({ on: false }); return true }
+      if (act === 'ntfy-topic') { this._ntfySave({ topic: 'new' }, 'A new topic. Subscribe to it in ntfy again'); return true }
+      if (act === 'ntfy-token-off') { this._ntfySave({ token: '' }); return true }
+      if (act === 'ntfy-test') { post('/api/studio/ntfy/test', {}).then(() => this.actions.toast('A test push is on its way'), (err) => this.actions.toast(err.message, 'err')); return true }
       if (act === 'bot-edit') return go(() => this.openBotEdit(id || this._botPage?.id))
       if (act === 'bot-rules') return go(() => this.openRules(id || this._botPage?.id))
       if (act === 'bot-new') { this._beside(() => this.openBotNew(null)); return true }
@@ -759,6 +791,11 @@ export function shapeMethods({ call, STAGE }) {
       if (part === 'first-name') { if (form.reportValidity()) this._firstMark({ action: 'name', name: form.elements.name.value.trim() }).then(() => this._refreshSoon()); return true }
       if (part === 'first-job') { this._firstJob(form); return true }
       if (part === 'first-pair') { this._firstPair(form); return true }
+      if (part === 'ntfy-server') {
+        const token = form.elements.token.value.trim()
+        this._ntfySave({ server: form.elements.server.value.trim(), ...(token ? { token } : {}) }, 'Saved')
+        return true
+      }
       if (part === 'project-add') { this._addProject(form); return true }
       if (part === 'project-rename') { this._renameProject(form); return true }
       if (part === 'project-move') { this._moveProject(form); return true }
@@ -768,6 +805,10 @@ export function shapeMethods({ call, STAGE }) {
 
     /** A field changed: the parts of a form that follow from another (the AI's models, the ticks, where a project is). @returns {boolean} */
     _shapeChange(target) {
+      if (target.dataset.part === 'ntfy-send') {
+        this._ntfySave(target.name === 'details' ? { details: target.checked } : { send: { [target.name]: target.checked } })
+        return true
+      }
       const form = target.closest('form')
       if (target.name === 'ai' && form) {
         const adding = form.dataset.part === 'bot-add'

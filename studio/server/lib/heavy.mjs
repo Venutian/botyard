@@ -107,15 +107,27 @@ function owner(p, all) {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// The last reading of this computer's own processes: a page that asks again within half a minute is answered
+// against it at once, instead of waiting out a fresh window each time.
+let last = null
+const KEEP_MS = 30_000
+
 /**
  * Two readings `windowMs` apart → every process with its processor share (%, 100 = one core) and memory, tagged with
  * its run, job, bot or helper when it is the crew's.
  */
 export async function sample({ proc = PROC, windowMs = 700, read = readAll } = {}) {
-  const first = read(proc)
-  const t0 = Date.now()
-  await wait(windowMs)
+  const own = proc === PROC && read === readAll
+  let first
+  let t0
+  if (own && last && Date.now() - last.at >= windowMs / 2 && Date.now() - last.at < KEEP_MS) ({ reading: first, at: t0 } = last)
+  else {
+    first = read(proc)
+    t0 = Date.now()
+    await wait(windowMs)
+  }
   const second = read(proc)
+  if (own) last = { reading: second, at: Date.now() }
   const seconds = Math.max(0.05, (Date.now() - t0) / 1000)
   const up = uptime(proc)
   const out = []

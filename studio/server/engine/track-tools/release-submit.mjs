@@ -7,7 +7,7 @@
  */
 import { parseListing } from '../../lib/release-checks.mjs'
 import { keep } from '../../lib/store-scan/kept.mjs'
-import { done, input, storeTool, storesOf } from './release-lib.mjs'
+import { done, input, once, storeTool, storesOf } from './release-lib.mjs'
 
 const stores = storesOf()
 const listing = parseListing(input('listing')) || {}
@@ -25,7 +25,7 @@ try {
     if (!code) done({ verdict: 'fail', findings: 'Nothing was uploaded to Play to send.' })
     const play = listing.play || {}
     if (play.title || play.short || play.full) await storeTool('google-play', 'play_edit_listing', { packageName: pkg, language: listing.language || 'en-US', title: play.title, shortDescription: play.short, fullDescription: play.full })
-    await storeTool('google-play', 'play_release', { packageName: pkg, track: 'production', versionCodes: [code], status: share >= 1 ? 'completed' : 'inProgress', userFraction: share, releaseNotes: play.whatsNew || listing.whatsNew || undefined })
+    await once(`play-production:${pkg}:${code}`, () => storeTool('google-play', 'play_release', { packageName: pkg, track: 'production', versionCodes: [code], status: share >= 1 ? 'completed' : 'inProgress', userFraction: share, releaseNotes: play.whatsNew || listing.whatsNew || undefined }))
     said.push(`Google Play: version code ${code} sent to production, rolling out to ${Math.round(share * 100)}% once Google has reviewed it.`)
   }
   if (stores.includes('appstore')) {
@@ -33,8 +33,8 @@ try {
     if (!app) done({ verdict: 'fail', findings: 'The App Store has no app with this bundle id: create its record in App Store Connect first.' })
     const version = (await storeTool('app-store-connect', 'asc_versions', { appId: app.id })).find((v) => (v.appStoreState || v.appVersionState) === 'PREPARE_FOR_SUBMISSION')
     if (!version) done({ verdict: 'fail', findings: `No App Store version is being prepared for ${app.name}: make version ${input('version') || 'the new one'} in App Store Connect and attach the TestFlight build, then send it again.` })
-    await storeTool('app-store-connect', 'asc_release_after_approval', { versionId: version.id })
-    await storeTool('app-store-connect', 'asc_submit_for_review', { appId: app.id, versionId: version.id })
+    await once(`asc-release-after-approval:${version.id}`, () => storeTool('app-store-connect', 'asc_release_after_approval', { versionId: version.id }))
+    await once(`asc-submit:${version.id}`, () => storeTool('app-store-connect', 'asc_submit_for_review', { appId: app.id, versionId: version.id }))
     said.push(`App Store: version ${version.versionString} sent to Apple for review; it goes live by itself once approved, phased over seven days.`)
   }
 } catch (err) {

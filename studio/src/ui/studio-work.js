@@ -193,6 +193,19 @@ function goalLines(text) {
   return `<p class="goal-line">${esc(cap(head))}</p>${rest ? `<p class="goal-more ${long ? 'clip' : ''}">${esc(cap(rest))}</p>${long ? '<button class="link more" data-act="unclip">Show all of it</button>' : ''}` : ''}`
 }
 
+/**
+ * The job one tap on a project's "Make the marketing kit" opens, for the job-adding API: given to the bot that makes
+ * marketing kits (its title or name says marketing or artist), else to the lead. Opening a job asks nothing; the kit's
+ * review gate and the owner's card before anything is posted or published stay as they are.
+ */
+export function kitJob(bots, projectId, name) {
+  const artist = bots.find((b) => b.status !== 'paused' && /marketing|artist/i.test(`${b.title || ''} ${b.name || ''}`)) || null
+  return { artist, body: {
+    action: 'add', projectId, ...(artist ? { botId: artist.id } : {}), title: `Make the marketing kit for ${name}`,
+    description: `Make the marketing kit for ${name} with the kit-* skills: the brand sheet first, then what the project needs of capture, store copy, store set, social set, ad set and trailer, all from the real product. The kit goes through the usual review gate; nothing is posted or published without the owner's card.`,
+  } }
+}
+
 /** The lead's newest plan for the project: what he is working through, with his own steps. */
 export function projectPlan(plan) {
   if (!plan) return ''
@@ -280,7 +293,78 @@ export function routineScreen(r, { crew = [], projects = [] } = {}) {
 
 // ── the library ─────────────────────────────────────────────────────────────────
 
-export const SHELVES = [['made', 'Made by the crew'], ['skills', 'Skills']]
+export const SHELVES = [['made', 'Made by the crew'], ['files', 'Project files'], ['skills', 'Skills']]
+
+/** The kinds a project file is filed under, and the word each filter chip shows. */
+export const FILE_KINDS = [['all', 'Everything'], ['image', 'Art'], ['voice', 'Voice'], ['sound', 'Sound'], ['music', 'Music'], ['video', 'Video'], ['3d', '3D'], ['audio', 'Audio'], ['document', 'Docs']]
+
+const pfFile = (f) => `/api/studio/project-file?root=${encodeURIComponent(f.root)}&path=${encodeURIComponent(f.path)}`
+const pfThumb = (f) => `/api/studio/project-thumb?root=${encodeURIComponent(f.root)}&path=${encodeURIComponent(f.path)}`
+
+/** The generator's record beside a file: tool, model, seed, licence, in one short line. */
+const genRecord = (f) => [f.tool && `by ${f.tool}`, f.model && f.model, f.seed && `seed ${f.seed}`, f.licence && f.licence].filter(Boolean).join(' · ')
+
+const AUDIO_KINDS = new Set(['voice', 'sound', 'music', 'audio'])
+
+/** A picture: the small thumbnail opens the file large in the gallery beside it. */
+const pfPic = (f) => `<a class="view-img" href="${pfFile(f)}" data-name="${esc(f.name)}" title="${esc(f.name)}"><img class="thumb" src="${pfThumb(f)}" alt="" loading="lazy" decoding="async"></a>`
+
+/** One file of a project: what plays, what opens, its caption and its generator's record. */
+const pfCard = (f) => {
+  const meta = `<p class="pf-meta">${esc(size(f.size))} · ${esc(at(f.at))}${genRecord(f) ? ` · <span class="pf-gen">${esc(genRecord(f))}</span>` : ''}</p>`
+  const name = `<p class="pf-name">${esc(f.name)}</p>`
+  if (f.kind === 'image') return pfPic(f)
+  if (AUDIO_KINDS.has(f.kind)) {
+    const play = f.kind === 'voice' ? 'Play the line' : f.kind === 'music' ? 'Play the music' : 'Play the sound'
+    return `<article class="pf-card pf-audio-card" tabindex="0">
+      ${name}
+      <div class="pf-acts"><button class="btn ghost pf-play" data-act="pf-step" data-by="-1" title="Previous in this set" aria-label="Previous">‹</button>
+        <button class="btn primary pf-play" data-act="pf-play" title="${play}" aria-label="${play}">▶</button>
+        <button class="btn ghost pf-play" data-act="pf-step" data-by="1" title="Next in this set" aria-label="Next">›</button></div>
+      <audio class="pf-track" controls preload="none" src="${pfFile(f)}"></audio>
+      ${f.caption ? `<p class="pf-cap">${esc(f.caption)}</p>` : ''}
+      ${f.voice ? `<p class="pf-cap pf-voice">${esc(f.voice)}</p>` : ''}
+      ${meta}</article>`
+  }
+  if (f.kind === 'video') return `<article class="pf-card pf-video-card" tabindex="0">${name}
+    <video class="pf-track" controls preload="none" playsinline src="${pfFile(f)}"></video>${f.caption ? `<p class="pf-cap">${esc(f.caption)}</p>` : ''}${meta}</article>`
+  return `<article class="pf-card" tabindex="0">${name}
+    <div class="pf-acts"><span class="kind">${f.kind === '3d' ? '3D' : 'Doc'}</span><a class="btn ghost" href="${pfFile(f)}" download="${esc(f.name)}">Open</a></div>
+    ${f.caption ? `<p class="pf-cap">${esc(f.caption)}</p>` : ''}${meta}</article>`
+}
+
+const kindChips = (on, counts) => `<div class="seg" role="tablist">${FILE_KINDS.map(([id, word]) => `<button role="tab" aria-selected="${on === id}" class="${on === id ? 'on' : ''}" data-act="files-kind" data-kind="${id}">${word}${counts.get(id) ? ` <b>${esc(String(counts.get(id)))}</b>` : ''}</button>`).join('')}</div>`
+
+/**
+ * "What has the crew made in its own folders?" The art, voice, sound, music and models of every
+ * project, grouped by project then story or area, read in place through the server. Pictures open
+ * large in the gallery beside them; a voice line plays where it stands, with the set around it.
+ */
+export function filesScreen(page, { kind = page.kind || 'all', q = page.q || '', project = page.project || '' } = {}) {
+  const counts = new Map([['all', page.total || 0], ...(page.kinds || []).map((k) => [k.kind, k.files])])
+  const head = `<div class="filters">
+      ${kindChips(kind, counts)}
+      <label>Project <select data-files="project"><option value="">Every project</option>${(page.projects || []).map((p) => `<option value="${esc(p.name)}" ${project === p.name ? 'selected' : ''}>${esc(p.name)} (${p.files})</option>`).join('')}</select></label>
+      <form class="pf-find" data-part="files-filter"><input class="search" type="search" name="q" value="${esc(q)}" placeholder="Search names, captions and generators" maxlength="120" aria-label="Search project files"></form>
+    </div>
+    <p class="hint">${esc(String(page.total || 0))} file${page.total === 1 ? '' : 's'} in ${esc(String(page.roots || 0))} project folder${page.roots === 1 ? '' : 's'}, read in place:${page.builtAt ? ` indexed ${esc(at(page.builtAt))}` : ''}. ${(page.projects || []).map((p) => esc(p.name)).join(', ')}.</p>`
+  const groups = []
+  for (const f of page.items || []) {
+    const key = `${f.project}\u0000${f.area}`
+    const last = groups[groups.length - 1]
+    if (last && last.key === key) last.list.push(f)
+    else groups.push({ key, project: f.project, area: f.area, list: [f] })
+  }
+  const body = groups.map((g) => {
+    const pics = g.list.filter((f) => f.kind === 'image')
+    const rest = g.list.filter((f) => f.kind !== 'image')
+    return `<section class="pf-group"><h3>${esc(g.project)}${g.area ? ` <span class="pf-area">${esc(g.area)}</span>` : ''}<small>${g.list.length}</small></h3>
+      ${pics.length ? `<div class="pf-pics" data-gallery>${pics.map(pfCard).join('')}</div>` : ''}
+      ${rest.length ? `<div class="pf-rows">${rest.map(pfCard).join('')}</div>` : ''}</section>`
+  }).join('')
+  return shelves('files') + head + (page.items?.length ? body : `<p class="none">${q ? 'No project file matches those words.' : 'No project folders are named yet. Ask for the roots to be added to asset-roots.json.'}</p>`)
+    + (page.next ? '<div class="pager"><button class="btn ghost" data-act="files-more">More files</button></div>' : '')
+}
 
 const shelves = (on) => `<div class="filters"><div class="seg" role="tablist">${SHELVES.map(([id, name]) => `<button role="tab" aria-selected="${on === id}" class="${on === id ? 'on' : ''}" data-act="shelf" data-shelf="${id}">${name}</button>`).join('')}</div></div>`
 

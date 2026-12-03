@@ -29,9 +29,12 @@ import { companySettings } from './lib/company.mjs'
 import { crewFaces, readFace } from './lib/studio.mjs'
 import { ConnectorError, connectorList, loadTools, setAccess, settleHeld } from './lib/connectors.mjs'
 import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
-import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
+import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, todaySpend, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
+import { traceView } from './lib/trace-view.mjs'
+import { reviewAct, reviewBlocks, reviewOf } from './lib/diff-review.mjs'
+import { projectIssues, switchIssues } from './lib/github-issues.mjs'
 import { launchView, startRelease, tellState } from './lib/launch.mjs'
 import { botBehind } from './engine/caller.mjs'
 import { addBot, addProject, addStarterCrew, archiveProject, botSettings, firstRun, firstRunMark, helperAct, helperTimetable, moveProject, nameStudio, newBotChoices, removeBot, removeVariable, renameProject, saveBot, setVariable, setupAct, setupState } from './lib/shape.mjs'
@@ -48,13 +51,21 @@ import {
 } from './lib/engine.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot, startPreviews } from './lib/previews.mjs'
 import { artifactList, documentRevisions, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
+import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { liveSessions as readLiveSessions } from './lib/sessions.mjs'
-import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
+import { OWN_PATH, ownPages, ownPagesRequest } from './lib/own-pages.mjs'
+import { statusView } from './lib/status.mjs'
+import { crewStatus, statusPhone } from './lib/status-crew.mjs'
 import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { liveHub, serveLive } from './lib/live.mjs'
+import { crewNow } from './lib/now.mjs'
+import { ntfyFile, ntfyView, ntfyWatch, publish, readNtfy, testPush, writeNtfy } from './lib/ntfy.mjs'
+import { readTailnet } from './lib/tailnet.mjs'
+import { screenView } from './lib/screen.mjs'
 // The phone link: one-time pairing codes, signed requests, and the versions each side tells the other.
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
@@ -101,6 +112,26 @@ function sendImage(res, { type, bytes }) {
   res.end(bytes)
 }
 
+/** A file of a project folder, read in place: the route checked the path before anything was opened. */
+const projectFile = (root, rel) => ({ ...locateProjectFile({ root, path: rel }), download: true })
+
+/** The small picture for the library's grid: made here when it is a PNG, the file itself otherwise. */
+const projectThumb = (root, rel) => readThumb(locateProjectFile({ root, path: rel }))
+
+/** A file's bytes, the whole of it or the slice a `Range` header asked for (audio and video seek). */
+function sendFile(res, file, download, req) {
+  const head = { 'Content-Type': file.type, 'Cache-Control': 'max-age=300', 'X-Content-Type-Options': 'nosniff' }
+  if (download) head['Content-Disposition'] = 'attachment'
+  const asked = rangeOf(req?.headers?.range, file.size)
+  if (!asked) {
+    res.writeHead(416, { 'Content-Range': `bytes */${file.size}`, ...head })
+    return res.end()
+  }
+  const bytes = readSlice(file, asked)
+  res.writeHead(asked.whole ? 200 : 206, { ...head, 'Content-Length': bytes.length, ...(asked.whole ? {} : { 'Content-Range': `bytes ${asked.start}-${asked.end}/${file.size}`, 'Accept-Ranges': 'bytes' }) })
+  return res.end(bytes)
+}
+
 /** The address the app reached this PC on, so links it gets back work from wherever it is. */
 const hostOf = (req) => {
   const host = (req.headers.host || '').replace(/:\d+$/, '')
@@ -109,6 +140,12 @@ const hostOf = (req) => {
 
 /** Build links for an app that came through Cloudflare: signed, on the play address. */
 const playLink = (cloud) => (cloud ? (key) => `https://${cloud.play}/open/${key}?g=${signPlay(cloud.gate, key)}` : undefined)
+
+/** The Status page as the phone draws it: the same sections as the map's (lib/status-crew.mjs). */
+async function statusForPhone({ force = false } = {}) {
+  const [view, blocks] = await Promise.all([statusView({ force }), crewStatus()])
+  return statusPhone(view, blocks)
+}
 
 /** A file's own bytes, as the app sends a picture: no JSON around it. */
 async function readBytes(req, limit) {
@@ -192,9 +229,10 @@ const phoneCompany = ({ name, about, code, members, invites }) => ({
   invites: invites.map(({ id, role, expires }) => ({ id, role, expires })),
 })
 
-export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {} }) {
+export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {}, screen = screenView(), ntfy = null, tailnet = () => readTailnet({ port }), fetcher = fetch }) {
   const failures = new Map()
   const seen = new Map()
+  const watched = new Map()
   const nonces = nonceStore()
   const codes = codesFile(devices)
   // Read and archived marks are added as each answer goes out, so a mark shows at once though the
@@ -326,6 +364,22 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       .finally(() => { managerCache.running = null })
     return managerCache.running
   }
+  // The live line the phone's foreground service listens to (lib/live.mjs): one reader for every phone.
+  const live = liveHub({
+    // Its own build each round with a fresh attention feed, so a question card is on the line within one round
+    // and not after the 20 s cache; the screens get the same answer.
+    summary: async () => {
+      const next = await buildSummary({ ...options, fresh: true })
+      Object.assign(summaryCache, { value: next, at: Date.now(), error: null })
+      return sorted(next)
+    },
+    questionsOf: (job) => waitingQuestions({ job }, options),
+    pace: async () => (await throttleState(throttle)).now || '',
+    spend: () => todaySpend(options),
+  })
+  // Pushes through ntfy (lib/ntfy.mjs) hang off the same line, so one reader serves the phones and the pushes.
+  const pushes = ntfy ? ntfyWatch({ file: ntfy, join: live.join, fetcher, log: (text) => console.log(text) }) : null
+
   const managerSoon = async (options) => {
     const seen = managerCache
     if (!seen.value) return refreshManager(options)
@@ -441,6 +495,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
     const routineAction = /^\/v1\/routines\/([^/]+)\/(run|pause|resume|remove)$/.exec(pathname)
     const trip = /^\/v1\/trips\/([^/]+)$/.exec(pathname)
     const tripDo = /^\/v1\/trips\/([^/]+)\/(approve|back|context|rerun|pause|resume|stop)$/.exec(pathname)
+    const tripReview = /^\/v1\/trips\/([^/]+)\/review$/.exec(pathname)
+    const projectGithub = /^\/v1\/projects\/([\w-]+)\/github$/.exec(pathname)
     const connectorAct = /^\/v1\/connectors\/([a-z0-9-]+)\/(access|check)$/.exec(pathname)
     const connectCard = /^\/v1\/connect-cards\/([^/]+)$/.exec(pathname)
     const deviceRevoke = /^\/v1\/devices\/([^/]+)\/revoke$/.exec(pathname)
@@ -462,6 +518,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         const cloud = readEdge(edge)
         return send(res, 200, {
           away: tunnel ? `${tunnel.address}:${port}` : null,
+          tailnet: tailnet()?.address || null,
           edge: cloud ? { host: `https://${cloud.studio}`, gate: cloud.gate } : null,
           version: serviceVersion(),
           features: FEATURES,
@@ -533,6 +590,22 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (routineOne && get) return send(res, 200, await routinePage(routineOne[1], options))
       if (docPart && docPart[3] === 'revisions' && get) return send(res, 200, { revisions: await documentRevisions(docPart[1], decodeURIComponent(docPart[2]), options) })
       if (docPart && docPart[3] === 'restore' && post) return send(res, 200, await restoreDocument(docPart[1], decodeURIComponent(docPart[2]), String((await readBody(req)).revision || ''), options))
+      if (pathname === '/v1/live' && req.method === 'GET') return serveLive(req, res, live)
+      // The PC's screen, one picture at a time, view only (lib/screen.mjs). Each phone that looks is logged, once a minute.
+      if (pathname === '/v1/screen' && req.method === 'GET') {
+        if (!screen.on) return send(res, 404, { error: 'The screen view is off on this PC' })
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const who = device ? device.name : 'the shared key'
+        if (Date.now() - (watched.get(who) || 0) > SEEN_EVERY_MS) {
+          watched.set(who, Date.now())
+          console.log(`Screen view: ${who} is looking at this PC's screen${viaEdge ? ' through Cloudflare' : ''}`)
+        }
+        const jpeg = await screen.frame()
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+        return res.end(jpeg)
+      }
+      // What each working bot is doing this minute, from its run's log (lib/now.mjs).
+      if (pathname === '/v1/now' && req.method === 'GET') return send(res, 200, await crewNow(options))
       if (pathname === '/v1/summary' && req.method === 'GET') return send(res, 200, sorted(await summarySoon(options)))
       // The crew map's tree for the phone: who leads, who answers to whom, and the lines between them. The same
       // Needs-you list as the summary, so the owner node's number is the badge's.
@@ -593,6 +666,12 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, await launchView({ force: b.action === 'check' }))
       }
       if (trip && req.method === 'GET') return send(res, 200, await tripPage(decodeURIComponent(trip[1]), options))
+      // A project's GitHub switches: its labelled issues become jobs; its work ends as pull requests. Both off until set.
+      if (projectGithub && req.method === 'GET') return send(res, 200, await projectIssues(projectGithub[1], options))
+      if (projectGithub && req.method === 'POST') return send(res, 200, await switchIssues(projectGithub[1], await readBody(req), options))
+      // The look at the whole change before it lands: the same review as the map's, drawn from view blocks.
+      if (tripReview && req.method === 'GET') { const review = await reviewOf(decodeURIComponent(tripReview[1]), options); return send(res, 200, { review: { tripId: review.tripId, title: review.title, job: review.job, commit: review.commit, main: review.main, gate: review.gate, can: review.can, totals: review.totals }, view: reviewBlocks(review) }) }
+      if (tripReview && req.method === 'POST') { const b = await readBody(req, 256 * 1024); await reviewAct(decodeURIComponent(tripReview[1]), { action: String(b.action || ''), note: String(b.note || ''), comments: b.comments }, options); return send(res, 200, { ok: true }) }
       if (tripDo && req.method === 'POST') { const b = await readBody(req); return send(res, 200, await tripAct(decodeURIComponent(tripDo[1]), { action: tripDo[2], step: String(b.step || ''), to: String(b.to || ''), note: String(b.note || '') }, options)) }
       if (pathname === '/v1/routines' && req.method === 'POST') return send(res, 201, await addRoutine(await readBody(req), options))
       if (routineAction && req.method === 'POST') return send(res, 200, await ROUTINE_ACTIONS[routineAction[2]](routineAction[1], options))
@@ -605,7 +684,28 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
           current: device?.id || null,
           devices: state.devices.map(deviceView),
           away: tunnel && { address: tunnel.address, up: tunnel.up, changed: tunnel.changed },
+          tailnet: tailnet(),
         })
+      }
+      // Pushes through ntfy: the settings (never the access token) and a test push. The owner's only.
+      if (pathname === '/v1/ntfy' || pathname === '/v1/ntfy/test') {
+        if (!ntfy) return send(res, 404, { error: 'This door sends no pushes' })
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        if (pathname === '/v1/ntfy' && req.method === 'GET') return send(res, 200, ntfyView(ntfy))
+        if (pathname === '/v1/ntfy' && req.method === 'POST') {
+          try {
+            const view = writeNtfy(ntfy, await readBody(req))
+            pushes?.check()
+            return send(res, 200, view)
+          } catch (err) { return send(res, 400, { error: err.message }) }
+        }
+        if (pathname === '/v1/ntfy/test' && req.method === 'POST') {
+          const settings = readNtfy(ntfy)
+          if (!settings.topic) return send(res, 409, { error: 'Turn pushes on first' })
+          try { await publish(settings, testPush(settings), { fetcher }) } catch (err) { return send(res, 502, { error: err.message }) }
+          return send(res, 200, { ok: true })
+        }
+        return send(res, 405, { error: 'Use GET or POST' })
       }
       if (pathname === '/v1/devices' && req.method === 'POST') return send(res, 201, addDevice(devices, (await readBody(req)).name))
       if (pathname === '/v1/devices/retire-shared' && req.method === 'POST') {
@@ -676,6 +776,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, await decideApproval(decision[1], decision[2], body.note, options))
       }
       if (pathname === '/v1/chats' && req.method === 'GET') return send(res, 200, await chatsSoon(options))
+      // Status: Botyard now, every project, the crew's sections and what own pages add (lib/status-crew.mjs).
+      // Trace: a run's timeline, a trip's steps, and where the week went, as a view the app draws (lib/trace-view.mjs).
+      if (pathname === '/v1/trace' && req.method === 'GET') return send(res, 200, await traceView({ run: q('run'), trip: q('trip'), back: q('back') }, options))
+      if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1' }))
       if (pathname === '/v1/models' && req.method === 'GET') {
         // Which model every bot runs on, the free models' health and the subscriptions: files and the engine only.
         return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
@@ -727,6 +831,11 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       }
       if (pathname === '/v1/timers' && req.method === 'GET') return send(res, 200, { timers: await timers() })
       if (pathname === '/v1/library' && req.method === 'GET') return send(res, 200, await artifactList({ cursor: q('cursor'), kind: q('kind') || 'all', ...options }))
+      // The projects' own files: the art, voice and sound folders, read in place through a path-checked
+      // route (lib/project-files.mjs). The phone plays them straight off the disk, a range at a time.
+      if (pathname === '/v1/library/files' && req.method === 'GET') return send(res, 200, projectFiles({ cursor: q('cursor'), kind: q('kind') || 'all', q: q('q'), project: q('project'), refresh: q('refresh') }))
+      if (pathname === '/v1/library/file' && req.method === 'GET') return sendFile(res, projectFile(q('root'), q('path')), q('download'), req)
+      if (pathname === '/v1/library/thumb' && req.method === 'GET') return sendFile(res, projectThumb(q('root'), q('path')), '', req)
       // Connectors: what is connected and who may use it. Adding one and signing in happen on the PC,
       // where the service sends the owner back to.
       if (pathname === '/v1/connectors' && req.method === 'GET') {
@@ -748,6 +857,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       // A page of the owner's own (lib/own-pages.mjs): the list, and the page's own calls to its server file.
       // A phone has no use for a page's scripts and styles, so its files are not passed on.
       const own = /^\/v1\/own(\/([a-z0-9][a-z0-9-]{0,31})\/api(\/.*)?)?$/.exec(pathname)
+      // A page that adds to the Status page has no view of its own: its old address answers the Status page.
+      if (own?.[2] && get && (own[3] || '/').startsWith('/phone') && process.env.BOTYARD_DEMO !== '1' && ownPages().pages.some((p) => p.name === own[2] && p.status)) {
+        return send(res, 200, await statusForPhone())
+      }
       if (own && (get || post)) {
         const inner = new URL(`${OWN_PATH}${own[1] || ''}${req.url.slice(req.url.indexOf('?') >= 0 ? req.url.indexOf('?') : req.url.length)}`, 'http://localhost')
         const runHelper = async (name) => {
@@ -778,6 +891,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
   }
   // The warm-up of the first screen, so a caller can wait for the door to be ready.
   handler.warmed = warmed
+  handler.stop = () => pushes?.stop()
   return handler
 }
 
@@ -790,7 +904,7 @@ export function startPhoneDoor(env = process.env) {
   const port = Number(env.BOTYARD_PHONE_PORT) || 5288
   const previews = previewRoot(env)
   const previewPort = Number(env.BOTYARD_PREVIEW_PORT) || PREVIEW_PORT
-  const server = http.createServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port }))
+  const server = http.createServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port, ntfy: ntfyFile(env) }))
   server.listen(port, host, () => console.log(`Botyard phone door → http://${host}:${port}`))
   startPreviews({ root: previews, host, port: previewPort })
   return server

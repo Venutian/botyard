@@ -152,13 +152,14 @@ export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Que
   );
 }
 
-export function ConfirmCard({ question, onAccept, onReject, busy }: { question: Extract<Question, { kind: 'confirm' }>; onAccept: () => void; onReject: () => void; busy: boolean }) {
+export function ConfirmCard({ question, onAccept, onReject, busy, onReview }: { question: Extract<Question, { kind: 'confirm' }>; onAccept: () => void; onReject: () => void; busy: boolean; onReview?: () => void }) {
   const { t } = useLook();
   return (
     <View style={[styles.question, { backgroundColor: t.card, borderColor: t.accent, borderWidth: t.hair }]}>
       <Txt size={12} weight={700} color={t.accentText}>Needs your yes or no</Txt>
       <Txt size={16} weight={600}>{question.title}</Txt>
       {question.prompt ? <Txt size={14} color={t.ink2}>{question.prompt}</Txt> : null}
+      {question.reviewTrip && onReview ? <Button label="Look at the change first" kind="quiet" onPress={onReview} /> : null}
       <View style={styles.pair}>
         <View style={styles.flex}><Button label={question.accept} onPress={onAccept} busy={busy} /></View>
         <View style={styles.flex}><Button label={question.reject} kind="danger" onPress={onReject} busy={busy} /></View>
@@ -389,7 +390,7 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
                 {question.kind === 'choice' ? (
                   <ChoiceCard question={question} busy={acting} onAnswer={(answers) => act(() => answerQuestion(connection, id, question.id, answers))} />
                 ) : (
-                  <ConfirmCard question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} />
+                  <ConfirmCard question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} onReview={question.reviewTrip ? () => nav.push({ name: 'tripReview', id: question.reviewTrip as string }) : undefined} />
                 )}
                 {/* "Always for this kind": the answer saved as a standing rule, after a look at what it would have answered. */}
                 <AlwaysFor question={question} connection={connection} jobId={id} busy={acting} onSaved={() => act(async () => undefined)} />

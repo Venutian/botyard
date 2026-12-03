@@ -47,9 +47,15 @@ export type Route =
   /** Engram: the owner's notes, read-only. */
   | { name: 'engram' }
   | { name: 'engramNote'; id: string }
+  /** Status: Botyard now, every project's progress, the crew, does everything work (screens/OwnPage.tsx draws it). */
+  | { name: 'status' }
   /** A page of the owner's own that has a phone view (screens/OwnPage.tsx). */
   | { name: 'own'; page: string; title: string }
   | { name: 'devices' }
+  /** Pushes through ntfy: on or off, the server and topic, and the link that subscribes the ntfy app. */
+  | { name: 'push' }
+  /** The PC's screen, view only, after the fingerprint. */
+  | { name: 'screen' }
   | { name: 'card-rules' }
   | { name: 'new' }
   | { name: 'bot'; botId: string }
@@ -76,7 +82,11 @@ export type Route =
   | { name: 'routine'; id: string }
   | { name: 'tracks' }
   | { name: 'launch'; product?: string }
-  | { name: 'trip'; id: string };
+  | { name: 'trip'; id: string }
+  /** The Trace view: a run's timeline, a trip's steps, or (with neither) where the week went. */
+  | { name: 'trace'; run?: string; trip?: string }
+  /** The look at the whole change a trip would land: the diff, the checks and the brief, with the reviewer's answer. */
+  | { name: 'tripReview'; id: string };
 export type Tab = 'home' | 'studio' | 'style';
 /**
  * The one bot the owner chats with on the phone: the studio's lead, the bot whose role is `lead`.

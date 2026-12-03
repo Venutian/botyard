@@ -19,6 +19,9 @@ async function studio(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-ai-'))
   const work = path.join(dir, 'work')
   fs.mkdirSync(work)
+  // The fake tools note what they were given beside the run's folder: outside the sandbox, which sandbox.test.mjs proves.
+  fs.mkdirSync(path.join(dir, 'data', 'config'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'data', 'config', 'runs.json'), JSON.stringify({ sandbox: { on: false } }))
   const engine = await startEngine({ dataDir: path.join(dir, 'data'), port: 0, runs: false, log: quiet })
   // Whatever a test finds, the port is closed after it.
   t.after(() => engine.stop())

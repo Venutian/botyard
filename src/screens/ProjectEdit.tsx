@@ -1,12 +1,12 @@
 /** Adding a project from a folder or a repository address, and a project's own settings: its name, its folder, putting it away. */
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { addProject, archiveProject, Connection, getProject, moveProject, Refusal, renameProject } from '../api';
+import { addProject, archiveProject, Connection, getProject, getProjectGithub, moveProject, Refusal, renameProject, setProjectGithub } from '../api';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
 import { MONO, Note, useAct } from '../ui/form';
-import { Button, Field, Label, Segmented, Txt, useTap } from '../ui/kit';
+import { Button, Field, Label, Segmented, Toggle, Txt, useTap } from '../ui/kit';
 import { Page, useLoad } from '../ui/page';
 
 type Added = { id: string; name: string; folder: string };
@@ -88,6 +88,11 @@ export function ProjectEditScreen({ id, connection, nav }: { id: string; connect
   const [noGit, setNoGit] = useState('');
   const [moved, setMoved] = useState('');
   const title = name ?? p?.name ?? '';
+  const { data: github, load: loadGithub } = useLoad(() => getProjectGithub(connection, id), [connection, id]);
+  const flip = (which: 'issues' | 'prs', on: boolean) => run(which, async () => {
+    await setProjectGithub(connection, id, { [which]: on });
+    await loadGithub();
+  }, 'The switch was not saved');
 
   const rename = () => run('rename', async () => {
     await renameProject(connection, id, title.trim());
@@ -139,6 +144,18 @@ export function ProjectEditScreen({ id, connection, nav }: { id: string; connect
                 <Button label="Start git in that folder and use it" busy={busy === 'move'} disabled={Boolean(busy)} onPress={() => move(true)} />
               </>
             ) : <Button label="Use this folder" kind="quiet" busy={busy === 'move'} disabled={!folder.trim() || Boolean(busy)} onPress={() => move()} />}
+          </View>
+
+          <Label>GitHub issues</Label>
+          <View style={styles.stack}>
+            {github && !github.repo ? <Txt size={13} color={t.ink2}>Its folder has no GitHub remote, so there are no issues to read.</Txt> : null}
+            {github?.repo ? (
+              <>
+                <Toggle label={`Issues labelled "${github.label}" become jobs`} hint={`On ${github.repo}. Progress is posted on each issue.`} value={github.issues} onChange={(on) => { flip('issues', on); }} />
+                <Toggle label="The work ends as a pull request" hint="With GitHub's checks, closing the issue when merged. Not merged here." value={github.prs} onChange={(on) => { flip('prs', on); }} />
+                {github.taken.length ? <Txt size={13} color={t.ink3}>{`Taken: ${github.taken.slice(-8).map((x) => `${x.issue.split('/').pop()}${x.job ? ` as ${x.job}` : ''}`).join(', ')}`}</Txt> : null}
+              </>
+            ) : null}
           </View>
 
           <Label>Archive</Label>

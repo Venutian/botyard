@@ -25,6 +25,7 @@
     .note { color: #f2b05e; font-size: 13px; }
     button.start { background: #5fd0b5; color: #04110d; font-weight: 600; }
     button.start:hover { background: #7fe0c8; color: #04110d; }
+    button.update { color: #5fd0b5; }
     button[hidden] { display: none; }
   </style>
 </head>
@@ -34,6 +35,7 @@
   <span class="gap"></span>
   <span class="note" id="note"></span>
   <button id="start" class="start" title="Start Botyard's service on this computer" hidden>Start Botyard</button>
+  <button id="update" class="update" hidden></button>
   <button id="logs" title="Open the folder with Botyard's log" hidden>Log</button>
   <button id="reload" title="Reload this tab">Reload</button>
   <script>
@@ -44,7 +46,22 @@
     logs.onclick = () => window.studio.logs()
     document.getElementById('reload').onclick = () => window.studio.reload()
     start.onclick = () => window.studio.start()
+    const update = document.getElementById('update')
+    update.onclick = () => window.studio.update()
+    // A newer Botyard, already downloaded and checked: one quiet button, pressed when it suits.
+    const UPDATE = {
+      appimage: ['Restart to update', 'Botyard closes and opens again as version %.'],
+      nsis: ['Restart to update', 'Botyard closes, installs version % and opens again.'],
+      dmg: ['Install update', 'Opens Botyard %. Botyard closes: drag the new one to Applications and replace the old one, then open it.'],
+      page: ['Get update', 'Botyard % is out. Opens its download in the browser.'],
+    }
     window.studio.onState((state) => {
+      const words = state.update && UPDATE[state.update.how]
+      update.hidden = !words
+      if (words) {
+        update.textContent = `${words[0]} (${state.update.version})`
+        update.title = words[1].replace('%', state.update.version)
+      }
       // One part only: no tabs to choose between, just whether the map answers.
       if (state.tabs.length < 2) {
         tabs.replaceChildren(...state.tabs.map((tab) => {

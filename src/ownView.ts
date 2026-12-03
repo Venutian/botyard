@@ -32,6 +32,10 @@
  *            a few fields (kind text, number, or choice with options [{ id, name }]) and one button that POSTs
  *            `fixed` and the fields' values to the page's own `call`, says `done`, and reads the view again
  *   fold     { title, blocks }                          shut until tapped; holds any block but a fold
+ *   diff     { title?, cut?, files: [{ path, status?, binary?, added, removed, cut?, hunks: [{ header, lines: [{ m, o, n, t }] }] }] }
+ *            a code change: each file shut until tapped, each line with its mark (+, - or space), its numbers before
+ *            (`o`) and after (`n`), and its words as coloured pieces `t: [[kind, text]]`, kind '' plain, k keyword,
+ *            s string, c comment, n number. Long lines scroll sideways; past 3000 lines the rest is counted, not drawn
  * `tone` is one of good, bad, warn.
  * `open` is a few choices at once, `{ "category": "Groceries", "page": "" }`: a tap on that item opens the view again
  * with them (an empty value takes a choice away), and the phone's Back goes back to the view before it.
@@ -48,6 +52,10 @@ export type RowItem = { title: string; detail: string; note: string; right: stri
 export type TableRow = { label: string; cells: string[]; tones: Tone[]; tone: Tone; open: Open | null };
 export type FormField = { name: string; label: string; kind: 'text' | 'number' | 'choice'; value: string; placeholder: string; options: { id: string; name: string }[] };
 export type Action = { label: string; call: string; body: Record<string, unknown>; kind: 'primary' | 'quiet'; done: string };
+export type CodeKind = '' | 'k' | 's' | 'c' | 'n';
+export type DiffLine = { m: '+' | '-' | ' '; o: number | null; n: number | null; t: [CodeKind, string][] };
+export type DiffHunk = { header: string; lines: DiffLine[] };
+export type DiffFile = { path: string; status: 'added' | 'removed' | 'changed'; binary: boolean; added: number; removed: number; cut: boolean; hunks: DiffHunk[] };
 export type Block =
   | { kind: 'heading'; text: string }
   | { kind: 'text'; text: string; tone: Tone; quiet: boolean }
@@ -64,7 +72,8 @@ export type Block =
   | { kind: 'search'; param: string; value: string; placeholder: string }
   | { kind: 'actions'; items: Action[] }
   | { kind: 'form'; title: string; call: string; submit: string; done: string; fixed: Record<string, string>; fields: FormField[] }
-  | { kind: 'fold'; title: string; blocks: Block[] };
+  | { kind: 'fold'; title: string; blocks: Block[] }
+  | { kind: 'diff'; title: string; cut: boolean; files: DiffFile[] };
 export type OwnView = { title: string; note: string; blocks: Block[] };
 
 const MAX_BLOCKS = 60;
@@ -77,6 +86,53 @@ type Raw = Record<string, unknown>;
 const obj = (v: unknown): Raw | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : null);
 const str = (v: unknown, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+/** How much of a change the phone draws: past these the rest is counted, not drawn. */
+const DIFF_FILES = 150;
+const DIFF_LINES = 3000;
+const LINE_CHARS = 400;
+const CODE_KINDS = new Set(['', 'k', 's', 'c', 'n']);
+const whole = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null);
+
+/** A diff block's files, checked: a line's pieces are kept only as plain text with a known colour, cut to a length. */
+function readDiff(raw: Raw): { files: DiffFile[]; cut: boolean } {
+  let room = DIFF_LINES;
+  let cut = raw.cut === true;
+  const files: DiffFile[] = [];
+  for (const f of (Array.isArray(raw.files) ? raw.files : []).slice(0, DIFF_FILES)) {
+    const o = obj(f);
+    const path = str(o?.path, 300);
+    if (!o || !path) continue;
+    const file: DiffFile = {
+      path, status: o.status === 'added' || o.status === 'removed' ? o.status : 'changed', binary: o.binary === true,
+      added: num(o.added) ?? 0, removed: num(o.removed) ?? 0, cut: o.cut === true, hunks: [],
+    };
+    for (const h of Array.isArray(o.hunks) ? o.hunks : []) {
+      const hunk = obj(h);
+      if (!hunk) continue;
+      const lines: DiffLine[] = [];
+      for (const l of Array.isArray(hunk.lines) ? hunk.lines : []) {
+        const line = obj(l);
+        if (!line || (line.m !== '+' && line.m !== '-' && line.m !== ' ')) continue;
+        if (room <= 0) { file.cut = true; cut = true; break; }
+        room -= 1;
+        let left = LINE_CHARS;
+        const pieces: [CodeKind, string][] = [];
+        for (const p of Array.isArray(line.t) ? line.t : []) {
+          if (!Array.isArray(p) || typeof p[1] !== 'string' || left <= 0) continue;
+          const text = p[1].slice(0, left);
+          left -= text.length;
+          pieces.push([CODE_KINDS.has(p[0] as string) ? p[0] as CodeKind : '', text]);
+        }
+        lines.push({ m: line.m, o: whole(line.o), n: whole(line.n), t: pieces });
+      }
+      file.hunks.push({ header: typeof hunk.header === 'string' ? hunk.header.slice(0, 200) : '', lines });
+      if (room <= 0) break;
+    }
+    files.push(file);
+  }
+  return { files, cut };
+}
+
 const tone = (v: unknown): Tone => (v === 'good' || v === 'bad' || v === 'warn' ? v : '');
 const items = <T>(v: unknown, read: (x: unknown) => T | null, max = MAX_ITEMS): T[] =>
   (Array.isArray(v) ? v : []).slice(0, max).map(read).filter((x): x is T => x !== null);
@@ -225,6 +281,10 @@ function block(raw: unknown, inFold = false): Block | null {
       const fixed: Record<string, string> = {};
       for (const [k, v] of Object.entries(obj(b.fixed) ?? {}).slice(0, 4)) if (PARAM.test(k) && (typeof v === 'string' || typeof v === 'number')) fixed[k] = str(v, 60);
       return fields.length ? { kind: 'form', title, call, submit: str(b.submit, 32) || 'Save', done: str(b.done, 120), fixed, fields } : null;
+    }
+    case 'diff': {
+      const { files, cut } = readDiff(b);
+      return files.length ? { kind: 'diff', title, cut, files } : null;
     }
     case 'fold': {
       if (inFold) return null;

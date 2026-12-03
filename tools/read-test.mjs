@@ -18,12 +18,13 @@ for (const odd of ODD) {
 }
 
 // hello: an older door sends two fields, a newer one more than this app knows.
-assert.deepEqual(readHello({ away: null }), { away: null, edge: null, version: '', features: [] })
+assert.deepEqual(readHello({ away: null }), { away: null, tailnet: null, edge: null, version: '', features: [] })
 assert.deepEqual(
   readHello({ away: '10.88.0.1:5288', edge: { host: 'https://studio.example.org', gate: 'c'.repeat(64), region: 'north' }, version: '9.9.9', features: ['pair-code', 42, null, 'teleport'], motd: 'hi', ways: [{ kind: 'pigeon' }] }),
-  { away: '10.88.0.1:5288', edge: { host: 'https://studio.example.org', gate: 'c'.repeat(64) }, version: '9.9.9', features: ['pair-code', 'teleport'] },
+  { away: '10.88.0.1:5288', tailnet: null, edge: { host: 'https://studio.example.org', gate: 'c'.repeat(64) }, version: '9.9.9', features: ['pair-code', 'teleport'] },
 )
-assert.deepEqual(readHello({ away: 7, edge: 'https://x', version: 3, features: 'all' }), { away: null, edge: null, version: '3', features: [] })
+assert.deepEqual(readHello({ away: 7, edge: 'https://x', version: 3, features: 'all' }), { away: null, tailnet: null, edge: null, version: '3', features: [] })
+assert.equal(readHello({ tailnet: '100.90.1.2:5288' }).tailnet, '100.90.1.2:5288')
 
 // A kind the app has no word for is `other`.
 assert.equal(known('approval', ['approval', 'question']), 'approval')

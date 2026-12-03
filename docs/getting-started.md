@@ -19,6 +19,14 @@ end on the same first-run guide in the map.
 The app carries Botyard and the Node.js it runs on. When you open it, it starts Botyard and shows
 the map; when you close it, Botyard stops (a bot in the middle of a run finishes its run).
 
+**Updates.** The app looks for a newer release when it opens and every few hours, downloads it and
+checks it against the release's `SHA256SUMS.txt`, then shows one button in its top bar. On Windows
+and with the AppImage, **Restart to update** installs it and opens Botyard again. On macOS,
+**Install update** opens the new disk image and closes Botyard: drag it to Applications to replace
+the old one. With the .deb, **Get update** downloads the new .deb in your browser. The Android app
+offers a newer app on its Home screen; Android asks you to confirm the install (the first time, to
+let Botyard install apps).
+
 **From the source**, if you want to change Botyard or keep it running without a window. You need
 [Node.js](https://nodejs.org) 22.13 or newer (24 recommended) and [Git](https://git-scm.com/downloads):
 

@@ -7,7 +7,7 @@
  * rows and their order. Where the API gives the same thing in a shorter shape (a job in a list, a
  * bot in a list, a chat, a run in the run list), the shorter shape is made from the kept one.
  */
-import { unpack } from './store.mjs'
+import { JOB_PAGE_ONLY, unpack } from './store.mjs'
 import { cardAsRead } from './write.mjs'
 
 export class Refused extends Error {
@@ -24,7 +24,6 @@ const JOB_LIST_DEFAULT = 500
 const JOB_LIST_MAX = 1000
 /** A limit of this or more is the crew scripts' "every job" (STANDARDS rule 12): it is not cut to JOB_LIST_MAX. */
 const JOB_LIST_ALL = 100000
-const JOB_LIST_DESCRIPTION = 1200
 const COMMENT_LIST_MAX = 500
 const RUN_LIST_MAX = 1000
 const LIVE_RUN_MAX = 50
@@ -155,24 +154,8 @@ function current(store, page) {
 /** GET /issues/:id, by id or by code. */
 export const job = (store, ref) => current(store, unpack(jobOr404(store, ref).raw))
 
-// What a job's own page adds to its row in the list.
-const JOB_PAGE_ONLY = ['ancestors', 'executionBlocker', 'scheduledRetry', 'blockedBy', 'blocks', 'relatedWork', 'referencedIssueIdentifiers', 'planDocument', 'documentSummaries', 'legacyPlanDocument', 'project', 'goal', 'mentionedProjects', 'currentExecutionWorkspace', 'workProducts', 'linkedCases', 'externalChannelBinding', 'createdFrom']
-// And what a chat, which is the bare job, leaves out on top of that.
+// What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).
 const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
-
-/** A job as the list shows it. Kept from the list when the import saw it there, made from its page otherwise. */
-function listed(row) {
-  if (row.list_raw) return JSON.parse(row.list_raw)
-  const page = unpack(row.raw)
-  const description = typeof page.description === 'string' ? Array.from(page.description) : null
-  return {
-    ...omit(page, JOB_PAGE_ONLY),
-    description: description ? description.slice(0, JOB_LIST_DESCRIPTION).join('') : page.description ?? null,
-    descriptionTruncated: description ? description.length > JOB_LIST_DESCRIPTION : false,
-    activeRun: null,
-    lastActivityAt: row.last_activity_at,
-  }
-}
 
 /** The shortest shape of a job: what `view=compact` gives. */
 export function compact(issue) {
@@ -315,10 +298,16 @@ const listable = (row, q) => !(!q && row.conversation_agent_id) && !/^plugin:.*:
 /** When a done or cancelled job was settled, as its stamp. */
 const settledAt = (row) => (row.status === 'cancelled' ? row.cancelled_at || row.updated_at : row.completed_at || row.updated_at) || ''
 
+// The same two rules in SQL, for the job list (GLOB is the regex above: case kept, any text between).
+const LISTABLE_SQL = "NOT (COALESCE(origin_kind, '') GLOB 'plugin:*:operation' OR COALESCE(origin_kind, '') GLOB 'plugin:*:operation:*')"
+const SETTLED_AT_SQL = "COALESCE(CASE WHEN status = 'cancelled' THEN COALESCE(NULLIF(cancelled_at, ''), updated_at) ELSE COALESCE(NULLIF(completed_at, ''), updated_at) END, '')"
+const RANK_SQL = `CASE priority ${Object.entries(PRIORITY).map(([name, n]) => `WHEN '${name}' THEN ${n}`).join(' ')} ELSE 4 END`
+
 /**
  * GET /companies/:id/issues. Filters in use: limit, offset, status (one or a comma list), projectId,
  * assigneeAgentId (an id or "null"), parentId, q, view=compact, settledSince (an ISO time: only jobs done or
  * cancelled since then). Chats and hidden jobs are left out; a search looks through chats too.
+ * The filters, the order and the page are the store's work; only the page's own rows are read whole.
  */
 export function jobs(store, companyId, query = {}) {
   const { limit: rawLimit, offset: rawOffset, view } = query
@@ -343,28 +332,37 @@ export function jobs(store, companyId, query = {}) {
   const parentId = query.parentId ?? query.parentIssueId
   const settledSince = sinceOf(query.settledSince)
 
-  const where = ['company_id = ?', 'hidden_at IS NULL', 'harness_kind IS NULL']
-  const params = [companyId]
-  const rows = store.rows(`SELECT id, identifier, title, description, status, priority, parent_id, project_id, assignee_agent_id, conversation_agent_id, origin_kind, updated_at, last_activity_at, completed_at, cancelled_at, list_raw FROM jobs WHERE ${where.join(' AND ')}`, ...params)
   // The filters a job has to pass to be listed at all.
-  const passes = (row) => {
-    if (!listable(row, q)) return false
-    if (statuses.length && !statuses.includes(row.status)) return false
-    if (settledSince && !(['done', 'cancelled'].includes(row.status) && settledAt(row) >= settledSince)) return false
-    if (assignee === null && row.assignee_agent_id) return false
-    if (assignee && row.assignee_agent_id !== assignee) return false
-    if (query.projectId && row.project_id !== query.projectId) return false
-    if (parentId && row.parent_id !== parentId) return false
-    return true
+  const where = ['company_id = ?', 'hidden_at IS NULL', 'harness_kind IS NULL', LISTABLE_SQL]
+  const params = [companyId]
+  const and = (sql, ...values) => { where.push(sql); params.push(...values) }
+  if (!q) and('conversation_agent_id IS NULL')
+  if (statuses.length) and(`status IN (${statuses.map(() => '?').join(', ')})`, ...statuses)
+  if (settledSince) and(`status IN ('done', 'cancelled') AND ${SETTLED_AT_SQL} >= ?`, settledSince)
+  if (assignee === null) and("COALESCE(assignee_agent_id, '') = ''")
+  if (assignee) and('assignee_agent_id = ?', assignee)
+  if (query.projectId) and('project_id = ?', query.projectId)
+  if (parentId) and('parent_id = ?', parentId)
+  const filter = where.join(' AND ')
+
+  let ids
+  if (q) {
+    const rows = store.rows(`SELECT id, identifier, title, description, status, priority, updated_at, last_activity_at FROM jobs WHERE ${filter}`, ...params)
+    const scores = searchScores(store, rows, q, () => true)
+    ids = rows.filter((row) => scores.has(row.id))
+      .sort((a, b) => scores.get(b.id) - scores.get(a.id)
+        || rank(a.priority) - rank(b.priority)
+        || backwards(a.last_activity_at ?? '', b.last_activity_at ?? '')
+        || backwards(a.updated_at ?? '', b.updated_at ?? '')
+        || backwards(a.id, b.id))
+      .slice(offset, offset + limit).map((row) => row.id)
+  } else {
+    ids = store.rows(`SELECT id FROM jobs WHERE ${filter} ORDER BY ${RANK_SQL}, COALESCE(last_activity_at, '') DESC, COALESCE(updated_at, '') DESC, id DESC LIMIT ? OFFSET ?`,
+      ...params, limit === Infinity ? -1 : limit, offset).map((row) => row.id)
   }
-  const scores = q ? searchScores(store, rows, q, passes) : null
-  const shown = rows.filter((row) => passes(row) && (!scores || scores.has(row.id)))
-  shown.sort((a, b) => (scores ? scores.get(b.id) - scores.get(a.id) : 0)
-    || rank(a.priority) - rank(b.priority)
-    || backwards(a.last_activity_at ?? '', b.last_activity_at ?? '')
-    || backwards(a.updated_at ?? '', b.updated_at ?? '')
-    || backwards(a.id, b.id))
-  const page = shown.slice(offset, offset + limit).map((row) => listed(row.list_raw ? row : store.row('SELECT * FROM jobs WHERE id = ?', row.id)))
+  // The page's rows as the list shows them: the store keeps each job's list row beside its page.
+  const byId = new Map(store.rows('SELECT id, list_raw FROM jobs WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)).map((row) => [row.id, row.list_raw]))
+  const page = ids.map((id) => JSON.parse(byId.get(id)))
   return view === 'compact' ? page.map(compact) : page
 }
 

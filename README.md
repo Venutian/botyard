@@ -203,7 +203,7 @@ not get in with it. The door still accepts a plain key on every way, so an older
 service's version and what it can do, by name. The app decides what to show from those names. An app
 older than the door can serve gets one **Update the app** screen instead of errors.
 
-**Away from home.** On your home network pairing is all it needs. From elsewhere there are two ways,
+**Away from home.** On your home network pairing is all it needs. From elsewhere there are three ways,
 and the app keeps whichever answers first:
 
 - **WireGuard**, the private way: only the phone and the computer can read it, with no account and
@@ -226,8 +226,17 @@ and the app keeps whichever answers first:
   ```
 
   The timetable's `away` helper keeps the router's port open over UPnP.
+- **Tailscale** (free personal plan) or **Headscale** (its free self-hosted server): join the
+  computer and the phone to the same tailnet and Botyard finds the computer's tailnet address by
+  itself. See [`docs/tailscale.md`](docs/tailscale.md).
 - **Cloudflare**, with nothing to switch on in the phone, on a domain of your own: see
   [`edge/README.md`](edge/README.md). Cloudflare can read what passes through it.
+
+**Pushes and the widget.** With alerts on, the app keeps one stream open to the computer. Decisions
+then buzz with their answers on them, and the home-screen widget shows the pace, the cards waiting,
+the jobs running and what the crew used today. Each number opens its own screen. For pushes that
+do not need the app running, turn on **Pushes to the phone** in Settings: the free
+[ntfy](https://ntfy.sh) app gets each card, finished job and fault. See [`docs/ntfy.md`](docs/ntfy.md).
 
 ## Your own bots and helpers
 
