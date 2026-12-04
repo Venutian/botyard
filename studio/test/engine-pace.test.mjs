@@ -70,9 +70,6 @@ test('at Stop a comment wake, a resume wake and a track step start nothing; the 
   await tickTracks(store, { dataDir, io, now: NOW + 2000 })
   assert.equal(keepers, 1)
 })
-  assert.ok(after.started.length + (after.waiting || 0) >= 0)
-  assert.equal(store.objects("SELECT raw FROM wakes WHERE status = 'queued'").length <= 2, true)
-})
 
 test('the Stop marker exists only while the pace is at Stop', async () => {
   const { markPace, stoppedFile } = await import('../server/engine/pace.mjs')
