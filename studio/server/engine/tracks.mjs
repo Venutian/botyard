@@ -1311,6 +1311,8 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'waiting') {
     // A try that is a retry waits out its backoff.
     if (row.notBefore && Date.parse(row.notBefore) > now) return false
+    // The owner's Pace is at Stop: no new step starts (a script's keeper or a bot's wake); it waits as it is and starts when Stop lifts.
+    if (ctx.stopped) return false
     const values = valuesOf(store, trip)
     const missing = step.needs.filter((n) => values[n] === undefined && row.inputs?.[n] === undefined)
     if (missing.length) {
@@ -1365,13 +1367,13 @@ async function moveTrip(store, tripId, ctx) {
  * The engine's turn for tracks: every moving trip is moved as far as it can go now. Inner trips are
  * moved before the trips that wait on them.
  */
-export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now() } = {}) {
+export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(), stopped = false } = {}) {
   ensureBuiltIns(store, { now })
   const report = { moved: [], stuck: [], settled: settleLeftovers(store, { now }) }
   const trips = store.rows(`SELECT id FROM trips WHERE status IN (${MOVING.map(() => '?').join(', ')}) ORDER BY parent_trip_id IS NULL, created_at`, ...MOVING)
   for (const { id } of trips) {
     try {
-      for (let n = 0; n < 12; n++) if (!(await moveTrip(store, id, { dataDir, io, now }))) break
+      for (let n = 0; n < 12; n++) if (!(await moveTrip(store, id, { dataDir, io, now, stopped }))) break
     } catch (err) {
       const trip = store.object('SELECT raw FROM trips WHERE id = ?', id)
       if (trip) putTrip(store, { ...trip, status: 'stuck', reason: `The engine could not move this trip: ${String(err?.message || err).slice(0, 300)}` }, now)

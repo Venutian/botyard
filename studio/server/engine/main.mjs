@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url'
 import { answer } from './api.mjs'
 import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse } from './caller.mjs'
 import { notFromHere } from '../lib/local-call.mjs'
-import { paceReader } from './pace.mjs'
+import { paceReader, markPace } from './pace.mjs'
 import { throttleState, throttleTool } from '../lib/throttle.mjs'
 import { DEFAULT_PORT, ENGINE_VARS, defaultDataDir, keysDir as keysIn, storeFile } from './names.mjs'
 import { tickRoutines } from './routines.mjs'
@@ -150,14 +150,16 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
     if (ticking || stopped) return
     ticking = true
     let finished = []
+    let held = false
     try {
       if (bots) {
         for (const run of tickRoutines(store)) log(`[engine] routine ${run.routineId}: ${run.status}`)
-        const held = await paceStopped()
+        held = markPace(dir, await paceStopped())
         const report = await tick(store, { dataDir: dir, apiUrl: address, stopped: held })
         for (const run of report.started) log(`[engine] started ${run.id} for ${run.agentId} on ${run.issueId}`)
         for (const run of report.finished) log(`[engine] ${run.status} ${run.id}${run.error ? `: ${run.error}` : ''}`)
         finished = report.finished.map((run) => run.id)
+        if (held && report.paced) log(`[engine] pace is at Stop: ${report.paced} wake(s) kept, none started (the owner's chats still run); they start when Stop lifts`)
         for (const skip of report.skipped) log(`[engine] wake ${skip.id} not started: ${skip.why}`)
         // Bot evals (evals.mjs): replays asked for or owed by a changed bot start (not at Stop), ended ones are graded.
         await tickEvals(store, { dataDir: dir, stopped: held, log })
@@ -165,7 +167,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       // Default cards that waited their day are answered first, so a gate answered this way moves on this same turn.
       for (const card of applyDefaults(store)) log(`[engine] applied by default on ${card.job}: "${String(card.title).slice(0, 80)}" → ${card.answer}`)
       // Tracks move after the runs are booked, so a step whose job just ended is read on this same turn.
-      for (const stuck of (await tickTracks(store, { dataDir: dir })).stuck) log(`[engine] trip ${stuck.id} is stuck: ${stuck.reason}`)
+      for (const stuck of (await tickTracks(store, { dataDir: dir, stopped: held })).stuck) log(`[engine] trip ${stuck.id} is stuck: ${stuck.reason}`)
       try { traceRuns(store, { dataDir: dir, runIds: finished }) } catch (err) { log(`[engine] tracing failed: ${err.message}`) }
       sendTraces(store, { dataDir: dir })
       // Programs ended runs left running (leftovers.mjs): stopped ten minutes after their run.

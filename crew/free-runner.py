@@ -523,6 +523,22 @@ def paced(env=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
         sleep(PACE_WAIT)
 
 
+def held_at_stop(env=None, sleep=time.sleep, every=30):
+    """The owner's Pace is at Stop while the engine's marker file (BOTYARD_PACE_STOPPED_FILE) exists: OpenCode is not
+    started or restarted until it is gone. The run waits where it is, so nothing is lost. True when it had to wait."""
+    env = env or os.environ
+    marker = env.get('BOTYARD_PACE_STOPPED_FILE', '').strip()
+    if not marker:
+        return False
+    told = False
+    while os.path.exists(marker):
+        if not told:
+            note('The pace is at Stop: this run waits and goes on when the pace lifts')
+            told = True
+        sleep(every)
+    return told
+
+
 def provider_of(model):
     return (model or '').split('/')[0]
 
@@ -893,6 +909,7 @@ def main():
     started, minutes, noticed = clock(), run_minutes(), False
     looked = time.time()
     for switch in range(MOST_SWITCHES + 1 + len(guards.RETRY_WAITS)):
+        held_at_stop()
         say_model(model)
         child = subprocess.Popen([bots.OPENCODE, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                  start_new_session=True)
