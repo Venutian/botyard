@@ -539,6 +539,22 @@ def held_at_stop(env=None, sleep=time.sleep, every=30):
     return told
 
 
+PAUSE_GAP = 60   # a turn of the watch loop that took this much longer than its wait was a pause (the owner's Stop)
+
+
+def held_gap(before, after, wait):
+    """Seconds this run was paused (SIGSTOP at the owner's Stop) during one turn that should have taken at most
+    `wait`, or 0. The time held is not the run's: its clocks are moved on by it, so it is not cut for it after."""
+    gap = after - before - wait
+    return gap if gap >= PAUSE_GAP else 0
+
+
+def unpaused_age(age, now, pauses):
+    """A process's age less the time it was paused: pauses is a list of (start, end)."""
+    born = now - age
+    return age - sum(max(0, end - max(start, born)) for start, end in pauses if end > born)
+
+
 def provider_of(model):
     return (model or '').split('/')[0]
 
@@ -908,6 +924,7 @@ def main():
     first_prompt, fresh_start, ran_tools = prompt, False, 0
     started, minutes, noticed = clock(), run_minutes(), False
     looked = time.time()
+    pauses = []
     for switch in range(MOST_SWITCHES + 1 + len(guards.RETRY_WAITS)):
         held_at_stop()
         say_model(model)
@@ -920,10 +937,16 @@ def main():
         heard, ended, ran_out, circling, failed = time.time(), False, False, None, None
         told = handing = False
         while not ended:
+            before = time.time()
             try:
                 line = lines.get(timeout=10)
             except queue.Empty:
                 line = ''
+            gap = held_gap(before, time.time(), 10)
+            if gap:
+                pauses.append((time.time() - gap, time.time()))
+                heard, started, looked = heard + gap, started + gap, time.time()
+                note(f'This run was paused {int(gap // 60)} minutes by the pace; its clocks move on by that')
             if line is None:
                 ended = True
                 break
@@ -931,7 +954,8 @@ def main():
             # run it. Looking costs one pass over /proc every LOOK_EVERY seconds.
             if time.time() - looked >= LOOK_EVERY:
                 looked = time.time()
-                rows = guards.processes()
+                now = time.time()
+                rows = [(pid, ppid, unpaused_age(age, now, pauses), cmd) for pid, ppid, age, cmd in guards.processes()]
                 long = guards.overlong(rows, child.pid)
                 if long:
                     for pid in guards.tree(rows, long[0]):

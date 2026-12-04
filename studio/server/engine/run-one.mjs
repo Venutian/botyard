@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, signalUnit } from './boundary.mjs'
+import { heldMs, heldState } from './hold-runs.mjs'
 import { canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
@@ -170,7 +171,16 @@ if (child) {
   child.stdin.on('error', () => { /* the tool closed its input early */ })
   child.stdin.end(spec.promptFile ? fs.readFileSync(spec.promptFile) : '')
   if (Number(spec.timeoutSec) > 0) {
-    setTimeout(() => { timedOut = true; write('stderr', `Stopped at its time limit of ${spec.timeoutSec} seconds.\n`); stop('SIGTERM'); grace() }, Number(spec.timeoutSec) * 1000).unref()
+    // Time the owner's Stop held the run (hold-runs.mjs) is not counted against its limit.
+    const begun = Date.now()
+    const runDir = path.dirname(spec.pidFile)
+    const due = () => {
+      const left = begun + Number(spec.timeoutSec) * 1000 + heldMs(runDir) - Date.now()
+      const held = heldState(runDir).held
+      if (left > 1000 || held) return void setTimeout(due, held ? 60_000 : left).unref()
+      timedOut = true; write('stderr', `Stopped at its time limit of ${spec.timeoutSec} seconds.\n`); stop('SIGTERM'); grace()
+    }
+    setTimeout(due, Number(spec.timeoutSec) * 1000).unref()
   }
   // The engine cancels a run by asking its keeper to stop.
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { if (!cancelled) { cancelled = true; write('stderr', 'Cancelled.\n'); stop('SIGTERM'); grace() } })

@@ -79,3 +79,94 @@ test('the Stop marker exists only while the pace is at Stop', async () => {
   markPace(dir, false)
   assert.ok(!fs.existsSync(stoppedFile(dir)))
 })
+
+test('with Stop lifted the same wakes start: a job wake, a comment, a resume and a free-fill wake', async () => {
+  const { addComment } = await import('../server/engine/write.mjs')
+  const store = openStore(':memory:')
+  store.put('company', { id: 'co', name: 'Works', issuePrefix: 'LH', issueCounter: 0 })
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-pace-'))
+  const actor = { user: 'local-board' }
+  const jobs = []
+  for (const id of ['b1', 'b2', 'b3']) {
+    store.put('agents', { id, companyId: 'co', name: id, status: 'idle', adapterType: 'claude_local', adapterConfig: { command: '/bin/true' } })
+    jobs.push(createJob(store, 'co', { title: `Build ${id}`, assigneeAgentId: id }, { now: NOW, actor }))
+  }
+  addComment(store, jobs[0].id, { body: 'Please carry on' }, { now: NOW, actor })
+  store.put('wakes', { id: 'resume-1', companyId: 'co', agentId: 'b2', status: 'queued', reason: 'resume', requestedAt: new Date(NOW).toISOString(), payload: { issueId: jobs[1].id } })
+  store.put('wakes', { id: 'fill-1', companyId: 'co', agentId: 'b3', status: 'queued', source: 'automation', reason: 'free_fill', requestedAt: new Date(NOW).toISOString(), payload: { issueId: jobs[2].id } })
+  const io = { startKeeper: () => 4242, alive: () => true, git: async () => '' }
+  const held = await tick(store, { dataDir, apiUrl: 'http://127.0.0.1:3210', io, now: NOW, stopped: true })
+  assert.deepEqual(held.started, [])
+  const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued'").length
+  assert.ok(held.paced >= 3 && queued >= 3, `kept at Stop: ${held.paced} paced, ${queued} queued`)
+  assert.equal(store.objects("SELECT raw FROM jobs WHERE status IN ('blocked', 'cancelled')").length, 0, 'Stop blocks or cancels nothing')
+  const lifted = await tick(store, { dataDir, apiUrl: 'http://127.0.0.1:3210', io, now: NOW + 1000 })
+  assert.deepEqual(lifted.started.map((r) => r.agentId).sort(), ['b1', 'b2', 'b3'])
+})
+
+test('at Stop the processes of a running run are paused (SIGSTOP), the owner\'s chat is not; lifting continues them', async () => {
+  const { spawn } = await import('node:child_process')
+  const { holdRuns, heldFile, heldMs, heldState } = await import('../server/engine/hold-runs.mjs')
+  const { quietRuns } = await import('../server/engine/watch.mjs')
+  const stateOf = (pid) => fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(')').pop().trim()[0]
+  const kidsOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(/\s+/).filter(Boolean).map(Number) } catch { return [] } }
+  const store = openStore(':memory:')
+  store.put('company', { id: 'co', name: 'Works', issuePrefix: 'LH', issueCounter: 0 })
+  store.put('agents', { id: 'b1', companyId: 'co', name: 'Builder', status: 'idle', adapterType: 'opencode_local', adapterConfig: {} })
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-pace-'))
+  const actor = { user: 'local-board' }
+  const work = createJob(store, 'co', { title: 'Build', assigneeAgentId: 'b1' }, { now: NOW, actor })
+  const chat = createJob(store, 'co', { title: 'Chat', assigneeAgentId: 'b1' }, { now: NOW, actor })
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', chat.id), conversationAgentId: 'b1' })
+  // Two "runs": a tool with a child of its own (a test run under a free session), and the owner's chat.
+  const tools = [spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' }), spawn('sleep', ['60'], { stdio: 'ignore' })]
+  try {
+    for (const [n, [tool, job]] of [[tools[0], work], [tools[1], chat]].entries()) {
+      const id = `run-${n}`
+      fs.mkdirSync(path.join(dataDir, 'runs', id), { recursive: true })
+      fs.writeFileSync(path.join(dataDir, 'runs', id, 'pid.json'), JSON.stringify({ keeper: process.pid, tool: tool.pid }))
+      store.put('runs', { id, companyId: 'co', agentId: 'b1', issueId: job.id, status: 'running', startedAt: new Date(NOW).toISOString() })
+    }
+    for (let n = 0; n < 50 && !kidsOf(tools[0].pid).length; n++) await new Promise((r) => setTimeout(r, 20))
+    const grandchild = kidsOf(tools[0].pid)[0]
+    assert.ok(grandchild, 'the tool started its child')
+    const t0 = Date.now()
+    const held = holdRuns(store, { dataDir, stopped: true, kept: 3, now: t0 })
+    assert.equal(held.runs, 1)
+    assert.equal(held.paused, 2)
+    assert.equal(stateOf(tools[0].pid), 'T')
+    assert.equal(stateOf(grandchild), 'T')
+    assert.notEqual(stateOf(tools[1].pid), 'T', 'the owner\'s chat goes on')
+    // Again on the next turn: nothing more to pause, and the count stays.
+    assert.equal(holdRuns(store, { dataDir, stopped: true, kept: 3, now: t0 + 5000 }).paused, 0)
+    const shown = JSON.parse(fs.readFileSync(heldFile(dataDir), 'utf8'))
+    assert.deepEqual([shown.runs, shown.processes, shown.kept], [1, 2, 3])
+    assert.ok(shown.heldMB >= 0)
+    // A held run is neither timed out nor stopped as quiet.
+    assert.equal(heldState(path.join(dataDir, 'runs', 'run-0')).held, true)
+    assert.deepEqual(quietRuns(store, { dataDir, settings: { quietMinutes: 1 }, now: t0 + 3_600_000 }).map((q) => q.run.id).filter((id) => id === 'run-0'), [])
+    const lifted = holdRuns(store, { dataDir, stopped: false, now: t0 + 120_000 })
+    assert.equal(lifted.resumed, 2)
+    assert.notEqual(stateOf(tools[0].pid), 'T')
+    assert.notEqual(stateOf(grandchild), 'T')
+    assert.equal(heldState(path.join(dataDir, 'runs', 'run-0')).held, false)
+    assert.equal(heldMs(path.join(dataDir, 'runs', 'run-0'), t0 + 999_999), 120_000, 'the held time is added to the run\'s limit')
+    assert.equal(JSON.parse(fs.readFileSync(heldFile(dataDir), 'utf8')).runs, 0)
+    process.kill(grandchild, 'SIGKILL')
+  } finally {
+    for (const t of tools) { try { process.kill(t.pid, 'SIGKILL') } catch { /* gone */ } }
+  }
+})
+
+test('a pid left in an old file is never paused: only the keeper\'s own child is a run\'s tool', async () => {
+  const { holdRuns } = await import('../server/engine/hold-runs.mjs')
+  const store = openStore(':memory:')
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-pace-'))
+  fs.mkdirSync(path.join(dataDir, 'runs', 'r'), { recursive: true })
+  fs.writeFileSync(path.join(dataDir, 'runs', 'r', 'pid.json'), JSON.stringify({ keeper: 999999, tool: 1 }))
+  store.put('runs', { id: 'r', companyId: 'co', agentId: 'b1', issueId: 'j', status: 'running', startedAt: new Date(NOW).toISOString() })
+  const signals = []
+  const io = { list: () => [{ pid: 1, ppid: 0, state: 'S', start: 1, rssMB: 1 }], scope: () => [], signal: (pid, sig) => signals.push([pid, sig]) }
+  assert.equal(holdRuns(store, { dataDir, stopped: true, io }).paused, 0)
+  assert.deepEqual(signals, [])
+})

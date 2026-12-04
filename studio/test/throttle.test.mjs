@@ -294,3 +294,18 @@ test('the page shows the unreadable bar when the first read fails', async () => 
   await m.refresh(); m.destroy()
   assert.match(host.innerHTML, /Pace unknown/)
 })
+
+test('the Pace bar adds the bot runs the engine paused at Stop, the memory they hold and the wakes kept', async () => {
+  const { withHeld } = await import('../server/lib/throttle.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'held-'))
+  const file = path.join(dir, 'pace-held.json')
+  const now = Date.parse('2026-12-04T10:00:00Z')
+  fs.writeFileSync(file, JSON.stringify({ at: new Date(now - 30_000).toISOString(), stopped: true, runs: 2, processes: 9, heldMB: 2048, kept: 5 }))
+  const s = withHeld(readShow(JSON.stringify({ now: 'stop', day: 'stop', night: 'stop', paused: [{ state: 'ok' }], heldMB: 1024 })), file, now)
+  assert.deepEqual([s.paused, s.runsPaused, s.heldGb, s.kept], [3, 2, 3, 5])
+  assert.equal(stateLine(s), 'Stop: 3 jobs paused, 3 GB held, 5 wakes kept for later')
+  // A count an engine left behind (over five minutes old), or no file at all, adds nothing.
+  const plain = readShow(JSON.stringify({ now: 'stop', paused: [], heldMB: 0 }))
+  assert.equal(stateLine(withHeld(plain, file, now + 10 * 60_000)), 'Stop: 0 jobs paused')
+  assert.equal(stateLine(withHeld(plain, path.join(dir, 'none.json'), now)), 'Stop: 0 jobs paused')
+})

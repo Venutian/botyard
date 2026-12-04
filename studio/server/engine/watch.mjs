@@ -23,6 +23,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { readOutput } from './adapters.mjs'
 import { runLogsDir, runsDir } from './names.mjs'
+import { heldState } from './hold-runs.mjs'
 
 const MIN = 60_000
 export const BUDGETS = { job: 20_000_000, track: 60_000_000, bot: 50_000_000, botHours: 24, liftAt: ['sprint'] }
@@ -193,6 +194,10 @@ export function cpuOf(pids = {}, { read = (f) => fs.readFileSync(f, 'utf8') } = 
 /** When a live run last showed a sign of life: its log grew, or its programs used the processor. */
 export function lastSign(run, { dataDir, now = Date.now(), io = {} } = {}) {
   let at = Date.parse(run.startedAt) || now
+  // A run the owner's Stop held counts as alive while held and from the moment it was continued (hold-runs.mjs).
+  const hold = dataDir ? heldState(path.join(runsDir(dataDir), run.id)) : { held: false, resumedAt: 0 }
+  if (hold.held) return now
+  at = Math.max(at, hold.resumedAt)
   try { at = Math.max(at, fs.statSync(path.join(runLogsDir(dataDir), run.logRef || '')).mtimeMs) } catch { /* no log yet */ }
   let pids = {}
   try { pids = JSON.parse(fs.readFileSync(path.join(runsDir(dataDir), run.id, 'pid.json'), 'utf8')) } catch { /* not written yet */ }

@@ -18,6 +18,7 @@ import { answer } from './api.mjs'
 import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse } from './caller.mjs'
 import { notFromHere } from '../lib/local-call.mjs'
 import { paceReader, markPace } from './pace.mjs'
+import { holdRuns } from './hold-runs.mjs'
 import { throttleState, throttleTool } from '../lib/throttle.mjs'
 import { DEFAULT_PORT, ENGINE_VARS, defaultDataDir, keysDir as keysIn, storeFile } from './names.mjs'
 import { tickRoutines } from './routines.mjs'
@@ -143,6 +144,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const traceRuns = tracer({ costOf: costOfRow })
   const sendTraces = exporter({ log })
   let stopped = false
+  let lastKept = 0
   // The pace tool named in this engine's own data folder, so an engine on another folder (a test) is never held by the yard's.
   const paceStopped = paceReader({ read: () => throttleState({ tool: throttleTool({ settingsFile: path.join(dir, 'config', 'pc-load.json'), env: {} }) }) })
   /** One turn of the engine's own work: routines whose time has come, runs that ended, wakes that may start. */
@@ -159,8 +161,16 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
         for (const run of report.started) log(`[engine] started ${run.id} for ${run.agentId} on ${run.issueId}`)
         for (const run of report.finished) log(`[engine] ${run.status} ${run.id}${run.error ? `: ${run.error}` : ''}`)
         finished = report.finished.map((run) => run.id)
-        if (held && report.paced) log(`[engine] pace is at Stop: ${report.paced} wake(s) kept, none started (the owner's chats still run); they start when Stop lifts`)
+        // Said once per change of the count, not on every turn of a long Stop.
+        if (held && report.paced && report.paced !== lastKept) log(`[engine] pace is at Stop: ${report.paced} wake(s) kept, none started (the owner's chats still run); they start when Stop lifts`)
+        lastKept = held ? report.paced || 0 : 0
         for (const skip of report.skipped) log(`[engine] wake ${skip.id} not started: ${skip.why}`)
+        // Runs already going are paused at Stop (SIGSTOP) and continued when it lifts (hold-runs.mjs); never replaced.
+        try {
+          const hold = holdRuns(store, { dataDir: dir, stopped: held, kept: report.paced || 0 })
+          if (hold.paused) log(`[engine] pace is at Stop: paused ${hold.paused} process(es); ${hold.runs} run(s) held, ${hold.heldMB} MB kept in memory (the owner's chats go on)`)
+          if (hold.resumed) log(`[engine] pace lifted: continued ${hold.resumed} paused process(es)`)
+        } catch (err) { log(`[engine] holding runs failed: ${err.message}`) }
         // Bot evals (evals.mjs): replays asked for or owed by a changed bot start (not at Stop), ended ones are graded.
         await tickEvals(store, { dataDir: dir, stopped: held, log })
       }
