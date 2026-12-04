@@ -32,12 +32,12 @@ export const SAYS = {
   jog: 'Jog: a little slower',
   walk: 'Walk: about half speed',
   crawl: 'Crawl: slowest, the PC stays quiet',
-  stop: 'Stop: heavy work paused, no new bot runs (your chats still answer)',
+  stop: 'Stop: bot runs and heavy work paused, nothing new starts (your chats still answer)',
 }
 /** The two levels that carry a warning line on the phone. */
 export const WARNS = {
   sprint: 'The weekly Claude limit is off: the week may run out early.',
-  stop: 'Asks first. Heavy work pauses and no new bot run starts until you press Resume or pick another pace.',
+  stop: 'Asks first. Running bots and heavy work pause and nothing new starts until you press Resume or pick another pace; then they go on where they were.',
 }
 export const LABEL = 'Pace'
 export const LABEL_SAYS = 'How fast the crew works. Sprint ignores the weekly Claude limit; Stop pauses heavy work.'
@@ -114,6 +114,20 @@ export function aboutLevels(told = {}) {
   })
 }
 
+/**
+ * Add the engine's own count (its `pace-held.json`, written each minute): bot runs it paused at Stop, the memory they
+ * hold, and the wakes kept for when Stop lifts. A count older than five minutes is an engine that is not running.
+ */
+export function withHeld(s, file, now = Date.now()) {
+  let h = null
+  try { h = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : null } catch { /* no engine count */ }
+  if (!h || typeof h !== 'object' || !(now - Date.parse(h.at) < 5 * 60_000)) return s
+  const runs = count(h.runs)
+  const kept = count(h.kept)
+  if (!runs && !kept) return s
+  return { ...s, paused: count(s.paused) + runs, runsPaused: runs, kept, heldGb: Math.round(((count(s.heldGb) * 1024 + count(h.heldMB)) / 1024) * 10) / 10 }
+}
+
 /** What the bar says when the setting cannot be read: never a blank, never a guess. */
 export const UNKNOWN_LINE = "Pace unknown: can't read the setting"
 
@@ -122,7 +136,8 @@ export function stateLine(s, told = {}) {
   if (!s.now) return UNKNOWN_LINE
   if (s.now === 'stop') {
     const held = s.heldGb ? `, ${s.heldGb} GB held` : ''
-    return `Stop: ${s.paused} job${s.paused === 1 ? '' : 's'} paused${held}`
+    const kept = s.kept ? `, ${s.kept} wake${s.kept === 1 ? '' : 's'} kept for later` : ''
+    return `Stop: ${s.paused} job${s.paused === 1 ? '' : 's'} paused${held}${kept}`
   }
   const split = s.day && s.night && s.day !== s.night ? ` (day ${NAMES[s.day]}, night ${NAMES[s.night]})` : ''
   if (s.note) return `${s.note}${split}`
@@ -136,7 +151,8 @@ export async function throttleState(options = {}) {
   const tool = options.tool ?? throttleTool(options)
   if (!tool) return { configured: false, levels: LEVELS }
   const shown = await runTool(tool, ['show', '--json'], options)
-  const { told, ...s } = readShow(shown.ok ? shown.out : '')
+  const { told, ...read } = readShow(shown.ok ? shown.out : '')
+  const s = withHeld(read, options.heldFile)
   return { configured: true, ...s, levels: LEVELS, label: LABEL, labelSays: LABEL_SAYS, about: aboutLevels(told),
     unknown: !s.now, line: shown.ok ? stateLine(s, told) : UNKNOWN_LINE }
 }

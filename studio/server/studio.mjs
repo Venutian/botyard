@@ -40,6 +40,7 @@ import { ntfyFile, ntfyView, publish, readNtfy, testPush, writeNtfy } from './li
 import { tailnetAddress, tailnetName } from './lib/tailnet.mjs'
 import { setupAct, setupState } from './lib/setup.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
+import { heldFile } from './engine/hold-runs.mjs'
 import { startTimetable, stopTimetable, timetableAct, timetableState } from './lib/timetable.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -124,9 +125,9 @@ async function mine(req, res, url, door) {
   if (req.headers.authorization || req.headers['x-botyard-script'] || refuseBots() && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
   if (url.pathname === '/api/studio/throttle') {
     try {
-      if (req.method === 'GET') return send(res, 200, await throttleState())
+      if (req.method === 'GET') return send(res, 200, await throttleState({ heldFile: heldFile(dataDir()) }))
       if (req.method !== 'POST') return send(res, 405, { error: 'Use GET or POST' })
-      const [status, body] = await throttleAct(await readBody(req), { setBy: 'owner (page)' })
+      const [status, body] = await throttleAct(await readBody(req), { setBy: 'owner (page)', heldFile: heldFile(dataDir()) })
       return send(res, status, body)
     } catch (err) { return send(res, 400, { error: String(err?.message || err).slice(0, 200) }) }
   }

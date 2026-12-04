@@ -31,6 +31,7 @@ import { ConnectorError, connectorList, loadTools, setAccess, settleHeld } from 
 import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, todaySpend, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
+import { heldFile } from './engine/hold-runs.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
 import { traceView } from './lib/trace-view.mjs'
 import { reviewAct, reviewBlocks, reviewOf } from './lib/diff-review.mjs'
@@ -229,7 +230,7 @@ const phoneCompany = ({ name, about, code, members, invites }) => ({
   invites: invites.map(({ id, role, expires }) => ({ id, role, expires })),
 })
 
-export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = {}, screen = screenView(), ntfy = null, tailnet = () => readTailnet({ port }), fetcher = fetch }) {
+export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = { heldFile: heldFile(process.env.BOTYARD_DATA || dataDir()) }, screen = screenView(), ntfy = null, tailnet = () => readTailnet({ port }), fetcher = fetch }) {
   const failures = new Map()
   const seen = new Map()
   const watched = new Map()
