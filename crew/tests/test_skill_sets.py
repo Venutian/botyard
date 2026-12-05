@@ -38,6 +38,19 @@ class SkillSets(unittest.TestCase):
         self.assertEqual(settings['skillOverrides'], {'roblox-ui': 'off'})
         self.assertEqual(settings['enabledPlugins'], {'claude-seo@m': False, 'frontend-design@o': True})
 
+    def test_with_rtk_installed_a_claude_bot_gets_the_trim_hook_after_its_guards(self):
+        was = sets.trim_tool
+        try:
+            sets.trim_tool = lambda: '/usr/bin/rtk'
+            hooks = json.load(open(sets.write_for('Builder', 'claude_local', SKILLS, want={'qa'})['BOTYARD_BOT_SETTINGS']['value']))['hooks']['PreToolUse']
+            self.assertEqual(hooks[-1], sets.TRIM_HOOK)
+            self.assertGreater(len(hooks), 1)
+            sets.trim_tool = lambda: None
+            hooks = json.load(open(sets.write_for('Builder', 'claude_local', SKILLS, want={'qa'})['BOTYARD_BOT_SETTINGS']['value']))['hooks']['PreToolUse']
+            self.assertNotIn(sets.TRIM_HOOK, hooks)
+        finally:
+            sets.trim_tool = was
+
     def test_an_opencode_bot_is_denied_all_but_its_set_and_finds_its_plugin_skills(self):
         env = sets.write_for('Scout', 'opencode_local', SKILLS, want={'qa', 'seo-audit'})
         config = json.load(open(env['OPENCODE_CONFIG']['value']))

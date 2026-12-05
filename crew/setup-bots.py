@@ -599,10 +599,13 @@ LAUNCHERS = ('claude-bot.sh', 'free-runner.py', 'agy-acp.py', 'agy-bin')
 
 
 def launchers():
-    """A bot's settings name its launcher in the crew's folder. install.sh links them all; on a studio
-    that never ran it, the ones a run needs are linked here so a first job can start."""
+    """A bot's settings name its launcher and its hooks' scripts in the crew's folder. install.sh links them all once;
+    a script added to the crew later (a new hook: token-trim.py, 5 Dec 2026) had no link until install.sh ran again,
+    and a hook whose script is missing exits 2, which Claude Code reads as "block this tool". So every crew script
+    without a link gets one here, each time the bots are set up."""
     folder = crew().places.crew
-    for name in LAUNCHERS:
+    names = set(LAUNCHERS) | {n for n in os.listdir(HERE) if n.endswith(('.py', '.sh')) and os.path.isfile(f'{HERE}/{n}')}
+    for name in sorted(names):
         if not os.path.lexists(f'{folder}/{name}'):
             os.symlink(f'{HERE}/{name}', f'{folder}/{name}')
 

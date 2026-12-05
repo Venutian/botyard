@@ -7,7 +7,8 @@ on every run: each one's line costs tokens, and past Claude's listing budget the
 so the skills a bot does need were the hardest to pick out. A bot whose settings file lists its skills sees only those:
 
 - a Claude bot gets its own settings file (claude-bot.sh reads BOTYARD_BOT_SETTINGS): the crew's hooks,
-  skillOverrides "off" for every skill not in its set, and enabledPlugins false for plugins it does not use;
+  skillOverrides "off" for every skill not in its set, and enabledPlugins false for plugins it does not use; with
+  RTK installed, also token-trim.py, which shortens the output of read-only commands;
 - an OpenCode bot gets its own OpenCode config (OPENCODE_CONFIG): skill permission deny for everything but
   its set, and the folders of the plugin skills it needs, which OpenCode does not find on its own.
 
@@ -302,6 +303,19 @@ def with_aliases(perm, aliases):
     return out
 
 
+TRIM_HOOK = {'matcher': 'Bash', 'hooks': [{'type': 'command', 'timeout': 10,
+                                           # Never a block: a trim that fails leaves the command as written.
+                                           'command': 'python3 "${BOTYARD_SCRIPTS:-$HOME/.botyard/crew}/token-trim.py" 2>/dev/null || true'}]}
+
+
+def trim_tool():
+    """RTK's path when it is installed and not switched off (BOTYARD_TOKEN_TRIM=off), else None: token-trim.py."""
+    if os.environ.get('BOTYARD_TOKEN_TRIM') == 'off':
+        return None
+    import shutil
+    return shutil.which('rtk', path=os.pathsep.join([os.path.join(HOME, '.local/bin'), os.environ.get('PATH', '')]))
+
+
 def write_for(bot, adapter, skills=None, want=None, reads=None, own=None):
     """Writes the bot's settings file and returns the env entries that point its runs at it: the skills it sees (`want` is the bot's own
     list of names, from its settings file; with none it is asked from the files, and a bot whose file says "all" sees every skill) and what
@@ -327,6 +341,11 @@ def write_for(bot, adapter, skills=None, want=None, reads=None, own=None):
         path = f'{OUT}/{_slug(bot)}.claude.json'
         deny = sorted(set((base.get('permissions') or {}).get('deny', []) + claude_denials(bot=bot)))
         out = {**base, **({'permissions': {**(base.get('permissions') or {}), 'deny': deny}} if deny else {})}
+        if trim_tool():
+            # Shorter output of read-only commands through RTK (token-trim.py), after the crew's guards.
+            hooks = dict(out.get('hooks') or {})
+            hooks['PreToolUse'] = [*(hooks.get('PreToolUse') or []), TRIM_HOOK]
+            out['hooks'] = hooks
         if not every:
             out.update({'skillOverrides': dict(sorted(off.items())), 'enabledPlugins': plugins})
         with open(path, 'w') as f:

@@ -165,6 +165,19 @@ class EditsInStudioSurvive(Studio):
     def bob(self):
         return self.engine.agents['id-claude-builder']
 
+    def test_every_script_a_bots_hook_names_is_linked_in_the_crew_folder(self):
+        # 5 Dec 2026: token-trim.py was added to the crew and named in every Claude bot's hooks, with no link: a hook
+        # whose script is missing exits 2, which Claude Code reads as "block this tool".
+        self.load()
+        real = seeder()
+        real.use(self.files)
+        real.launchers()
+        settings = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'bot-settings.json')))
+        hooked = {re.search(r'/([\w.-]+\.py)', h['command']).group(1) for e in settings['hooks']['PreToolUse'] for h in e['hooks']}
+        hooked.add('token-trim.py')
+        for name in hooked:
+            self.assertTrue(os.path.lexists(f'{self.crew}/{name}'), name)
+
     def test_a_seed_keeps_what_the_owner_changed_and_writes_it_back(self):
         self.seed()
         self.assertEqual(len(self.engine.agents), 8)

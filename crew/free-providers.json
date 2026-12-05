@@ -2,61 +2,112 @@
   "_about": "Not Groq: its free plan allows 8,000 tokens a minute, less than a coding bot's own instructions (free-scout.py, 17 Nov 2026). Free AI providers the free bots can use, read by botyard_home.py (the variable each key is given as), free-scout.py (which of a provider's models cost nothing) and the Setup page (a key box each, with where to get the key). A provider OpenCode knows (models.dev) needs only its key; one it does not know has an `opencode` block, added to every free bot's OpenCode settings. `models` is \"worth\" (the scout's strong coding families) or a pattern on the model's name; `worth: true` beside a pattern asks for both. `signIn` is the command that adds a provider whose key alone is not enough (Cloudflare also needs an account ID), shown on the Setup page in place of a key box. Checked 21 Nov 2026 against each provider's own free-tier page (Z.ai, Kilo and Cloudflare on 30 Nov 2026); a free tier can change, and free-limits.py learns each model's real allowance from its runs.",
   "providers": [
     {
-      "id": "openrouter", "name": "OpenRouter", "env": "OPENROUTER_API_KEY", "signup": "https://openrouter.ai/keys",
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "env": "OPENROUTER_API_KEY",
+      "signup": "https://openrouter.ai/keys",
       "free": "Models whose name ends in :free cost nothing; about 50 requests a day, 1,000 after a one-time $10 top-up.",
       "models": ":free$"
     },
     {
-      "id": "nvidia", "name": "NVIDIA", "env": "NVIDIA_API_KEY", "signup": "https://build.nvidia.com",
+      "id": "nvidia",
+      "name": "NVIDIA",
+      "env": "NVIDIA_API_KEY",
+      "signup": "https://build.nvidia.com",
       "free": "Every hosted model is free to try, about 40 requests a minute.",
       "models": "worth"
     },
     {
-      "id": "google", "name": "Google Gemini", "env": "GEMINI_API_KEY", "signup": "https://aistudio.google.com/apikey",
+      "id": "google",
+      "name": "Google Gemini",
+      "env": "GEMINI_API_KEY",
+      "signup": "https://aistudio.google.com/apikey",
       "free": "Gemini Flash models are free on an AI Studio key with no billing set up, with a daily request cap per model.",
       "models": "gemini-[0-9.]+-flash(?!-lite)"
     },
     {
-      "id": "mistral", "name": "Mistral", "env": "MISTRAL_API_KEY", "signup": "https://console.mistral.ai/api-keys",
+      "id": "mistral",
+      "name": "Mistral",
+      "env": "MISTRAL_API_KEY",
+      "signup": "https://console.mistral.ai/api-keys",
       "free": "The free Experiment plan opens every model at a low rate (a phone number is asked at sign-up).",
       "models": "worth"
     },
     {
-      "id": "sambanova", "name": "SambaNova", "env": "SAMBANOVA_API_KEY", "signup": "https://cloud.sambanova.ai/apis",
+      "id": "sambanova",
+      "name": "SambaNova",
+      "env": "SAMBANOVA_API_KEY",
+      "signup": "https://cloud.sambanova.ai/apis",
       "free": "The free tier opens its hosted models at a low daily cap; no card.",
       "models": "worth"
     },
     {
-      "id": "cohere", "name": "Cohere", "env": "COHERE_API_KEY", "signup": "https://dashboard.cohere.com/api-keys",
+      "id": "cohere",
+      "name": "Cohere",
+      "env": "COHERE_API_KEY",
+      "signup": "https://dashboard.cohere.com/api-keys",
       "free": "A trial key is free for testing, about 1,000 calls a month.",
       "models": "command-a"
     },
     {
-      "id": "zai", "name": "Z.ai", "env": "ZHIPU_API_KEY", "signup": "https://z.ai/manage-apikey/apikey-list",
+      "id": "zai",
+      "name": "Z.ai",
+      "env": "ZHIPU_API_KEY",
+      "signup": "https://z.ai/manage-apikey/apikey-list",
       "free": "Only the GLM Flash models (GLM-4.7-Flash, GLM-4.5-Flash) cost nothing; every other model bills the key. No published limit, about one request at a time (Z.ai pricing page, checked 30 Nov 2026).",
       "models": "glm-4\\.[57]-flash$"
     },
     {
-      "id": "kilo", "name": "Kilo", "env": "KILO_API_KEY", "signup": "https://app.kilo.ai",
+      "id": "kilo",
+      "name": "Kilo",
+      "env": "KILO_API_KEY",
+      "signup": "https://app.kilo.ai",
       "free": "Only models marked :free cost nothing; the hundreds of others on the same key are sold. Free models allow 200 requests an hour per internet address (Kilo Gateway usage page, checked 30 Nov 2026).",
-      "models": "(:free|-free)$", "worth": true
+      "models": "(:free|-free)$",
+      "worth": true
     },
     {
-      "id": "cloudflare-workers-ai", "name": "Cloudflare Workers AI", "env": "CLOUDFLARE_API_KEY", "signup": "https://dash.cloudflare.com/profile/api-tokens",
+      "id": "cloudflare-workers-ai",
+      "name": "Cloudflare Workers AI",
+      "env": "CLOUDFLARE_API_KEY",
+      "signup": "https://dash.cloudflare.com/profile/api-tokens",
       "free": "10,000 neurons a day on the Workers Free plan (about 1.2 million tokens on GLM 4.7 Flash), new day at 00:00 UTC, then it refuses until the next day. Only GLM 4.7 Flash, gpt-oss-120b, Qwen 2.5 Coder 32B and Qwen3 8 models are used; the bigger ones are refused on the free plan (Cloudflare pricing page, checked 30 Nov 2026). It needs your account ID as well as a token, so it is added with OpenCode's own sign-in.",
       "models": "glm-4\\.7-flash|gpt-oss-120b|qwen2\\.5-coder-32b|qwen3[.-]?8",
-      "signIn": "opencode auth login", "signInNote": "Pick Cloudflare Workers AI. It asks for your account ID (on the right of your Cloudflare dashboard) and an API token with Workers AI read access."
+      "signIn": "opencode auth login",
+      "signInNote": "Pick Cloudflare Workers AI. It asks for your account ID (on the right of your Cloudflare dashboard) and an API token with Workers AI read access."
     },
     {
-      "id": "pollinations", "name": "Pollinations", "env": "", "signup": "https://pollinations.ai",
+      "id": "pollinations",
+      "name": "Pollinations",
+      "env": "",
+      "signup": "https://pollinations.ai",
       "free": "Free with no key and no sign-up, one request at a time; a small model, so it takes light work.",
       "models": ".",
       "opencode": {
         "npm": "@ai-sdk/openai-compatible",
         "name": "Pollinations",
-        "options": { "baseURL": "https://text.pollinations.ai/openai", "apiKey": "none" },
-        "models": { "openai-fast": { "name": "Pollinations openai-fast (gpt-oss-20b)", "limit": { "context": 128000, "output": 8192 } } }
+        "options": {
+          "baseURL": "https://text.pollinations.ai/openai",
+          "apiKey": "none"
+        },
+        "models": {
+          "openai-fast": {
+            "name": "Pollinations openai-fast (gpt-oss-20b)",
+            "limit": {
+              "context": 128000,
+              "output": 8192
+            }
+          }
+        }
       }
+    },
+    {
+      "id": "cerebras",
+      "name": "Cerebras",
+      "env": "CEREBRAS_API_KEY",
+      "signup": "https://cloud.cerebras.ai",
+      "free": "Free tier: about 1 million tokens a day, 30 requests and 60K tokens a minute, no card (5 Dec 2026, third-party guides; its own page needs a browser). Groq was looked at the same day and left out: 8K tokens a minute on its free plan, under one coding-agent prompt.",
+      "models": "worth"
     }
   ]
 }
