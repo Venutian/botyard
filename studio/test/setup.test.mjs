@@ -10,6 +10,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { freeProviderKeys, probes, setupAct, setupState } from '../server/lib/setup.mjs'
 
+// The key boxes follow crew/free-providers.json, so a provider added there needs no change here (6 Dec 2026).
+const KEYED = () => freeProviderKeys().map((k) => k.id)
+
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'studio-setup-'))
 
 /** A made-up computer: which tools it has and what each answers. */
@@ -224,10 +227,15 @@ test('a provider its key alone cannot add is added with OpenCode\'s own sign-in,
   assert.equal(by(state, 'zai').fix.kind, 'key')
 })
 
+test('every provider with a key in crew/free-providers.json gets a box, the new ones of 6 Dec 2026 too', () => {
+  for (const id of ['openrouter', 'nvidia', 'cloudflare-workers-ai', 'axforge', 'gonka', 'runcrate', 'modelscope', 'requesty']) assert.ok(KEYED().includes(id), id)
+  for (const id of ['pollinations', 'groq', 'cerebras']) assert.ok(!KEYED().includes(id), id)
+})
+
 test('on this computer the real checks answer in the same shape', async () => {
   const root = temp()
   const state = await setupState({ probe: probes({ env: { ...process.env, BOTYARD_HOME: root } }) })
-  assert.deepEqual(state.items.map((item) => item.id), ['node', 'git', 'map', 'opencode', 'claude', 'codex', 'gemini', 'antigravity', 'github', 'python', 'openrouter', 'nvidia', 'google', 'mistral', 'sambanova', 'cohere', 'zai', 'kilo', 'cloudflare-workers-ai'], 'a key box for every keyed provider in crew/free-providers.json')
+  assert.deepEqual(state.items.map((item) => item.id), ['node', 'git', 'map', 'opencode', 'claude', 'codex', 'gemini', 'antigravity', 'github', 'python', ...KEYED()], 'a key box for every keyed provider in crew/free-providers.json')
   assert.equal(by(state, 'node').state, 'ok')
   assert.equal(by(state, 'git').state, 'ok')
   assert.equal(typeof state.ready, 'boolean')
@@ -239,7 +247,7 @@ test('pictures of the demo get a made-up computer: the real page, nothing of the
   const state = await setupState({ probe: sampleProbe() })
   assert.equal(state.ready, true)
   assert.deepEqual(Object.fromEntries(state.items.map((item) => [item.id, item.state])), {
-    node: 'ok', git: 'ok', map: 'ok', opencode: 'ok', claude: 'signed-out', codex: 'missing', gemini: 'missing', antigravity: 'missing', github: 'ok', python: 'ok', openrouter: 'missing', nvidia: 'missing', google: 'missing', mistral: 'missing', sambanova: 'missing', cohere: 'missing', zai: 'missing', kilo: 'missing', 'cloudflare-workers-ai': 'missing',
+    node: 'ok', git: 'ok', map: 'ok', opencode: 'ok', claude: 'signed-out', codex: 'missing', gemini: 'missing', antigravity: 'missing', github: 'ok', python: 'ok', ...Object.fromEntries(KEYED().map((id) => [id, 'missing'])),
   })
   process.env.BOTYARD_SETUP = 'sample'
   try {

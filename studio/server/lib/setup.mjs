@@ -89,7 +89,8 @@ export function freeProviderKeys(file = PROVIDERS_FILE) {
   return keyed.map((p) => ({ id: p.id, name: `${p.name} key`, env: p.env, opencode: new RegExp(`\\b${p.name.replace(/\W+/g, '\\W*')}\\b`, 'i'), url: p.signup, ...signIn(p),
     what: `Optional. Adds ${p.name}'s free models to the ones your free bots can use. ${p.free || ''}`.trim() }))
 }
-const KEYS = freeProviderKeys()
+// Read on every look, so a provider added to crew/free-providers.json shows without a restart (6 Dec 2026).
+const keysNow = () => freeProviderKeys()
 
 const keyFile = (dir, id) => path.join(dir, `${id}.key`)
 const version = (text) => /\d+\.\d+(\.\d+)?/.exec(String(text || ''))?.[0] || ''
@@ -185,7 +186,7 @@ async function check(p) {
     item('python', 'Python', 'other', false, 'Runs the crew\'s helper scripts: the checks, guards and timers.', py ? 'ok' : 'missing',
       py ? `Found, version ${version(py.stdout)}.` : 'Not installed. The map and the bots still work; the helpers do not run.',
       py ? null : { kind: 'link', label: 'Get Python', url: 'https://www.python.org/downloads/' }),
-    ...KEYS.map((key) => {
+    ...keysNow().map((key) => {
       const where = p.exists(keyFile(p.keys, key.id)) ? 'Saved in Botyard.' : p.env[key.env] ? 'Set where the service was started.' : key.opencode.test(providers?.stdout || '') ? 'Added in OpenCode.' : ''
       return item(key.id, key.name, 'keys', false, key.what, where ? 'ok' : 'missing', where || 'No key yet. Free models work without it.',
         where ? null : key.signIn ? { ...command(`Add ${key.name.replace(/ key$/, '')} in OpenCode`, key.signIn), ...(key.signInNote ? { note: key.signInNote } : {}) }
@@ -245,7 +246,7 @@ export async function setupAct(body = {}, { probe = null, open = null } = {}) {
   if (action === 'check') return [200, await again()]
 
   if (action === 'key' || action === 'forget') {
-    const key = KEYS.find((entry) => entry.id === id)
+    const key = keysNow().find((entry) => entry.id === id)
     if (!key) return [404, { error: 'Botyard keeps no key by that name' }]
     const file = keyFile(p.keys, id)
     if (action === 'forget') {

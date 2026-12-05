@@ -1,5 +1,5 @@
 {
-  "_about": "Not Groq: its free plan allows 8,000 tokens a minute, less than a coding bot's own instructions (free-scout.py, 17 Nov 2026). Free AI providers the free bots can use, read by botyard_home.py (the variable each key is given as), free-scout.py (which of a provider's models cost nothing) and the Setup page (a key box each, with where to get the key). A provider OpenCode knows (models.dev) needs only its key; one it does not know has an `opencode` block, added to every free bot's OpenCode settings. `models` is \"worth\" (the scout's strong coding families) or a pattern on the model's name; `worth: true` beside a pattern asks for both. `signIn` is the command that adds a provider whose key alone is not enough (Cloudflare also needs an account ID), shown on the Setup page in place of a key box. Checked 21 Nov 2026 against each provider's own free-tier page (Z.ai, Kilo and Cloudflare on 30 Nov 2026); a free tier can change, and free-limits.py learns each model's real allowance from its runs.",
+  "_about": "Free AI providers the free bots can use, read by botyard_home.py (the variable each key is given as), free-scout.py (which of a provider's models cost nothing) and the Setup page (a key box each, with where to get the key). A provider OpenCode knows (models.dev) needs only its key; one it does not know has an `opencode` block, added to every free bot's OpenCode settings. `models` is \"worth\" (the scout's strong coding families) or a pattern on the model's name; `worth: true` beside a pattern asks for both. `signIn` is the command that adds a provider whose key alone is not enough (Cloudflare also needs an account ID), shown on the Setup page in place of a key box. Checked 21 Nov 2026 against each provider's own free-tier page (Z.ai, Kilo and Cloudflare on 30 Nov 2026); a free tier can change, and free-limits.py learns each model's real allowance from its runs. 6 Dec 2026, the owner wants every free provider listed to sign up to: added AxForge, Gonka Broker, Runcrate, ModelScope and Requesty from mnfst/awesome-free-llm-apis and ai-gateways/awesome-free-ai-providers. Looked at and left out: Groq (8,000 tokens a minute: a coding run never starts, measured 17 Nov 2026), Cerebras (a one-time USD 5 credit with a card, not a free tier), LLM7 (its keyless allowance ran out after two short requests), OVHcloud's keyless tier (2 requests a minute per IP and it refuses the dummy key OpenCode sends), Aion Labs (20,000 tokens a day, roleplay models), SiliconFlow (its free models are a translator and a 29B chat model), SEA-LION (proof-of-concept use only), Bytez (USD 1 every four weeks), IBM watsonx Lite (not OpenAI-compatible), Scaleway, Nebius and Public AI (one-time credits), GitHub Models (retired 30 Jul 2026).",
   "providers": [
     {
       "id": "openrouter",
@@ -102,12 +102,220 @@
       }
     },
     {
-      "id": "cerebras",
-      "name": "Cerebras",
-      "env": "CEREBRAS_API_KEY",
-      "signup": "https://cloud.cerebras.ai",
-      "free": "Free tier: about 1 million tokens a day, 30 requests and 60K tokens a minute, no card (5 Dec 2026, third-party guides; its own page needs a browser). Groq was looked at the same day and left out: 8K tokens a minute on its free plan, under one coding-agent prompt.",
-      "models": "worth"
+      "id": "axforge",
+      "name": "AxForge",
+      "env": "AXFORGE_API_KEY",
+      "signup": "https://axforge.ai",
+      "free": "3 million tokens every 30 days, shared across its models, after a card check that charges nothing; hosted in Stockholm (mnfst/awesome-free-llm-apis, 5 Dec 2026).",
+      "models": ".",
+      "opencode": {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "AxForge",
+        "options": {
+          "baseURL": "https://api.axforge.ai/v1",
+          "apiKey": "{env:AXFORGE_API_KEY}"
+        },
+        "models": {
+          "qwen3.8-27b": {
+            "name": "AxForge qwen3.8-27b",
+            "limit": {
+              "context": 262000,
+              "output": 64000
+            }
+          },
+          "glm-5.3-flash": {
+            "name": "AxForge glm-5.3-flash",
+            "limit": {
+              "context": 500000,
+              "output": 64000
+            }
+          },
+          "qwen3.8-flash-next": {
+            "name": "AxForge qwen3.8-flash-next",
+            "limit": {
+              "context": 500000,
+              "output": 64000
+            }
+          },
+          "mimo-v2.6-flash": {
+            "name": "AxForge mimo-v2.6-flash",
+            "limit": {
+              "context": 262000,
+              "output": 64000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "gonka",
+      "name": "Gonka Broker",
+      "env": "GONKA_API_KEY",
+      "signup": "https://gonkabroker.com",
+      "free": "About 1 million tokens a month, no card, phone check at sign-up; the models rotate (mnfst/awesome-free-llm-apis, 5 Dec 2026).",
+      "models": ".",
+      "opencode": {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "Gonka Broker",
+        "options": {
+          "baseURL": "https://proxy.gonkabroker.com/v1",
+          "apiKey": "{env:GONKA_API_KEY}"
+        },
+        "models": {
+          "MiniMaxAI/MiniMax-M2.7": {
+            "name": "Gonka Broker MiniMaxAI/MiniMax-M2.7",
+            "limit": {
+              "context": 200000,
+              "output": 16000
+            }
+          },
+          "deepseek-ai/DeepSeek-V4-Flash-0731": {
+            "name": "Gonka Broker deepseek-ai/DeepSeek-V4-Flash-0731",
+            "limit": {
+              "context": 400000,
+              "output": 16000
+            }
+          },
+          "zai-org/GLM-5.3-Flash": {
+            "name": "Gonka Broker zai-org/GLM-5.3-Flash",
+            "limit": {
+              "context": 400000,
+              "output": 16000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "runcrate",
+      "name": "Runcrate",
+      "env": "RUNCRATE_API_KEY",
+      "signup": "https://runcrate.ai",
+      "free": "A weekly allowance on five open models (DeepSeek V4.1 Flash, GLM 5.3, GLM 5.3 Flash, Qwen3.8 Flash, gpt-oss-120b), no card when you sign in with a GitHub account at least 30 days old; resets every Monday (mnfst/awesome-free-llm-apis, 5 Dec 2026).",
+      "models": ".",
+      "opencode": {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "Runcrate",
+        "options": {
+          "baseURL": "https://api.runcrate.ai/v1",
+          "apiKey": "{env:RUNCRATE_API_KEY}"
+        },
+        "models": {
+          "deepseek-ai/DeepSeek-V4.1-Flash": {
+            "name": "Runcrate deepseek-ai/DeepSeek-V4.1-Flash",
+            "limit": {
+              "context": 200000,
+              "output": 32000
+            }
+          },
+          "zai-org/GLM-5.3": {
+            "name": "Runcrate zai-org/GLM-5.3",
+            "limit": {
+              "context": 200000,
+              "output": 32000
+            }
+          },
+          "zai-org/GLM-5.3-Flash": {
+            "name": "Runcrate zai-org/GLM-5.3-Flash",
+            "limit": {
+              "context": 200000,
+              "output": 32000
+            }
+          },
+          "Qwen/Qwen3.8-Flash": {
+            "name": "Runcrate Qwen/Qwen3.8-Flash",
+            "limit": {
+              "context": 200000,
+              "output": 32000
+            }
+          },
+          "openai/gpt-oss-120b": {
+            "name": "Runcrate openai/gpt-oss-120b",
+            "limit": {
+              "context": 131000,
+              "output": 32000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "modelscope",
+      "name": "ModelScope",
+      "env": "MODELSCOPE_API_KEY",
+      "signup": "https://modelscope.cn/my/myaccesstoken",
+      "free": "2,000 requests a day (up to 500 a model) on its Qwen models for registered users; needs an Alibaba Cloud account with real-name verification (mnfst/awesome-free-llm-apis, 5 Dec 2026).",
+      "models": ".",
+      "opencode": {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "ModelScope",
+        "options": {
+          "baseURL": "https://api-inference.modelscope.cn/v1",
+          "apiKey": "{env:MODELSCOPE_API_KEY}"
+        },
+        "models": {
+          "Qwen/Qwen3.5-35B-A3B": {
+            "name": "ModelScope Qwen/Qwen3.5-35B-A3B",
+            "limit": {
+              "context": 256000,
+              "output": 32000
+            }
+          },
+          "Qwen/Qwen3.5-27B": {
+            "name": "ModelScope Qwen/Qwen3.5-27B",
+            "limit": {
+              "context": 256000,
+              "output": 32000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "requesty",
+      "name": "Requesty",
+      "env": "REQUESTY_API_KEY",
+      "signup": "https://app.requesty.ai",
+      "free": "13 models free on the $0 plan, no card: 200 requests a day and 20 a minute for a new account (Nemotron 3 Ultra and Super, Gemma 4 31B, Laguna M.1 among them; ai-gateways/awesome-free-ai-providers, 5 Dec 2026).",
+      "models": ".",
+      "opencode": {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "Requesty",
+        "options": {
+          "baseURL": "https://router.requesty.ai/v1",
+          "apiKey": "{env:REQUESTY_API_KEY}"
+        },
+        "models": {
+          "nvidia/nemotron-3-ultra-550b-a55b": {
+            "name": "Requesty nvidia/nemotron-3-ultra-550b-a55b",
+            "limit": {
+              "context": 128000,
+              "output": 16000
+            }
+          },
+          "nvidia/nemotron-3-super-120b-a12b": {
+            "name": "Requesty nvidia/nemotron-3-super-120b-a12b",
+            "limit": {
+              "context": 128000,
+              "output": 16000
+            }
+          },
+          "google/gemma-4-31b-it": {
+            "name": "Requesty google/gemma-4-31b-it",
+            "limit": {
+              "context": 128000,
+              "output": 16000
+            }
+          },
+          "poolside/laguna-m.1": {
+            "name": "Requesty poolside/laguna-m.1",
+            "limit": {
+              "context": 128000,
+              "output": 16000
+            }
+          }
+        }
+      }
     }
   ]
 }
