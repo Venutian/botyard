@@ -106,7 +106,7 @@
       "name": "AxForge",
       "env": "AXFORGE_API_KEY",
       "signup": "https://axforge.ai",
-      "free": "3 million tokens every 30 days, shared across its models, after a card check that charges nothing; hosted in Stockholm (mnfst/awesome-free-llm-apis, 5 Dec 2026).",
+      "free": "3 million tokens every 30 days, shared across its models, after a card check that charges nothing; hosted in the EU (mnfst/awesome-free-llm-apis, 5 Dec 2026).",
       "models": ".",
       "opencode": {
         "npm": "@ai-sdk/openai-compatible",
