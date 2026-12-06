@@ -31,7 +31,11 @@ BENCH = botyard_home.source('bench')
 LOG = botyard_home.state('free-scout.log')
 TRIED = botyard_home.state('free-tried.json')
 RETRY_AFTER = 30 * 86400
-MOST_PER_RUN = 6
+MOST_PER_RUN = 10
+# What a provider answers for a model the key's plan does not include (Mistral, 6 Dec 2026: "This model is not available
+# in your subscription tier").
+PAID = re.compile(r'not available in your (subscription|plan|tier)|subscription tier|requires? (a )?paid|insufficient (credit|balance|funds)|'
+                  r'payment required|upgrade your plan|billing (is )?(not )?(set up|required|enabled)', re.I)
 TEST_MINUTES = 7
 TASK = ('Write calc.py in the current folder with evaluate(expr, vars=None) -> fractions.Fraction. It evaluates an '
         'arithmetic expression exactly, without eval(): numbers (integers and decimals like 1.5), variables from the '
@@ -75,6 +79,15 @@ def listed(bots):
     return [line.strip() for line in out.stdout.splitlines() if '/' in line and ' ' not in line.strip()]
 
 
+def quiet_before(log=None):
+    """The models the scout's log says did not answer: tried again, but after the models never tested."""
+    try:
+        with open(log or LOG, encoding='utf8') as f:
+            return {line.split()[2].rstrip(':') for line in f if 'does not answer now' in line and len(line.split()) > 2}
+    except OSError:
+        return set()
+
+
 def core(model):
     """The model's own name, without its provider or free mark. OpenRouter's free pool is small, so a model
     offered there and elsewhere is tested once; a provider with its own allowance adds a second supply."""
@@ -106,7 +119,10 @@ def is_free(model):
 def at(folder):
     """OpenCode works in the folder PWD names, not the one it is started in: without this the models
     wrote their test files into whatever folder the scout was run from."""
-    return {**os.environ, 'PWD': folder}
+    # The free providers OpenCode does not know (AxForge, Gonka, Requesty...) are only in their own settings file: without
+    # it every one of their models "did not answer" (6 Dec 2026).
+    extra = botyard_home.providers_config()
+    return {**os.environ, 'PWD': folder, **({'OPENCODE_CONFIG': extra} if extra else {})}
 
 
 def answers(bots, model):
@@ -117,13 +133,18 @@ def answers(bots, model):
                              env=at(tempfile.gettempdir()))
     except subprocess.TimeoutExpired:
         return False
+    if PAID.search(out.stderr or ''):
+        return 'paid'
     return 'pong' in out.stdout.lower()
 
 
 def test(bots, model):
     """The hidden test's score out of 25, and how long the model took. 0 when it wrote nothing; None when
     it does not answer now."""
-    if not answers(bots, model):
+    said = answers(bots, model)
+    if said == 'paid':
+        return 'paid', 0
+    if not said:
         return None, 0
     work = tempfile.mkdtemp(prefix='free-scout-')
     start = time.time()
@@ -166,10 +187,18 @@ def main():
     tried = {m: t for m, t in bots.read_json(TRIED, {}).items() if time.time() - t < RETRY_AFTER}
     known = {m for m, _, _ in bots.FREE} | {row[0] for row in found}
     cores = {core(m) for m in known}
-    new = [m for m in models if is_free(m) and m not in known and m not in tried
+    # A provider whose key is not pasted lists its models anyway (ModelScope) but answers none: not tested.
+    keyless = {p['id'] for p in botyard_home.free_providers() if p.get('env') and not os.environ.get(p['env'])}
+    new = [m for m in models if is_free(m) and m not in known and m not in tried and m.split('/')[0] not in keyless
            and not (m.startswith('openrouter/') and core(m) in cores)]
-    # Providers with their own allowance first: OpenRouter's one shared count of requests a day goes furthest last.
-    new = sorted(new, key=lambda m: m.startswith('openrouter/'))[:MOST_PER_RUN]
+    # Models never tested come first, then those that did not answer last time (5 Dec: five quiet ones took the run's
+    # slots every day, so models from new keys waited); providers with their own allowance before OpenRouter, whose one
+    # shared count of requests a day goes furthest last.
+    quiet = quiet_before()
+    new = sorted(new, key=lambda m: (m in quiet, m.startswith('openrouter/')))
+    # One model a provider lists under two names (Requesty: "gemma-4-31b-it" and "google/gemma-4-31b-it") is tested once.
+    seen = set()
+    new = [m for m in new if not ((m.split('/')[0], core(m)) in seen or seen.add((m.split('/')[0], core(m))))][:MOST_PER_RUN]
     # A provider with no key here lists nothing: that is not its models going away.
     gone = [m for m, _, _ in bots.FREE if m not in here and bots.reachable(m)]
     lines = [f"gone from the listing, kept in setup-bots.py until removed there: {m}" for m in gone]
@@ -182,6 +211,11 @@ def main():
     for model, points, took in results:
         if points is None:
             lines.append(f"{model}: does not answer now, tried again next run")
+            continue
+        if points == 'paid':
+            # The provider says the key's plan does not include it: tried again in a month, not every day.
+            tried[model] = time.time()
+            lines.append(f"{model}: not on the key's free plan, tried again in a month")
             continue
         tier = 'strong' if points == 25 else 'light' if points >= 22 else None
         if tier:

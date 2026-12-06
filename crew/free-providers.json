@@ -21,6 +21,9 @@
       "id": "google",
       "name": "Google Gemini",
       "env": "GEMINI_API_KEY",
+      "envAlso": [
+        "GOOGLE_GENERATIVE_AI_API_KEY"
+      ],
       "signup": "https://aistudio.google.com/apikey",
       "free": "Gemini Flash models are free on an AI Studio key with no billing set up, with a daily request cap per model.",
       "models": "gemini-[0-9.]+-flash(?!-lite)"
@@ -192,7 +195,7 @@
       "env": "RUNCRATE_API_KEY",
       "signup": "https://runcrate.ai",
       "free": "A weekly allowance on five open models (DeepSeek V4.1 Flash, GLM 5.3, GLM 5.3 Flash, Qwen3.8 Flash, gpt-oss-120b), no card when you sign in with a GitHub account at least 30 days old; resets every Monday (mnfst/awesome-free-llm-apis, 5 Dec 2026).",
-      "models": ".",
+      "models": "deepseek-v4\\.1-flash$|glm-5\\.3|qwen3\\.8-flash|gpt-oss-120b",
       "opencode": {
         "npm": "@ai-sdk/openai-compatible",
         "name": "Runcrate",
@@ -277,7 +280,7 @@
       "env": "REQUESTY_API_KEY",
       "signup": "https://app.requesty.ai",
       "free": "13 models free on the $0 plan, no card: 200 requests a day and 20 a minute for a new account (Nemotron 3 Ultra and Super, Gemma 4 31B, Laguna M.1 among them; ai-gateways/awesome-free-ai-providers, 5 Dec 2026).",
-      "models": ".",
+      "models": "nemotron-3-(ultra|super)|nemotron-3\\.5|gemma-4-31b|laguna",
       "opencode": {
         "npm": "@ai-sdk/openai-compatible",
         "name": "Requesty",

@@ -270,6 +270,7 @@ def providers_config(env=None):
 
 # The variable each provider's own tools read its key from: OpenRouter and NVIDIA, and every keyed provider in free-providers.json.
 KEY_VARS = {'openrouter': 'OPENROUTER_API_KEY', 'nvidia': 'NVIDIA_API_KEY', **{p['id']: p['env'] for p in free_providers() if p.get('env')}}
+ALSO_VARS = {p['id']: tuple(p['envAlso']) for p in free_providers() if isinstance(p.get('envAlso'), list)}
 
 
 def key_env(env=None):
@@ -287,6 +288,11 @@ def key_env(env=None):
             continue
         if value:
             out[var] = value
+            # A key some tools read under another name: Google's, which OpenCode reads as GOOGLE_GENERATIVE_AI_API_KEY and
+            # the Gemini CLI as GEMINI_API_KEY (6 Dec 2026: every Gemini test failed with "API key is missing").
+            for also in ALSO_VARS.get(name, ()):
+                if not env.get(also):
+                    out[also] = value
     return out
 
 

@@ -59,3 +59,56 @@ class Picks(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RouterProviders(unittest.TestCase):
+    """Requesty and Runcrate sell many models on the same key; only their free-plan ones are tested (6 Dec 2026)."""
+    def test_requesty_only_its_free_plan_models(self):
+        for model in ('requesty/nvidia/nemotron-3-ultra-550b-a55b', 'requesty/gemma-4-31b-it', 'requesty/poolside/laguna-m.1'):
+            self.assertTrue(scout.is_free(model), model)
+        for model in ('requesty/claude-fable-5.2', 'requesty/openai/gpt-6', 'requesty/deepseek-v4.1-flash'):
+            self.assertFalse(scout.is_free(model), model)
+
+    def test_runcrate_only_its_weekly_five(self):
+        for model in ('runcrate/deepseek-ai/DeepSeek-V4.1-Flash', 'runcrate/zai-org/GLM-5.3', 'runcrate/openai/gpt-oss-120b'):
+            self.assertTrue(scout.is_free(model), model)
+        for model in ('runcrate/moonshotai/Kimi-K2.6', 'runcrate/deepseek-ai/DeepSeek-V4.1-Flash-1017', 'runcrate/deepseek-ai/DeepSeek-V3.2'):
+            self.assertFalse(scout.is_free(model), model)
+
+
+class Order(unittest.TestCase):
+    def test_quiet_models_wait_behind_ones_never_tested(self):
+        import tempfile
+        log = os.path.join(tempfile.mkdtemp(), 'free-scout.log')
+        with open(log, 'w') as f:
+            f.write('2026-12-05 04:32 cohere/command-a-vision-07-2025: does not answer now, tried again next run\n'
+                    '2026-12-05 04:32 opencode/subq-savant-1.4-free: 25/25 in 122s, strong\n')
+        self.assertEqual(scout.quiet_before(log), {'cohere/command-a-vision-07-2025'})
+        self.assertEqual(scout.quiet_before(log + '.missing'), set())
+
+
+class Answers(unittest.TestCase):
+    def test_a_model_the_plan_does_not_include_is_paid_not_quiet(self):
+        self.assertTrue(scout.PAID.search('Error: This model is not available in your subscription tier'))
+        self.assertFalse(scout.PAID.search('Error: Unexpected server error. Check server logs for details.'))
+
+    def test_the_test_runs_with_the_providers_settings(self):
+        import botyard_home
+        extra = botyard_home.providers_config()
+        if extra:
+            self.assertEqual(scout.at('/tmp')['OPENCODE_CONFIG'], extra)
+
+
+class GoogleKey(unittest.TestCase):
+    def test_googles_key_reaches_opencode_under_its_own_name_too(self):
+        import tempfile
+        import botyard_home
+        home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(home, 'keys'))
+        with open(os.path.join(home, 'keys', 'google.key'), 'w') as f:
+            f.write('k1\n')
+        env = {'BOTYARD_HOME': home}
+        got = botyard_home.key_env(env)
+        if botyard_home.places(env)['keys'] == os.path.join(home, 'keys'):
+            self.assertEqual(got.get('GEMINI_API_KEY'), 'k1')
+            self.assertEqual(got.get('GOOGLE_GENERATIVE_AI_API_KEY'), 'k1')
