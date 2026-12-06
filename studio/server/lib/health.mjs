@@ -269,7 +269,7 @@ export const keysProbe = ({ states = async () => (await import('./setup.mjs')).p
 const writeScans = new Map()   // file -> { mtime, paths }: a log is read again only when it has grown
 /**
  * Places runs of the last six hours were refused a write in ("Read-only file system"): a folder a bot's work needs that
- * its sandbox does not open for writing. a lead bot's plans folder was one for days and every plan it made was lost
+ * its sandbox does not open for writing. A lead bot's plans folder was one for days and every plan it made was lost
  * (6 Dec 2026): a run that only says so in its own log is a fault no one sees, so it is read here.
  */
 export function refusedWrites(folder = runLogs(), now = Date.now(), { most = 400 } = {}) {
