@@ -154,3 +154,15 @@ class Reasons(unittest.TestCase):
         g = got['gonka']
         self.assertEqual((g['listed'], g['working'], g['lastAnswerAt'], g['lastErrorAt']), (2, 1, 100, 100))
         self.assertIn('API key is missing', g['lastError'])
+
+
+class FoldersInASandbox(unittest.TestCase):
+    def test_a_folder_that_cannot_be_made_is_named_not_raised(self):
+        import tempfile
+        import botyard_home
+        locked = tempfile.mkdtemp()
+        os.chmod(locked, 0o555)
+        try:
+            self.assertEqual(botyard_home.config_dir({'BOTYARD_HOME': os.path.join(locked, 'home')}), os.path.join(locked, 'home', 'config'))
+        finally:
+            os.chmod(locked, 0o755)

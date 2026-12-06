@@ -47,7 +47,13 @@ def places(env=None):
 
 
 def _made(folder, mode=None):
-    os.makedirs(folder, exist_ok=True)
+    """The folder, made when it is missing. A folder that cannot be made (a bot's sandbox hides it, or the home is
+    read-only there) is still named, not raised: a script that only asks where it is must not crash on it (6 Dec 2026:
+    work-order.py asked for config_dir() inside a lead bot's run and start-session.py died, so no job could start)."""
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        return folder
     if mode:
         try:
             os.chmod(folder, mode)
