@@ -679,9 +679,8 @@ def list_again(bots, run=subprocess.run, now=None):
     if isinstance(kept, dict) and now - kept.get('at', 0) < LIST_AGAIN:
         return False
     try:
-        extra = botyard_home.providers_config()
         out = run([bots.OPENCODE, 'models'], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-                  env={**os.environ, **botyard_home.key_env(), **({'OPENCODE_CONFIG': extra} if extra else {})})
+                  env=botyard_home.opencode_env())
     except (OSError, subprocess.TimeoutExpired):
         return False
     return bots.keep_tool_models([line.strip() for line in out.stdout.splitlines() if '/' in line and ' ' not in line.strip()], now=now)
@@ -839,6 +838,8 @@ def with_connectors(env, folder=None):
 
 
 def main():
+    if os.environ.get('OPENCODE_CONFIG'):
+        botyard_home.ensure_providers(os.environ['OPENCODE_CONFIG'])   # a provider added since setup-bots ran
     settings = with_connectors(os.environ)
     if settings:
         os.environ['OPENCODE_CONFIG'] = settings

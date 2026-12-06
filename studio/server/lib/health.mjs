@@ -23,7 +23,7 @@ import path from 'node:path'
 import { awayFile, readAway } from './away.mjs'
 import { edgeFile, readEdge } from './edge.mjs'
 import { engineBase } from './engine.mjs'
-import { dataDir, places } from './home.mjs'
+import { crewDir, dataDir, keysDir, places, runLogs } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { storeFile } from '../engine/names.mjs'
 import { runSettings } from '../engine/boundary.mjs'
@@ -251,7 +251,59 @@ export async function missingToolRuns(file, now = Date.now()) {
   } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
 }
 
-export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())) } = {}) => ({
+/** Free provider keys: each saved key is tested when saved and on every scout run; one that stopped working is said here. */
+export const keysProbe = ({ states = async () => (await import('./setup.mjs')).providerStates(crewDir()), saved = () => { try { return fs.readdirSync(keysDir()).filter((f) => f.endsWith('.key')).map((f) => f.slice(0, -4)) } catch { return [] } }, standing = async (row, at) => (await import('./setup.mjs')).keyStanding(row, { savedAt: at }) } = {}) => ({
+  id: 'free-keys', title: 'Free provider keys',
+  run: async () => {
+    const title = 'Free provider keys'
+    const all = await states()
+    const mine = saved().filter((id) => Object.hasOwn(all, id))
+    if (!mine.length) return row('free-keys', title, 'not_checked', 'No free provider key is saved, or none has been tested yet.', 'Paste a key under Setup, Free models: it is tested at once.')
+    const looks = await Promise.all(mine.map(async (id) => [id, await standing(all[id], 0)]))
+    const bad = looks.filter(([, l]) => l.state === 'failing')
+    if (bad.length) return row('free-keys', title, 'needs_setup', `${bad.length} of ${mine.length} saved keys do not work: ${bad.map(([id, l]) => `${id} (${flat(l.detail.replace(/^Saved in Botyard, but /, ''), 140)})`).join('; ')}`, 'Open Setup, Free models: check each key on the provider\'s page and paste it again; it is tested at once.')
+    return row('free-keys', title, 'ready', `${mine.length} saved key${mine.length === 1 ? '' : 's'}, none failing when last tested.`)
+  },
+})
+
+const writeScans = new Map()   // file -> { mtime, paths }: a log is read again only when it has grown
+/**
+ * Places runs of the last six hours were refused a write in ("Read-only file system"): a folder a bot's work needs that
+ * its sandbox does not open for writing. a lead bot's plans folder was one for days and every plan it made was lost
+ * (6 Dec 2026): a run that only says so in its own log is a fault no one sees, so it is read here.
+ */
+export function refusedWrites(folder = runLogs(), now = Date.now(), { most = 400 } = {}) {
+  const since = now - 6 * 3600_000
+  const files = []
+  const walk = (dir, depth) => {
+    let names = []
+    try { names = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const d of names) {
+      const full = path.join(dir, d.name)
+      if (d.isDirectory() && depth < 3) walk(full, depth + 1)
+      else if (d.isFile() && /\.(ndjson|log)$/.test(d.name)) {
+        try { const st = fs.statSync(full); if (st.mtimeMs >= since) files.push([full, st.mtimeMs]) } catch { /* gone */ }
+      }
+    }
+  }
+  walk(folder, 0)
+  const found = new Map()
+  for (const [file, mtime] of files.sort((a, b) => b[1] - a[1]).slice(0, most)) {
+    let seen = writeScans.get(file)
+    if (!seen || seen.mtime !== mtime) {
+      let text = ''
+      try { text = fs.readFileSync(file, 'utf8') } catch { continue }
+      const paths = new Set()
+      for (const m of text.matchAll(/(?:cannot (?:touch|create|open|remove|mkdir)[^'"\\]*['‘]?|: )(\/[^\s'"\\:]+)['’]?:? Read-only file system/g)) paths.add(m[1])
+      seen = { mtime, paths: [...paths] }
+      writeScans.set(file, seen)
+    }
+    for (const p of seen.paths) found.set(p, (found.get(p) || 0) + 1)
+  }
+  return [...found].map(([place, runs]) => ({ place, runs })).sort((a, b) => b.runs - a.runs)
+}
+
+export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())), writes = () => refusedWrites() } = {}) => ({
   id: 'sandbox', title: 'Run sandbox',
   run: async () => {
     const title = 'Run sandbox'
@@ -264,6 +316,13 @@ export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), 
     if (no.length) return row('sandbox', title, 'needs_setup', `Some runs are NOT sandboxed: bubblewrap cannot build their sandbox here (${no[0].why || 'no reason given'}), so they ran as before. ${no.length} layout${no.length === 1 ? '' : 's'} refused in the last day.`, 'Update bubblewrap, or check that unprivileged user namespaces are allowed on this computer, then check again.')
     const gone = await lost()
     if (gone.length >= 3) return row('sandbox', title, 'needs_setup', `${gone.length} runs in the last six hours stopped because a tool was "not installed" (${flat(gone[0], 90)}). When that tool is installed on this computer, the run's sandbox did not show it.`, 'Check that the tool runs in a shell here; if it does, its folder (or the folder its link points into) is missing from the sandbox: add it to "sandbox": { "read": [...] } in config/runs.json and tell Botyard\'s maintainers.')
+    // A place the owner has since opened for writing is fixed: the row clears with the next run, not six hours later.
+    const real = (p) => { let at = p; while (at && !fs.existsSync(at)) at = path.dirname(at); try { return fs.realpathSync(at) } catch { return at } }
+    const home = os.homedir()
+    const opened = [...set.write, ...Object.values(settings()?.sandbox?.tools || {}).flatMap((t) => (Array.isArray(t?.write) ? t.write : []))]
+      .map((w) => real(String(w).replace(/^~(?=\/|$)/, home)))
+    const denied = writes().filter((d) => !opened.some((w) => real(d.place) === w || real(d.place).startsWith(`${w}${path.sep}`)))
+    if (denied.length) return row('sandbox', title, 'needs_setup', `Runs in the last six hours were refused a write they needed (Read-only file system): ${denied.slice(0, 3).map((d) => `${d.place} (${d.runs} run${d.runs === 1 ? '' : 's'})`).join(', ')}. What they made there was lost.`, `If the bot should write there, add the folder to "sandbox": { "write": [...] } in config/runs.json (for one kind of tool, under "tools": { "<tool>": { "write": [...] } }); it applies from the next run. If it should not, its instructions point it at the wrong place.`)
     return row('sandbox', title, 'ready', `Every run is held by bubblewrap: system read-only, home ${set.home === 'read' ? 'read-only' : 'hidden'}, keys hidden, network ${set.network} by default.${got.gvisor ? ` gVisor is installed${set.gvisor ? ' and used for runs with no network' : ' (switch it on with "gvisor": true)'}.` : ''}`)
   },
 })
@@ -302,7 +361,7 @@ export const gitIdentityProbe = ({ folders = () => projectFolders(storeFile(data
 })
 
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), sandboxProbe(), gitIdentityProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

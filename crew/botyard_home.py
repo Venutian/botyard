@@ -268,6 +268,49 @@ def providers_config(env=None):
     return path
 
 
+def ensure_providers(settings):
+    """Keeps a bot's own OpenCode settings in step with free-providers.json: the free providers' blocks are put in or
+    brought up to date, other providers left alone. setup-bots.py wrote them once, so a
+    provider added later was unknown to every free run until it ran again (6 Dec 2026). True when the file changed."""
+    blocks = opencode_providers()
+    try:
+        with open(settings, encoding='utf8') as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(config, dict):
+        return False
+    had = config.get('provider') if isinstance(config.get('provider'), dict) else {}
+    now = {**had, **blocks}
+    if now == had:
+        return False
+    config['provider'] = now
+    tmp = f'{settings}.{os.getpid()}.tmp'
+    with open(tmp, 'w', encoding='utf8') as f:
+        json.dump(config, f, indent=1)
+    os.replace(tmp, settings)
+    return True
+
+
+def opencode_env(env=None, settings=None, folder=None):
+    """The environment for every OpenCode call: listing, the scout's test, a free bot's run. One place, so what the scout
+    tests is what a run gets (6 Dec 2026: the test ran without the providers' settings and every model of AxForge, Gonka and
+    Requesty "did not answer"). The keys pasted in Botyard; `settings` (a bot's own file, kept in step with the free
+    providers) or else the providers-only file; `folder` as PWD, the folder OpenCode works in."""
+    out = dict(os.environ if env is None else env)
+    out.update(key_env(out))
+    if settings:
+        ensure_providers(settings)
+        out['OPENCODE_CONFIG'] = settings
+    else:
+        extra = providers_config(out)
+        if extra:
+            out['OPENCODE_CONFIG'] = extra
+    if folder:
+        out['PWD'] = folder
+    return out
+
+
 # The variable each provider's own tools read its key from: OpenRouter and NVIDIA, and every keyed provider in free-providers.json.
 KEY_VARS = {'openrouter': 'OPENROUTER_API_KEY', 'nvidia': 'NVIDIA_API_KEY', **{p['id']: p['env'] for p in free_providers() if p.get('env')}}
 ALSO_VARS = {p['id']: tuple(p['envAlso']) for p in free_providers() if isinstance(p.get('envAlso'), list)}

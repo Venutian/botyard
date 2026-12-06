@@ -1431,7 +1431,7 @@ setView(view) {
     const field = (k) => form.elements[k]?.value.trim() || ''
     this._savingGoal = true
     try {
-      const done = await call('/api/studio/project-goal', { id: p.id, about: field('about'), goal: field('goal'), doneWhen: field('doneWhen'), first: field('first'), parked: field('parked'), tell: form.elements.tell?.checked !== false })
+      const done = await call('/api/studio/project-goal', { id: p.id, about: field('about'), goal: field('goal'), doneWhen: field('doneWhen'), shipBy: field('shipBy'), first: field('first'), parked: field('parked'), tell: form.elements.tell?.checked !== false })
       const info = this._projectInfo.get(p.id)
       if (info?.page) info.page.goal = done.goal
       this.actions.toast(!done.changed ? 'Nothing changed' : done.told ? 'Goal saved, and the lead is told' : 'Goal saved')

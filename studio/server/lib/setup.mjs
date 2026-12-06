@@ -14,7 +14,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { crewDir, keysDir, studioRoot } from './home.mjs'
 import { findCommand } from './timetable.mjs'
 
@@ -93,6 +93,31 @@ export function freeProviderKeys(file = PROVIDERS_FILE) {
 const keysNow = () => freeProviderKeys()
 
 const keyFile = (dir, id) => path.join(dir, `${id}.key`)
+const SCOUT = path.join(studioRoot(), '..', 'crew', 'free-scout.py')
+
+/** Each free provider as the scout last found it (crew/free-scout.py writes free-providers-state.json in the crew folder). */
+export function providerStates(crew) {
+  try { return JSON.parse(fs.readFileSync(path.join(crew, 'free-providers-state.json'), 'utf8')) || {} } catch { return {} }
+}
+
+const agoWords = (ms) => { const m = Math.round(ms / 60000); return m < 2 ? 'just now' : m < 120 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago` }
+
+/**
+ * How a saved key stands, by the scout's last look at its provider: { state, detail }. A key is tested the moment it is
+ * saved, so a wrong key, a key under the wrong name or a provider that answers nothing shows here, with the provider's own
+ * words, instead of free runs quietly never using it (6 Dec 2026). Times in the state file are seconds.
+ */
+export function keyStanding(row, { now = Date.now(), savedAt = 0 } = {}) {
+  const answer = (Number(row?.lastAnswerAt) || 0) * 1000
+  const error = (Number(row?.lastErrorAt) || 0) * 1000
+  const working = Number(row?.working) || 0
+  if (savedAt && Math.max(answer, error) < savedAt && now - savedAt < 30 * 60000) return { state: 'checking', detail: 'Saved in Botyard. Being tested now: its free models are each asked one word, then given the coding test.' }
+  if (error > answer && !working) return { state: 'failing', detail: `Saved in Botyard, but its models do not answer (${agoWords(now - error)}): ${row.lastError}. Check the key on the provider's page and paste it again.` }
+  const used = working ? `${working} of its models ${working === 1 ? 'is' : 'are'} in use by the free bots` : 'none of its models has passed the coding test yet'
+  if (answer) return { state: 'ok', detail: `Saved in Botyard. It answered ${agoWords(now - answer)}; ${used}.` }
+  if (working) return { state: 'ok', detail: `Saved in Botyard. ${used[0].toUpperCase()}${used.slice(1)}.` }
+  return { state: 'ok', detail: 'Saved in Botyard. Not tested yet: the scout tries it on its next run.' }
+}
 const version = (text) => /\d+\.\d+(\.\d+)?/.exec(String(text || ''))?.[0] || ''
 
 /** What the checks ask the computer; a test hands in its own. */
@@ -102,6 +127,7 @@ export function probes({ env = process.env } = {}) {
     home: env.HOME || env.USERPROFILE || os.homedir(),
     crew: crewDir(env),
     keys: keysDir(env),
+    providers: () => providerStates(crewDir(env)),
     studio: studioRoot(),
     nodeVersion: process.versions.node,
     desktop: Boolean(process.versions.electron),
@@ -110,6 +136,13 @@ export function probes({ env = process.env } = {}) {
     which: (name) => findCommand(name, env) || (name === 'opencode' ? findCommand(path.join(env.HOME || env.USERPROFILE || os.homedir(), '.opencode', 'bin', 'opencode'), env) : null),
     platform: process.platform,
     exists: (file) => fs.existsSync(file),
+    savedAt: (file) => { try { return fs.statSync(file).mtimeMs } catch { return 0 } },
+    /** Tests one provider's key now, in the background: the scout's quick check (free-scout.py --provider). */
+    scout: (id) => {
+      const py = findCommand('python3', env) || findCommand('python', env)
+      if (!py || !fs.existsSync(SCOUT)) return false
+      try { spawn(py, [SCOUT, '--provider', id], { env, detached: true, stdio: 'ignore', windowsHide: true }).unref(); return true } catch { return false }
+    },
     /** Run a tool for its own answer. `code` is null when it could not be run or did not answer in time. */
     run: (name, args) => new Promise((resolve) => {
       const file = findCommand(name, env)
@@ -187,10 +220,14 @@ async function check(p) {
       py ? `Found, version ${version(py.stdout)}.` : 'Not installed. The map and the bots still work; the helpers do not run.',
       py ? null : { kind: 'link', label: 'Get Python', url: 'https://www.python.org/downloads/' }),
     ...keysNow().map((key) => {
-      const where = p.exists(keyFile(p.keys, key.id)) ? 'Saved in Botyard.' : p.env[key.env] ? 'Set where the service was started.' : key.opencode.test(providers?.stdout || '') ? 'Added in OpenCode.' : ''
-      return item(key.id, key.name, 'keys', false, key.what, where ? 'ok' : 'missing', where || 'No key yet. Free models work without it.',
-        where ? null : key.signIn ? { ...command(`Add ${key.name.replace(/ key$/, '')} in OpenCode`, key.signIn), ...(key.signInNote ? { note: key.signInNote } : {}) }
-          : { kind: 'key', label: `Paste a key for ${key.name.replace(/ key$/, '')}`, url: key.url })
+      const saved = p.exists(keyFile(p.keys, key.id))
+      const where = saved ? 'Saved in Botyard.' : p.env[key.env] ? 'Set where the service was started.' : key.opencode.test(providers?.stdout || '') ? 'Added in OpenCode.' : ''
+      const stand = where ? keyStanding((p.providers ? p.providers() : {})[key.id], { savedAt: saved && p.savedAt ? p.savedAt(keyFile(p.keys, key.id)) : 0 }) : null
+      const detail = !stand ? '' : saved ? stand.detail : `${where} ${stand.detail.replace(/^Saved in Botyard\. /, '')}`
+      const paste = { kind: 'key', label: `Paste a key for ${key.name.replace(/ key$/, '')}`, url: key.url }
+      return item(key.id, key.name, 'keys', false, key.what, where ? stand.state : 'missing', where ? detail : 'No key yet. Free models work without it.',
+        where ? (stand.state === 'failing' ? paste : null) : key.signIn ? { ...command(`Add ${key.name.replace(/ key$/, '')} in OpenCode`, key.signIn), ...(key.signInNote ? { note: key.signInNote } : {}) }
+          : paste)
     }),
   ]
   const state = (id) => items.find((entry) => entry.id === id).state
@@ -259,6 +296,8 @@ export async function setupAct(body = {}, { probe = null, open = null } = {}) {
     const temporary = `${file}.${process.pid}.tmp`
     fs.writeFileSync(temporary, `${value}\n`, { mode: 0o600 })
     fs.renameSync(temporary, file)
+    // Tested at once, not at the scout's next night run: Setup says within minutes whether the key works.
+    if (p.scout) p.scout(id)
     return [200, { ok: true, state: await again() }]
   }
 

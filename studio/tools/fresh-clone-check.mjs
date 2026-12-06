@@ -137,6 +137,26 @@ async function main() {
       else fail('setup answers', `node ${by.node}, git ${by.git}, the built map ${by.map}`)
     } else fail('setup answers', `answered ${setup.status}`)
 
+    // Every free provider in the crew's list has its key row, read from the clone's own list (a provider added later
+    // showed nowhere until a restart, 6 Dec 2026).
+    if (setup.status === 200) {
+      let listed = []
+      try { listed = JSON.parse(fs.readFileSync(path.join(clone, 'crew', 'free-providers.json'), 'utf8')).providers.filter((p) => p.env && /^https:/.test(p.signup || '')).map((p) => p.id) } catch { listed = [] }
+      const rows = new Set((setup.json?.items || []).filter((i) => i.group === 'keys').map((i) => i.id))
+      const missing = listed.filter((id) => !rows.has(id))
+      if (listed.length && !missing.length) ok('setup has a key row for every free provider', `${listed.length} providers`)
+      else fail('setup has a key row for every free provider', listed.length ? `no row for ${missing.join(', ')}` : 'crew/free-providers.json lists none')
+    }
+
+    // The self-checks: every row answers, none of them because the check itself broke.
+    const health = await ask(at + '/api/health/checks')
+    const hrows = Array.isArray(health.json?.rows) ? health.json.rows : []
+    const broke = hrows.filter((r) => /^The check failed|^No answer within/.test(r.detail || ''))
+    const want = ['free', 'free-keys', 'sandbox']
+    const lacking = want.filter((id) => !hrows.some((r) => r.id === id))
+    if (health.status === 200 && hrows.length && !broke.length && !lacking.length) ok('the health checks answer', `${hrows.length} rows, none broken`)
+    else fail('the health checks answer', health.status !== 200 ? `answered ${health.status}` : broke.length ? broke.map((r) => `${r.id}: ${r.detail}`).join('; ').slice(0, 300) : `no row for ${lacking.join(', ')}`)
+
     const table = await ask(at + '/api/studio/timetable')
     if (table.status === 200 && table.json?.state === 'off' && table.json.jobs?.length) ok('the timetable answers', `${table.json.jobs.length} helpers listed, off for this check`)
     else fail('the timetable answers', `answered ${table.status} ${table.text.slice(0, 120)}`)
@@ -194,6 +214,20 @@ async function main() {
     }
   } finally {
     await service?.stop()
+    if (homeDir && fs.existsSync(path.join(clone, 'crew', 'free-scout.py'))) {
+      // The free-model scout runs in an empty home: it lists, or says plainly that OpenCode is missing. Last, after the
+      // service is stopped: it runs for minutes, and a synchronous run holds this check's own requests meanwhile.
+      try {
+        const py = process.platform === 'win32' ? 'python' : 'python3'
+        const out = run(py, [path.join(clone, 'crew', 'free-scout.py'), '--dry-run'], { env: { ...process.env, HOME: homeDir, BOTYARD_HOME: studioHome }, timeout: 240_000 })
+        ok('the free-model scout runs in an empty home', out.trim().split('\n')[0].slice(0, 120))
+      } catch (err) {
+        const said = String(err.stderr || err.stdout || err.message)
+        if (/opencode/i.test(said) && /install/i.test(said)) wait('the free-model scout runs in an empty home', 'OpenCode on this computer (the scout said how to install it)')
+        else fail('the free-model scout runs in an empty home', lastLines(err))
+      }
+
+    }
     if (flags.has('--keep')) console.log(`\nKept: ${temp}`)
     else fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
   }

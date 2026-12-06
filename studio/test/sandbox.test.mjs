@@ -14,7 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, shownTo } from '../server/engine/boundary.mjs'
 import { canHold, gitFolderOf, layoutKey, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
-import { sandboxProbe } from '../server/lib/health.mjs'
+import { refusedWrites, sandboxProbe } from '../server/lib/health.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const keeper = path.join(here, '..', 'server', 'engine', 'run-one.mjs')
@@ -151,7 +151,7 @@ test('the record\'s line and the health row say plainly how runs are held, and w
   assert.match(missing.fix, /install bubblewrap/)
   const off = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({ sandbox: { on: false } }) }).run()
   assert.equal(off.state, 'needs_setup')
-  const good = await sandboxProbe({ check: () => ({ ok: true, gvisor: false }), settings: () => ({}), refused: () => [], lost: async () => [] }).run()
+  const good = await sandboxProbe({ check: () => ({ ok: true, gvisor: false }), settings: () => ({}), refused: () => [], lost: async () => [], writes: () => [] }).run()
   assert.equal(good.state, 'ready')
   assert.match(good.detail, /held by bubblewrap/)
 })
@@ -342,9 +342,27 @@ test('a program on the PATH that is a link (npm\'s bin) brings its package: insi
 
 test('the health row says so when runs stop because a tool is "not installed" (the sandbox hid it)', async () => {
   const err = 'OpenCode is not installed, and it is what runs the free models.'
-  const bad = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [err, err, err] }).run()
+  const bad = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [err, err, err], writes: () => [] }).run()
   assert.equal(bad.state, 'needs_setup')
   assert.match(bad.detail, /3 runs in the last six hours/)
-  const fine = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [err] }).run()
+  const fine = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [err], writes: () => [] }).run()
   assert.equal(fine.state, 'ready', 'one failure is not a pattern')
+})
+
+test('a write a run was refused is said, until the place is opened for writing', async () => {
+  const place = path.join(os.tmpdir(), 'botyard-refused-test', 'plans', 'p.md')
+  const denied = () => [{ place, runs: 2 }]
+  const bad = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [], writes: denied }).run()
+  assert.equal(bad.state, 'needs_setup')
+  assert.match(bad.detail, /refused a write.*plans\/p\.md \(2 runs\)/)
+  const opened = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({ sandbox: { tools: { claude_local: { write: [path.join(os.tmpdir(), 'botyard-refused-test')] } } } }), refused: () => [], lost: async () => [], writes: denied }).run()
+  assert.equal(opened.state, 'ready')
+})
+
+test('refused writes are read from the run logs of the last six hours', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-logs-'))
+  fs.mkdirSync(path.join(dir, 'a', 'b'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'a', 'b', 'r1.ndjson'), JSON.stringify({ out: "bash: /home/x/.botyard/crew/briefs/plan.md: Read-only file system\ntouch: cannot touch '/home/x/notes/.t': Read-only file system" }) + '\n')
+  const got = refusedWrites(dir).map((d) => d.place).sort()
+  assert.deepEqual(got, ['/home/x/.botyard/crew/briefs/plan.md', '/home/x/notes/.t'])
 })

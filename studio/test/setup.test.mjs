@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { freeProviderKeys, probes, setupAct, setupState } from '../server/lib/setup.mjs'
+import { freeProviderKeys, keyStanding, probes, setupAct, setupState } from '../server/lib/setup.mjs'
 
 // The key boxes follow crew/free-providers.json, so a provider added there needs no change here (6 Dec 2026).
 const KEYED = () => freeProviderKeys().map((k) => k.id)
@@ -123,19 +123,22 @@ test('a key is there when pasted, set for the service, or added in OpenCode: and
   const secret = 'sk-or-v1-0123456789abcdef'
   const pc = computer({ env: { NVIDIA_API_KEY: secret }, tools: { git: {}, opencode: { 'auth list': { code: 0, stdout: '●  OpenRouter api\n' } } } })
   const state = await setupState({ probe: pc.probe })
-  assert.equal(by(state, 'openrouter').detail, 'Added in OpenCode.')
-  assert.equal(by(state, 'nvidia').detail, 'Set where the service was started.')
+  assert.match(by(state, 'openrouter').detail, /^Added in OpenCode\. /)
+  assert.match(by(state, 'nvidia').detail, /^Set where the service was started\. /)
   assert.equal(JSON.stringify(state).includes(secret), false)
 })
 
 test('a pasted key is saved closed to others, replaces the old one, and can be forgotten', { skip: process.platform === 'win32' }, async () => {
   const pc = computer({ tools: { git: {}, opencode: {} } })
+  const scouted = []
+  pc.probe.scout = (id) => scouted.push(id)
   const secret = 'nvapi-ABCDEFGH12345678'
   const [status, body] = await setupAct({ action: 'key', id: 'nvidia', key: `  ${secret}\n` }, { probe: pc.probe })
   assert.equal(status, 200)
   assert.equal(JSON.stringify(body).includes(secret), false)
   assert.equal(by(body.state, 'nvidia').state, 'ok')
-  assert.equal(by(body.state, 'nvidia').detail, 'Saved in Botyard.')
+  assert.match(by(body.state, 'nvidia').detail, /^Saved in Botyard\. /)
+  assert.deepEqual(scouted, ['nvidia'])   // tested at once, not at the scout's night run
   const file = path.join(pc.probe.keys, 'nvidia.key')
   assert.equal(fs.readFileSync(file, 'utf8'), `${secret}\n`)
   assert.equal(fs.statSync(file).mode & 0o777, 0o600)
@@ -285,4 +288,28 @@ test('OpenCode put in ~/.opencode/bin by its installer is found by a Botyard alr
   const file = path.join(home, '.opencode', 'bin', 'opencode')
   fs.writeFileSync(file, '#!/bin/sh\n', { mode: 0o755 })
   assert.equal(probes({ env: { HOME: home, PATH: '' } }).which('opencode'), file)
+})
+
+test('a saved key shows how it stands: being tested, working, or not working with the provider\'s own words', () => {
+  const now = 1_800_000_000_000
+  const s = (sec) => (now - sec * 1000) / 1000
+  assert.equal(keyStanding({}, { now, savedAt: now - 60_000 }).state, 'checking')
+  const bad = keyStanding({ lastError: 'glm-5.3: API key is missing', lastErrorAt: s(300), working: 0 }, { now, savedAt: now - 3_600_000 })
+  assert.equal(bad.state, 'failing')
+  assert.match(bad.detail, /^Saved in Botyard, but its models do not answer.*API key is missing/)
+  // one model of a working provider failing is not a failing key
+  assert.equal(keyStanding({ lastError: 'x: quota', lastErrorAt: s(60), lastAnswerAt: s(600), working: 2 }, { now }).state, 'ok')
+  assert.match(keyStanding({ lastAnswerAt: s(600), working: 1 }, { now }).detail, /answered 10 minutes ago; 1 of its models is in use/)
+  assert.match(keyStanding(undefined, { now }).detail, /Not tested yet/)
+})
+
+test('a key not working offers to paste it again, and can be forgotten', async () => {
+  const pc = computer({ tools: { git: {}, opencode: {} } })
+  pc.probe.scout = () => true
+  await setupAct({ action: 'key', id: 'nvidia', key: 'nvapi-ABCDEFGH12345678' }, { probe: pc.probe })
+  pc.probe.savedAt = () => 1
+  pc.probe.providers = () => ({ nvidia: { lastError: 'm: Unauthorized', lastErrorAt: Date.now() / 1000, working: 0 } })
+  const row = by(await setupState({ probe: pc.probe }), 'nvidia')
+  assert.equal(row.state, 'failing')
+  assert.equal(row.fix.kind, 'key')
 })

@@ -263,7 +263,7 @@ export function newBotFields(d, from) {
 
 // ── Setup ───────────────────────────────────────────────────────────────────────────
 
-const STATE_TAG = { ok: 'done', missing: 'bad', 'signed-out': 'warn', unknown: 'dim' }
+const STATE_TAG = { ok: 'done', missing: 'bad', 'signed-out': 'warn', unknown: 'dim', checking: 'dim', failing: 'warn' }
 const GROUPS = [
   ['free', 'Free models', 'Work with no account and cost nothing. Enough to run a whole crew; a key raises the daily limits.'],
   ['ai', 'Your own AI subscriptions', 'Each is signed in through its own tool, on its own page. Botyard never sees a password.'],

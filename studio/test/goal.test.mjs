@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { goalInput, goalNote, planOf, readGoal, writeGoal } from '../server/lib/goal.mjs'
+import { goalInput, goalNote, planOf, readGoal, shipStanding, writeGoal } from '../server/lib/goal.mjs'
 
 // A project's goal lives in its description in the engine, where Lead reads it (setup-bots.py, GOALS).
 const HARBOUR = 'Harbour, a medieval settlement game (three.js). GOAL (owner, 11 Nov 2026): production ready; the crew works on it until it is. OPEN NOW: M9 waits on the owner\'s ruling.'
@@ -17,7 +17,7 @@ test('a goal is read out of a project description in its marked parts', () => {
 })
 
 test('a description with no marks is all about the project, with no goal', () => {
-  assert.deepEqual(readGoal('Throwaway tests'), { about: 'Throwaway tests', goal: '', doneWhen: '', first: '', parked: '', open: '', setBy: '' })
+  assert.deepEqual(readGoal('Throwaway tests'), { about: 'Throwaway tests', goal: '', doneWhen: '', shipBy: '', first: '', parked: '', open: '', setBy: '' })
   assert.equal(readGoal(null).goal, '')
 })
 
@@ -35,7 +35,7 @@ test('removing the goal leaves only what the project is', () => {
 })
 
 test('what the owner sends is plain text within each field\'s length', () => {
-  assert.deepEqual(goalInput({ goal: '  two\n lines ', extra: 'x' }), { about: '', goal: 'two lines', doneWhen: '', first: '', parked: '' })
+  assert.deepEqual(goalInput({ goal: '  two\n lines ', extra: 'x' }), { about: '', goal: 'two lines', doneWhen: '', shipBy: '', first: '', parked: '' })
   assert.throws(() => goalInput({ goal: 'x'.repeat(1501) }), /limited to 1500/)
 })
 
@@ -54,4 +54,19 @@ test('a plan is the Plan job\'s goal and Lead\'s last PLAN report', () => {
   assert.equal(plan.goal, 'rows 1 and 50 pass.')
   assert.match(plan.report, /^PLAN: first one/)
   assert.equal(planOf(null), null)
+})
+
+test('SHIP BY is read as a date, written back after DONE WHEN, and says how many days are left', () => {
+  const g = readGoal('A game. GOAL (owner, 6 Dec 2026): ship it. DONE WHEN: 0 rows fail. SHIP BY: 2027-01-20 (the test stop line) FIRST: row 42.')
+  assert.equal(g.shipBy, '2027-01-20')
+  assert.equal(g.first, 'row 42.')
+  assert.match(writeGoal({ ...g, goal: 'ship it' }, { now: new Date('2026-12-06') }), /DONE WHEN: 0 rows fail\. SHIP BY: 2027-01-20 FIRST: row 42\./)
+  assert.deepEqual(shipStanding(g, new Date('2027-01-10T12:00:00Z')), { shipBy: '2027-01-20', daysLeft: 11, overdue: false })
+  assert.equal(shipStanding(g, new Date('2027-02-01T00:00:00Z')).overdue, true)
+  assert.equal(shipStanding(readGoal('GOAL: x')), null)
+})
+
+test('a ship date that is not a date is refused', () => {
+  assert.throws(() => goalInput({ shipBy: 'next month' }), /YYYY-MM-DD/)
+  assert.equal(goalInput({ shipBy: '2027-01-20' }).shipBy, '2027-01-20')
 })

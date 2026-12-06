@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { places } from './home.mjs'
-import { readGoal } from './goal.mjs'
+import { readGoal, shipStanding } from './goal.mjs'
 import { call, companyId } from './engine.mjs'
 
 /** How often the readers are run again: a page left open asks at most this often. */
@@ -75,6 +75,7 @@ export function statusRow({ name = '', rank = 0, description = '' }, read) {
     rank,
     goal: goal.goal,
     doneWhen: goal.doneWhen,
+    ship: shipStanding(goal),
     headline: String(data.headline || '').slice(0, 200),
     done: listOf(data.done),
     left: leftOf(data.left),

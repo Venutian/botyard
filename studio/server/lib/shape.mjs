@@ -808,7 +808,7 @@ const NOT_YET = (what) => new Refusal(501, `${what} is not available in this cop
 /** Free models first: the path that works with no account. Then the other AIs, then what Botyard itself needs. */
 const SETUP_ORDER = ['opencode', 'openrouter', 'nvidia', 'claude', 'codex', 'gemini', 'antigravity', 'git', 'github', 'node', 'python', 'map']
 const SETUP_KIND = { opencode: 'free', openrouter: 'free', nvidia: 'free', claude: 'ai', codex: 'ai', gemini: 'ai', antigravity: 'ai' }
-const STATE_WORDS = { ok: 'Ready', missing: 'Not installed', 'signed-out': 'Not signed in', unknown: 'Installed' }
+const STATE_WORDS = { ok: 'Ready', missing: 'Not installed', 'signed-out': 'Not signed in', unknown: 'Installed', checking: 'Being tested', failing: 'Key not working' }
 
 /** One thing a studio needs, as its row: what it is for, how it stands, and the one thing to do about it. */
 function setupRow(item, { remote = false } = {}) {
@@ -833,7 +833,7 @@ function setupRow(item, { remote = false } = {}) {
     },
     // A key that is saved can be taken away again.
     // Only a key Botyard itself keeps can be forgotten here; one added in a tool's own settings is that tool's.
-    forget: item.group === 'keys' && item.state === 'ok' && /^Saved in Botyard/.test(String(item.detail || '')),
+    forget: item.group === 'keys' && ['ok', 'checking', 'failing'].includes(item.state) && /^Saved in Botyard/.test(String(item.detail || '')),
   }
 }
 

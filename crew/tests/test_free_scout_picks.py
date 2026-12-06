@@ -112,3 +112,45 @@ class GoogleKey(unittest.TestCase):
         if botyard_home.places(env)['keys'] == os.path.join(home, 'keys'):
             self.assertEqual(got.get('GEMINI_API_KEY'), 'k1')
             self.assertEqual(got.get('GOOGLE_GENERATIVE_AI_API_KEY'), 'k1')
+
+
+class OneEnvironment(unittest.TestCase):
+    """Listing, the scout's test and a free run use one OpenCode environment (6 Dec 2026: three copies drifted apart)."""
+    def test_a_bots_settings_get_the_free_providers_once(self):
+        import json
+        import tempfile
+        import botyard_home
+        blocks = botyard_home.opencode_providers()
+        if not blocks:
+            self.skipTest('no provider with an OpenCode block')
+        path = os.path.join(tempfile.mkdtemp(), 'bot.opencode.json')
+        with open(path, 'w') as f:
+            json.dump({'provider': {'mine': {'x': 1}}, 'mcp': {}}, f)
+        self.assertTrue(botyard_home.ensure_providers(path))
+        got = json.load(open(path))
+        self.assertEqual(got['provider']['mine'], {'x': 1})
+        self.assertTrue(set(blocks) <= set(got['provider']))
+        self.assertFalse(botyard_home.ensure_providers(path), 'a second call changes nothing')
+        env = botyard_home.opencode_env({'PATH': '/bin'}, settings=path, folder='/w')
+        self.assertEqual((env['OPENCODE_CONFIG'], env['PWD']), (path, '/w'))
+
+
+class Reasons(unittest.TestCase):
+    def test_the_providers_own_words_without_colours(self):
+        class Out:
+            stdout = ''
+            stderr = '\x1b[91m\x1b[1mError: \x1b[0mThis model is not available in your subscription tier'
+        self.assertEqual(scout.why_not(Out()), 'This model is not available in your subscription tier')
+        Out.stderr = 'Error: {"name": "UnknownError", "data": {"message": "Unexpected server error"}}'
+        self.assertEqual(scout.why_not(Out()), 'Unexpected server error')
+
+    def test_each_provider_is_reported_with_its_last_answer_and_error(self):
+        import botyard_home
+        ids = [p['id'] for p in botyard_home.free_providers()]
+        if 'gonka' not in ids:
+            self.skipTest('gonka not listed')
+        got = scout.provider_report({}, ['gonka/a-glm-5.3', 'gonka/b-glm-5.3'], ['gonka/a-glm-5.3'],
+                                    [('gonka/a-glm-5.3', 25, 40, ''), ('gonka/b-glm-5.3', None, 0, 'API key is missing')], now=100)
+        g = got['gonka']
+        self.assertEqual((g['listed'], g['working'], g['lastAnswerAt'], g['lastErrorAt']), (2, 1, 100, 100))
+        self.assertIn('API key is missing', g['lastError'])

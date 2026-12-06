@@ -15,7 +15,7 @@ import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspac
 import { planOf as timePlan, wordsOf } from './timeplan.mjs'
 import { cached, cut, forgetReads, jobNames, runRow } from './crew.mjs'
 import { changeCounts } from './changes.mjs'
-import { goalInput, goalNote, planOf, readGoal, writeGoal } from './goal.mjs'
+import { goalInput, goalNote, planOf, readGoal, shipStanding, writeGoal } from './goal.mjs'
 import { randomUUID } from 'node:crypto'
 import { crewLooks, leadOf } from './looks.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot } from './previews.mjs'
@@ -337,7 +337,7 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     routines: routines.filter((r) => r.projectId === projectId && r.status !== 'archived').map((r) => ({ id: r.id, title: r.title, paused: r.status !== 'active', bot: n.bots.get(r.assigneeAgentId) || '', when: scheduleWords(scheduleOf(r)?.cronExpression) })),
     spend: { tokens: mine.reduce((s, r) => s + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0), runs: mine.reduce((s, r) => s + (Number(r.eventCount) || 0), 0), cents: mine.reduce((s, r) => s + (Number(r.costCents) || 0), 0) },
     done: done.filter((i) => !n.chats.has(i.id)).map((i) => jobRow(i, n)),
-    goal: readGoal(project.description),
+    goal: (() => { const g = readGoal(project.description); return { ...g, ship: shipStanding(g) } })(),
     plan: plan ? { ...plan, ref: refOf(newest) } : null,
   }
 }

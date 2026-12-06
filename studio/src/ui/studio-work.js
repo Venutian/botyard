@@ -155,6 +155,7 @@ export function projectGoal(goal, { editing = false, standing = '' } = {}) {
     return `<form class="fields goal-edit" data-part="goal">
       <label class="stack">The goal<textarea name="goal" rows="3" maxlength="1500" placeholder="The outcome you want, in one or two lines">${esc(g.goal)}</textarea></label>
       <label class="stack">Done when<textarea name="doneWhen" rows="3" maxlength="1500" placeholder="The checks or numbers that prove it, read by a script or a critic">${esc(g.doneWhen)}</textarea></label>
+      <label class="stack">Ship by<input name="shipBy" type="date" value="${esc(g.shipBy)}"><small class="hint">The date it is out. The crew plans back from it; what does not fit is set aside.</small></label>
       <label class="stack">The next step<input name="first" maxlength="600" value="${esc(g.first)}" placeholder="What the crew does first"></label>
       <label class="stack">Set aside for now<input name="parked" maxlength="600" value="${esc(g.parked)}" placeholder="What this goal pushes aside"></label>
       <label class="stack">What the project is<textarea name="about" rows="2" maxlength="1200">${esc(g.about)}</textarea></label>
@@ -175,7 +176,7 @@ export function projectGoal(goal, { editing = false, standing = '' } = {}) {
   return `<section class="goal-card">
     <header><span class="kicker">Goal</span>${goal.setBy ? `<small>set by ${esc(goal.setBy)}</small>` : ''}<button class="btn small" data-act="goal-edit">Edit</button></header>
     ${goalLines(goal.goal)}
-    <dl>${part('Done when', goal.doneWhen)}${part('In the way now', goal.open)}${part('Next step', goal.first)}${part('Set aside', goal.parked)}</dl>
+    <dl>${part('Done when', goal.doneWhen)}${goal.shipBy ? `<dt>Ship by</dt><dd>${esc(goal.shipBy)}${goal.ship ? ` <span class="state ${goal.ship.overdue ? 'bad' : goal.ship.daysLeft <= 7 ? 'warn' : 'dim'}">${goal.ship.overdue ? `${-goal.ship.daysLeft} days late` : `${goal.ship.daysLeft} days left`}</span>` : ''}</dd>` : ''}${part('In the way now', goal.open)}${part('Next step', goal.first)}${part('Set aside', goal.parked)}</dl>
   </section>`
 }
 

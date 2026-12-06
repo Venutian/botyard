@@ -30,8 +30,11 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 BENCH = botyard_home.source('bench')
 LOG = botyard_home.state('free-scout.log')
 TRIED = botyard_home.state('free-tried.json')
+# Each free provider as the scout last found it, for the Setup and Health pages: whether its key works, and why not.
+PROVIDERS_STATE = botyard_home.state('free-providers-state.json')
 RETRY_AFTER = 30 * 86400
 MOST_PER_RUN = 10
+QUICK = 3                   # models tested at once when a key is saved
 # What a provider answers for a model the key's plan does not include (Mistral, 6 Dec 2026: "This model is not available
 # in your subscription tier").
 PAID = re.compile(r'not available in your (subscription|plan|tier)|subscription tier|requires? (a )?paid|insufficient (credit|balance|funds)|'
@@ -73,9 +76,8 @@ def family(model):
 
 def listed(bots):
     # With the free providers OpenCode does not know (free-providers.json), so their models are listed too.
-    extra = botyard_home.providers_config()
     out = subprocess.run([bots.OPENCODE, 'models', '--refresh'], capture_output=True, text=True, timeout=180,
-                         stdin=subprocess.DEVNULL, env={**os.environ, **botyard_home.key_env(), **({'OPENCODE_CONFIG': extra} if extra else {})})
+                         stdin=subprocess.DEVNULL, env=botyard_home.opencode_env())
     return [line.strip() for line in out.stdout.splitlines() if '/' in line and ' ' not in line.strip()]
 
 
@@ -121,31 +123,48 @@ def at(folder):
     wrote their test files into whatever folder the scout was run from."""
     # The free providers OpenCode does not know (AxForge, Gonka, Requesty...) are only in their own settings file: without
     # it every one of their models "did not answer" (6 Dec 2026).
-    extra = botyard_home.providers_config()
-    return {**os.environ, 'PWD': folder, **({'OPENCODE_CONFIG': extra} if extra else {})}
+    return botyard_home.opencode_env(folder=folder)
+
+
+def why_not(out):
+    """A failed answer in a few plain words: the tool's last error line, without its colours."""
+    text = re.sub(r'\x1b\[[0-9;]*m', '', f"{getattr(out, 'stderr', '') or ''}\n{getattr(out, 'stdout', '') or ''}")
+    errors = [line.strip() for line in text.splitlines() if re.search(r'error|denied|invalid|unauthori[sz]ed|missing|limit|quota', line, re.I)]
+    message = re.search(r'"message":\s*"([^"]+)"', text)
+    line = (message.group(1) if message else errors[-1] if errors else 'it gave no answer').strip()
+    return re.sub(r'^Error:\s*', '', line)[:160]
 
 
 def answers(bots, model):
-    """One word first: a model out of its daily allowance or stuck in a queue is skipped, not judged."""
+    """(True, ''), (False, why) or ('paid', why) for one word first: a model out of its daily allowance or stuck in a queue is
+    skipped, not judged, and one the key's plan does not include waits a month."""
     try:
         out = subprocess.run([bots.OPENCODE, 'run', '-m', model, 'Reply with exactly: pong'], capture_output=True,
                              text=True, timeout=90, stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir(),
                              env=at(tempfile.gettempdir()))
     except subprocess.TimeoutExpired:
-        return False
+        return False, 'no answer in 90 seconds'
     if PAID.search(out.stderr or ''):
-        return 'paid'
-    return 'pong' in out.stdout.lower()
+        return 'paid', why_not(out)
+    if 'pong' in out.stdout.lower():
+        return True, ''
+    return False, why_not(out)
+
+
+def ping(bots, model):
+    """A model already in use, asked one word only: whether the key works, as test() says it."""
+    said, why = answers(bots, model)
+    return ('answers' if said is True else 'paid' if said == 'paid' else None), 0, why
 
 
 def test(bots, model):
-    """The hidden test's score out of 25, and how long the model took. 0 when it wrote nothing; None when
-    it does not answer now."""
-    said = answers(bots, model)
+    """(score out of 25, seconds, why): 0 when it wrote nothing; None when it does not answer now; 'paid' when the key's
+    plan does not include it."""
+    said, why = answers(bots, model)
     if said == 'paid':
-        return 'paid', 0
+        return 'paid', 0, why
     if not said:
-        return None, 0
+        return None, 0, why
     work = tempfile.mkdtemp(prefix='free-scout-')
     start = time.time()
     try:
@@ -156,20 +175,44 @@ def test(bots, model):
     took = int(time.time() - start)
     try:
         if not os.path.exists(f'{work}/calc.py'):
-            return 0, took
+            return 0, took, 'it wrote no calc.py'
         shutil.copy(f'{BENCH}/calc_hidden.py', f'{work}/hidden.py')
         out = subprocess.run([sys.executable, 'hidden.py'], cwd=work, capture_output=True, text=True, timeout=30)
         found = re.findall(r'(\d+)/25', out.stdout)
-        return (int(found[-1]) if found else 0), took
+        return (int(found[-1]) if found else 0), took, ''
     except subprocess.TimeoutExpired:
-        return 0, took
+        return 0, took, 'the hidden test timed out'
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def provider_report(was, models, working, results, now=None):
+    """Each free provider as found now: {id: {checkedAt, listed, free, working, lastAnswerAt, lastError, lastErrorAt}}.
+    `results` are this run's [(model, points, seconds, why)]; a provider not tested this run keeps its last answer and error."""
+    now = int(time.time() if now is None else now)
+    out = {}
+    for entry in botyard_home.free_providers():
+        pid = entry['id']
+        mine = [m for m in models if m.split('/')[0] == pid]
+        row = dict(was.get(pid) or {})
+        row.update({'checkedAt': now, 'listed': len(mine), 'free': sum(1 for m in mine if is_free(m)),
+                    'working': sum(1 for m in working if m.split('/')[0] == pid)})
+        for model, points, _took, why in results:
+            if model.split('/')[0] != pid:
+                continue
+            if points is None or points == 'paid':
+                row.update({'lastError': f'{model.split("/", 1)[1]}: {why or "no answer"}', 'lastErrorAt': now})
+            else:
+                row['lastAnswerAt'] = now
+        out[pid] = row
+    return out
 
 
 def main():
     parser = argparse.ArgumentParser(description='Find, test and add new free models')
     parser.add_argument('--dry-run', action='store_true', help='list what would be tested, and test nothing')
+    parser.add_argument('--provider', help='only this provider, now: what Setup runs when its key is saved (models tried '
+                                           'before are tried again, and a provider with nothing new is asked one word)')
     args = parser.parse_args()
     bots = setup()
     if not bots.OPENCODE:
@@ -198,7 +241,15 @@ def main():
     new = sorted(new, key=lambda m: (m in quiet, m.startswith('openrouter/')))
     # One model a provider lists under two names (Requesty: "gemma-4-31b-it" and "google/gemma-4-31b-it") is tested once.
     seen = set()
-    new = [m for m in new if not ((m.split('/')[0], core(m)) in seen or seen.add((m.split('/')[0], core(m))))][:MOST_PER_RUN]
+    new = [m for m in new if not ((m.split('/')[0], core(m)) in seen or seen.add((m.split('/')[0], core(m))))]
+    if args.provider:
+        # A key just saved: its models are tried now, those tried before too (the old key may have been the fault), and a
+        # provider whose models are all known is asked one word with one of them, so Setup can say whether the key works.
+        mine = [m for m in models if m.split('/')[0] == args.provider and is_free(m)]
+        new = [m for m in mine if m not in known][:QUICK] or mine[:1]
+        tried = {m: t for m, t in tried.items() if m not in new}
+    else:
+        new = new[:MOST_PER_RUN]
     # A provider with no key here lists nothing: that is not its models going away.
     gone = [m for m, _, _ in bots.FREE if m not in here and bots.reachable(m)]
     lines = [f"gone from the listing, kept in setup-bots.py until removed there: {m}" for m in gone]
@@ -207,15 +258,18 @@ def main():
         print(*lines, sep='\n')
         return
     with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(lambda m: (m, *test(bots, m)), new))
-    for model, points, took in results:
+        results = list(pool.map(lambda m: (m, *(test(bots, m) if m not in known else ping(bots, m))), new))
+    for model, points, took, why in results:
+        if points == 'answers':
+            lines.append(f"{model}: answers with the key now")
+            continue
         if points is None:
-            lines.append(f"{model}: does not answer now, tried again next run")
+            lines.append(f"{model}: does not answer now ({why}), tried again next run")
             continue
         if points == 'paid':
             # The provider says the key's plan does not include it: tried again in a month, not every day.
             tried[model] = time.time()
-            lines.append(f"{model}: not on the key's free plan, tried again in a month")
+            lines.append(f"{model}: not on the key's free plan ({why}), tried again in a month")
             continue
         tier = 'strong' if points == 25 else 'light' if points >= 22 else None
         if tier:
@@ -225,11 +279,15 @@ def main():
             tried[model] = time.time() - RETRY_AFTER + 86400
         else:
             tried[model] = time.time()
-        lines.append(f"{model}: {points}/25 in {took}s, {tier or 'not added'}")
+        lines.append(f"{model}: {points}/25 in {took}s, {tier or 'not added'}{f' ({why})' if why else ''}")
     with open(bots.FREE_FOUND, 'w') as f:
         json.dump(found, f, indent=1)
     with open(TRIED, 'w') as f:
         json.dump(tried, f, indent=1)
+    working = [m for m, _, _ in bots.FREE if m in here] + [row[0] for row in found]
+    state = provider_report(bots.read_json(PROVIDERS_STATE, {}), models, working, results)
+    with open(PROVIDERS_STATE, 'w') as f:
+        json.dump(state, f, indent=1)
     if lines:
         with open(LOG, 'a') as f:
             f.writelines(f"{time.strftime('%Y-%m-%d %H:%M')} {line}\n" for line in lines)
