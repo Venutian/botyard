@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
+import { jobsOf, paceOf, phaseOf, readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
+import { projectBlocks } from '../server/lib/status-crew.mjs'
 import { statusScreen } from '../src/ui/studio-status.js'
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'status-'))
@@ -83,28 +84,123 @@ test('every project gets a row in the owner\'s ranking, and the ones with no rea
   assert.equal(rows[1].headline, '')
 })
 
-test('the card shows the percent with how it was computed, the counts, the next step and who it waits on', () => {
+const NOW = Date.parse('2026-12-08T12:00:00Z')
+const iso = (days) => new Date(NOW - days * 86_400_000).toISOString()
+const ISSUES = [
+  { id: 'a', identifier: 'L-1', projectId: 'p', title: 'Plan: next work', status: 'done', createdAt: iso(3), completedAt: iso(3) },
+  { id: 'b', identifier: 'L-2', projectId: 'p', title: 'Wire the lamp', status: 'done', createdAt: iso(2), completedAt: iso(1), assigneeAgentId: 'bob' },
+  { id: 'c', identifier: 'L-3', projectId: 'p', title: 'Paint the lamp', status: 'in_progress', createdAt: iso(2), assigneeAgentId: 'bob' },
+  { id: 'd', identifier: 'L-4', projectId: 'p', parentId: 'c', title: 'Paint the lamp · Build', status: 'in_progress', createdAt: iso(1) },
+  { id: 'e', identifier: 'L-5', projectId: 'p', title: 'Box the lamp', status: 'todo', createdAt: iso(2) },
+  { id: 'f', identifier: 'L-6', projectId: 'p', parentId: 'c', title: 'Paint check', status: 'blocked', createdAt: iso(1) },
+  { id: 'g', identifier: 'L-7', projectId: 'p', title: 'Old thing', status: 'done', createdAt: iso(30), completedAt: iso(20) },
+  { id: 'h', identifier: 'S-1', projectId: 'other', title: 'Not mine', status: 'in_progress', createdAt: iso(1) },
+]
+
+test('a project\'s jobs: counts of top-level jobs, blocked rounds counted, the newest plan and how much of it is done', () => {
+  const j = jobsOf(ISSUES, 'p', { bots: new Map([['bob', 'Bob']]), now: NOW })
+  assert.equal(j.working, 1)
+  assert.equal(j.waiting, 1)
+  assert.equal(j.blocked, 1)
+  assert.equal(j.open, 2)
+  assert.equal(j.doneWeek, 2)
+  assert.deepEqual(j.now.map((x) => x.ref).sort(), ['L-3', 'L-4'])
+  assert.equal(j.now.find((x) => x.ref === 'L-3').bot, 'Bob')
+  assert.deepEqual(j.next.map((x) => x.ref), ['L-5'])
+  assert.deepEqual(j.stuck.map((x) => x.ref), ['L-6'])
+  assert.equal(j.lately[0].ref, 'L-2')
+  assert.deepEqual({ ...j.plan, at: undefined }, { ref: 'L-1', at: undefined, jobs: 3, done: 1 })
+})
+
+test('the pace never calls a project on track from jobs; it says late, stalled, nothing open, or moving', () => {
+  assert.equal(paceOf({ open: 0 }, { daysLeft: 4, overdue: false }).word, 'nothing open')
+  assert.equal(paceOf({ open: 0 }, { daysLeft: 4, overdue: false }).tone, 'bad')
+  assert.equal(paceOf({ open: 3, doneWeek: 0 }, null).word, 'stalled')
+  const moving = paceOf({ open: 4, doneWeek: 14 }, { daysLeft: 9, overdue: false })
+  assert.equal(moving.word, 'moving')
+  assert.equal(moving.days, 2)
+  assert.match(moving.text, /14 finished in 7 days; at that pace the 4 open take about 2 days/)
+  assert.equal(paceOf({ open: 4, doneWeek: 14 }, { daysLeft: -2, overdue: true }).word, 'late')
+})
+
+test('one word for where a project is', () => {
+  assert.equal(phaseOf({ status: 'completed' }, {}, {}), 'finished')
+  assert.equal(phaseOf({}, { doneWhen: 'none; completed.' }, {}), 'finished')
+  assert.equal(phaseOf({}, { doneWhen: 'parked until the other game ships' }, { open: 2 }), 'parked')
+  assert.equal(phaseOf({ status: 'backlog' }, {}, { open: 0, doneWeek: 0 }), 'parked')
+  assert.equal(phaseOf({ status: 'backlog' }, {}, { open: 0, doneWeek: 5 }), 'idle')
+  assert.equal(phaseOf({}, {}, { open: 1, blocked: 1 }), 'blocked')
+  assert.equal(phaseOf({}, {}, { open: 1, waiting: 1 }), 'stalled')
+  assert.equal(phaseOf({}, {}, { open: 1, working: 1 }), 'moving')
+})
+
+test('a row carries the ship date counted from now, the goal, what is in the way, and its jobs', async () => {
+  const rows = await statusRows([{ id: 'p', name: 'Lamp', description: 'GOAL: a light. DONE WHEN: it glows. SHIP BY: 2026-12-10. OPEN NOW: no bulb.' }], { dir: dir(), now: NOW, issues: ISSUES })
+  assert.equal(rows[0].ship.daysLeft, 3)
+  assert.equal(rows[0].openNow, 'no bulb.')
+  assert.equal(rows[0].phase, 'moving')
+  assert.equal(rows[0].pace.word, 'moving')
+  assert.equal(rows[0].jobs.working, 1)
+  // With no job list the row still comes, saying nothing it did not read.
+  const bare = await statusRows([{ id: 'p', name: 'Lamp' }], { dir: dir(), now: NOW })
+  assert.equal(bare[0].jobs, null)
+  assert.equal(bare[0].pace, null)
+})
+
+test('a project keeps its reader in its own repository, so a new project measures itself', async () => {
+  const repo = dir()
+  fs.mkdirSync(path.join(repo, '.botyard'))
+  fs.writeFileSync(path.join(repo, '.botyard', 'status.mjs'), 'process.stdout.write(JSON.stringify({ percent: 40, percentHow: "2 of 5", here: process.cwd() }))')
+  const file = readerFile(dir(), 'Lamp', repo)
+  assert.equal(file, path.join(repo, '.botyard', 'status.mjs'))
+  const rows = await statusRows([{ id: 'p', name: 'Lamp', codebase: { effectiveLocalFolder: repo } }], { dir: dir(), now: NOW })
+  assert.equal(rows[0].percent, 40)
+  // The readers folder's own file wins over the repository's.
+  const folder = dir()
+  fs.writeFileSync(path.join(folder, 'lamp.mjs'), '')
+  assert.equal(readerFile(folder, 'Lamp', repo), path.join(folder, 'lamp.mjs'))
+})
+
+test('the card says where the project is heading, its ship date, its pace and its jobs; the parked fold away', async () => {
+  const [lamp] = await statusRows([{ id: 'p', name: 'Lamp', description: 'GOAL: a light. DONE WHEN: it glows. SHIP BY: 2026-12-10. OPEN NOW: no bulb.' }], { dir: dir(), now: NOW, issues: ISSUES })
   const html = statusScreen({
     readers: '/opt/readers',
-    checkedAt: Date.parse('2026-12-01T10:00:00Z'),
-    noReader: ['Shed'],
+    checkedAt: NOW,
+    noReader: ['Lamp'],
     rows: [
-      { name: 'Lamp', rank: 0, percent: 88, percentHow: '133 of 152 rows', headline: '19 of 152 rows not met', done: ['first load within limits'], left: [{ what: 'rows not met', number: 19 }], nextStep: 'Fix the 19 rows', waits: 'crew', updated: '2026-11-28T09:00:00Z' },
-      { name: 'Shed', rank: 1, percent: null, why: 'no reader', headline: '', done: [], left: [], nextStep: '', waits: '', updated: '' },
+      { ...lamp, percent: 88, percentHow: '133 of 152 rows', why: undefined, headline: '19 of 152 rows not met', left: [{ what: 'rows not met', number: 19 }], nextStep: 'Fix the 19 rows', waits: 'crew', updated: '2026-11-28T09:00:00Z' },
+      { name: 'Shed', rank: 1, percent: null, why: 'no reader', phase: 'idle', ship: { shipBy: '2026-12-01', daysLeft: -7, overdue: true }, goal: 'a shed', jobs: { working: 0, waiting: 0, review: 0, blocked: 0, open: 0, doneWeek: 0, now: [], stuck: [], next: [], lately: [], plan: null }, pace: { word: 'nothing open', tone: 'bad', text: 'No job is open.' }, headline: '', done: [], left: [], nextStep: '', waits: '', updated: '' },
+      { name: 'Barn', rank: 2, percent: null, why: 'no reader', phase: 'parked', ship: null, goal: 'a barn', jobs: null, pace: null, headline: '', done: [], left: [], nextStep: '', waits: '', updated: '' },
     ],
-  })
-  assert.match(html, /Lamp/)
+  }, { now: NOW })
+  assert.match(html, /Heading to<\/span> a light/)
+  assert.match(html, /Ships [^<]* · 3 days left/)
+  assert.match(html, /7 days late/)
   assert.match(html, /88%/)
-  assert.match(html, /133 of 152 rows/)
+  assert.match(html, /<i style="width:88%"><\/i>/)
   assert.match(html, /rows not met <b>19<\/b>/)
   assert.match(html, /waits for the crew/)
-  assert.match(html, /Measured Sat/)
-  assert.match(html, /No reader yet: Shed/)
-  // The unread row never shows a percent bar that was not measured.
-  assert.match(html, /not measured/)
-  assert.match(html, /<i style="width:88%"><\/i>/)
+  assert.match(html, /In the way<\/span> no bulb/)
+  assert.match(html, /Plan L-1: <b>1 of 3<\/b> jobs done/)
+  assert.match(html, /data-act="open-job" data-id="c"/)
+  assert.match(html, /Goal not measured: no reader/)
+  assert.match(html, /Nothing open/)
+  assert.match(html, /<b>1<\/b> past their ship date/)
+  assert.match(html, /Parked and finished: 1/)
   assert.match(html, /Read again/)
 })
+
+test('the phone gets the same: where each project heads, its pace and jobs, and who needs the crew', async () => {
+  const [lamp] = await statusRows([{ id: 'p', name: 'Lamp', description: 'GOAL: a light. SHIP BY: 2026-12-10.' }], { dir: dir(), now: NOW, issues: ISSUES })
+  const blocks = projectBlocks({ rows: [lamp, { ...lamp, name: 'Shed', phase: 'idle' }, { ...lamp, name: 'Barn', phase: 'parked' }] })
+  assert.match(JSON.stringify(blocks), /Needs the crew: Shed \(nothing open\)/)
+  const fold = blocks.find((b) => b.kind === 'fold' && /^Lamp/.test(b.title))
+  assert.match(JSON.stringify(fold), /Heading to: a light/)
+  assert.match(JSON.stringify(fold), /Working now/)
+  assert.ok(blocks.some((b) => b.kind === 'fold' && /Parked and finished: 1/.test(b.title)))
+  for (const b of blocks.filter((x) => x.kind === 'bars')) for (const i of b.items) assert.ok(i.note.length <= 80)
+})
+
 test('the demo has a sample reader for each of its sample projects, so its Status page and pictures show progress', async () => {
   const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'tools', 'sample-status')
   const names = ['Harbour Shop', 'Tide Tables', 'Lighthouse Site', 'Signal Kit']

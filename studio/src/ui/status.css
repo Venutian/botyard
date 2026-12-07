@@ -113,3 +113,46 @@
 .studio-sheet .trace-back { margin: 0 0 10px; }
 .studio-sheet button.vb-line.trace-open { width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; cursor: pointer; padding-inline: 4px; }
 .studio-sheet button.vb-line.trace-open:hover, .studio-sheet button.vb-line.trace-open:focus-visible { background: var(--edge); }
+
+/* The project cards (studio-status.js): where each project is, where it is heading, and how fast. */
+.studio-sheet .st-sum { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 4px 12px; font-size: 14px; color: var(--muted); }
+.studio-sheet .st-sum b { font: 800 19px/1 var(--sign, inherit); color: var(--text); font-variant-numeric: tabular-nums; }
+.studio-sheet .st-sum .bad b { color: var(--red); }
+.studio-sheet .st-sum .good b { color: var(--green); }
+.studio-sheet .st-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.studio-sheet .st-chip { display: inline-block; padding: 3px 9px; border: 2px solid var(--edge); border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--raise); color: var(--text); white-space: nowrap; }
+.studio-sheet .st-chip.good { border-color: var(--green); color: var(--green); }
+.studio-sheet .st-chip.warn { border-color: var(--amber); color: var(--amber); }
+.studio-sheet .st-chip.bad { border-color: var(--red); color: var(--red); }
+.studio-sheet .st-row.idle, .studio-sheet .st-row.blocked, .studio-sheet .st-row.stalled { border-left: 6px solid var(--red); }
+.studio-sheet .st-goal { margin: 8px 0 4px; font-size: 15px; line-height: 1.4; }
+.studio-sheet .st-goal span, .studio-sheet .st-open span { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.studio-sheet .st-measure { display: flex; align-items: center; gap: 10px; }
+.studio-sheet .st-measure .st-bar { flex: 1; }
+.studio-sheet .st-pace { margin: 6px 0 0; font-size: 14px; padding-left: 10px; border-left: 4px solid var(--dim); }
+.studio-sheet .st-pace.good { border-left-color: var(--green); }
+.studio-sheet .st-pace.warn { border-left-color: var(--amber); }
+.studio-sheet .st-pace.bad { border-left-color: var(--red); font-weight: 600; }
+.studio-sheet .st-plan { margin: 6px 0 0; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.studio-sheet .st-mini { display: inline-block; width: 90px; height: 8px; border: 2px solid var(--edge); border-radius: 999px; overflow: hidden; background: var(--raise); }
+.studio-sheet .st-mini u { display: block; height: 100%; background: var(--go); text-decoration: none; }
+.studio-sheet .st-open { margin: 6px 0 0; font-size: 14px; line-height: 1.4; padding: 6px 10px; background: var(--raise); border-radius: 6px; }
+.studio-sheet .st-counts { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.studio-sheet .st-counts b { color: var(--text); font-variant-numeric: tabular-nums; }
+.studio-sheet .st-counts b.bad { color: var(--red); }
+.studio-sheet .st-jobs h4 { margin: 0 0 4px; font: 600 12px/1 var(--body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.studio-sheet .st-jobs.bad h4 { color: var(--red); }
+.studio-sheet .st-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.studio-sheet .st-jobs li { font-size: 13px; line-height: 1.35; min-width: 0; }
+.studio-sheet .st-jobs .link { text-align: left; font-size: 13px; overflow-wrap: anywhere; }
+.studio-sheet .st-jobs small { color: var(--muted); }
+.studio-sheet .st-jobs p.none { margin: 0; font-size: 13px; color: var(--muted); }
+.studio-sheet .st-reader { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.studio-sheet .st-fold { margin: 8px 0 0; font-size: 13px; }
+.studio-sheet .st-fold summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.studio-sheet .st-fold p { margin: 6px 0 0; line-height: 1.45; }
+.studio-sheet .st-rest { margin: 14px 4px 0; }
+.studio-sheet .st-rest summary { cursor: pointer; font-weight: 700; color: var(--muted); }
+.studio-sheet .st-rest ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.studio-sheet .st-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; }
+.studio-sheet .st-quiet small { flex-basis: 100%; color: var(--muted); }

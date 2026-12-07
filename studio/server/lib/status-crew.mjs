@@ -294,28 +294,51 @@ export function evalStatus(folder, now = Date.now()) {
 const WAITS = { crew: 'the crew', owner: 'you', ruling: 'a ruling', nobody: 'nobody' }
 const MAX_PHONE_BLOCKS = 60
 
-/** The project rows (lib/status.mjs) as the phone's blocks: one bar each, and what is left folded under them. */
+const PHASE_WORD = { moving: 'Moving', idle: 'Nothing open', blocked: 'Blocked', stalled: 'Stalled', parked: 'Parked', finished: 'Finished' }
+const QUIET_PHASE = new Set(['parked', 'finished'])
+const shipWords = (ship) => (!ship ? 'No ship date' : ship.overdue ? `${-ship.daysLeft} days late (${ship.shipBy})` : `Ships ${ship.shipBy}, ${ship.daysLeft} days left`)
+const jobRows = (list) => (list || []).slice(0, 6).map((j) => ({ title: plain(`${j.ref} ${j.title}`, 110), right: plain(j.bot || '', 30) }))
+
+/**
+ * The project rows (lib/status.mjs) as the phone's blocks: the same as the PC's cards. One bar each (the goal's
+ * percent when a reader measures it), then a fold per project with where it is heading, its pace and its jobs.
+ */
 export function projectBlocks(view) {
   const rows = Array.isArray(view?.rows) ? view.rows : []
   const out = [{ kind: 'heading', text: 'Projects' }]
   if (!rows.length) return [...out, { kind: 'text', text: 'No project yet.', quiet: true }]
-  out.push({ kind: 'bars', items: rows.slice(0, 40).map((r) => ({
+  const live = rows.filter((r) => !QUIET_PHASE.has(r.phase))
+  const rest = rows.filter((r) => QUIET_PHASE.has(r.phase))
+  const bad = live.filter((r) => ['idle', 'blocked', 'stalled'].includes(r.phase) || r.ship?.overdue)
+  if (bad.length) out.push({ kind: 'text', tone: 'bad', text: plain(`Needs the crew: ${bad.map((r) => `${r.name} (${(PHASE_WORD[r.phase] || '').toLowerCase()}${r.ship?.overdue ? ', late' : ''})`).join(', ')}`, 300) })
+  out.push({ kind: 'bars', items: live.slice(0, 40).map((r) => ({
     label: plain(r.name, 60),
     value: r.percent ?? 0, mark: 100,
-    shown: r.percent === null ? 'not measured' : `${r.percent}%`,
-    note: plain(r.percent === null ? r.why || 'not measured'
-      : r.nextStep ? `Next: ${r.nextStep}${r.waits ? `, waits for ${WAITS[r.waits] || r.waits}` : ''}` : r.headline || r.percentHow, 80),
-    tone: r.percent === null ? 'warn' : r.percent >= 100 ? 'good' : '',
+    shown: r.percent === null ? (PHASE_WORD[r.phase] || 'not measured') : `${r.percent}%`,
+    note: plain(r.pace?.word && r.ship ? `${shipWords(r.ship)}, ${r.pace.word}` : r.pace?.text || shipWords(r.ship), 80),
+    tone: ['idle', 'blocked', 'stalled'].includes(r.phase) || r.ship?.overdue ? 'bad' : r.percent === null ? 'warn' : r.percent >= 100 ? 'good' : '',
   })) })
-  const told = rows.filter((r) => r.headline || r.done.length || r.left.length).slice(0, 8)
-  for (const r of told) {
-    out.push({ kind: 'fold', title: plain(`${r.name}: done and left`, 80), blocks: [
+  for (const r of live.slice(0, 20)) {
+    const j = r.jobs
+    out.push({ kind: 'fold', title: plain(`${r.name}: ${PHASE_WORD[r.phase] || 'where it is'}`, 80), blocks: [
+      { kind: 'text', text: plain(r.goal ? `Heading to: ${r.goal}` : 'No goal set', 300) },
+      { kind: 'text', text: plain(`${shipWords(r.ship)}. ${r.percent === null ? `Goal not measured: ${r.why || 'no reader'}` : `${r.percent}% of the goal${r.percentHow ? ` (${r.percentHow})` : ''}`}`, 240), quiet: true },
+      ...(r.pace ? [{ kind: 'text', text: plain(r.pace.text, 200), tone: r.pace.tone || undefined }] : []),
+      ...(j?.plan ? [{ kind: 'text', text: plain(`Plan ${j.plan.ref}: ${j.plan.done} of ${j.plan.jobs} jobs done`, 120) }] : []),
+      ...(r.openNow ? [{ kind: 'text', text: plain(`In the way: ${r.openNow}`, 300), tone: 'warn' }] : []),
+      ...(j ? [{ kind: 'text', quiet: true, text: `${j.working} working, ${j.waiting} waiting, ${j.review} to review, ${j.blocked} blocked, ${j.doneWeek} finished this week` }] : []),
+      ...(j?.now?.length ? [{ kind: 'rows', title: 'Working now', items: jobRows(j.now) }] : []),
+      ...(j?.stuck?.length ? [{ kind: 'rows', title: 'Blocked', items: jobRows(j.stuck).map((x) => ({ ...x, tone: 'bad' })) }] : []),
+      ...(j?.next?.length ? [{ kind: 'rows', title: 'Next', items: jobRows(j.next) }] : []),
+      ...(j?.lately?.length ? [{ kind: 'rows', title: 'Finished lately', items: jobRows(j.lately) }] : []),
       ...(r.headline ? [{ kind: 'text', text: plain(r.headline, 200) }] : []),
       ...(r.left.length ? [{ kind: 'rows', title: 'Left', items: r.left.slice(0, 12).map((l) => ({ title: plain(l.what, 80), right: plain(String(l.number ?? ''), 24) })) }] : []),
       ...(r.done.length ? [{ kind: 'list', title: 'Done', items: r.done.slice(0, 12).map((d) => plain(d, 160)) }] : []),
+      ...(r.nextStep ? [{ kind: 'text', text: plain(`Next: ${r.nextStep}${r.waits ? `, waits for ${WAITS[r.waits] || r.waits}` : ''}`, 200) }] : []),
+      ...(r.doneWhen ? [{ kind: 'text', quiet: true, text: plain(`Done when: ${r.doneWhen}`, 600) }] : []),
     ] })
   }
-  if (view.noReader?.length) out.push({ kind: 'text', text: plain(`No reader yet: ${view.noReader.join(', ')}. A reader is one script per project in the readers folder.`, 200), quiet: true })
+  if (rest.length) out.push({ kind: 'fold', title: `Parked and finished: ${rest.length}`, blocks: [{ kind: 'rows', items: rest.map((r) => ({ title: plain(r.name, 60), detail: plain(r.goal || '', 120), right: PHASE_WORD[r.phase] || '' })) }] })
   return out
 }
 

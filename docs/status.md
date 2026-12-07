@@ -35,16 +35,29 @@ From the top:
 Everything but the projects is read from Botyard's own store, its health checks and the timetable's state file
 (`server/lib/status-crew.mjs`), and is the same on the PC and in the phone app (`GET /v1/status`).
 
-One card per project, in the owner's ranking, with: its name; a progress bar and the percent with how it was
-computed; what is done; what is left, with a count on each line; the single next step and who it waits on; and when
-it was measured. A project with no reader, or whose reader failed, stopped or printed nothing readable, shows
+A line over the cards counts the projects moving, with nothing open, blocked, stalled and past their ship date,
+and names the next one to ship. Then one card per project being worked, in the owner's ranking, with:
+
+- its name, one word for where it is (moving, nothing open, blocked, stalled) and its ship date with days left or late;
+- **Heading to**: its GOAL, with DONE WHEN and FIRST folded under the card;
+- the goal's percent and how it was computed, when a reader measures it;
+- its pace, read from the engine's jobs: how many finished in the last 7 days and how long the open ones take at
+  that pace. Open jobs are only what is planned so far, so the page never calls a project "on track" from jobs;
+- the newest plan and how many of its jobs are done, and OPEN NOW as "In the way";
+- its jobs: working now (with the bot), blocked (rounds included), next, finished lately, each opening the job;
+- from its reader, if it has one: what is done, what is left, the single next step and who it waits on;
+- when a job last moved, and when the goal was measured.
+
+Parked and finished projects fold into one line under the cards. A new project shows up by itself the moment it
+is in the engine: the jobs, goal and ship date need no reader. The phone app shows the same (`GET /v1/status`). A project with no reader, or whose reader failed, stopped or printed nothing readable, shows
 "not measured" with the reason, and is named under "No reader yet". The cards stack, so the page reads on a phone
 without scrolling sideways.
 
 ## Writing a reader
 
-The readers folder is the yard's own `status` folder (`~/.botyard/status` by default), or the folder named by
-`BOTYARD_STATUS_READERS`. One file per project, named after the project's name the way the engine names its
+A project keeps its reader in its own repository as `.botyard/status.mjs` (or `.js`, `.py`), so a builder writes
+and merges it like any other code. The readers folder, the yard's own `status` folder (`~/.botyard/status` by
+default) or the folder named by `BOTYARD_STATUS_READERS`, can hold one too, and its file wins. One file per project, named after the project's name the way the engine names its
 address: `Lamp` is `lamp.mjs`, `Garden Wall` is `garden-wall.mjs`. A `.mjs` or `.js` file runs with `node`, a
 `.py` file with `python3`. Each is run with:
 

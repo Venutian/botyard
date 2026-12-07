@@ -126,12 +126,14 @@ const view = {
   ],
 }
 
-test('the phone gets the same page, the projects as bars with what is left folded under them', () => {
+test('the phone gets the same page, the projects as bars with each one folded under them', () => {
   const got = statusPhone(view, [{ kind: 'hero', label: 'Botyard now', value: 'x' }, { kind: 'projects' }, { kind: 'heading', text: 'Does everything work' }], { now: NOW })
   assert.equal(got.title, 'Status')
   assert.equal(got.note, 'Projects read 3 min ago')
-  assert.deepEqual(kinds(got.blocks), ['hero', '# Projects', 'bars', 'fold', 'text', '# Does everything work'])
-  assert.deepEqual(got.blocks[2].items.map((b) => [b.label, b.value, b.shown, b.note]), [['Lamp', 88, '88%', 'Next: Fix the rows, waits for the crew'], ['Shed', 0, 'not measured', 'no reader']])
+  assert.deepEqual(kinds(got.blocks), ['hero', '# Projects', 'bars', 'fold', 'fold', '# Does everything work'])
+  assert.deepEqual(got.blocks[2].items.map((b) => [b.label, b.value, b.shown, b.note]), [['Lamp', 88, '88%', 'No ship date'], ['Shed', 0, 'not measured', 'No ship date']])
+  assert.match(JSON.stringify(got.blocks[3]), /Next: Fix the rows, waits for the crew/)
+  assert.match(JSON.stringify(got.blocks[4]), /Goal not measured: no reader/)
   assert.deepEqual(projectBlocks({ rows: [] }).map((b) => b.kind), ['heading', 'text'])
 })
 

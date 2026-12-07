@@ -41,7 +41,7 @@ export function runReader(file, { project = '', doneWhen = '', timeout = READER_
   const runner = RUNNERS[path.extname(file).toLowerCase()]
   if (!runner) return Promise.resolve({ ok: false, why: `a reader is a .mjs, .js or .py file; this one is ${path.extname(file) || 'no extension'}` })
   return new Promise((resolve) => {
-    execFile(runner, [file, '--project', project, '--done-when', doneWhen], { timeout, maxBuffer: MAX_OUT }, (err, stdout) => {
+    execFile(runner, [file, '--project', project, '--done-when', doneWhen], { timeout, maxBuffer: MAX_OUT, cwd: path.dirname(path.dirname(file)) }, (err, stdout) => {
       const out = String(stdout || '').trim()
       // A reader that did not exit 0 did not finish its read: what it printed on the way out is not
       // measured progress, whatever it says (the check of 1 Dec 2026: percent 100 from an exiting-1 reader).
@@ -53,21 +53,105 @@ export function runReader(file, { project = '', doneWhen = '', timeout = READER_
   })
 }
 
-/** The reader file a project's row would run, or '' when it has none. */
-export function readerFile(dir, name) {
-  const base = path.join(dir, slugOf(name))
-  for (const ext of ['.mjs', '.js', '.py']) if (fs.existsSync(base + ext)) return base + ext
+/**
+ * The reader file a project's row would run, or '' when it has none: the readers folder's own file first, then
+ * the one the project keeps in its own repository (`.botyard/status.mjs`), so a builder writes and merges it the
+ * way it writes any other code and a new project measures itself without anyone copying a file by hand.
+ */
+export function readerFile(dir, name, repo = '') {
+  const bases = [path.join(dir, slugOf(name)), ...(repo ? [path.join(repo, '.botyard', 'status')] : [])]
+  for (const base of bases) for (const ext of ['.mjs', '.js', '.py']) if (fs.existsSync(base + ext)) return base + ext
   return ''
 }
+
+/** The folder a project's code lives in, from the engine's project, or ''. */
+export const repoOf = (project) => String(project?.codebase?.effectiveLocalFolder || project?.primaryWorkspace?.cwd || '').trim()
 
 const listOf = (value, max = 12) => (Array.isArray(value) ? value.slice(0, max).map((x) => String(x ?? '').trim()).filter(Boolean) : [])
 const leftOf = (value, max = 12) => (Array.isArray(value) ? value.slice(0, max).map((x) => ({ what: String(x?.what ?? '').trim(), number: x?.number })).filter((x) => x.what) : [])
 const num = (value) => (Number.isFinite(Number(value)) ? Math.max(0, Math.min(100, Math.round(Number(value)))) : null)
 const WAITS = new Set(['crew', 'owner', 'ruling', 'nobody'])
 
+// ── what the engine itself says about a project: its jobs, its pace, where it stands ─────────────────────────
+
+const DAY = 86_400_000
+/** How far back the page reads finished jobs: the pace is a week's, the newest finished ones are shown. */
+const PACE_DAYS = 7
+const SHOWN = 4
+const OPEN_STATES = ['in_progress', 'in_review', 'blocked', 'todo']
+const stampOf = (i) => Date.parse(i.completedAt || i.lastActivityAt || i.updatedAt || i.createdAt || '') || 0
+const titleOf = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 140)
+const jobLine = (i, bots) => ({ id: String(i.id || ''), ref: String(i.identifier || ''), title: titleOf(i.title), bot: bots.get(i.assigneeAgentId) || '', at: new Date(stampOf(i) || 0).toISOString() })
+
+/**
+ * One project's jobs, read from the engine's own lists: what runs now, what is blocked, what is next and what was
+ * finished lately, the counts, and the newest plan with how much of it is done. Counts and the pace use the
+ * top-level jobs only: a job's rounds (build, check, review) are one piece of work, not four.
+ */
+export function jobsOf(issues, projectId, { bots = new Map(), now = Date.now() } = {}) {
+  const mine = (Array.isArray(issues) ? issues : []).filter((i) => i?.projectId === projectId)
+  const top = mine.filter((i) => !i.parentId)
+  const open = (st) => top.filter((i) => i.status === st)
+  const done = top.filter((i) => i.status === 'done').sort((a, b) => stampOf(b) - stampOf(a))
+  const since = now - PACE_DAYS * DAY
+  const plans = top.filter((i) => /^Plan:/i.test(i.title || '')).sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+  const plan = plans[0]
+  // The newest plan's jobs: the ones opened since it, in this project, that are not plans themselves.
+  const planned = plan ? top.filter((i) => i !== plan && !/^Plan:/i.test(i.title || '') && Date.parse(i.createdAt || '') >= Date.parse(plan.createdAt || '')) : []
+  const last = mine.reduce((m, i) => Math.max(m, Date.parse(i.lastActivityAt || i.updatedAt || '') || 0), 0)
+  return {
+    working: open('in_progress').length,
+    review: open('in_review').length,
+    // A blocked round holds its job up as much as a blocked job does: every level counts here.
+    blocked: mine.filter((i) => i.status === 'blocked').length,
+    waiting: open('todo').length,
+    open: top.filter((i) => OPEN_STATES.includes(i.status)).length,
+    doneWeek: done.filter((i) => stampOf(i) >= since).length,
+    lastMoved: last ? new Date(last).toISOString() : '',
+    now: mine.filter((i) => i.status === 'in_progress').sort((a, b) => stampOf(b) - stampOf(a)).slice(0, SHOWN).map((i) => jobLine(i, bots)),
+    stuck: mine.filter((i) => i.status === 'blocked').slice(0, SHOWN).map((i) => jobLine(i, bots)),
+    next: open('todo').sort((a, b) => Date.parse(a.createdAt || '') - Date.parse(b.createdAt || '')).slice(0, SHOWN).map((i) => jobLine(i, bots)),
+    lately: done.slice(0, SHOWN).map((i) => jobLine(i, bots)),
+    plan: plan ? {
+      ref: String(plan.identifier || ''),
+      at: plan.createdAt || '',
+      jobs: planned.filter((i) => i.status !== 'cancelled').length,
+      done: planned.filter((i) => i.status === 'done').length,
+    } : null,
+  }
+}
+
+/**
+ * How a project moves: the jobs finished in the last week and how long the open ones take at that pace, with its
+ * ship date. The open jobs are only what is planned so far, not the whole goal, so the page never calls a project
+ * "on track" from jobs: only late, stalled, nothing open, or moving. How far the goal is comes from a reader.
+ */
+export function paceOf(jobs, ship) {
+  const j = jobs || {}
+  const open = j.open || 0
+  if (!open) return { word: 'nothing open', tone: ship ? 'bad' : 'warn', text: ship ? 'No job is open, so nothing moves it toward its ship date.' : 'No job is open.' }
+  if (!j.doneWeek) return { word: 'stalled', tone: 'bad', text: `No job finished in ${PACE_DAYS} days; ${open} open.` }
+  const days = Math.ceil(open / (j.doneWeek / PACE_DAYS))
+  const text = `${j.doneWeek} finished in ${PACE_DAYS} days; at that pace the ${open} open take about ${days} ${days === 1 ? 'day' : 'days'}.`
+  if (ship?.overdue) return { word: 'late', tone: 'bad', text, days }
+  return { word: 'moving', tone: 'good', text, days }
+}
+
+/** One word for where a project is: finished, parked, idle (no job open), blocked, stalled, or moving. */
+export function phaseOf({ status = '', pausedAt = null } = {}, goal = {}, jobs = {}) {
+  const dw = String(goal.doneWhen || '')
+  if (status === 'completed' || /^none\b/i.test(dw)) return 'finished'
+  if (pausedAt || /^parked\b/i.test(dw) || (status === 'backlog' && !jobs.open && !jobs.doneWeek)) return 'parked'
+  if (!jobs.open) return 'idle'
+  if (!jobs.working && jobs.blocked && !jobs.waiting && !jobs.review) return 'blocked'
+  if (!jobs.working && !jobs.doneWeek) return 'stalled'
+  return 'moving'
+}
+
 /** One project's row, from what its reader printed. Percent stays null when nothing measured it. */
-export function statusRow({ name = '', rank = 0, description = '' }, read) {
+export function statusRow({ name = '', rank = 0, description = '', project = {}, jobs = null, now = Date.now() }, read) {
   const goal = readGoal(description)
+  const ship = shipStanding(goal, new Date(now))
   const data = read?.ok ? read.data || {} : {}
   const row = {
     slug: slugOf(name),
@@ -75,7 +159,9 @@ export function statusRow({ name = '', rank = 0, description = '' }, read) {
     rank,
     goal: goal.goal,
     doneWhen: goal.doneWhen,
-    ship: shipStanding(goal),
+    ship,
+    first: goal.first,
+    openNow: goal.open,
     headline: String(data.headline || '').slice(0, 200),
     done: listOf(data.done),
     left: leftOf(data.left),
@@ -84,6 +170,9 @@ export function statusRow({ name = '', rank = 0, description = '' }, read) {
     nextStep: String(data.nextStep || '').slice(0, 200),
     waits: WAITS.has(data.waits) ? data.waits : '',
     updated: data.updated ? String(data.updated).slice(0, 40) : '',
+    jobs: jobs || null,
+    phase: jobs ? phaseOf(project, goal, jobs) : '',
+    pace: jobs ? paceOf(jobs, ship) : null,
   }
   if (!read?.ok) Object.assign(row, { percent: null, why: read?.why || 'no reader' })
   else if (row.percent === null) row.why = 'its reader did not say a percent'
@@ -91,13 +180,25 @@ export function statusRow({ name = '', rank = 0, description = '' }, read) {
 }
 
 /** Every project's row, in the order given (the owner's ranking), each with its reader run once. */
-export async function statusRows(projects, { dir = readersDir(), now = Date.now() } = {}) {
+export async function statusRows(projects, { dir = readersDir(), now = Date.now(), issues = null, bots = new Map() } = {}) {
   const live = (Array.isArray(projects) ? projects : []).filter((p) => p?.name && !p.archivedAt)
   return Promise.all(live.map(async (p, rank) => {
-    const file = readerFile(dir, p.name)
+    const file = readerFile(dir, p.name, repoOf(p))
     const read = file ? await runReader(file, { project: p.name, doneWhen: readGoal(p.description || '').doneWhen }) : { ok: false, why: 'no reader' }
-    return statusRow({ name: p.name, rank, description: p.description || '' }, read)
+    const jobs = issues ? jobsOf(issues, p.id, { bots, now }) : null
+    return statusRow({ name: p.name, rank, description: p.description || '', project: p, jobs, now }, read)
   }))
+}
+
+/** The jobs the rows are read from: every open one, and the ones finished in the pace's week. */
+async function engineJobs(id, now) {
+  const since = new Date(now - PACE_DAYS * DAY).toISOString()
+  const [open, done, agents] = await Promise.all([
+    call(`/companies/${id}/issues?view=compact&status=${OPEN_STATES.join(',')}&limit=5000`),
+    call(`/companies/${id}/issues?view=compact&status=done&settledSince=${encodeURIComponent(since)}&limit=5000`),
+    call(`/companies/${id}/agents`).catch(() => []),
+  ])
+  return { issues: [...(open || []), ...(done || [])], bots: new Map((agents || []).map((a) => [a.id, a.name])) }
 }
 
 let cached = { at: 0, view: null }
@@ -107,7 +208,9 @@ export async function statusView({ force = false, now = Date.now() } = {}) {
   if (!force && cached.view && now - cached.at < FRESH_MS) return cached.view
   const id = await companyId().catch(() => '')
   const projects = id ? await call(`/companies/${id}/projects`).catch(() => []) : []
-  const rows = await statusRows(projects, { now })
+  // The rows still come when the job lists do not answer: each then says its jobs were not read.
+  const read = id ? await engineJobs(id, now).catch(() => null) : null
+  const rows = await statusRows(projects, { now, issues: read?.issues || null, bots: read?.bots })
   const view = { rows, readers: process.env.BOTYARD_DEMO ? 'status' : readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
   // A yard with no project yet (or an engine not answering) is not remembered: the next ask reads again.
   if (rows.length) cached = { at: now, view }
