@@ -230,6 +230,7 @@
 .studio-sheet .goal-card dd { margin: 0; color: var(--text); }
 .studio-sheet .goal-card .care-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
 .studio-sheet .goal-card .care-row .seg { flex-wrap: wrap; }
+.studio-sheet .goal-card .care-row .seg button { width: auto; margin: 0; }
 .studio-sheet .goal-card .care-said, .studio-sheet .goal-card .care-tip { flex: 1 1 100%; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 .studio-sheet .goal-card .care-tip .link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 .studio-sheet .goal-edit { margin: 4px 6px 18px; padding: 10px 6px; border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line)); border-radius: 12px; }
