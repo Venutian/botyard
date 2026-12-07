@@ -55,8 +55,8 @@ export function careText(level, every = WATCH_EVERY) {
 
 /**
  * A project's care: { level, every, set, proposed, why }. `set` is false when the description has no CARE mark; the level
- * is then build, and `proposed` names the level that would fit (watch for a project that reads done, frozen for one
- * parked whole), for the owner to take or leave. Nothing is changed by a proposal.
+ * is then build, and `proposed` names the level that would fit (keep for one with nothing to finish or check, watch
+ * for one that reads done, frozen for one parked whole), for the owner to take or leave. Nothing is changed by a proposal.
  */
 export function careOf(goal, { status = '' } = {}) {
   const said = parseCare(goal?.care)
@@ -66,7 +66,8 @@ export function careOf(goal, { status = '' } = {}) {
   let why = ''
   if (status === 'completed') [proposed, why] = ['watch', 'the project is marked completed']
   else if (/^\s*parked\b/i.test(done) || /^\s*everything\b/i.test(goal?.parked || '')) [proposed, why] = ['frozen', 'its goal is parked whole']
-  else if (/^\s*none\b|\bcompleted\b|\b(?:is|are) met\b/i.test(done)) [proposed, why] = ['watch', 'its DONE WHEN reads done']
+  else if (/^\s*none\b/i.test(done)) [proposed, why] = ['keep', 'it has nothing left to finish or to check']
+  else if (/\bcompleted\b|\b(?:is|are) met\b/i.test(done)) [proposed, why] = ['watch', 'its DONE WHEN reads done']
   return { level: 'build', every: 0, set: false, proposed, why }
 }
 

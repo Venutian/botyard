@@ -11,7 +11,7 @@ gets. You set it on the project's page (on the PC and on the phone), in the row 
 | **Frozen** | Nothing runs on it and no job is opened. |
 
 A project with no level set is at Build. If its DONE WHEN reads done (or it is marked completed), its page proposes
-Watch; if its goal is parked whole, Frozen. A proposal changes nothing until you take it.
+Watch; if its DONE WHEN is "none" (nothing to finish or check), Keep; if its goal is parked whole, Frozen. A proposal changes nothing until you take it.
 
 ## Where it is kept
 

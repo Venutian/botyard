@@ -102,7 +102,8 @@ test('changing only the care touches only its mark, line breaks and all', () => 
 
 test('with no mark the level is build, and a done-looking project is proposed a quieter one', () => {
   assert.deepEqual(careOf(readGoal('GOAL: x. DONE WHEN: Lighthouse 90.')), { level: 'build', every: 0, set: false, proposed: '', why: '' })
-  assert.equal(careOf(readGoal('DONE WHEN: none; the build path is proven. Completed.')).proposed, 'watch')
+  assert.equal(careOf(readGoal('DONE WHEN: none; the build path is proven. Completed.')).proposed, 'keep', 'nothing to check: keep, not watch')
+  assert.equal(careOf(readGoal('DONE WHEN: the scores are met and stay so.')).proposed, 'watch')
   assert.equal(careOf(readGoal('GOAL: x. DONE WHEN: Lighthouse 90.'), { status: 'completed' }).proposed, 'watch')
   assert.equal(careOf(readGoal('GOAL: app. DONE WHEN: parked until the game ships. PARKED: everything.')).proposed, 'frozen')
   assert.deepEqual(careOf(readGoal('DONE WHEN: none. CARE: build')), { level: 'build', every: 0, set: true, proposed: '', why: '' }, 'a level the owner set is not second-guessed')
