@@ -171,13 +171,39 @@ export function projectGoal(goal, { editing = false, standing = '' } = {}) {
       <p class="goal-line">No goal is set.</p>
       <p class="goal-instead">${esc(standing)}</p>
       ${goal.about ? `<dl>${part('What it is', goal.about)}</dl>` : ''}
+      ${careRow(goal.careOf)}
     </section>`
   }
   return `<section class="goal-card">
     <header><span class="kicker">Goal</span>${goal.setBy ? `<small>set by ${esc(goal.setBy)}</small>` : ''}<button class="btn small" data-act="goal-edit">Edit</button></header>
     ${goalLines(goal.goal)}
     <dl>${part('Done when', goal.doneWhen)}${goal.shipBy ? `<dt>Ship by</dt><dd>${esc(goal.shipBy)}${goal.ship ? ` <span class="state ${goal.ship.overdue ? 'bad' : goal.ship.daysLeft <= 7 ? 'warn' : 'dim'}">${goal.ship.overdue ? `${-goal.ship.daysLeft} days late` : `${goal.ship.daysLeft} days left`}</span>` : ''}</dd>` : ''}${part('In the way now', goal.open)}${part('Next step', goal.first)}${part('Set aside', goal.parked)}</dl>
+    ${careRow(goal.careOf)}
   </section>`
+}
+
+export const CARE_WORDS = {
+  build: ['Build', 'The lead plans work toward its finish line.'],
+  keep: ['Keep', 'Done. No planned work; a job only when you ask for one.'],
+  watch: ['Watch', 'Done. A script checks it every {every} days, no AI; a job only when a check fails.'],
+  frozen: ['Frozen', 'Nothing runs on it and no job is opened.'],
+}
+
+/**
+ * How much attention the project gets (lib/goal.mjs, CARE): four levels in one row, the one in force lit. With no level
+ * set it is Build, and a project that reads done shows the level that would fit, for the owner to take with one tap.
+ */
+export function careRow(care) {
+  if (!care) return ''
+  const level = care.level || 'build'
+  const said = CARE_WORDS[level][1].replace('{every}', care.every || 7)
+  const tip = !care.set && care.proposed ? `<p class="care-tip">It reads done (${esc(care.why)}): <button class="link" data-act="care-set" data-level="${esc(care.proposed)}">set it to ${esc(CARE_WORDS[care.proposed][0])}</button></p>` : ''
+  return `<div class="care-row">
+      <span class="kicker">Care</span>
+      <div class="seg" role="radiogroup" aria-label="How much attention this project gets">${Object.entries(CARE_WORDS).map(([key, [name, what]]) => `<button type="button" role="radio" aria-checked="${key === level}" class="${key === level ? 'on' : ''}" data-act="care-set" data-level="${key}" title="${esc(what.replace('{every}', care.every || 7))}">${name}</button>`).join('')}</div>
+      <p class="care-said">${esc(said)}${care.set ? '' : ' (no level set)'}</p>
+      ${tip}
+    </div>`
 }
 
 /**

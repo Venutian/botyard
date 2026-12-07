@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { ownerOnly } from './caller.mjs'
 import { DECISION_KINDS, askText, isCardKind, kindId, ownerOf } from './card-kind.mjs'
 import { answerByRule, ruleFromAnswer, ruleView, saveRule } from './card-rules.mjs'
-import { guardJob } from './guard.mjs'
+import { guardCare, guardJob } from './guard.mjs'
 
 export class Refused extends Error {
   constructor(status, message) {
@@ -133,6 +133,7 @@ export function createJob(store, companyId, body = {}, { now = Date.now(), actor
   const asked = body.baseRef ?? body.executionWorkspaceSettings?.workspaceStrategy?.baseRef ?? null
   if (asked !== null && (typeof asked !== 'string' || !/^[\w][\w./-]{0,199}$/.test(asked))) throw new Refused(400, 'The commit or branch to start from is written as git names it')
   const startFrom = asked || null
+  guardCare(store, body, actor)
   guardJob(store, companyId, body, actor, now)
   const job = store.tx(() => {
     const code = nextCode(store, company)

@@ -268,6 +268,20 @@
       "catchUp": true,
       "limit": "5m",
       "on": true
+    },
+    {
+      "name": "care-watch",
+      "kind": "timer",
+      "what": "Runs the checks of the projects at care level watch when they are due (every few days), opens one job when a check turns red and closes it when it passes again. Uses no AI.",
+      "command": [
+        "{python}",
+        "{scripts}/care-watch.py"
+      ],
+      "every": "1h",
+      "after": "finish",
+      "first": "15m",
+      "limit": "30m",
+      "on": true
     }
   ]
 }

@@ -691,7 +691,10 @@ export type JobMore = {
 export type RankedProject = ManagerProject & { shelved: boolean };
 export type ProjectList = { projects: RankedProject[]; ranked: string[]; shelved: string[] };
 /** A project's goal, as the lead reads it from the project: the outcome, how done is proven, what is next. */
-export type ProjectGoal = { about: string; goal: string; doneWhen: string; first: string; parked: string; open: string; setBy: string };
+export type ProjectGoal = { about: string; goal: string; doneWhen: string; shipBy?: string; first: string; parked: string; open: string; setBy: string; care?: string; careOf?: ProjectCare };
+/** How much attention a project gets (CARE): build, keep, watch (a script checks it every `every` days) or frozen. */
+export type CareLevel = 'build' | 'keep' | 'watch' | 'frozen';
+export type ProjectCare = { level: CareLevel; every: number; set: boolean; proposed: '' | CareLevel; why: string };
 /** The lead's newest plan for a project, with its report of the steps. */
 export type ProjectPlan = { id: string; ref: string; title: string; status: string; at: string | null; goal: string; doneWhen: string; report: string };
 export type ProjectPage = {
@@ -731,7 +734,7 @@ export const getJobs = (c: Connection, p: { pile?: JobPile; project?: string; bo
 export const getJobMore = (c: Connection, id: string) => call<JobMore>(c, `/jobs/${id}/more`);
 export const getProjects = (c: Connection) => call<ProjectList>(c, '/projects');
 export const getProject = (c: Connection, id: string) => call<ProjectPage>(c, `/projects/${id}`);
-export const setGoal = (c: Connection, id: string, goal: Pick<ProjectGoal, 'about' | 'goal' | 'doneWhen' | 'first' | 'parked'> & { tell: boolean }) =>
+export const setGoal = (c: Connection, id: string, goal: Partial<Pick<ProjectGoal, 'about' | 'goal' | 'doneWhen' | 'first' | 'parked' | 'care'>> & { tell: boolean }) =>
   call<{ ok: boolean; changed: boolean; told?: boolean; goal: ProjectGoal }>(c, `/projects/${id}/goal`, 'POST', goal);
 export const getTimers = (c: Connection) => call<{ timers: Timer[] }>(c, '/timers');
 export const getLibrary = (c: Connection, cursor = '') => call<{ items: LibraryItem[]; next: string }>(c, `/library${query({ cursor })}`);

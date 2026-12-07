@@ -15,7 +15,7 @@ import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspac
 import { planOf as timePlan, wordsOf } from './timeplan.mjs'
 import { cached, cut, forgetReads, jobNames, runRow } from './crew.mjs'
 import { changeCounts } from './changes.mjs'
-import { goalInput, goalNote, planOf, readGoal, shipStanding, writeGoal } from './goal.mjs'
+import { careNote, careOf, goalInput, goalNote, planOf, readGoal, shipStanding, withCare, writeGoal } from './goal.mjs'
 import { randomUUID } from 'node:crypto'
 import { crewLooks, leadOf } from './looks.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot } from './previews.mjs'
@@ -337,9 +337,15 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     routines: routines.filter((r) => r.projectId === projectId && r.status !== 'archived').map((r) => ({ id: r.id, title: r.title, paused: r.status !== 'active', bot: n.bots.get(r.assigneeAgentId) || '', when: scheduleWords(scheduleOf(r)?.cronExpression) })),
     spend: { tokens: mine.reduce((s, r) => s + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0), runs: mine.reduce((s, r) => s + (Number(r.eventCount) || 0), 0), cents: mine.reduce((s, r) => s + (Number(r.costCents) || 0), 0) },
     done: done.filter((i) => !n.chats.has(i.id)).map((i) => jobRow(i, n)),
-    goal: (() => { const g = readGoal(project.description); return { ...g, ship: shipStanding(g) } })(),
+    goal: goalView(project.description, project.status),
     plan: plan ? { ...plan, ref: refOf(newest) } : null,
   }
+}
+
+/** A project's goal as its page shows it: the marked parts, how it stands against its ship date, and its care. */
+function goalView(description, status) {
+  const g = readGoal(description)
+  return { ...g, ship: shipStanding(g), careOf: careOf(g, { status }) }
 }
 
 /**
@@ -348,14 +354,18 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
  */
 export async function saveGoal(projectId, body, { now = new Date(), tell = true, ...options } = {}) {
   if (!ID.test(projectId || '')) throw new EngineError(400, 'That is not a project id')
-  let parts
-  try { parts = goalInput(body) } catch (err) { throw new EngineError(400, err.message) }
+  let sent
+  try { sent = goalInput(body) } catch (err) { throw new EngineError(400, err.message) }
   const id = await companyId(options)
   const project = await call(`/projects/${projectId}`, options)
   if (project.companyId && project.companyId !== id) throw new EngineError(404, 'That project is not in this studio')
   const was = readGoal(project.description)
-  const description = writeGoal({ ...parts, open: was.open }, { now })
-  if (description === tidyDescription(project.description)) return { ok: true, changed: false, goal: readGoal(description) }
+  // A field the form did not send keeps what the description had (the phone's form has no ship date, the care control
+  // sends only the level): a save never blanks what it did not show.
+  const parts = { ...was, ...sent }
+  const onlyCare = Object.keys(sent).every((k) => k === 'care' || sent[k] === was[k])
+  const description = onlyCare ? withCare(project.description, parts.care) : writeGoal({ ...parts, open: was.open }, { now, setBy: parts.goal === was.goal ? was.setBy : '' })
+  if (onlyCare ? parts.care === was.care : description === tidyDescription(project.description)) return { ok: true, changed: false, goal: goalView(description, project.status) }
   await call(`/projects/${projectId}`, { ...options, method: 'PATCH', body: { description } })
   forgetReads()
   let told = false
@@ -363,11 +373,12 @@ export async function saveGoal(projectId, body, { now = new Date(), tell = true,
     const lead = leadOf(await crewOf(id, options))
     if (lead) {
       const chat = await call(`/companies/${id}/chats/${lead.id}`, { ...options, method: 'POST', body: {} })
-      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: goalNote(project.name, parts), clientRequestId: randomUUID() } })
+      const said = onlyCare ? careNote(project.name, parts.care) : goalNote(project.name, parts)
+      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: said, clientRequestId: randomUUID() } })
       told = true
     }
   }
-  return { ok: true, changed: true, told, goal: readGoal(description) }
+  return { ok: true, changed: true, told, goal: goalView(description, project.status) }
 }
 
 const tidyDescription = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()

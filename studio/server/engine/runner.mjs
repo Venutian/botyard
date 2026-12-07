@@ -28,7 +28,7 @@ import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary
 import { sandboxSettings } from './sandbox.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
-import { guardRun } from './guard.mjs'
+import { careHold, guardRun } from './guard.mjs'
 import { forReplay } from './evals.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
@@ -315,6 +315,8 @@ function hold(store, wake, agent, job, ctx = {}) {
   // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
   const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
   if (runaway) return { wait: runaway }
+  const frozen = careHold(store, job)
+  if (frozen) return { wait: frozen, care: true }
   // A budget pauses the work instead of only saying so (watch.mjs): the wake waits until the reason is gone.
   const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
   if (over) return { wait: over.why, budget: over }
@@ -624,6 +626,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
       continue
     }
     if (held.budget) { noteBudget(store, job, held.budget, now); (report.held ||= []).push({ id: wake.id, why: held.budget.why }) }
+    if (held.care) (report.held ||= []).push({ id: wake.id, why: held.wait })
     if (held.wait) continue
     if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.

@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { NO_PROJECT_CODE, PROJECT_CODE } from './codes.mjs'
 import { Refused, note } from './write.mjs'
+import { keepCare } from './guard.mjs'
 
 const iso = (now) => new Date(now).toISOString()
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -140,7 +141,7 @@ export function patchProject(store, id, body = {}, { now = Date.now(), actor } =
     }
   }
   if (body.code !== undefined) next.code = codeFrom(store, body.code, id)
-  if (body.description !== undefined) next.description = text(body.description, 200_000)
+  if (body.description !== undefined) next.description = keepCare(project.description, text(body.description, 200_000), actor)
   if (body.status !== undefined) next.status = text(body.status, 40)
   if (body.color !== undefined) { if (body.color !== null && !COLOR.test(body.color)) throw new Refused(400, 'A colour is written like #3366ff'); next.color = body.color }
   const archive = body.archived !== undefined ? Boolean(body.archived) : body.archivedAt !== undefined ? Boolean(body.archivedAt) : null

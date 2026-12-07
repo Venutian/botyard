@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Connection, getProject, getProjects, ManagerProject, ProjectGoal, ProjectPlan, RankedProject, setGoal, setGuard } from '../api';
+import { CareLevel, Connection, getProject, getProjects, ManagerProject, ProjectCare, ProjectGoal, ProjectPlan, RankedProject, setGoal, setGuard } from '../api';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
 import { BOT_WORDS, DESCRIBE } from '../ui/describe';
-import { Button, Field, Group, Label, Row, styles as kit, Toggle, Txt, useTap, Words } from '../ui/kit';
+import { Button, Field, Group, Label, Row, Segmented, styles as kit, Toggle, Txt, useTap, Words } from '../ui/kit';
 import { Markdown } from '../ui/Markdown';
 import { Line, Page, plural, Tag, tokens, useLoad } from '../ui/page';
 import { JobLine } from './Jobs';
@@ -169,6 +169,36 @@ function GoalCard({ goal, standing, onSave }: { goal: ProjectGoal; standing: str
   );
 }
 
+const CARE_WORDS: Record<CareLevel, [string, string]> = {
+  build: ['Build', 'The lead plans work toward its finish line.'],
+  keep: ['Keep', 'Done. No planned work; a job only when you ask for one.'],
+  watch: ['Watch', 'Done. A script checks it every {every} days, no AI; a job only when a check fails.'],
+  frozen: ['Frozen', 'Nothing runs on it and no job is opened.'],
+};
+
+/**
+ * How much attention the project gets (CARE), the same four levels as on the PC. With none set it is Build, and a
+ * project that reads done shows the level that would fit, taken with one tap.
+ */
+function CareCard({ care, onSet }: { care: ProjectCare; onSet: (level: CareLevel) => Promise<void> }) {
+  const { t } = useLook();
+  const [busy, setBusy] = useState<CareLevel | null>(null);
+  const level = busy ?? care.level;
+  const set = async (next: CareLevel) => {
+    if (next === care.level && care.set) return;
+    setBusy(next);
+    try { await onSet(next); } finally { setBusy(null); }
+  };
+  return (
+    <View style={[styles.goal, { borderColor: t.line, backgroundColor: t.card }]}>
+      <Txt size={14} weight={700} color={t.accentText}>Care</Txt>
+      <Segmented value={level} options={(Object.keys(CARE_WORDS) as CareLevel[]).map((id) => ({ id, name: CARE_WORDS[id][0] }))} onChange={set} />
+      <Txt size={13} color={t.ink2}>{CARE_WORDS[level][1].replace('{every}', String(care.every || 7))}{care.set ? '' : ' (no level set)'}</Txt>
+      {!care.set && care.proposed ? <Button label={`It reads done: set it to ${CARE_WORDS[care.proposed][0]}`} kind="quiet" onPress={() => set(care.proposed as CareLevel)} /> : null}
+    </View>
+  );
+}
+
 /** The lead's newest plan for the project: its aim, and the steps when they are written. */
 function PlanCard({ plan, onOpen }: { plan: ProjectPlan; onOpen: () => void }) {
   const { t } = useLook();
@@ -225,6 +255,15 @@ export function ProjectScreen({ id, connection, nav }: { id: string; connection:
                 throw err;
               }
             }} /> : null}
+          {p.goal?.careOf ? <CareCard care={p.goal.careOf} onSet={async (care) => {
+            try {
+              const done = await setGoal(connection, id, { care, tell: true });
+              tell(done.changed ? `Care set to ${CARE_WORDS[care][0]}` : 'Nothing changed', done.changed ? (done.told ? 'The lead is told in its chat.' : 'The lead reads it on its next wake.') : 'It was already at that level.');
+              await load();
+            } catch (err) {
+              tell('The care level was not saved', (err as Error).message);
+            }
+          }} /> : null}
           <Group>
             <Row title={onShelf ? 'On the shelf' : 'Active'} detail={onShelf ? 'The lead gives nobody work here until you take it off' : 'The lead can give the crew work here'} last={!p.paused && !p.budget}
               right={<Toggle label={`${p.name} is active`} hint={onShelf ? DESCRIBE.act['Take off the shelf'] : DESCRIBE.act['Put on the shelf']} value={!onShelf} onChange={flip} />} />

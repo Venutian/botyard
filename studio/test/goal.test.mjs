@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { goalInput, goalNote, planOf, readGoal, shipStanding, writeGoal } from '../server/lib/goal.mjs'
+import { careNote, careOf, goalInput, goalNote, parseCare, planOf, readGoal, shipStanding, withCare, writeGoal } from '../server/lib/goal.mjs'
 
 // A project's goal lives in its description in the engine, where Lead reads it (setup-bots.py, GOALS).
 const HARBOUR = 'Harbour, a medieval settlement game (three.js). GOAL (owner, 11 Nov 2026): production ready; the crew works on it until it is. OPEN NOW: M9 waits on the owner\'s ruling.'
@@ -17,7 +17,7 @@ test('a goal is read out of a project description in its marked parts', () => {
 })
 
 test('a description with no marks is all about the project, with no goal', () => {
-  assert.deepEqual(readGoal('Throwaway tests'), { about: 'Throwaway tests', goal: '', doneWhen: '', shipBy: '', first: '', parked: '', open: '', setBy: '' })
+  assert.deepEqual(readGoal('Throwaway tests'), { about: 'Throwaway tests', goal: '', doneWhen: '', shipBy: '', care: '', first: '', parked: '', open: '', setBy: '' })
   assert.equal(readGoal(null).goal, '')
 })
 
@@ -35,7 +35,7 @@ test('removing the goal leaves only what the project is', () => {
 })
 
 test('what the owner sends is plain text within each field\'s length', () => {
-  assert.deepEqual(goalInput({ goal: '  two\n lines ', extra: 'x' }), { about: '', goal: 'two lines', doneWhen: '', shipBy: '', first: '', parked: '' })
+  assert.deepEqual(goalInput({ goal: '  two\n lines ', extra: 'x' }), { goal: 'two lines' }, 'a field not sent is left out, so the save keeps it')
   assert.throws(() => goalInput({ goal: 'x'.repeat(1501) }), /limited to 1500/)
 })
 
@@ -69,4 +69,47 @@ test('SHIP BY is read as a date, written back after DONE WHEN, and says how many
 test('a ship date that is not a date is refused', () => {
   assert.throws(() => goalInput({ shipBy: 'next month' }), /YYYY-MM-DD/)
   assert.equal(goalInput({ shipBy: '2027-01-20' }).shipBy, '2027-01-20')
+})
+
+test('the care level is a mark of its own: read, written, checked', () => {
+  const g = readGoal('Site. GOAL: fast. DONE WHEN: Lighthouse 90. SHIP BY: 2026-12-27 CARE: watch every 3 days FIRST: x')
+  assert.equal(g.care, 'watch every 3 days')
+  assert.equal(g.doneWhen, 'Lighthouse 90.')
+  assert.deepEqual(parseCare(g.care), { level: 'watch', every: 3 })
+  assert.deepEqual(parseCare('Watch'), { level: 'watch', every: 7 })
+  assert.equal(parseCare('urgent'), null)
+  assert.equal(readGoal('CARE: whatever').care, '', 'a word it does not know is no level')
+  assert.match(writeGoal({ ...g, goal: 'faster' }, { now: new Date('2026-12-08T12:00:00Z') }), /SHIP BY: 2026-12-27 CARE: watch every 3 days FIRST: x$/)
+  assert.deepEqual(goalInput({ care: 'keep' }), { care: 'keep' })
+  assert.deepEqual(goalInput({ care: 'watch', careEvery: 14 }), { care: 'watch every 14 days' })
+  assert.deepEqual(goalInput({ care: '' }), { care: '' })
+  assert.throws(() => goalInput({ care: 'loud' }), /Care is one of build, keep, watch, frozen/)
+})
+
+test('a save that keeps the goal keeps who set it', () => {
+  const g = readGoal('GOAL (Lead, 1 Dec 2026): fast. DONE WHEN: 90.')
+  assert.match(writeGoal({ ...g, doneWhen: '95.' }, { setBy: g.setBy }), /^GOAL \(Lead, 1 Dec 2026\): fast\. DONE WHEN: 95\.$/)
+})
+
+test('changing only the care touches only its mark, line breaks and all', () => {
+  const was = 'Idea. GOAL: one sale. DONE WHEN: EUR 500 paid\nMONEY: EUR 50\nOPEN NOW: mail out'
+  const now = withCare(was, 'watch')
+  assert.equal(now, `${was}\nCARE: watch`)
+  assert.equal(withCare(now, 'frozen'), `${was}\nCARE: frozen`)
+  assert.equal(withCare(now, ''), was)
+  assert.equal(withCare('A CARE: keep. FIRST: z', 'build'), 'A FIRST: z\nCARE: build')
+})
+
+test('with no mark the level is build, and a done-looking project is proposed a quieter one', () => {
+  assert.deepEqual(careOf(readGoal('GOAL: x. DONE WHEN: Lighthouse 90.')), { level: 'build', every: 0, set: false, proposed: '', why: '' })
+  assert.equal(careOf(readGoal('DONE WHEN: none; the build path is proven. Completed.')).proposed, 'watch')
+  assert.equal(careOf(readGoal('GOAL: x. DONE WHEN: Lighthouse 90.'), { status: 'completed' }).proposed, 'watch')
+  assert.equal(careOf(readGoal('GOAL: app. DONE WHEN: parked until the game ships. PARKED: everything.')).proposed, 'frozen')
+  assert.deepEqual(careOf(readGoal('DONE WHEN: none. CARE: build')), { level: 'build', every: 0, set: true, proposed: '', why: '' }, 'a level the owner set is not second-guessed')
+})
+
+test('the lead is told what a care level means for him', () => {
+  assert.match(careNote('Site', 'watch'), /^Site is now at care level watch\. It is done: plan nothing for it\. A script checks it/)
+  assert.match(careNote('Site', 'build'), /back to build/)
+  assert.match(goalNote('Site', { goal: 'g', care: 'keep' }), /CARE: keep\. It is done/)
 })

@@ -708,6 +708,7 @@ export class Studio {
       if (el.dataset.act === 'invite-revoke') return this._takeBackInvite(el.dataset.id)
       if (el.dataset.act === 'goal-edit') return this._goalEdit(true)
       if (el.dataset.act === 'goal-cancel') return this._goalEdit(false)
+      if (el.dataset.act === 'care-set') return this._saveCare(el.dataset.level)
       if (el.dataset.act === 'project-jobs') return this._go(() => this.openJobs({ project: el.dataset.id, pile: '' }))
       if (el.dataset.act === 'fly') return this.actions.focusProject(el.dataset.project)
       if (el.dataset.act === 'open-plan') return this._go(() => this.openJob(el.dataset.id))
@@ -1440,6 +1441,24 @@ setView(view) {
       this._putProject()
     } catch (err) {
       this.actions.toast(err.message || 'The goal was not saved', 'err')
+    }
+    this._savingGoal = false
+  }
+
+  /** The care level alone, from the goal card's row: only the CARE mark changes, and the lead is told what it means. */
+  async _saveCare(level) {
+    const p = this.view?.manager.projects.find((x) => x.name === this._projectName)
+    if (!p || this._savingGoal) return
+    this._savingGoal = true
+    try {
+      const done = await call('/api/studio/project-goal', { id: p.id, care: level, tell: true })
+      const info = this._projectInfo.get(p.id)
+      if (info?.page) info.page.goal = done.goal
+      this.actions.toast(!done.changed ? 'It was already at that level' : `Care set to ${level}${done.told ? ', and the lead is told' : ''}`)
+      this._last.project = null
+      this._putProject()
+    } catch (err) {
+      this.actions.toast(err.message || 'The care level was not saved', 'err')
     }
     this._savingGoal = false
   }
