@@ -1,6 +1,6 @@
 {
   "benchmark": "SWE-bench Verified",
-  "checked": "2026-11-21",
+  "checked": "2026-12-07",
   "how": "Each model's SWE-bench Verified score set against Claude's on the same benchmark: -Haiku well below Haiku; Haiku within a few points of it; +Haiku between Haiku and Sonnet; Sonnet within a few points of Sonnet; +Sonnet between Sonnet and Opus; Opus at or above Opus. Independent runs (Vals.ai) are preferred; a maker's own claim is marked. A model with no published score is left out and graded by the crew's own checks instead.",
   "baselines": {
     "haiku": {
@@ -67,6 +67,18 @@
       "grade": "Sonnet",
       "source": "https://benchlm.ai/models/inkling-2-small",
       "note": "maker's claim"
+    },
+    {
+      "name": "SubQ Savant 1.4",
+      "match": [
+        "subq-savant-1.4"
+      ],
+      "score": 81.8,
+      "benchmark": "SWE-bench Verified",
+      "independent": false,
+      "grade": "Sonnet",
+      "source": "https://cryptobriefing.com/subquadratic-launches-savant-long-context-ai/",
+      "note": "maker's claim, reported as 'SWE-Bench Verified variants' (Crypto Briefing); no independent run found; the 81.8 figure is also on subq.ai for its earlier SubQ 1M-Preview"
     },
     {
       "name": "Flint 40B / V1.0",
