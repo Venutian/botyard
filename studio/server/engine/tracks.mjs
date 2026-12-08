@@ -511,11 +511,25 @@ export function startRequest(store, companyId, body = {}, { now = Date.now(), ac
 /** Every value a trip holds now: what it was given, then each live step's leaves, newest last. */
 export function valuesOf(store, trip) {
   const out = { ...(trip.inputs || {}) }
+  const rulings = new Set((versionOf(store, trip.trackId, trip.version)?.steps || []).filter((s) => s.ruling).map((s) => s.id))
   for (const row of rowsOf(store, trip.id)) {
     if (row.status !== 'passed' && row.status !== 'failed') continue
     for (const [name, value] of Object.entries(row.snapshot?.leaves || {})) if (value !== undefined && value !== null && value !== '') out[name] = value
+    // A ruling that says PASS and names the commit to land ("Land commit 53e702cc") hands that commit on, when its builder
+    // never left one (its job was cancelled or closed without a COMMIT line). Without it the next step is stuck forever.
+    if (rulings.has(row.stepId) && row.status === 'passed' && !row.snapshot?.leaves?.commit) {
+      const named = rulingCommit(row.snapshot?.leaves?.verdict)
+      if (named) out.commit = named
+    }
   }
   return out
+}
+
+/** The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after the word "land" or "COMMIT:". */
+export function rulingCommit(verdict) {
+  const text = String(verdict || '').trim().replace(/^\**\s*verdict\s*\**\s*:\s*\**\s*/i, '')
+  if (!/^pass\b/i.test(text)) return ''
+  return /\bland(?:ing)?\s+(?:commit\s+)?([0-9a-f]{7,40})\b/i.exec(text)?.[1] || /\bCOMMIT:\s*([0-9a-f]{7,40})\b/i.exec(text)?.[1] || ''
 }
 
 const latestRow = (store, tripId, stepId) => store.objects(`SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status NOT IN (${NOT_LIVE}) ORDER BY created_at DESC, try_number DESC LIMIT 1`, tripId, stepId)[0] || null
@@ -1184,6 +1198,20 @@ export function baseOf(store, tripId, stepId) {
   return ''
 }
 
+/**
+ * How often a step was tried toward the cap on tries. A ruling that decided (a verdict of its own, not a failed script or a
+ * cancelled job) opens a new budget: its plan is a fresh start, so the rounds before it do not count against it. Without this a
+ * trip whose builds were cancelled five times stayed stuck after Gideon's ruling had named what to do.
+ */
+function triesOf(store, trip, version, stepId) {
+  const rulings = new Set(version.steps.filter((s) => s.ruling).map((s) => s.id))
+  let since = ''
+  for (const row of rowsOf(store, trip.id)) {
+    if (rulings.has(row.stepId) && row.snapshot?.leaves?.verdict && verdictOf(row.snapshot.leaves.verdict) && String(row.createdAt || '') > since) since = String(row.createdAt)
+  }
+  return store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, stepId).filter((r) => String(r.createdAt || '') > since).length
+}
+
 /** Where a step's outcome sends the trip, and the trip after it. */
 function route(store, trip, version, step, row, outcome, now) {
   const lines = version.lines.filter((l) => l.from === step.id)
@@ -1198,7 +1226,7 @@ function route(store, trip, version, step, row, outcome, now) {
     const reason = row.snapshot.findings || 'Not landed'
     const target = version.steps.find((s) => s.id === refused.reviewStep)?.id || version.steps.find((s) => s.ruling)?.id
     if (!target) return { ...trip, status: 'stuck', reason: words(reason, 500) }
-    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, target).n
+    const tries = triesOf(store, trip, version, target)
     if (tries >= (Number(version.maxTries) || MAX_TRIES)) return { ...trip, status: 'stuck', reason: words(`${reason.split('\n')[0]} "${target}" was already tried ${tries} times.`, 500) }
     return goTo(store, trip, version, target, refused.reviewStep === target ? {} : { findings: reason }, now)
   }
@@ -1221,7 +1249,7 @@ function route(store, trip, version, step, row, outcome, now) {
   // Going back to a step tried as often as a trip may: the trip stops trying and waits for a person.
   if (outcome === 'fail' && order.indexOf(line.to) <= order.indexOf(step.id)) {
     const most = Number(version.maxTries) || MAX_TRIES
-    const tries = store.row("SELECT COUNT(*) AS n FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, line.to).n
+    const tries = triesOf(store, trip, version, line.to)
     if (tries >= most) return { ...trip, status: 'stuck', reason: words(`"${line.to}" was tried ${tries} times and "${step.id}" still failed: ${findings}`, 500) }
   }
   const back = outcome === 'fail' && order.indexOf(line.to) <= order.indexOf(step.id) && line.rounds
