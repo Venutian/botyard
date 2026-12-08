@@ -43,3 +43,7 @@ test('a preview reads markdown as plain words: no marks, no link addresses, word
   assert.equal(plainText('```\ncode\n```\nafter'), 'after')
   assert.equal(plainText(), '')
 })
+
+test('a script mark in a comment is not shown', () => {
+  assert.equal(markdown('Site is now at care level keep.\n\n<!-- ngen-script: goal-note -->'), '<p>Site is now at care level keep.</p>')
+})
