@@ -1,4 +1,5 @@
 import { MapSettings, QUALITIES } from './yard/settings.js'
+import { Motion } from './yard/motion.js'
 import { Stage } from './yard/stage.js'
 import { View } from './yard/view.js'
 import { Yard } from './yard/yard.js'
@@ -24,6 +25,11 @@ const settings = new MapSettings()
 const stage = new Stage(app, settings)
 const view = new View(stage)
 const yard = new Yard(stage)
+// The yard's clock (yard/motion.js): bots walk and work, bays glow, clouds and fireflies drift, capped and backing off.
+const motion = new Motion(stage, settings)
+motion.parts.add((t, dt) => yard.live(t, dt))
+motion.rests.add(() => yard.rest())
+yard.motion = motion
 
 let studio = null
 const shell = new Shell(app, settings, {
@@ -60,7 +66,7 @@ studio = new Studio(shell.el, {
   refresh: () => ask(),
   toast: (text, kind) => shell.toast(text, kind),
   // The crew map is the home: the yard is not drawn under it, so an idle page draws no frames.
-  homeChanged: (mode) => { stage.pause(mode !== 'yard'); if (mode === 'yard') view.whole({ glide: false }) },
+  homeChanged: (mode) => { stage.pause(mode !== 'yard'); if (mode === 'yard') { view.whole({ glide: false }); motion.start() } },
 })
 
 // ── settings ───────────────────────────────────────────────────────────────────────

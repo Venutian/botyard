@@ -1,5 +1,6 @@
 import './base.css'
 import { QUALITIES } from '../yard/settings.js'
+import { MOTIONS } from '../yard/motion.js'
 
 /**
  * The page's frame round the yard: the layer the panels sit in, the opening plate, the map's own
@@ -29,6 +30,8 @@ const TEMPLATE = `
     </div>
     <div class="row"><span class="label"><span>Picture quality</span><span class="hint">Lower it if the map feels slow on this computer. It changes shadows and sharpness, nothing else.</span></span>
       <select class="select" data-map="quality" aria-label="Picture quality">${Object.entries(QUALITIES).map(([id, q]) => `<option value="${id}">${q.name}</option>`).join('')}</select></div>
+    <div class="row"><span class="label"><span>Motion</span><span class="hint">Bots walk and work, bays glow, clouds and fireflies drift. Calm moves less often; Still draws only when something changes.</span></span>
+      <select class="select" data-map="motion" aria-label="Motion">${Object.entries(MOTIONS).map(([id, m]) => `<option value="${id}">${m.name}</option>`).join('')}</select></div>
     <div class="row"><span class="label"><span>Browser notices</span><span class="hint">A notice when something new waits for you while this tab is in the background.</span></span>
       <button class="btn" type="button" data-map="notify"></button></div>
   </div>
@@ -62,6 +65,7 @@ export class Shell {
       if (what === 'notify') acts.notify?.()
     })
     this.$('[data-map="quality"]').addEventListener('change', (e) => settings.set('quality', e.target.value))
+    this.$('[data-map="motion"]').addEventListener('change', (e) => settings.set('motion', e.target.value))
     settings.watch(() => this.syncSettings())
     this.syncSettings()
   }
@@ -69,6 +73,7 @@ export class Shell {
   syncSettings() {
     for (const b of this.el.querySelectorAll('[data-shift]')) b.setAttribute('aria-pressed', String(b.dataset.shift === this.settings.get('shift')))
     this.$('[data-map="quality"]').value = this.settings.get('quality')
+    this.$('[data-map="motion"]').value = this.settings.get('motion')
     this.$('[data-map="notify"]').textContent = this.settings.get('notify') ? 'Turn notices off' : 'Turn notices on'
   }
 

@@ -1,5 +1,5 @@
 /**
- * What a person may choose about the map: day or night, how fine the picture is, and whether the
+ * What a person may choose about the map: day or night, how fine the picture is, how lively it is, and whether the
  * browser may notify them. Kept in this browser only; nothing here is the yard's own state.
  */
 const KEY = 'botyard.map.v2'
@@ -10,11 +10,13 @@ export const QUALITIES = {
   high: { name: 'High', pixels: 2, shadows: 2048, smooth: true },
 }
 
-const START = { shift: 'day', quality: 'mid', notify: false }
+const START = { shift: 'day', quality: 'mid', motion: 'lively', notify: false }
+const MOTION_IDS = ['lively', 'calm', 'still']
 
 const tidy = (raw = {}) => ({
   shift: raw.shift === 'night' ? 'night' : 'day',
   quality: Object.hasOwn(QUALITIES, raw.quality) ? raw.quality : START.quality,
+  motion: MOTION_IDS.includes(raw.motion) ? raw.motion : START.motion,
   notify: raw.notify === true,
 })
 

@@ -6,6 +6,8 @@ import { MINI_SCALE, miniAt, planMinis } from './minis.js'
 import { BAY_RADIUS, BAY_STEP, centreOf, cornersOf, gateAt, lotCentreOf, places, planYard, standAt } from './layout.js'
 import { buildRobot } from '../robots/robot.js'
 import { specOf, stateOf } from '../robots/look.js'
+import { Effects } from './effects.js'
+import { phaseOf, poseOf, stepOf, walkOf } from './life.js'
 
 /**
  * Everything on the ground: the bays, the gate, the things standing about and the crew. Given the
@@ -60,6 +62,9 @@ export class Yard {
     this.gate = null
     this.gateAnchor = null
     this.depot = ''
+    this.effects = typeof document === 'undefined' ? null : new Effects(stage.scene)
+    /** The clock that moves the yard (motion.js), when there is one: without it every bot just stands where it is put. */
+    this.motion = null
     this.shiftTo('day')
   }
 
@@ -185,20 +190,35 @@ export class Yard {
         const state = stateOf(bot.crew)
         const key = JSON.stringify([spec, state])
         let robot = this.robots.get(bot.id)
+        // Where it stood before, so a bot that changes bays walks there rather than jumping.
+        const was = robot ? robot.base.clone() : null
         if (robot && robot.key !== key) { this._drop(robot.group); robot = null }
         if (!robot) {
           const group = buildRobot(spec, state)
           group.scale.setScalar(ROBOT_SCALE)
+          group.rotation.order = 'YXZ'
           this.stage.scene.add(group)
-          robot = { id: bot.id, key, group, state }
+          robot = { id: bot.id, key, group, state, phase: phaseOf(bot.id), base: new THREE.Vector3(), beat: -1 }
           this.robots.set(bot.id, robot)
         }
         const spot = standAt(n, bots.length)
-        robot.group.position.set(bay.home.x + spot.x, DECK_TOP, bay.home.z + spot.z)
+        const to = { x: bay.home.x + spot.x, z: bay.home.z + spot.z }
         // A bot at work faces the bay's middle; one with nothing to do faces out toward the viewer's side.
-        robot.group.rotation.y = state === 'building' || state === 'checking' ? spot.facing + Math.PI : spot.facing * 0.25
+        robot.facing = state === 'building' || state === 'checking' ? spot.facing + Math.PI : spot.facing * 0.25
+        if (was && Math.hypot(was.x - to.x, was.z - to.z) > 1.5 && this.motion?.on) {
+          robot.walk = walkOf(was, to)
+          robot.walked = 0
+          robot.base.set(was.x, DECK_TOP, was.z)
+        } else {
+          robot.walk = null
+          robot.base.set(to.x, DECK_TOP, to.z)
+        }
+        robot.target = to
+        robot.group.position.copy(robot.base)
+        robot.group.rotation.set(0, robot.walk ? robot.walk.facing : robot.facing, 0)
         robot.thread = bot
-        robot.pos = robot.group.position
+        // The name under a bot follows where it stands or walks, not its bob.
+        robot.pos = robot.base
         robot.top = robot.group.userData.top.y * ROBOT_SCALE
       })
     }
@@ -215,8 +235,67 @@ export class Yard {
         .map((b) => ({ x: b.home.x, z: b.home.z, paint: b.depot ? '#c9d2e0' : b.look === 'watch' ? (b.red ? BEACON.red : BEACON.ok) : b.paint })))
       this._sweeps()
     }
+    // Where a bot is at work, its bay's ground glows softly while the yard moves.
+    if (this.effects) {
+      const worked = new Set([...this.robots.values()].filter((r) => r.state === 'building' || r.state === 'checking').map((r) => r.thread?.project))
+      this.effects.glowAt([...this.bays.values()].filter((b) => worked.has(b.name) && !b.depot).map((b) => ({ key: b.name, x: b.home.x, z: b.home.z, paint: b.paint || '#ffffff' })))
+      this.effects.reach(this.extent())
+    }
     this._reshade()
+    this.motion?.start()
     return moved
+  }
+
+  /** How high the ground is at a point: a bay's deck, or the asphalt between them. */
+  _floor(x, z) {
+    for (const bay of this.bays.values()) if (Math.hypot(x - bay.home.x, z - bay.home.z) < BAY_RADIUS - 0.2) return DECK_TOP
+    return 0.02
+  }
+
+  /** One tick of the clock: every bot walks or does what its state does, and the lights and weather move. */
+  live(t, dt) {
+    let walking = false
+    for (const r of this.robots.values()) {
+      const g = r.group
+      if (r.walk) {
+        r.walked += dt
+        const at = stepOf(r.walk, r.walked, (x, z) => this._floor(x, z))
+        r.base.set(at.x, DECK_TOP, at.z)
+        g.position.set(at.x, at.y, at.z)
+        g.rotation.set(0, r.walk.facing, 0)
+        walking = true
+        if (at.done) {
+          r.walk = null
+          r.base.set(r.target.x, DECK_TOP, r.target.z)
+        }
+        continue
+      }
+      const pose = poseOf(r.state, t, r.phase)
+      g.position.set(r.base.x, r.base.y + pose.y, r.base.z)
+      g.rotation.set(pose.tip, r.facing + pose.turn, pose.roll)
+      // A blow lands each time the hammer's count goes up: sparks where it strikes, in front of the bot.
+      if (pose.beat >= 0 && pose.beat !== r.beat) {
+        if (r.beat >= 0 && this.effects) this.effects.burst(r.base.x + Math.sin(r.facing) * 1.1, DECK_TOP + 0.45, r.base.z + Math.cos(r.facing) * 1.1)
+        r.beat = pose.beat
+      }
+    }
+    this.effects?.step(t, dt, this.hour)
+    // Shadows are kept, not drawn each picture; a walking bot's shadow follows it a few times a second.
+    if (walking && this.stage.renderer && (this._shade = (this._shade || 0) + dt) > 0.12) {
+      this._shade = 0
+      this.stage.renderer.shadowMap.needsUpdate = true
+    }
+  }
+
+  /** The clock stopped: every bot stands where the yard put it, and the lights and weather are put away. */
+  rest() {
+    for (const r of this.robots.values()) {
+      if (r.walk) { r.walk = null; r.base.set(r.target.x, DECK_TOP, r.target.z) }
+      r.group.position.copy(r.base)
+      r.group.rotation.set(0, r.facing, 0)
+    }
+    this.effects?.rest()
+    this._reshade()
   }
 
   /** A bay that changed zones glides from its old place to its new one, once; its signs follow it. */

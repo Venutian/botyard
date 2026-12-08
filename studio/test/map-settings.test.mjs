@@ -25,7 +25,7 @@ test('a choice is kept in the store and found again by the next settings', () =>
   assert.equal(s.set('shift', 'night'), true)
   assert.equal(s.set('quality', 'high'), true)
   assert.equal(s.set('notify', true), true)
-  assert.deepEqual(JSON.parse(store.data[KEY]), { shift: 'night', quality: 'high', notify: true })
+  assert.deepEqual(JSON.parse(store.data[KEY]), { shift: 'night', quality: 'high', motion: 'lively', notify: true })
   const again = new MapSettings(store)
   assert.equal(again.get('shift'), 'night')
   assert.equal(again.get('quality'), 'high')
