@@ -312,7 +312,7 @@ test('a project is added from a folder only when the folder is there and is a gi
   assert.ok(git.ran.includes('init'))
   assert.equal(made.folder, dir)
   assert.deepEqual(e.writes()[0].body, { name: 'New', workspace: { cwd: dir } })
-  await assert.rejects(addProject({ folder: dir, name: 'x'.repeat(90) }, { ...e, git }), /limited to 80/)
+  await assert.rejects(addProject({ folder: dir, name: 'x'.repeat(90) }, { ...e, git }), /1 or 2 words, 14 characters at most/)
 })
 
 test('a project is added from a repository address only when it answers as one, and is copied into the projects folder', async () => {
@@ -325,10 +325,10 @@ test('a project is added from a repository address only when it answers as one, 
   await assert.rejects(addProject({ repo: address }, { ...e, git: fakeGit(), projects }), /did not answer as a git repository/)
   const git = fakeGit({ remotes: [address] })
   const made = await addProject({ repo: address }, { ...e, git, projects })
-  assert.equal(made.name, 'tea-shop')
+  assert.equal(made.name, 'Tea Shop', 'a name not given is made short from the repository')
   assert.equal(made.folder, path.join(projects, 'tea-shop'))
   assert.deepEqual(e.writes()[0].body.workspace, { cwd: path.join(projects, 'tea-shop'), repoUrl: address })
-  await assert.rejects(addProject({ repo: address, name: 'Tea shop' }, { ...e, git, projects }), /already a folder at/)
+  await assert.rejects(addProject({ repo: address, name: 'tea-shop' }, { ...e, git, projects }), /already a folder at/)
 })
 
 test('a project is renamed, moved to another folder and archived without anything being deleted', async () => {

@@ -646,7 +646,7 @@ export async function uploadChatPicture(botId, { name, type, bytes } = {}, optio
 }
 
 /** A new job goes to the top of the org chart, which decides who does it, unless a bot is named. */
-export async function addJob({ title, description = '', projectId, botId, priority = 'medium' } = {}, options) {
+export async function addJob({ title, description = '', projectId, workspace, botId, priority = 'medium' } = {}, options) {
   const name = typeof title === 'string' ? title.trim() : ''
   if (!name) throw new EngineError(400, 'A job needs a title')
   if (name.length > MAX_TITLE) throw new EngineError(400, `Job titles are limited to ${MAX_TITLE} characters`)
@@ -665,7 +665,7 @@ export async function addJob({ title, description = '', projectId, botId, priori
   const issue = await call(`/companies/${id}/issues`, {
     ...options,
     method: 'POST',
-    body: { title: name, description: description.trim(), status: 'todo', priority, assigneeAgentId: owner.id, ...(projectId ? { projectId } : {}) },
+    body: { title: name, description: description.trim(), status: 'todo', priority, assigneeAgentId: owner.id, ...(projectId ? { projectId } : {}), ...(projectId && workspace ? { workspace: String(workspace).slice(0, 200) } : {}) },
   })
   return { id: issue.id, ref: refOf(issue) }
 }

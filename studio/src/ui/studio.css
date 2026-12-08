@@ -1606,3 +1606,10 @@
 .claude-chip.c-sonnet { background: #7a3fd1; }
 .claude-chip.c-opus { background: #c99400; color: #1d1304; }
 .claude-chip.c-unrated { background: none; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--muted); font-weight: 700; }
+
+/* "Find projects": each new repo on its own row, with Add and Not a project beside it; wraps under on a phone. */
+.studio-body .sync li.found { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid var(--line); list-style: none; }
+.studio-body .sync li.found > span:first-child { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.studio-body .sync li.found .acts { flex: 0 0 auto; display: flex; gap: 6px; margin: 0; }
+.studio-body .sync li.found .acts .btn { flex: none; padding: 4px 10px; font-size: 12px; }
+.studio-body .sync ul:has(> li.found) { padding: 0; margin: 4px 0 8px; }

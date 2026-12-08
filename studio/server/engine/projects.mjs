@@ -10,6 +10,7 @@ import path from 'node:path'
 import { NO_PROJECT_CODE, PROJECT_CODE } from './codes.mjs'
 import { Refused, note } from './write.mjs'
 import { keepCare } from './guard.mjs'
+import { nameProblem } from './project-names.mjs'
 
 const iso = (now) => new Date(now).toISOString()
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -109,7 +110,7 @@ export function createProject(store, companyId, body = {}, { now = Date.now(), a
   const company = store.object('SELECT raw FROM company WHERE id = ?', companyId)
   if (!company) throw new Refused(404, 'Company not found')
   const name = text(body.name, 200).trim()
-  if (!name) throw new Refused(400, 'A project needs a name')
+  if (nameProblem(name)) throw new Refused(400, nameProblem(name))
   if (store.objects('SELECT raw FROM projects WHERE name = ?', name).some((p) => !p.archivedAt)) throw new Refused(409, 'Another project already has that name')
   if (body.status !== undefined && !STATUSES.has(body.status)) throw new Refused(400, `A project is ${[...STATUSES].join(', ')}`)
   if (body.color !== undefined && body.color !== null && !COLOR.test(body.color)) throw new Refused(400, 'A colour is written like #3366ff')
@@ -135,6 +136,7 @@ export function patchProject(store, id, body = {}, { now = Date.now(), actor } =
     const name = text(body.name, 200).trim()
     if (!name) throw new Refused(400, 'A project needs a name')
     if (name !== project.name) {
+      if (nameProblem(name)) throw new Refused(400, nameProblem(name))
       if (store.objects('SELECT raw FROM projects WHERE name = ?', name).some((p) => p.id !== id && !p.archivedAt)) throw new Refused(409, 'Another project already has that name')
       next.name = name
       next.urlKey = urlKeyFor(store, name, id)
@@ -205,4 +207,36 @@ export function removeWorkspace(store, projectId, folderId, { now = Date.now(), 
     note(store, 'project.workspace_removed', { type: 'project', id: projectId }, actor, { workspaceId: folderId }, now)
     return { ok: true }
   })
+}
+
+/**
+ * Which of a project's folders a job is worked in. A project with two folders (a product and its private
+ * crew layer) has its jobs cut from the primary one unless a job names the other: `projectWorkspaceId`, or
+ * `workspace` as that folder's name or path. A job made under a parent in the same project works where its
+ * parent does. Returns the folder's id, or null for the primary.
+ */
+export function workspaceOfJob(store, projectId, body = {}, parent = null) {
+  const asked = body.projectWorkspaceId ?? body.workspace
+  if (asked === undefined || asked === null || asked === '') {
+    return parent && parent.projectId === projectId && parent.projectWorkspaceId ? parent.projectWorkspaceId : null
+  }
+  if (!projectId) throw new Refused(400, 'A job needs a project before it can name one of its folders')
+  const want = String(asked).trim()
+  const folders = foldersOf(store, projectId)
+  const found = folders.find((f) => f.id === want) || folders.find((f) => f.name === want)
+    || folders.find((f) => path.isAbsolute(want) && path.resolve(f.cwd) === path.resolve(want))
+  if (!found) throw new Refused(400, `That project has no folder ${want}: it has ${folders.map((f) => f.name).join(', ') || 'none'}`)
+  return found.isPrimary ? null : found.id
+}
+
+/** The folder a job's worktree is cut from: the folder it names, else its project's primary one. '' when it has none. */
+export function rootOfJob(store, job) {
+  if (!job?.projectId) return ''
+  if (job.projectWorkspaceId) {
+    const named = store.object('SELECT raw FROM project_workspaces WHERE id = ? AND project_id = ?', job.projectWorkspaceId, job.projectId)
+    if (named?.cwd) return named.cwd
+  }
+  const project = projectOf(store, job.projectId)
+  return (project?.primaryWorkspace || project?.workspaces?.[0])?.cwd
+    || store.row('SELECT cwd FROM project_workspaces WHERE project_id = ? ORDER BY is_primary DESC LIMIT 1', job.projectId)?.cwd || ''
 }

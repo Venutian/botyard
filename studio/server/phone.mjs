@@ -28,6 +28,7 @@ import { guardFolder, readGuard, writeGuard } from './lib/guard.mjs'
 import { companySettings } from './lib/company.mjs'
 import { crewFaces, readFace } from './lib/studio.mjs'
 import { ConnectorError, connectorList, loadTools, setAccess, settleHeld } from './lib/connectors.mjs'
+import { settleFound } from './lib/find-projects.mjs'
 import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, todaySpend, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
@@ -767,9 +768,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         }
         if (verb === 'respond') return send(res, 200, await answerQuestion(jobId, questionId, body.answers, options))
         // A card that held a bot's call on the owner's own account: the yes sends it, the no tells the bot.
-        if (verb === 'accept') { const out = await acceptQuestion(jobId, questionId, options); await settleHeld(questionId, 'accept', connectors.options).catch(() => null); return send(res, 200, out) }
+        if (verb === 'accept') { const out = await acceptQuestion(jobId, questionId, options); await settleHeld(questionId, 'accept', connectors.options).catch(() => null); settleFound(questionId); return send(res, 200, out) }
         const out = await rejectQuestion(jobId, questionId, body.reason, options)
         await settleHeld(questionId, 'reject', { reason: body.reason || '', ...connectors.options }).catch(() => null)
+        settleFound(questionId)
         return send(res, 200, out)
       }
       if (decision && req.method === 'POST') {
