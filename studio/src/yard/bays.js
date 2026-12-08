@@ -106,15 +106,15 @@ export function buildBay({ paint, concrete, depot = false, shelved = false, look
  */
 function sweepMesh(colour) {
   const reach = BAY_RADIUS - 0.9
-  const geometry = new THREE.CircleGeometry(reach, 24, -Math.PI / 4, Math.PI / 2).rotateX(-Math.PI / 2)
+  const geometry = new THREE.CircleGeometry(reach, 40, -Math.PI / 4, Math.PI / 2).rotateX(-Math.PI / 2)
   // Brightest at the leading edge and near the post, gone at the trailing edge: a sweep, not a slice.
   const p = geometry.attributes.position
   const alpha = new Float32Array(p.count * 3)
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i)
     const r = Math.hypot(x, z) / reach
-    const turn = r ? (Math.atan2(-z, x) + Math.PI / 4) / (Math.PI / 2) : 1
-    const a = Math.max(0, Math.min(1, turn)) ** 1.6 * (1 - r * 0.55)
+    const turn = r ? (Math.atan2(-z, x) + Math.PI / 4) / (Math.PI / 2) : 0.5
+    const a = Math.max(0, Math.min(1, turn)) ** 2.4 * (1 - r * 0.6)
     alpha[i * 3] = alpha[i * 3 + 1] = alpha[i * 3 + 2] = a
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(alpha, 3))

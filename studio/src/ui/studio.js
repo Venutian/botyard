@@ -2633,6 +2633,19 @@ setView(view) {
       }
       kept.push(board.box)
     }
+    // The yard's own signs (the gate's, the quiet lot's) rise above a bay's sign they would lie across.
+    const lift = (id) => {
+      const board = this._boards.get(id)
+      for (let tries = 0; tries < 4; tries++) {
+        const under = kept.find((o) => hits(board.box, o))
+        if (!under) break
+        const y = Math.round(under.t - 6 - board.size.h + 34)
+        board.y = y
+        board.el.style.transform = `translate(${board.x}px, ${y}px) translate(-50%, -34px)`
+        board.box = { l: board.x - board.size.w / 2, r: board.x + board.size.w / 2, t: y - 34, b: y - 34 + board.size.h }
+      }
+      kept.push(board.box)
+    }
     const at = gate && this.view?.yard ? project(gate) : null
     // An empty yard says so at its gate, with the one thing to do next.
     const nextStep = this._first?.left?.[0]
@@ -2643,8 +2656,12 @@ setView(view) {
       const quiet = plots.filter((p) => p.quiet)
       const keys = LOT_KEYS.filter(([look]) => quiet.some((p) => p.look === look))
       put('\u0000lot', `<span class="name lot" title="Projects that are not being built: kept, watched, frozen, parked or finished. Bots come here only to run a job.">Quiet lot<small>${quiet.length}</small></span><span class="tags legend">${keys.map(([look, word, why]) => `<b class="t key k-${look}" title="${esc(why)}"><i aria-hidden="true"></i>${word}</b>`).join('')}</span>`, 'bay lot', Math.round(lotAt.x), Math.round(lotAt.y) + 17)
+      lift('\u0000lot')
     }
-    if (at) put('\u0000gate', `<span class="name gate">${esc(this.view.yard)}</span>${empty}`, 'bay yard', Math.round(at.x), Math.round(at.y) + 17)
+    if (at) {
+      put('\u0000gate', `<span class="name gate">${esc(this.view.yard)}</span>${empty}`, 'bay yard', Math.round(at.x), Math.round(at.y) + 17)
+      lift('\u0000gate')
+    }
     for (const [id, board] of this._boards) {
       if (seen.has(id)) continue
       board.el.remove()
