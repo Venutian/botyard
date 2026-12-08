@@ -63,7 +63,7 @@ function list(items, mark) {
 
 export function markdown(source, { base = '', jobs = false } = {}) {
   const mark = (text) => inline(text, base, jobs)
-  const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const lines = String(source ?? '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').trim().split('\n')
   const html = []
   let para = []
   const flush = () => {
