@@ -15,7 +15,7 @@ import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspac
 import { planOf as timePlan, wordsOf } from './timeplan.mjs'
 import { cached, cut, forgetReads, jobNames, runRow } from './crew.mjs'
 import { changeCounts } from './changes.mjs'
-import { careNote, careOf, goalInput, goalNote, planOf, readGoal, shipStanding, withCare, writeGoal } from './goal.mjs'
+import { asScript, careNote, careOf, goalInput, goalNote, planOf, readGoal, shipStanding, withCare, writeGoal } from './goal.mjs'
 import { randomUUID } from 'node:crypto'
 import { crewLooks, leadOf } from './looks.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot } from './previews.mjs'
@@ -374,7 +374,7 @@ export async function saveGoal(projectId, body, { now = new Date(), tell = true,
     if (lead) {
       const chat = await call(`/companies/${id}/chats/${lead.id}`, { ...options, method: 'POST', body: {} })
       const said = onlyCare ? careNote(project.name, parts.care) : goalNote(project.name, parts)
-      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: said, clientRequestId: randomUUID() } })
+      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: asScript(said), clientRequestId: randomUUID() } })
       told = true
     }
   }
