@@ -1,3 +1,4 @@
+import { LOT_KEYS, quietTag } from '../yard/looks.js'
 import './studio.css'
 import './plates.css'
 import './crew-map.css'
@@ -2556,7 +2557,7 @@ setView(view) {
    * @param project world point to page pixels, or null when it is behind the camera
    * @param gate where the yard's own name plate hangs
    */
-  placeBoards(plots, project, gate) {
+  placeBoards(plots, project, gate, lot = null) {
     if (!this.on) return
     const counts = this._bayCounts()
     const depot = this.view?.depot
@@ -2601,9 +2602,11 @@ setView(view) {
         const free = this.view.manager.bots.filter((b) => !b.job && b.status !== 'paused').length
         tags = `<b class="t none">${free ? `${free} free ${free === 1 ? 'bot waits' : 'bots wait'} here` : 'Free bots wait here'}</b>`
           + (c?.you ? `<button type="button" class="t you" data-bay-you="${esc(plot.name)}" title="Open what waits for you">${c.you} ${c.you === 1 ? 'needs' : 'need'} you</button>` : '')
-      } else if (this._shelved?.has(plot.name)) {
-        // A shelved bay says so in small type; the lead gives nobody work there, so no work tags.
-        tags = `<b class="t shelved" title="On the shelf: nothing is given out here until you take it off">\u{1F512} SHELVED</b>`
+      } else if (plot.quiet) {
+        // A quiet bay says what it is in small type, then only what runs there now and what waits for the owner.
+        const [cls, word, why] = quietTag(plot)
+        tags = `<b class="t q ${cls}" title="${esc(why)}">${word}</b>`
+          + (c ? tag('build', c.build, 'building') + tag('check', c.check, 'checking') : '')
           + (c?.you ? `<button type="button" class="t you" data-bay-you="${esc(plot.name)}" title="Open what waits for you in ${esc(plot.name)}">${c.you} ${c.you === 1 ? 'needs' : 'need'} you</button>` : '')
       } else if (!c) tags = ''
       else {
@@ -2614,7 +2617,7 @@ setView(view) {
       }
       const html = `<button type="button" class="name" data-bay="${esc(plot.name)}" title="${isDepot ? 'Open the crew' : `Open ${esc(plot.name)}`}"><i></i>${esc(plot.name)}</button><span class="tags">${tags}</span>`
       const accent = '#' + plot.accent.toString(16).padStart(6, '0')
-      put(plot.name, html, `bay${c?.you ? ' you' : ''}${isDepot || !this._shelved?.has(plot.name) ? '' : ' shelved'}${width < 150 ? ' far' : ''}`, Math.round((left + right) / 2), Math.round(top) - 4, accent, width)
+      put(plot.name, html, `bay${c?.you ? ' you' : ''}${!isDepot && plot.quiet ? ` quiet look-${plot.look}${plot.red ? ' red' : ''}` : ''}${width < 150 ? ' far' : ''}`, Math.round((left + right) / 2), Math.round(top) - 4, accent, width)
     }
     // Two signs never lie across each other: where they would, the one with nothing for the owner
     // keeps its name and drops its tags until there is room again.
@@ -2634,6 +2637,13 @@ setView(view) {
     // An empty yard says so at its gate, with the one thing to do next.
     const nextStep = this._first?.left?.[0]
     const empty = !plots.length ? `<span class="tags"><b class="t none">Nothing in the yard yet</b><button type="button" class="t add" data-yard-next="${esc(nextStep || 'project')}">${nextStep ? 'Set up your yard' : 'Add a project'}</button></span>` : ''
+    // The quiet lot's sign: its name, and a key to the looks of the bays in it.
+    const lotAt = lot ? project(lot) : null
+    if (lotAt) {
+      const quiet = plots.filter((p) => p.quiet)
+      const keys = LOT_KEYS.filter(([look]) => quiet.some((p) => p.look === look))
+      put('\u0000lot', `<span class="name lot" title="Projects that are not being built: kept, watched, frozen, parked or finished. Bots come here only to run a job.">Quiet lot<small>${quiet.length}</small></span><span class="tags legend">${keys.map(([look, word, why]) => `<b class="t key k-${look}" title="${esc(why)}"><i aria-hidden="true"></i>${word}</b>`).join('')}</span>`, 'bay lot', Math.round(lotAt.x), Math.round(lotAt.y) + 17)
+    }
     if (at) put('\u0000gate', `<span class="name gate">${esc(this.view.yard)}</span>${empty}`, 'bay yard', Math.round(at.x), Math.round(at.y) + 17)
     for (const [id, board] of this._boards) {
       if (seen.has(id)) continue

@@ -76,8 +76,41 @@ const goalFold = (r) => (r.doneWhen || r.first
   ? `<details class="st-fold"><summary>Done when, and what comes first</summary>${r.doneWhen ? `<p><b>Done when</b> ${esc(r.doneWhen)}</p>` : ''}${r.first ? `<p><b>First</b> ${esc(r.first)}</p>` : ''}</details>`
   : '<p class="st-how none">No DONE WHEN yet: the goal says nothing it can be checked by.</p>')
 
-const rowHtml = (r, now) => `<li class="st-row ${r.phase || ''}">
-  <div class="st-top"><b>${esc(r.name)}</b><span class="st-chips">${phaseHtml(r)}${shipHtml(r.ship)}</span></div>
+const CARE = { build: ['Build', 'c-build'], keep: ['Keep', 'c-keep'], watch: ['Watch', 'c-watch'], frozen: ['Frozen', 'c-frozen'] }
+const CARE_SAYS = {
+  build: 'Build: the lead plans work toward its DONE WHEN',
+  keep: 'Keep: done, fixed only when you ask',
+  watch: 'Watch: a script checks it every few days, with no AI',
+  frozen: 'Frozen: nothing runs on it',
+}
+const STATE_WORD = { shelved: 'On the shelf', parked: 'Parked', finished: 'Finished' }
+
+/** The care level as a chip (docs/care.md); a watch project's chip says how often it is checked. */
+export function careHtml(r) {
+  const [word, cls] = CARE[r.care] || ['', '']
+  if (!word) return ''
+  const every = r.care === 'watch' && r.every ? ` · ${r.every} d` : ''
+  return `<span class="st-chip care ${cls}${r.red ? ' red' : ''}" title="${esc(CARE_SAYS[r.care])}${r.care === 'watch' && r.every ? `, every ${r.every} days` : ''}">${word}${every}</span>`
+}
+
+/** What the watch script last found: its checks passing or failing, with when; '' for a project not at watch. */
+export function watchLine(r, now = Date.now()) {
+  const w = r.watch
+  if (r.care !== 'watch' || !w) return ''
+  if (w.none) return '<p class="st-watch warn">No check set: nothing checks it (watch-checks.json)</p>'
+  if (w.ok === null) return '<p class="st-watch">Not checked yet</p>'
+  const at = w.at ? ` · ${esc(ago(new Date(w.at).toISOString(), now))}` : ''
+  return w.ok
+    ? `<p class="st-watch good">${w.checks.length === 1 ? 'Its check passes' : `All ${w.checks.length} checks pass`}${at}</p>`
+    : `<p class="st-watch bad">Check red: ${esc(w.red.join(', '))} ${w.red.length === 1 ? 'fails' : 'fail'}${at}</p>`
+}
+
+/** Whether a row sits in the quiet fold: from the server's standing, or for an older server, parked and finished. */
+export const isQuiet = (r) => (typeof r.quiet === 'boolean' ? r.quiet : !ACTIVE.has(r.phase || ''))
+
+const rowHtml = (r, now) => `<li class="st-row ${r.phase || ''}${r.red ? ' red' : ''}">
+  <div class="st-top"><b title="${esc(r.name)}">${esc(r.name)}</b><span class="st-chips">${careHtml(r)}${phaseHtml(r)}${shipHtml(r.ship)}</span></div>
+  ${watchLine(r, now)}
   <p class="st-goal">${r.goal ? `<span>Heading to</span> ${esc(r.goal)}` : '<span>No goal set</span>'}</p>
   ${goalMeasure(r)}
   ${r.pace ? `<p class="st-pace ${r.pace.tone || ''}">${esc(r.pace.text)}</p>` : ''}
@@ -89,20 +122,22 @@ const rowHtml = (r, now) => `<li class="st-row ${r.phase || ''}">
   <p class="st-when">${r.jobs?.lastMoved ? `Last moved ${esc(ago(r.jobs.lastMoved, now))}` : 'No job has moved'}${r.updated ? ` · goal measured ${esc(when(r.updated))}` : ''}</p>
 </li>`
 
-const quietRow = (r) => `<li class="st-quiet"><b>${esc(r.name)}</b> ${phaseHtml(r)} ${r.ship ? shipHtml(r.ship) : ''} <small>${esc(r.goal || '')}</small></li>`
+const quietRow = (r, now) => `<li class="st-quiet"><div class="st-quiet-top"><b title="${esc(r.name)}">${esc(r.name)}</b><span class="st-chips">${r.care === 'build' ? '' : careHtml(r)}${r.state ? `<span class="st-chip">${STATE_WORD[r.state]}</span>` : r.care === 'build' || !r.care ? phaseHtml(r) : ''}${r.ship ? shipHtml(r.ship) : ''}</span></div>${watchLine(r, now)}${r.goal ? `<small>${esc(r.goal)}</small>` : ''}</li>`
 
 const ACTIVE = new Set(['moving', 'idle', 'blocked', 'stalled', ''])
 
 /** The line over the cards: how many move, how many need the crew's attention, and the nearest ship date. */
 export function summaryHtml(rows) {
-  const live = rows.filter((r) => ACTIVE.has(r.phase || ''))
-  const count = (p) => live.filter((r) => r.phase === p).length
+  const live = rows.filter((r) => !isQuiet(r))
+  const count = (p) => live.filter((r) => r.phase === p && !r.red).length
+  const red = live.filter((r) => r.red).length
   const late = live.filter((r) => r.ship?.overdue).length
   const soon = live.filter((r) => r.ship && !r.ship.overdue).sort((a, b) => a.ship.daysLeft - b.ship.daysLeft)[0]
   const tiles = [
     [count('moving'), 'moving', 'good'], [count('idle'), 'nothing open', count('idle') ? 'bad' : ''],
     [count('blocked'), 'blocked', count('blocked') ? 'bad' : ''], [count('stalled'), 'stalled', count('stalled') ? 'bad' : ''],
     [late, 'past their ship date', late ? 'bad' : ''],
+    ...(red ? [[red, red === 1 ? 'watch check red' : 'watch checks red', 'bad']] : []),
   ]
   return `<div class="st-sum">${tiles.map(([n, w, t]) => `<span class="${t}"><b>${n}</b> ${w}</span>`).join('')}${soon ? `<span>Next to ship: <b>${esc(soon.name)}</b>, ${esc(shortDay(soon.ship.shipBy))}</span>` : ''}</div>`
 }
@@ -112,14 +147,15 @@ export function projectsHtml(data, { now = Date.now() } = {}) {
   const rows = data.rows || []
   const head = `<div class="status-head"><p class="read">Read <b>${esc(when(data.checkedAt || now))}</b> from the jobs, each project's goal and its reader</p>
     <button class="btn" type="button" data-act="status-check">Read again</button></div>`
-  const live = rows.filter((r) => ACTIVE.has(r.phase || ''))
-  const rest = rows.filter((r) => !ACTIVE.has(r.phase || ''))
+  // A watch project whose check fails comes first, flagged; the quiet ones fold away under the worked ones.
+  const live = [...rows.filter((r) => !isQuiet(r) && r.red), ...rows.filter((r) => !isQuiet(r) && !r.red)]
+  const rest = rows.filter(isQuiet)
   const missing = (data.noReader || []).filter((n) => live.some((r) => r.name === n))
   const note = missing.length
     ? `<p class="st-note">No goal reader yet: ${missing.map((n) => esc(n)).join(', ')}. A reader is one script per project that measures its goal (docs/status.md).</p>`
     : ''
   return `${head}${summaryHtml(rows)}${note}<ul class="status-list">${live.map((r) => rowHtml(r, now)).join('')}</ul>${rest.length
-    ? `<details class="st-rest"><summary>Parked and finished: ${rest.length}</summary><ul>${rest.map(quietRow).join('')}</ul></details>` : ''}`
+    ? `<details class="st-rest"><summary>Quiet: ${rest.length} <small>kept, watched, frozen, parked or finished</small></summary><ul>${rest.map((r) => quietRow(r, now)).join('')}</ul></details>` : ''}`
 }
 
 /** The whole page: the crew's blocks with the project rows where they mark them. An older server sends no blocks. */

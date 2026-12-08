@@ -48,7 +48,7 @@ and names the next one to ship. Then one card per project being worked, in the o
 - from its reader, if it has one: what is done, what is left, the single next step and who it waits on;
 - when a job last moved, and when the goal was measured.
 
-Parked and finished projects fold into one line under the cards. A new project shows up by itself the moment it
+Quiet projects (Keep, Watch, Frozen, shelved, parked or finished) fold into "Quiet: N" under the cards, each with its care level and, at Watch, its check's last result; a Watch project whose check is red comes back as the first card (docs/care.md). A new project shows up by itself the moment it
 is in the engine: the jobs, goal and ship date need no reader. The phone app shows the same (`GET /v1/status`). A project with no reader, or whose reader failed, stopped or printed nothing readable, shows
 "not measured" with the reason, and is named under "No reader yet". The cards stack, so the page reads on a phone
 without scrolling sideways.

@@ -37,27 +37,29 @@ test('a shelved bay is dimmed to about 55 percent, covered and shuttered, with i
 const stage = () => ({ scene: new THREE.Scene(), renderer: { toneMappingExposure: 1 }, redraw() {} })
 const bot = (id, project) => ({ id, project, crew: { id, name: id, status: 'running', job: { stage: 'build' } } })
 
-test('the yard redraws a bay when it is shelved or taken off the shelf, and nobody stands in a shelved bay', () => {
+test('the yard moves a shelved bay to the quiet lot, nobody stands in it, and taking it off brings it back', () => {
   const yard = new Yard(stage())
-  const view = { projects: ['Quarry', 'Lantern'], depot: 'Depot', crew: [bot('a', 'Quarry'), bot('b', 'Lantern')], shelved: [] }
+  const view = { projects: ['Quarry', 'Lantern'], depot: 'Depot', crew: [bot('a', 'Quarry'), { ...bot('b', 'Lantern'), crew: { id: 'b', name: 'b', status: 'idle', job: { stage: 'build' } } }], shelved: [] }
   yard.show(view)
   assert.equal(yard.bays.get('Lantern').shelved, false)
+  assert.equal(yard.bays.get('Lantern').zone, 'build')
   const live = yard.bays.get('Lantern').group
   const depot = yard.bays.get('Depot').middle
-  assert.ok(Math.hypot(yard.robots.get('b').pos.x - yard.bays.get('Lantern').middle.x, yard.robots.get('b').pos.z - yard.bays.get('Lantern').middle.z) < 8)
 
   yard.show({ ...view, shelved: ['Lantern'] })
   const bay = yard.bays.get('Lantern')
   assert.equal(bay.shelved, true)
+  assert.equal(bay.zone, 'quiet', 'a shelved project stands in the quiet lot')
   assert.notEqual(bay.group, live, 'the bay was drawn again, shelved')
-  assert.equal(bay.group.userData.shelved, true)
-  assert.equal(yard.bays.get('Quarry').shelved, false, 'only the shelved project changes')
-  assert.ok(Math.hypot(yard.robots.get('b').pos.x - depot.x, yard.robots.get('b').pos.z - depot.z) < 8, 'a bot with a job in a shelved bay waits at the Depot')
+  assert.equal(bay.group.userData.look, 'parked')
+  assert.equal(yard.bays.get('Quarry').zone, 'build', 'only the shelved project changes')
+  assert.ok(Math.hypot(yard.robots.get('b').pos.x - depot.x, yard.robots.get('b').pos.z - depot.z) < 8, 'a bot with no running job in a quiet bay waits at the Depot')
+  assert.ok(yard.lotAnchor, 'the quiet lot has its sign')
 
   const same = bay.group
   yard.show({ ...view, shelved: ['Lantern'] })
   assert.equal(yard.bays.get('Lantern').group, same, 'an unchanged shelf draws nothing again')
   yard.show(view)
-  assert.equal(yard.bays.get('Lantern').shelved, false)
-  assert.equal(yard.bays.get('Lantern').at, bay.at, 'a project keeps its place on and off the shelf')
+  assert.equal(yard.bays.get('Lantern').zone, 'build')
+  assert.equal(yard.lotAnchor, null, 'an empty lot is not drawn')
 })

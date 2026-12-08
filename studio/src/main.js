@@ -99,10 +99,10 @@ async function ask() {
     }
     studio.setView(answer)
     const projects = answer.manager.projects.map((p) => p.name)
-    const key = JSON.stringify([projects, answer.depot, answer.shelved || [], answer.threads.map((t) => [t.id, t.project, t.crew?.status, t.crew?.job?.stage, t.crew?.look, t.crew?.alsoIn])])
+    const key = JSON.stringify([projects, answer.depot, answer.shelved || [], answer.standing || [], answer.threads.map((t) => [t.id, t.project, t.crew?.status, t.crew?.job?.stage, t.crew?.look, t.crew?.alsoIn])])
     if (key !== lastKey) {
       lastKey = key
-      const moved = yard.show({ projects, depot: answer.depot, crew: answer.threads, shelved: answer.shelved })
+      const moved = yard.show({ projects, depot: answer.depot, crew: answer.threads, shelved: answer.shelved, standing: answer.standing })
       if (moved || !framed) {
         // The first picture with the yard in it is marked, so how soon the map shows can be measured.
         if (!framed) {
@@ -147,7 +147,7 @@ const screenOf = (agent, lift = 0.95) => {
 }
 stage.drawn.add(() => {
   if (!studio.on) return
-  studio.placeBoards(yard.plotOrder, (p) => stage.toPage(p), yard.gateAnchor)
+  studio.placeBoards(yard.plotOrder, (p) => stage.toPage(p), yard.gateAnchor, yard.lotAnchor)
   studio.placeTags(yard.agents, screenOf)
 })
 
