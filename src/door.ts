@@ -9,7 +9,7 @@
 import { pairOpen, pairRequest, signHeaders, wirePath } from './sign.ts';
 
 /** The app's version, as in app.json. A test keeps the two the same. */
-export const APP_VERSION = '1.19.0';
+export const APP_VERSION = '1.19.1';
 export const APP_HEADER = 'X-Botyard-App';
 
 /** What the app holds of a pairing: its key, its id at the door, and what the door said it can do. */
