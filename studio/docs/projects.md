@@ -1,6 +1,6 @@
 # Projects
 
-A project is a short name, what it is for (its goal, in the description: see [care.md](care.md) for the
+A project is a short name, what it is for (its goal, in the description: see [care.md](../../docs/care.md) for the
 marks), and one or more folders on this computer. Its jobs are cut from those folders.
 
 ## A name is short
