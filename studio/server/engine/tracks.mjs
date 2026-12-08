@@ -1201,7 +1201,7 @@ export function baseOf(store, tripId, stepId) {
 /**
  * How often a step was tried toward the cap on tries. A ruling that decided (a verdict of its own, not a failed script or a
  * cancelled job) opens a new budget: its plan is a fresh start, so the rounds before it do not count against it. Without this a
- * trip whose builds were cancelled five times stayed stuck after Gideon's ruling had named what to do.
+ * trip whose builds were cancelled five times stayed stuck after the ruling had named what to do.
  */
 function triesOf(store, trip, version, stepId) {
   const rulings = new Set(version.steps.filter((s) => s.ruling).map((s) => s.id))
