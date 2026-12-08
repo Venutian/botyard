@@ -12,6 +12,7 @@
  * the editor is given only what its form shows, and a variable's value never leaves this file: the
  * page sees its name and the word "set".
  */
+import { nameProblem, shortName } from '../engine/project-names.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +20,7 @@ import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { EngineError as Refusal, call, companyId, crewOf, engineBase, orElse, refOf } from './engine.mjs'
 import { forgetReads } from './crew.mjs'
+import { guardFolder, readGuard, writeGuard } from './guard.mjs'
 import * as homes from './home.mjs'
 import { devicesFile, readDevices } from './devices.mjs'
 import { modelLabel } from './models.mjs'
@@ -610,10 +612,10 @@ async function cloned(address, name, { git = runGit, projects = projectsFolder()
   return { dir, url }
 }
 
+/** A project's name as given, checked against the short-name rule (engine/project-names.mjs) with a name to try. */
 const projectName = (value) => {
   const name = text(value, MAX_NAME + 1)
-  if (!name) throw new Refusal(400, 'A project needs a name')
-  if (name.length > MAX_NAME) throw new Refusal(400, `Names are limited to ${MAX_NAME} characters`)
+  if (nameProblem(name)) throw new Refusal(400, nameProblem(name))
   return name
 }
 
@@ -626,13 +628,14 @@ const projectPath = (projectId) => {
 export async function addProject({ name, folder, repo, init = false } = {}, options = {}) {
   // An address is judged before anything else is asked: a line that is not one never reaches git.
   if (text(repo, 500) && (!REPO_ADDRESS.test(text(repo, 500)) || text(repo, 500).includes('..'))) throw new Refusal(400, 'Give the repository\'s address, like https://github.com/you/shop')
-  const title = projectName(name || (repo ? repoName(String(repo)) : folder ? path.basename(String(folder).replace(/\/+$/, '')) : ''))
+  // A name not given is made short from the repository or folder: voice-ai-agency-for-home-services → Voice AI.
+  const title = projectName(text(name, MAX_NAME + 1) || shortName(repo ? repoName(String(repo)) : folder ? path.basename(String(folder).replace(/\/+$/, '')) : ''))
   const id = await companyId(options)
   const projects = await call(`/companies/${id}/projects`, options)
   if (projects.some((p) => !p.archivedAt && String(p.name).toLowerCase() === title.toLowerCase())) throw new Refusal(409, `There is already a project called ${title}`)
   let workspace
   if (text(repo, 500)) {
-    const copy = await cloned(repo, title, options)
+    const copy = await cloned(repo, text(name, MAX_NAME + 1), options)
     workspace = { cwd: copy.dir, repoUrl: copy.url }
   } else {
     const dir = await checkedFolder(folder, { init, git: options.git })
@@ -652,8 +655,20 @@ export async function renameProject(projectId, name, options = {}) {
   const projects = await call(`/companies/${id}/projects`, options)
   if (projects.some((p) => p.id !== projectId && !p.archivedAt && String(p.name).toLowerCase() === title.toLowerCase())) throw new Refusal(409, `There is already a project called ${title}`)
   await call(where, { ...options, method: 'PATCH', body: { name: title } })
+  // The owner's ranking and shelf name projects: the new name takes the old one's place, so a rename never drops a rank.
+  const before = projects.find((p) => p.id === projectId)?.name
+  if (before && before !== title) renameInRanking(before, title, options.guardDir || guardFolder())
   forgetReads()
   return { ok: true, name: title }
+}
+
+/** A project's old name replaced by its new one in the ranking and on the shelf; nothing is written when neither names it. */
+export function renameInRanking(from, to, folder) {
+  const now = readGuard(folder)
+  const swap = (list) => list.map((n) => (n === from ? to : n)).filter((n, i, all) => all.indexOf(n) === i)
+  if (!now.ranked.includes(from) && !now.shelved.includes(from)) return false
+  writeGuard(folder, { ranked: swap(now.ranked), shelved: swap(now.shelved) })
+  return true
 }
 
 /** Point a project at another folder on this computer: its main folder, where new jobs branch from. */

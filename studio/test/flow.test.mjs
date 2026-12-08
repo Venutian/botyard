@@ -38,7 +38,7 @@ async function yard() {
   }
 }
 const read = (y) => async () => (await studioSummary({ fetcher: y.fetcher })).needsYou
-const flowOf = (y, window = '24h') => crewFlow({ window, fetcher: y.fetcher, folder: path.join(y.dataDir, 'crew'), guard: { ranked: ['Tide Tables'], shelved: ['Lighthouse Site'] }, rested: {}, needs: read(y) })
+const flowOf = (y, window = '24h') => crewFlow({ window, fetcher: y.fetcher, folder: path.join(y.dataDir, 'crew'), guard: { ranked: ['Tide Tables'], shelved: ['Studio Site'] }, rested: {}, needs: read(y) })
 
 test('the flow of the sample yard: the owner, every bot, the scripts, typed lines between them, and the lanes in work order', async (t) => {
   const y = await yard()
@@ -66,10 +66,12 @@ test('the flow of the sample yard: the owner, every bot, the scripts, typed line
       assert.notEqual(e.from, e.to)
       assert.ok(e.count >= 1 && e.messages.length >= 1 && e.messages.length <= 5)
     }
-    // Lanes: the owner's order first, shelved projects left out.
+    // Lanes: the owner's order first; a shelved project is a quiet lane with no rank, after the build ones.
     assert.equal(flow.lanes[0].name, 'Tide Tables')
-    assert.ok(!flow.lanes.some((l) => l.name === 'Lighthouse Site'))
-    assert.deepEqual(flow.lanes.map((l) => l.rank), flow.lanes.map((_, i) => i + 1))
+    const shelf = flow.lanes.find((l) => l.name === 'Studio Site')
+    assert.ok(shelf.quiet && shelf.state === 'shelved' && shelf.rank === 0)
+    const worked = flow.lanes.filter((l) => !l.quiet)
+    assert.deepEqual(worked.map((l) => l.rank), worked.map((_, i) => i + 1))
   }
   const week = await flowOf(y, '7d')
   const kinds = new Set(week.edges.map((e) => e.kind))

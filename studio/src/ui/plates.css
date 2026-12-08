@@ -758,12 +758,31 @@
   display: inline-flex;
   align-items: center;
 }
-/* A bay too small on the page to carry words keeps its sign and only what waits for the owner. */
-.hud.studio .studio-tags .bay.far .t:not(.you):not(.shelved) { display: none; }
-/* A shelved project: its sign is kept legible (light name on the dark plate, 12:1) with a dashed edge and a small SHELVED tag (7:1). */
-.hud.studio .studio-tags .bay.shelved .name { color: #e8ebef; border-style: dashed; border-color: #6b727d; }
-.hud.studio .studio-tags .bay.shelved .name i { background: repeating-linear-gradient(-45deg, #5b616b 0 3px, #2a2e35 3px 6px); }
-.hud.studio .studio-tags .bay .t.shelved { background: #4a505a; color: #ffffff; border-color: #05070a; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; }
+/* A bay too small on the page to carry words keeps its sign, its quiet tag and only what waits for the owner. */
+.hud.studio .studio-tags .bay.far .t:not(.you):not(.q) { display: none; }
+/* A quiet bay (keep, watch, frozen, parked): its sign stays legible (light name on the dark plate, 12:1) with a dashed
+   edge, and a small tag in capitals says which (each 7:1 or better). */
+.hud.studio .studio-tags .bay.quiet .name { color: #e8ebef; border-style: dashed; border-color: #6b727d; box-shadow: 0 2px 0 #05070a; }
+.hud.studio .studio-tags .bay.quiet .name i { background: repeating-linear-gradient(-45deg, #5b616b 0 3px, #2a2e35 3px 6px); }
+.hud.studio .studio-tags .bay.quiet.look-watch .name i { background: #3fd1b0; }
+.hud.studio .studio-tags .bay.quiet.red .name { border-color: var(--red-paint); border-style: solid; }
+.hud.studio .studio-tags .bay.quiet.red .name i { background: #ff4d3d; }
+.hud.studio .studio-tags .bay .t.q { color: #ffffff; border-color: #05070a; font-size: 11.5px; font-weight: 700; letter-spacing: 0.1em; }
+.hud.studio .studio-tags .bay .t.q.parked { background: #4a505a; }
+.hud.studio .studio-tags .bay .t.q.keep { background: #3d4a5c; }
+.hud.studio .studio-tags .bay .t.q.watch { background: #0f6b58; }
+.hud.studio .studio-tags .bay .t.q.frozen { background: #dcebf5; color: #17384f; }
+.hud.studio .studio-tags .bay .t.q.red { background: #b3261e; }
+/* The quiet lot's sign: a plain plate, and a key to the looks under it. */
+.hud.studio .studio-tags .bay .name.lot { gap: 7px; padding: 4px 11px 5px; background: #2a2f37; color: #e8ebef; border-style: dashed; border-color: #8a919c; cursor: help; font-size: 17px; }
+.hud.studio .studio-tags .bay .name.lot small { font: 700 12px/1 var(--body); padding: 2px 6px; border-radius: 9px; background: #4a505a; letter-spacing: 0; }
+.hud.studio .studio-tags .bay .tags.legend { flex-wrap: wrap; justify-content: center; max-width: 260px; }
+.hud.studio .studio-tags .bay .t.key { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; background: rgba(238, 240, 242, 0.94); pointer-events: auto; cursor: help; }
+.hud.studio .studio-tags .bay .t.key i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #05070a; }
+.hud.studio .studio-tags .bay .t.key.k-watch i { background: conic-gradient(#3fd1b0 0 25%, #1c5a4c 25% 100%); border-radius: 50%; }
+.hud.studio .studio-tags .bay .t.key.k-keep i { background: #6f7a8a; }
+.hud.studio .studio-tags .bay .t.key.k-frozen i { background: #d6e6f2; }
+.hud.studio .studio-tags .bay .t.key.k-parked i { background: repeating-linear-gradient(-45deg, #8a8f97 0 2px, #4a505a 2px 4px); }
 .hud.studio .studio-tags .bay.far .name { font-size: 15px; padding: 3px 8px 4px 4px; }
 .hud.studio .studio-tags .bay.far .name i { width: 11px; height: 14px; }
 

@@ -19,6 +19,10 @@ import { execFile } from 'node:child_process'
 import { places } from './home.mjs'
 import { readGoal, shipStanding } from './goal.mjs'
 import { call, companyId } from './engine.mjs'
+import { guardFolder, readGuard } from './guard.mjs'
+import { readWatch, standingOf } from './standing.mjs'
+
+const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]))
 
 /** How often the readers are run again: a page left open asks at most this often. */
 const FRESH_MS = 60_000
@@ -149,7 +153,7 @@ export function phaseOf({ status = '', pausedAt = null } = {}, goal = {}, jobs =
 }
 
 /** One project's row, from what its reader printed. Percent stays null when nothing measured it. */
-export function statusRow({ name = '', rank = 0, description = '', project = {}, jobs = null, now = Date.now() }, read) {
+export function statusRow({ name = '', rank = 0, description = '', project = {}, jobs = null, now = Date.now(), shelved = [], watch = {} }, read) {
   const goal = readGoal(description)
   const ship = shipStanding(goal, new Date(now))
   const data = read?.ok ? read.data || {} : {}
@@ -173,20 +177,24 @@ export function statusRow({ name = '', rank = 0, description = '', project = {},
     jobs: jobs || null,
     phase: jobs ? phaseOf(project, goal, jobs) : '',
     pace: jobs ? paceOf(jobs, ship) : null,
+    // Its care level and whether it sits with the quiet ones (lib/standing.mjs); a red watch check brings it back up.
+    ...pick(standingOf({ ...project, name, description }, { shelved, watch }), ['care', 'every', 'state', 'quiet', 'red', 'watch']),
   }
+  // A project the jobs show parked or finished is quiet too, as it was before care levels.
+  if (!row.red && (row.phase === 'parked' || row.phase === 'finished')) row.quiet = true
   if (!read?.ok) Object.assign(row, { percent: null, why: read?.why || 'no reader' })
   else if (row.percent === null) row.why = 'its reader did not say a percent'
   return row
 }
 
 /** Every project's row, in the order given (the owner's ranking), each with its reader run once. */
-export async function statusRows(projects, { dir = readersDir(), now = Date.now(), issues = null, bots = new Map() } = {}) {
+export async function statusRows(projects, { dir = readersDir(), now = Date.now(), issues = null, bots = new Map(), shelved = [], watch = {} } = {}) {
   const live = (Array.isArray(projects) ? projects : []).filter((p) => p?.name && !p.archivedAt)
   return Promise.all(live.map(async (p, rank) => {
     const file = readerFile(dir, p.name, repoOf(p))
     const read = file ? await runReader(file, { project: p.name, doneWhen: readGoal(p.description || '').doneWhen }) : { ok: false, why: 'no reader' }
     const jobs = issues ? jobsOf(issues, p.id, { bots, now }) : null
-    return statusRow({ name: p.name, rank, description: p.description || '', project: p, jobs, now }, read)
+    return statusRow({ name: p.name, rank, description: p.description || '', project: p, jobs, now, shelved, watch }, read)
   }))
 }
 
@@ -210,7 +218,7 @@ export async function statusView({ force = false, now = Date.now() } = {}) {
   const projects = id ? await call(`/companies/${id}/projects`).catch(() => []) : []
   // The rows still come when the job lists do not answer: each then says its jobs were not read.
   const read = id ? await engineJobs(id, now).catch(() => null) : null
-  const rows = await statusRows(projects, { now, issues: read?.issues || null, bots: read?.bots })
+  const rows = await statusRows(projects, { now, issues: read?.issues || null, bots: read?.bots, shelved: readGuard(guardFolder()).shelved, watch: readWatch() })
   const view = { rows, readers: process.env.BOTYARD_DEMO ? 'status' : readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
   // A yard with no project yet (or an engine not answering) is not remembered: the next ask reads again.
   if (rows.length) cached = { at: now, view }

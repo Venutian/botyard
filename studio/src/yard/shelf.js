@@ -33,3 +33,34 @@ export function dimColours(geometry) {
   colours.needsUpdate = true
   return geometry
 }
+
+/**
+ * How each quiet look tints a bay: how much light and colour it keeps, and a colour it is blended toward (frost for a
+ * frozen bay). A build bay is drawn as it is.
+ */
+export const LOOK_TINT = {
+  build: null,
+  watch: { light: 0.92, colour: 0.8 },
+  keep: { light: 0.62, colour: 0.55 },
+  frozen: { light: 0.9, colour: 0.3, toward: '#c9dceb', share: 0.45 },
+  parked: { light: SHELF_LIGHT, colour: 0.12 },
+}
+
+/** A welded geometry's vertex colours tinted for a look, in place. */
+export function tintColours(geometry, look) {
+  const t = LOOK_TINT[look]
+  if (!t) return geometry
+  const colours = geometry.attributes.color
+  const c = new THREE.Color()
+  const frost = t.toward ? new THREE.Color(t.toward) : null
+  const hsl = {}
+  for (let i = 0; i < colours.count; i++) {
+    c.setRGB(colours.getX(i), colours.getY(i), colours.getZ(i), THREE.LinearSRGBColorSpace)
+    c.getHSL(hsl, THREE.SRGBColorSpace)
+    c.setHSL(hsl.h, hsl.s * t.colour, hsl.l * t.light, THREE.SRGBColorSpace)
+    if (frost) c.lerp(frost, t.share)
+    colours.setXYZ(i, c.r, c.g, c.b)
+  }
+  colours.needsUpdate = true
+  return geometry
+}

@@ -18,7 +18,7 @@ import { Button, Chips, GlassButton, Group, Hinted, Label, Sign, styles as kit, 
 import { Tag } from '../ui/page';
 import { clock } from '../ui/time';
 import { NeedsYouCard } from './Studio';
-import { UpdateOffer } from './Update';
+import { checkForUpdate, UpdateOffer } from './Update';
 import { TrayBar } from './Tray';
 
 const REFRESH_MS = 15_000;
@@ -240,6 +240,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
 
   const refresh = async () => {
     setRefreshing(true);
+    checkForUpdate();
     await load();
     setRefreshing(false);
   };

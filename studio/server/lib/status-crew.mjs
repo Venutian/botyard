@@ -296,6 +296,19 @@ const MAX_PHONE_BLOCKS = 60
 
 const PHASE_WORD = { moving: 'Moving', idle: 'Nothing open', blocked: 'Blocked', stalled: 'Stalled', parked: 'Parked', finished: 'Finished' }
 const QUIET_PHASE = new Set(['parked', 'finished'])
+const CARE_WORD = { build: 'Build', keep: 'Keep', watch: 'Watch', frozen: 'Frozen' }
+const STATE_WORD = { shelved: 'On the shelf', parked: 'Parked', finished: 'Finished' }
+/** Quiet from the server's standing (lib/standing.mjs), or for a row without it, parked and finished. */
+const quietRow = (r) => (typeof r.quiet === 'boolean' ? r.quiet : QUIET_PHASE.has(r.phase))
+/** What the watch script last found, in a few words; '' when the project is not at watch. */
+export function watchWords(r, now = Date.now()) {
+  const w = r.watch
+  if (r.care !== 'watch' || !w) return ''
+  if (w.none) return 'no check set'
+  if (w.ok === null) return 'not checked yet'
+  const when = w.at ? `, ${ago(w.at, now)}` : ''
+  return w.ok ? `checks pass${when}` : `check red: ${w.red.join(', ')}${when}`
+}
 const shipWords = (ship) => (!ship ? 'No ship date' : ship.overdue ? `${-ship.daysLeft} days late (${ship.shipBy})` : `Ships ${ship.shipBy}, ${ship.daysLeft} days left`)
 const jobRows = (list) => (list || []).slice(0, 6).map((j) => ({ title: plain(`${j.ref} ${j.title}`, 110), right: plain(j.bot || '', 30) }))
 
@@ -303,24 +316,28 @@ const jobRows = (list) => (list || []).slice(0, 6).map((j) => ({ title: plain(`$
  * The project rows (lib/status.mjs) as the phone's blocks: the same as the PC's cards. One bar each (the goal's
  * percent when a reader measures it), then a fold per project with where it is heading, its pace and its jobs.
  */
-export function projectBlocks(view) {
+export function projectBlocks(view, { now = Date.now() } = {}) {
   const rows = Array.isArray(view?.rows) ? view.rows : []
   const out = [{ kind: 'heading', text: 'Projects' }]
   if (!rows.length) return [...out, { kind: 'text', text: 'No project yet.', quiet: true }]
-  const live = rows.filter((r) => !QUIET_PHASE.has(r.phase))
-  const rest = rows.filter((r) => QUIET_PHASE.has(r.phase))
-  const bad = live.filter((r) => ['idle', 'blocked', 'stalled'].includes(r.phase) || r.ship?.overdue)
+  // A watch project whose check fails comes first; the quiet ones fold away at the bottom.
+  const live = [...rows.filter((r) => !quietRow(r) && r.red), ...rows.filter((r) => !quietRow(r) && !r.red)]
+  const rest = rows.filter(quietRow)
+  const red = live.filter((r) => r.red)
+  if (red.length) out.push({ kind: 'text', tone: 'bad', text: plain(`Watch check red: ${red.map((r) => `${r.name} (${(r.watch?.red || []).join(', ')})`).join(', ')}`, 300) })
+  const bad = live.filter((r) => !r.red && (['idle', 'blocked', 'stalled'].includes(r.phase) || r.ship?.overdue))
   if (bad.length) out.push({ kind: 'text', tone: 'bad', text: plain(`Needs the crew: ${bad.map((r) => `${r.name} (${(PHASE_WORD[r.phase] || '').toLowerCase()}${r.ship?.overdue ? ', late' : ''})`).join(', ')}`, 300) })
   out.push({ kind: 'bars', items: live.slice(0, 40).map((r) => ({
     label: plain(r.name, 60),
     value: r.percent ?? 0, mark: 100,
     shown: r.percent === null ? (PHASE_WORD[r.phase] || 'not measured') : `${r.percent}%`,
-    note: plain(r.pace?.word && r.ship ? `${shipWords(r.ship)}, ${r.pace.word}` : r.pace?.text || shipWords(r.ship), 80),
-    tone: ['idle', 'blocked', 'stalled'].includes(r.phase) || r.ship?.overdue ? 'bad' : r.percent === null ? 'warn' : r.percent >= 100 ? 'good' : '',
+    note: plain(r.red ? `Watch: ${watchWords(r, now)}` : r.pace?.word && r.ship ? `${shipWords(r.ship)}, ${r.pace.word}` : r.pace?.text || shipWords(r.ship), 80),
+    tone: r.red || ['idle', 'blocked', 'stalled'].includes(r.phase) || r.ship?.overdue ? 'bad' : r.percent === null ? 'warn' : r.percent >= 100 ? 'good' : '',
   })) })
   for (const r of live.slice(0, 20)) {
     const j = r.jobs
-    out.push({ kind: 'fold', title: plain(`${r.name}: ${PHASE_WORD[r.phase] || 'where it is'}`, 80), blocks: [
+    out.push({ kind: 'fold', title: plain(`${r.name}: ${r.red ? 'watch check red' : PHASE_WORD[r.phase] || 'where it is'}`, 80), blocks: [
+      ...(r.care ? [{ kind: 'text', quiet: true, text: plain(`Care: ${CARE_WORD[r.care] || r.care}${r.care === 'watch' ? `, ${watchWords(r, now)}` : ''}`, 160), tone: r.red ? 'bad' : undefined }] : []),
       { kind: 'text', text: plain(r.goal ? `Heading to: ${r.goal}` : 'No goal set', 300) },
       { kind: 'text', text: plain(`${shipWords(r.ship)}. ${r.percent === null ? `Goal not measured: ${r.why || 'no reader'}` : `${r.percent}% of the goal${r.percentHow ? ` (${r.percentHow})` : ''}`}`, 240), quiet: true },
       ...(r.pace ? [{ kind: 'text', text: plain(r.pace.text, 200), tone: r.pace.tone || undefined }] : []),
@@ -338,14 +355,20 @@ export function projectBlocks(view) {
       ...(r.doneWhen ? [{ kind: 'text', quiet: true, text: plain(`Done when: ${r.doneWhen}`, 600) }] : []),
     ] })
   }
-  if (rest.length) out.push({ kind: 'fold', title: `Parked and finished: ${rest.length}`, blocks: [{ kind: 'rows', items: rest.map((r) => ({ title: plain(r.name, 60), detail: plain(r.goal || '', 120), right: PHASE_WORD[r.phase] || '' })) }] })
+  if (rest.length) {
+    out.push({ kind: 'fold', title: `Quiet: ${rest.length}`, blocks: [{ kind: 'rows', items: rest.map((r) => {
+      const level = r.care && r.care !== 'build' ? CARE_WORD[r.care] : STATE_WORD[r.state] || PHASE_WORD[r.phase] || ''
+      const check = watchWords(r, now)
+      return { title: plain(r.name, 60), detail: plain(check ? `${check[0].toUpperCase()}${check.slice(1)}${r.goal ? `. ${r.goal}` : ''}` : r.goal || '', 120), right: plain(level, 24), tone: r.watch?.none ? 'warn' : undefined }
+    }) }] })
+  }
   return out
 }
 
 /** The whole Status page for the phone app: the crew's blocks with the projects where they mark them. */
 export function statusPhone(view, blocks, { now = Date.now() } = {}) {
   const out = []
-  for (const b of Array.isArray(blocks) ? blocks : []) out.push(...(b?.kind === 'projects' ? projectBlocks(view) : [b]))
+  for (const b of Array.isArray(blocks) ? blocks : []) out.push(...(b?.kind === 'projects' ? projectBlocks(view, { now }) : [b]))
   return {
     title: 'Status',
     note: plain(view?.checkedAt ? `Projects read ${ago(view.checkedAt, now)}` : '', 60),

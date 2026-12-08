@@ -25,6 +25,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** A repository set to the yard's identity, with worktree config on and one job worktree. */
 function repoWithWorktree(base = os.tmpdir()) {
+  // A fresh machine (a CI runner) may have no ~/.cache yet.
+  fs.mkdirSync(base, { recursive: true })
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, 'git-identity-')))
   const repo = path.join(dir, 'game')
   fs.mkdirSync(repo)

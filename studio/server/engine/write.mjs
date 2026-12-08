@@ -10,6 +10,7 @@ import { ownerOnly } from './caller.mjs'
 import { DECISION_KINDS, askText, isCardKind, kindId, ownerOf } from './card-kind.mjs'
 import { answerByRule, ruleFromAnswer, ruleView, saveRule } from './card-rules.mjs'
 import { guardCare, guardJob } from './guard.mjs'
+import { rootOfJob, workspaceOfJob } from './projects.mjs'
 
 export class Refused extends Error {
   constructor(status, message) {
@@ -133,6 +134,8 @@ export function createJob(store, companyId, body = {}, { now = Date.now(), actor
   const asked = body.baseRef ?? body.executionWorkspaceSettings?.workspaceStrategy?.baseRef ?? null
   if (asked !== null && (typeof asked !== 'string' || !/^[\w][\w./-]{0,199}$/.test(asked))) throw new Refused(400, 'The commit or branch to start from is written as git names it')
   const startFrom = asked || null
+  // Which of the project's folders the job is cut from: the one it names, its parent's, else the primary one.
+  const projectWorkspaceId = workspaceOfJob(store, body.projectId || null, body, body.parentId ? jobOf(store, body.parentId) : null)
   guardCare(store, body, actor)
   guardJob(store, companyId, body, actor, now)
   const job = store.tx(() => {
@@ -143,7 +146,7 @@ export function createJob(store, companyId, body = {}, { now = Date.now(), actor
       assigneeAgentId: body.assigneeAgentId || null, assigneeUserId: null,
       createdByAgentId: actor?.agent || null, createdByUserId: actor?.agent ? null : actor?.user || 'local-board',
       ...code, originKind: actor?.agent ? 'agent' : 'manual', originRunId: actor?.run || null,
-      assigneeAdapterOverrides: body.assigneeAdapterOverrides || null, executionWorkspaceId: null, startFrom,
+      assigneeAdapterOverrides: body.assigneeAdapterOverrides || null, executionWorkspaceId: null, startFrom, projectWorkspaceId,
       conversationAgentId: null, conversationUserId: null, conversationState: null, hiddenAt: null,
       blockedBy: [], blocks: [], labels: [], labelIds: [],
       startedAt: null, completedAt: status === 'done' ? iso(now) : null, cancelledAt: status === 'cancelled' ? iso(now) : null,
@@ -169,7 +172,14 @@ export function patchJob(store, id, body = {}, { now = Date.now(), actor } = {})
   // A job moved to another project leaves its old worktree behind: its execution workspace is
   // cleared, so the next run cuts a fresh worktree in the new project's repo, from the job's
   // startFrom. Not while a run is going on it.
-  if (body.projectId !== undefined && body.projectId !== job.projectId) {
+  // A job may name another of its project's folders (or its new project's); moving it without one puts it on the primary.
+  if (body.projectId !== undefined || body.projectWorkspaceId !== undefined || body.workspace !== undefined) {
+    const named = body.projectWorkspaceId !== undefined || body.workspace !== undefined
+    next.projectWorkspaceId = named || next.projectId !== job.projectId ? workspaceOfJob(store, next.projectId, named ? body : {}) : job.projectWorkspaceId || null
+  }
+  // A job whose folder changes (a move to another project, or to another of its folders) leaves its old worktree
+  // behind; one that lands on the same folder (two projects merged) keeps it. Not while a run is going on it.
+  if (rootOfJob(store, next) !== rootOfJob(store, job)) {
     const active = store.objects("SELECT raw FROM runs WHERE job_id = ? AND status IN ('running', 'queued')", job.id)
     if (!active.length) next.executionWorkspaceId = null
   }

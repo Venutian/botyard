@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { Kit, painted, lit } from '../robots/kit.js'
 import { BAY_RADIUS, cornersOf } from './layout.js'
-import { dimColours } from './shelf.js'
+import { tintColours } from './shelf.js'
 
 /**
  * A bay: a six-sided concrete pad with a broad stripe of its project's paint round the edge, a
@@ -22,13 +22,23 @@ const CRATES = ['#2f6fb5', '#b5482f', '#3f8f5f', '#c9a227']
 /** The bay's top face: what robots stand on. */
 export const DECK_TOP = DECK
 
+/** The watch beacon's light: sea-green while its check passes, red when it fails. */
+export const BEACON = { ok: '#3fd1b0', red: '#ff4d3d' }
+
 /**
- * A shelved project's bay is drawn shut up: its ground and walls dimmed, a tarpaulin with hazard
- * straps over the post, a shuttered door with a padlock, and no lamp lit.
- * @param {{ name: string, paint: string, concrete: string, depot?: boolean, shelved?: boolean }} bay
+ * A bay, drawn in its project's look (lib/standing.mjs):
+ * - build: as it is, its lamp lit;
+ * - watch: a touch dimmer, a beacon on its post and a light sweeping slowly round the pad (`userData.sweep`), red
+ *   when its check fails;
+ * - keep: lights low, lamp off, still;
+ * - frozen: frosted over, a pale tarpaulin over the post, lamp off, still;
+ * - parked (shelved, paused or finished): greyed, shuttered with a padlock, lamp off.
+ * `shelved: true` is the old word for parked.
+ * @param {{ name: string, paint: string, concrete: string, depot?: boolean, look?: string, red?: boolean, shelved?: boolean }} bay
  * @returns {THREE.Group} at the bay's middle, with `userData.dispose`
  */
-export function buildBay({ paint, concrete, depot = false, shelved = false }) {
+export function buildBay({ paint, concrete, depot = false, shelved = false, look = shelved ? 'parked' : 'build', red = false }) {
+  if (depot) look = 'build'
   const kit = new Kit()
   const glow = new Kit()
   glow.joint = kit.joint
@@ -61,39 +71,84 @@ export function buildBay({ paint, concrete, depot = false, shelved = false }) {
   kit.rod(0.22, 0.28, 1.5, STEEL, [0, DECK + 0.87, 0], null, 10)
   kit.box(0.5, 0.24, 0.5, INK, [0, DECK + 1.7, 0])
   kit.box(0.6, 0.08, 0.6, paint, [0, DECK + 1.86, 0])
-  glow.box(0.38, 0.06, 0.04, depot ? '#f2f4f6' : paint, [0, DECK + 1.68, 0.26])
+  const beacon = red ? BEACON.red : BEACON.ok
+  if (look === 'watch') {
+    // The beacon: a short mast on the post with a lamp at its top.
+    kit.rod(0.07, 0.07, 0.9, STEEL_DARK, [0, DECK + 2.35, 0], null, 6)
+    kit.rod(0.2, 0.2, 0.08, INK, [0, DECK + 2.82, 0], null, 10)
+    glow.rod(0.16, 0.16, 0.3, beacon, [0, DECK + 3.0, 0], null, 10)
+  }
+  const lamp = look === 'build' || look === 'watch'
+  glow.box(0.38, 0.06, 0.04, depot ? '#f2f4f6' : look === 'watch' ? beacon : paint, [0, DECK + 1.68, 0.26])
   const group = new THREE.Group()
-  const base = kit.weld()
-  const mesh = new THREE.Mesh(shelved ? dimColours(base) : base, painted())
+  const mesh = new THREE.Mesh(tintColours(kit.weld(), look), painted())
   mesh.receiveShadow = mesh.castShadow = true
   group.add(mesh)
-  if (shelved) {
-    group.add(shelvedCover())
-    glow.weld().dispose()
-  } else group.add(new THREE.Mesh(glow.weld(), lit()))
-  group.userData.shelved = shelved
-  group.userData.dispose = () => group.traverse((o) => { if (o.isMesh) o.geometry.dispose() })
+  if (lamp) group.add(new THREE.Mesh(glow.weld(), lit()))
+  else glow.weld().dispose()
+  if (look === 'frozen') group.add(cover({ tarp: '#a9c2d3', strap: '#eef5fa', lock: false }))
+  if (look === 'parked') group.add(cover({ tarp: null, strap: null, lock: true }))
+  if (look === 'watch') {
+    const sweep = sweepMesh(beacon)
+    group.add(sweep)
+    group.userData.sweep = sweep
+  }
+  group.userData.look = look
+  group.userData.red = red
+  group.userData.shelved = look === 'parked'
+  group.userData.dispose = () => group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); if (o.userData.own) o.material.dispose() } })
   return group
 }
 
-/** What shuts a shelved bay up: a tarpaulin over the post, shutters at the back and a padlock on them. Not dimmed: it is already dull. */
-function shelvedCover() {
-  const kit = new Kit()
-  const TARP = '#56635c', STRAP = '#b8962a', SLAT = '#2c3037'
-  const high = 2.5, foot = 5.5, top = 1.0, run = (foot - top) / 2
-  // The tarpaulin: a low tent over the charging post, hazard straps across it as a hatch.
-  kit.slab(foot, top, high, 5.5, TARP, [0, DECK, 0])
-  const slope = Math.atan2(high, run)
-  const strap = Math.hypot(run, high)
-  for (const z of [-1.8, 0, 1.8]) {
-    for (const s of [-1, 1]) kit.box(strap, 0.07, 0.36, STRAP, [s * ((foot + top) / 4 + 0.03), DECK + high / 2 + 0.04, z], [0, 0, -s * slope])
+/**
+ * The watch light: a soft wedge of the beacon's colour lying on the pad, a quarter turn wide, fading toward its edge
+ * and its rim. Turned round the post by the yard, a little at a time.
+ */
+function sweepMesh(colour) {
+  const reach = BAY_RADIUS - 0.9
+  const geometry = new THREE.CircleGeometry(reach, 40, -Math.PI / 4, Math.PI / 2).rotateX(-Math.PI / 2)
+  // Brightest at the leading edge and near the post, gone at the trailing edge: a sweep, not a slice.
+  const p = geometry.attributes.position
+  const alpha = new Float32Array(p.count * 3)
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i)
+    const r = Math.hypot(x, z) / reach
+    const turn = r ? (Math.atan2(-z, x) + Math.PI / 4) / (Math.PI / 2) : 0.5
+    const a = Math.max(0, Math.min(1, turn)) ** 2.4 * (1 - r * 0.6)
+    alpha[i * 3] = alpha[i * 3 + 1] = alpha[i * 3 + 2] = a
   }
-  // The shutter at the back: a steel panel with slats, and a padlock hung on it.
-  const back = -6, mid = DECK + 1.1
-  kit.box(4.4, 2.2, 0.4, '#3b4047', [0, mid, back])
-  for (let k = 0; k < 7; k++) kit.box(4.3, 0.1, 0.5, SLAT, [0, DECK + 0.25 + k * 0.3, back + 0.02])
-  kit.box(0.5, 0.42, 0.22, '#c9a227', [0, mid, back + 0.32])
-  kit.ring(0.17, 0.05, '#c9a227', [0, mid + 0.3, back + 0.32], [Math.PI / 2, 0, 0])
+  geometry.setAttribute('color', new THREE.BufferAttribute(alpha, 3))
+  const material = new THREE.MeshBasicMaterial({ color: colour, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.position.y = DECK + 0.03
+  mesh.renderOrder = 2
+  mesh.userData.own = true
+  return mesh
+}
+
+/**
+ * What covers a quiet bay: a tarpaulin with straps over the post (a frozen bay's is pale with frost), and shutters at
+ * the back with a padlock (a parked bay's). Not tinted: its own colours are already dull.
+ */
+function cover({ tarp, strap, lock }) {
+  const kit = new Kit()
+  const SLAT = '#2c3037'
+  if (tarp) {
+    const high = 2.5, foot = 5.5, top = 1.0, run = (foot - top) / 2
+    kit.slab(foot, top, high, 5.5, tarp, [0, DECK, 0])
+    const slope = Math.atan2(high, run)
+    const len = Math.hypot(run, high)
+    for (const z of [-1.8, 0, 1.8]) {
+      for (const s of [-1, 1]) kit.box(len, 0.07, 0.36, strap, [s * ((foot + top) / 4 + 0.03), DECK + high / 2 + 0.04, z], [0, 0, -s * slope])
+    }
+  }
+  if (lock) {
+    const back = -6, mid = DECK + 1.1
+    kit.box(4.4, 2.2, 0.4, '#3b4047', [0, mid, back])
+    for (let k = 0; k < 7; k++) kit.box(4.3, 0.1, 0.5, SLAT, [0, DECK + 0.25 + k * 0.3, back + 0.02])
+    kit.box(0.5, 0.42, 0.22, '#a89a6a', [0, mid, back + 0.32])
+    kit.ring(0.17, 0.05, '#a89a6a', [0, mid + 0.3, back + 0.32], [Math.PI / 2, 0, 0])
+  }
   const mesh = new THREE.Mesh(kit.weld(), painted())
   mesh.castShadow = mesh.receiveShadow = true
   return mesh

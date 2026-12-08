@@ -26,6 +26,7 @@
  * the answer ten seconds and works it out again as soon as a job, a comment or a card changes.
  */
 import { guardFolder, readGuard } from './guard.mjs'
+import { readWatch, standings } from './standing.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
@@ -136,7 +137,7 @@ export function buildFlow(input) {
   }, on)
 }
 
-function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], live = [], runs = [], comments = new Map(), needs = [], blockers = new Map(), costs = { week: [], weekStart: 0 }, guard = {}, rested = {}, rework = {}, window = '24h', now = Date.now() }, copyOn) {
+function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], live = [], runs = [], comments = new Map(), needs = [], blockers = new Map(), costs = { week: [], weekStart: 0 }, guard = {}, rested = {}, rework = {}, watch = {}, window = '24h', now = Date.now() }, copyOn) {
   const span = WINDOWS[window] ? window : '24h'
   // A chat with a bot is a job of its own in the engine, listed apart from the work.
   const known = new Set(jobs.map((i) => i.id))
@@ -388,23 +389,25 @@ function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], liv
   for (const [id, s] of [...scripts].sort((a, b) => b[1].count - a[1].count)) nodes.push({ id, kind: 'script', name: s.name, role: 'script', roleName: 'Script', notices: s.count, last: s.last })
 
   // ── the project lanes, in the owner's work order ───────────────────────────────
-  const shelved = new Set(guard.shelved || [])
-  const ranked = guard.ranked || []
-  const at = new Map(ranked.map((name, i) => [name, i]))
-  const lanes = projects.filter((p) => !shelved.has(p.name))
-    .map((p, i) => ({ p, r: at.has(p.name) ? at.get(p.name) : ranked.length + i }))
-    .sort((a, b) => a.r - b.r)
-    .map(({ p }, rank) => {
-      const jobs = issues.filter((i) => i.projectId === p.id && !isChat(i))
-      return {
-        id: p.id,
-        name: p.name,
-        rank: rank + 1,
-        open: jobs.filter(openNow).length,
-        running: jobs.filter((i) => i.status === 'in_progress').length,
-        bots: nodes.filter((n) => n.kind === 'bot' && n.job?.projectId === p.id).map((n) => n.id),
-      }
-    })
+  // Build projects first in the work order; the quiet ones (keep, watch, frozen, shelved, parked, finished) go to a
+  // group of their own under them, with their level. A watch project whose check is red stays up with the build ones.
+  const projectOf = new Map(projects.map((p) => [String(p.id || p.name), p]))
+  const lanes = standings(projects, { ranked: guard.ranked || [], shelved: guard.shelved || [], watch }).map((s) => {
+    const p = projectOf.get(s.id)
+    const jobs = issues.filter((i) => i.projectId === p.id && !isChat(i))
+    return {
+      id: p.id,
+      name: p.name,
+      rank: s.rank,
+      care: s.care,
+      state: s.state,
+      quiet: s.quiet,
+      red: s.red,
+      open: jobs.filter(openNow).length,
+      running: jobs.filter((i) => i.status === 'in_progress').length,
+      bots: nodes.filter((n) => n.kind === 'bot' && n.job?.projectId === p.id).map((n) => n.id),
+    }
+  })
 
   const list = [...edges.values()].map((e) => ({ ...e, messages: e.messages.sort((a, b) => b.at - a.at).slice(0, SHOWN_MESSAGES) }))
     .sort((a, b) => EDGE_KINDS.findIndex((k) => k.kind === a.kind) - EDGE_KINDS.findIndex((k) => k.kind === b.kind) || b.count - a.count)
@@ -540,7 +543,7 @@ export async function crewFlow({ window = '24h', needs, folder = crewFolder(), n
     ])
     return buildFlow({
       agents, issues, chats, projects: projects.filter((p) => !p.archivedAt), live, runs, comments, needs: cards, blockers,
-      costs: { week, weekStart }, guard: options.guard || readGuard(guardFolder()), rested: options.rested || readRested(folder, at), rework: options.rework || readRework(folder), window: span, now: at,
+      costs: { week, weekStart }, guard: options.guard || readGuard(guardFolder()), rested: options.rested || readRested(folder, at), rework: options.rework || readRework(folder), watch: options.watch || readWatch(), window: span, now: at,
     })
   })
 }

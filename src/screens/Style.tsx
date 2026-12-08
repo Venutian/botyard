@@ -14,6 +14,7 @@ import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
 import { Button, Chips, ColorPicker, Field, GlassButton, Group, Label, Row, Segmented, Slider, styles as kit, Title, Toggle, Txt, useTap } from '../ui/kit';
 import { Wallpaper, WALLPAPER_NAMES } from '../ui/Wallpaper';
+import { useUpdateRow } from './Update';
 
 const SAMPLE: ChatMessage[] = [
   { id: 's1', from: 'Lead', mine: false, text: 'Lighthouse passed review. Want the report?', at: '2026-11-03T09:41:00' },
@@ -57,6 +58,7 @@ function LookTile({ choice, name, active, onPress }: { choice: LookChoice; name:
 }
 
 export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onForget: () => void }) {
+  const appUpdate = useUpdateRow();
   const { p, t, update, surprise, undo, reset, lookCode, applyLookCode } = useLook();
   const [prompt, setPrompt] = useState('');
   const [code, setCode] = useState('');
@@ -226,6 +228,7 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
 
         <Label>App</Label>
         <Group>
+          {Platform.OS === 'android' ? <Row title="App update" detail={appUpdate.problem || appUpdate.detail} right={<Button label={appUpdate.label} kind={appUpdate.apk ? 'primary' : 'quiet'} disabled={appUpdate.busy} onPress={appUpdate.press} />} /> : null}
           {Platform.OS !== 'web' ? <Row title="Tell me when bots need me" detail="Checks about every 15 minutes" right={<Toggle label="Tell me when bots need me" value={p.notify} onChange={(notify) => update({ notify })} />} /> : null}
           {Platform.OS !== 'web' ? <Row title="Pushes through ntfy" detail="Cards, finished jobs and faults, with Approve and Reject on the push" onPress={() => nav.push({ name: 'push' })} /> : null}
           <Row title="Devices" detail="See and cut off what can reach your studio" onPress={() => nav.push({ name: 'devices' })} right={<Icon name="shield" size={20} color={t.ink3} />} />
