@@ -45,5 +45,5 @@ test('a preview reads markdown as plain words: no marks, no link addresses, word
 })
 
 test('a script mark in a comment is not shown', () => {
-  assert.equal(markdown('Site is now at care level keep.\n\n<!-- ngen-script: goal-note -->'), '<p>Site is now at care level keep.</p>') // release-check: allow
+  assert.equal(markdown('Site is now at care level keep.\n\n<!-- ngen-script: studio goal form -->'), '<p>Site is now at care level keep.</p>') // release-check: allow
 })

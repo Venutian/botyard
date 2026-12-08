@@ -48,7 +48,7 @@ test('setting only the care changes only its mark, and the lead is told what it 
   assert.equal(seen.patches[0], `${was}\nCARE: watch`)
   assert.deepEqual([done.goal.careOf.level, done.goal.careOf.set, done.goal.careOf.every], ['watch', true, 7])
   assert.match(seen.said[0], /^Site is now at care level watch\. It is done: plan nothing for it/)
-  assert.match(seen.said[0], /<!-- ngen-script: goal-note -->/) // release-check: allow
+  assert.match(seen.said[0], /<!-- ngen-script: studio goal form -->/) // release-check: allow
   // The same level again changes nothing.
   const again = await saveGoal(PID, { care: 'watch' }, { ...options, tell: true })
   assert.equal(again.changed, false)
