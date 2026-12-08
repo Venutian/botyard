@@ -276,7 +276,6 @@ export function improvementsScreen(data, filter = 'open') {
     const notes = [
       i.evidence ? ['Evidence', esc(i.evidence)] : null,
       i.path ? ['Where', `<code>${esc(i.path)}</code>`] : null,
-      decided ? ['Why', i.reason ? esc(i.reason) : '<span class="dim">No reason written.</span>'] : null,
       history ? ['History', esc(history)] : null,
     ].filter(Boolean)
     return `<li class="rec finding imp-${esc(i.status)}" data-finding="${esc(i.id)}">
@@ -291,14 +290,14 @@ export function improvementsScreen(data, filter = 'open') {
         <dl class="rec-facts">
           ${fact('Found by', i.who ? esc(i.who) : '<span class="dim">Not said</span>')}
           ${fact('Decision', decided ? `<b>${esc(decided)}.</b>` : '<span class="rec-wait">Waiting for you</span>')}
+          ${decided ? fact('Why', i.reason ? esc(i.reason) : '<span class="dim">No reason written.</span>') : ''}
           ${fact('Job', i.job ? `<button type="button" class="link" data-act="open-job" data-id="${esc(i.job)}">${esc(i.job)}</button>` : '<span class="dim">No job yet</span>')}
         </dl>
         <button type="button" class="rec-toggle" data-act="rec-toggle" aria-expanded="false" aria-controls="imp-more-${esc(i.id)}">Details<span class="chev" aria-hidden="true">&#9662;</span><span class="sr"> on ${esc(i.id)}</span></button>
       </div>
-      ${waiting ? `<div class="rec-acts">${decide(i)}</div>` : ''}
+      <div class="rec-acts">${waiting ? '' : '<p class="rec-change">Change your decision</p>'}${decide(i)}</div>
       <div class="rec-detail" id="imp-more-${esc(i.id)}" hidden>
         ${notes.length ? `<dl class="rec-notes">${notes.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
-        ${waiting ? '' : `<p class="rec-change">Change your decision</p>${decide(i)}`}
       </div>
     </li>`
   }
@@ -306,7 +305,7 @@ export function improvementsScreen(data, filter = 'open') {
   const answer = (data.items || []).length
     ? open ? `<b>${open} waiting for you.</b> Accept, reject, ask to be asked again, or hand it to ${esc(lead || 'the lead')}.` : `<b>Nothing waits for you.</b> ${esc(lead || 'The lead')} or you decided every finding; open one to change it.`
     : ''
-  return `<div class="rec-intro">${answer ? `<p class="rec-answer">${answer}</p>` : ''}<p class="hint">What the crew's audits found worth improving. Your decision always wins over ${esc(lead || 'the lead')}'s, and you can change it again.</p></div>
+  return `<div class="rec-intro">${answer ? `<p class="rec-answer">${answer}</p>` : ''}<p class="hint">What the industry offers and what works best now, to adopt or adjust in our setup. Small fixes are decided and built the moment they arrive and sit here as accepted with their reason. Your decision always wins over ${esc(lead || 'the lead')}'s, and you can change it again.</p></div>
     ${head}
     ${items.length ? `<ol class="recs findings">${items.map(card).join('')}</ol>` : `<p class="none">${(data.items || []).length ? 'Nothing in this state.' : 'No improvements listed yet.'}</p>`}`
 }
