@@ -1305,19 +1305,7 @@ setView(view) {
         + `<button class="find add" data-act="find-projects" ${this._sync?.busy ? 'disabled' : ''}>${ICONS.search}<span>${this._sync?.busy ? 'Looking in your folders and GitHub…' : 'Find projects'}</span></button>`
         + this._syncHtml()
         + (order.length ? '' : '<p class="none">No projects yet. A project is a folder of code the crew works in.</p>')
-        + order.map((p, i) => {
-          const shelved = this._shelved.has(p.name)
-          const live = order.filter((x) => !this._shelved.has(x.name))
-          const at = live.indexOf(p)
-          return `<div class="proj-row ${shelved ? 'shelved' : ''}">
-          <span class="rank" title="${shelved ? 'On the shelf: not ranked' : `Rank ${at + 1}`}">${shelved ? '–' : at + 1}</span>
-          <button class="proj ${shelved ? 'shelved' : ''}" data-project="${esc(p.name)}">
-            <b>${esc(p.name)}</b>${shelved ? '<em>On the shelf</em>' : ''}
-            <span class="counts">${this._counts(p)}</span>
-          </button>
-          <span class="rank-moves">${shelved ? '' : `<button class="btn icon ghost" data-act="rank" data-by="-1" data-project="${esc(p.name)}" title="Rank higher" aria-label="Rank ${esc(p.name)} higher" ${at === 0 ? 'disabled' : ''}>▲</button><button class="btn icon ghost" data-act="rank" data-by="1" data-project="${esc(p.name)}" title="Rank lower" aria-label="Rank ${esc(p.name)} lower" ${at === live.length - 1 ? 'disabled' : ''}>▼</button>`}</span>
-        </div>`
-        }).join('')
+        + this._projectRows(order)
     }
     this._put('panel', this.panel.querySelector('.sheet-body'), html)
     this._applyPick()
@@ -2219,6 +2207,35 @@ setView(view) {
    * The projects in the owner's order: the ranked ones first, as ranked, then any the ranking does
    * not name yet, in the order the crew lists them. Shelved ones stay where they are but hold no rank.
    */
+  /**
+   * The Projects list: the build projects ranked first, then the quiet ones (keep, watch, frozen, shelved, parked,
+   * finished) in their own group with their care chip, as the yard puts them in the quiet lot. A watch project whose
+   * check fails stays with the build ones, flagged red.
+   */
+  _projectRows(order) {
+    const stand = new Map((this.view?.standing || []).map((s) => [s.name, s]))
+    const quietOf = (p) => { const s = stand.get(p.name); return s ? Boolean(s.quiet) && !s.red : this._shelved.has(p.name) }
+    const live = order.filter((p) => !quietOf(p))
+    const quiet = order.filter(quietOf)
+    const chip = (p) => {
+      const s = stand.get(p.name)
+      if (!s) return this._shelved.has(p.name) ? '<em>On the shelf</em>' : ''
+      if (!s.quiet && !s.red) return ''
+      const [cls, word, what] = quietTag(s)
+      return `<span class="care-chip ${esc(cls)}" title="${esc(what)}">${esc(word)}</span>`
+    }
+    const row = (p, at, isQuiet) => `<div class="proj-row ${isQuiet ? 'shelved' : ''}">
+          <span class="rank" title="${isQuiet ? 'Quiet: not ranked' : `Rank ${at + 1}`}">${isQuiet ? '–' : at + 1}</span>
+          <button class="proj ${isQuiet ? 'shelved' : ''}" data-project="${esc(p.name)}">
+            <b>${esc(p.name)}</b>${chip(p)}
+            <span class="counts">${this._counts(p)}</span>
+          </button>
+          <span class="rank-moves">${isQuiet ? '' : `<button class="btn icon ghost" data-act="rank" data-by="-1" data-project="${esc(p.name)}" title="Rank higher" aria-label="Rank ${esc(p.name)} higher" ${at === 0 ? 'disabled' : ''}>▲</button><button class="btn icon ghost" data-act="rank" data-by="1" data-project="${esc(p.name)}" title="Rank lower" aria-label="Rank ${esc(p.name)} lower" ${at === live.length - 1 ? 'disabled' : ''}>▼</button>`}</span>
+        </div>`
+    return live.map((p, i) => row(p, i, false)).join('')
+      + (quiet.length ? `<details class="proj-quiet"><summary>Quiet: ${quiet.length} <small>keep, watch, frozen or shelved, in the yard's quiet lot</small></summary>${quiet.map((p) => row(p, -1, true)).join('')}</details>` : '')
+  }
+
   _rankedProjects() {
     const all = this.view?.manager?.projects || []
     return rankProjects(all, this._ranked || [])

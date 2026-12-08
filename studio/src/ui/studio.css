@@ -286,6 +286,14 @@
 .studio-body .proj b { font-size: 14px; font-weight: 600; }
 .studio-body .proj em { font-style: normal; font-size: 12px; color: var(--amber); }
 .studio-body .proj.shelved b { color: var(--muted); }
+.studio-body .proj .care-chip { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; padding: 1px 6px; border-radius: 999px; border: 1px solid currentColor; color: var(--muted); white-space: nowrap; }
+.studio-body .proj .care-chip.watch { color: #2aa6b8; }
+.studio-body .proj .care-chip.keep { color: var(--muted); }
+.studio-body .proj .care-chip.frozen { color: #7fb4e0; }
+.studio-body .proj .care-chip.red { color: var(--red, #d9534f); }
+.studio-body .proj-quiet { margin-top: 10px; }
+.studio-body .proj-quiet > summary { cursor: pointer; font-weight: 700; font-size: 13px; padding: 6px 4px; color: var(--muted); }
+.studio-body .proj-quiet > summary small { font-weight: 400; margin-left: 6px; }
 /* The ranked list: the number, the project, and the two moves. */
 .studio-body > .hint { margin: 2px 8px 8px; font-size: 12px; line-height: 1.45; color: var(--dim); }
 .studio-body .proj-row { display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 2px; }
