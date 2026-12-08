@@ -20,6 +20,7 @@ import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { EngineError as Refusal, call, companyId, crewOf, engineBase, orElse, refOf } from './engine.mjs'
 import { forgetReads } from './crew.mjs'
+import { guardFolder, readGuard, writeGuard } from './guard.mjs'
 import * as homes from './home.mjs'
 import { devicesFile, readDevices } from './devices.mjs'
 import { modelLabel } from './models.mjs'
@@ -654,8 +655,20 @@ export async function renameProject(projectId, name, options = {}) {
   const projects = await call(`/companies/${id}/projects`, options)
   if (projects.some((p) => p.id !== projectId && !p.archivedAt && String(p.name).toLowerCase() === title.toLowerCase())) throw new Refusal(409, `There is already a project called ${title}`)
   await call(where, { ...options, method: 'PATCH', body: { name: title } })
+  // The owner's ranking and shelf name projects: the new name takes the old one's place, so a rename never drops a rank.
+  const before = projects.find((p) => p.id === projectId)?.name
+  if (before && before !== title) renameInRanking(before, title, options.guardDir || guardFolder())
   forgetReads()
   return { ok: true, name: title }
+}
+
+/** A project's old name replaced by its new one in the ranking and on the shelf; nothing is written when neither names it. */
+export function renameInRanking(from, to, folder) {
+  const now = readGuard(folder)
+  const swap = (list) => list.map((n) => (n === from ? to : n)).filter((n, i, all) => all.indexOf(n) === i)
+  if (!now.ranked.includes(from) && !now.shelved.includes(from)) return false
+  writeGuard(folder, { ranked: swap(now.ranked), shelved: swap(now.shelved) })
+  return true
 }
 
 /** Point a project at another folder on this computer: its main folder, where new jobs branch from. */

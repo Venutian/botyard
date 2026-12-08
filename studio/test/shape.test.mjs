@@ -3,6 +3,7 @@
  * keeps what it is sent. Most of what matters is what never comes back: a variable's value, a key,
  * a command, a path.
  */
+import { readGuard, writeGuard } from '../server/lib/guard.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -11,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   addBot, addProject, addStarterCrew, archiveProject, botSettings, firstRun, firstRunMark, moveProject, nameStudio,
-  newBotChoices, removeBot, removeVariable, renameProject, renderInstructions, saveBot, setVariable, templates,
+  newBotChoices, removeBot, removeVariable, renameInRanking, renameProject, renderInstructions, saveBot, setVariable, templates,
 } from '../server/lib/shape.mjs'
 import { addRoutine, editRoutine } from '../server/lib/engine.mjs'
 import { phoneHandler } from '../server/phone.mjs'
@@ -329,6 +330,14 @@ test('a project is added from a repository address only when it answers as one, 
   assert.equal(made.folder, path.join(projects, 'tea-shop'))
   assert.deepEqual(e.writes()[0].body.workspace, { cwd: path.join(projects, 'tea-shop'), repoUrl: address })
   await assert.rejects(addProject({ repo: address, name: 'tea-shop' }, { ...e, git, projects }), /already a folder at/)
+})
+
+test('a rename keeps the project\'s place in the owner\'s ranking and on the shelf', async () => {
+  const folder = tmp('guard')
+  writeGuard(folder, { ranked: ['Harbour Shop', 'Old Long Name'], shelved: ['Old Long Name'] })
+  assert.equal(renameInRanking('Old Long Name', 'Tides', folder), true)
+  assert.deepEqual([readGuard(folder).ranked, readGuard(folder).shelved], [['Harbour Shop', 'Tides'], ['Tides']])
+  assert.equal(renameInRanking('Not Listed', 'Other', folder), false)
 })
 
 test('a project is renamed, moved to another folder and archived without anything being deleted', async () => {
