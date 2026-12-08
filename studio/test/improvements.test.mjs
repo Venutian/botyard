@@ -7,7 +7,7 @@ import test from 'node:test'
 import { improvementsView } from '../server/lib/crew.mjs'
 import http from 'node:http'
 import { decidedLine, historyLine, improvementsScreen, recordClick, toggleRecord } from '../src/ui/studio-crew.js'
-import { decideImprovement } from '../server/lib/improvement-actions.mjs'
+import { acceptSmallFixes, decideImprovement, isSmallFix, SMALL_FIX_REASON } from '../server/lib/improvement-actions.mjs'
 import * as phoneText from '../../src/improvementText.ts'
 
 const folderWith = (content) => {
@@ -73,11 +73,12 @@ test('a finding leads with its state and title, labels its facts, and keeps its 
   assert.match(all, /<dt>Job<\/dt><dd><button type="button" class="link" data-act="open-job" data-id="WRK-1190">WRK-1190<\/button>/)
   assert.match(all, /<button type="button" class="rec-toggle" data-act="rec-toggle" aria-expanded="false" aria-controls="imp-more-IMP-1">Details/)
   assert.match(all, /<div class="rec-detail" id="imp-more-IMP-1" hidden>/)
-  // A finding that waits for the owner carries its four buttons on its face; a decided one keeps them behind Details.
+  // Every finding, decided or not, shows its override buttons on its face; a decided one says so and shows its reason.
   const face = (id) => all.slice(all.indexOf(`data-finding="${id}"`), all.indexOf(`id="imp-more-${id}"`))
   assert.match(face('IMP-2'), /data-act="improve-accept"/)
-  assert.doesNotMatch(face('IMP-1'), /data-act="improve-accept"/)
-  assert.match(all.slice(all.indexOf('id="imp-more-IMP-1"')), /Change your decision/)
+  assert.match(face('IMP-1'), /data-act="improve-accept"/)
+  assert.match(face('IMP-1'), /Change your decision/)
+  assert.match(face('IMP-1'), /<dt>Why<\/dt><dd>We already do this/)
   assert.match(all, /<div class="imp-reject" hidden>/)
   assert.doesNotMatch(all, /<table/, 'no table, so nothing scrolls sideways')
   assert.match(improvementsScreen({ items: [{ id: 'IMP-1', title: 'x', status: 'done' }], counts: { done: 1 }, lead: 'Foreman' }, ''), /<b>Nothing waits for you\.<\/b>/)
@@ -253,4 +254,54 @@ test('Details opens a record in place and says so; a click on its face opens it,
   const t = fakeRecord()
   assert.equal(recordClick({ closest: (sel) => (sel === '.rec' ? t.row : { tag: 'button' }) }), false)
   assert.equal(t.panel.hidden, true)
+})
+
+// ── small fixes never wait on the owner (8 Dec 2026) ───────────────────────────────────────────
+
+const SMALL = { id: 'IMP-7', title: '[yard] Improve: gate script ignores empty files', path: 'crew/gate.py', evidence: 'ran it', fix: 'Skip them', who: 'Audit', status: 'new', job: '', added: 5, project: 'Workshop' }
+const INDUSTRY = { id: 'IMP-8', title: 'MCP servers now cache tool lists', path: '', evidence: 'https://example.com/mcp', fix: 'Adopt it', who: 'Scout', status: 'new', job: '', added: 6 }
+
+test('a small fix (repo tag and a path) becomes accepted with a job and a reason, with no owner step; an industry finding stays for the owner', async () => {
+  const folder = folderWith([SMALL, INDUSTRY, { ...SMALL, id: 'IMP-9', title: '[yard] already asked', status: 'ask' }]); const { calls, engine } = fakeEngine()
+  assert.equal(isSmallFix(SMALL), true)
+  assert.equal(isSmallFix({ ...SMALL, title: 'Improve: [yard] with prefix' }), true)
+  assert.equal(isSmallFix(INDUSTRY), false)
+  assert.equal(isSmallFix({ ...SMALL, path: '' }), false, 'no named place, no small fix')
+  const done = await acceptSmallFixes({ folder, engine, now: T17 })
+  assert.deepEqual(done, ['IMP-7', 'IMP-9'])
+  const items = read(folder, 'improvements.json')
+  const small = items.find((i) => i.id === 'IMP-7')
+  assert.equal(small.status, 'accepted'); assert.equal(small.job, 'WRK-77'); assert.equal(small.decidedBy, 'tony'); assert.equal(small.decidedAt, T17)
+  assert.equal(small.reason, SMALL_FIX_REASON)
+  assert.equal(calls.filter((c) => c.where === '/companies/c1/issues').length, 2)
+  assert.equal(calls.find((c) => c.where === '/companies/c1/issues').body.projectId, 'p-studio')
+  const industry = items.find((i) => i.id === 'IMP-8')
+  assert.equal(industry.status, 'new'); assert.equal(industry.job, ''); assert.equal(industry.decidedBy, undefined)
+  assert.deepEqual(await acceptSmallFixes({ folder, engine, now: T17 }), [], 'a second pass makes no second job')
+})
+
+test('a small fix the owner decided is left alone, and a down engine leaves the finding as it was', async () => {
+  const folder = folderWith([{ ...SMALL, status: 'ask', decidedBy: 'owner', decidedAt: 1, reason: 'later' }, { ...SMALL, id: 'IMP-10' }]); const { engine } = fakeEngine()
+  assert.deepEqual(await acceptSmallFixes({ folder, engine: { fetcher: async () => { throw new Error('down') } } }), [])
+  assert.equal(read(folder, 'improvements.json')[1].status, 'new')
+  assert.deepEqual(await acceptSmallFixes({ folder, engine, now: T17 }), ['IMP-10'])
+  assert.equal(read(folder, 'improvements.json')[0].status, 'ask')
+})
+
+test('every row on the page, accepted, rejected or waiting, shows its reason and an override button, on the PC and in the phone screen', () => {
+  const rows = [
+    { id: 'IMP-1', title: 'Accepted one', status: 'accepted', decidedBy: 'lead', decidedAt: T16, reason: 'Small fix: built on arrival.', added: 1 },
+    { id: 'IMP-2', title: 'Rejected one', status: 'rejected', decidedBy: 'lead', decidedAt: T16, reason: 'Already done.', added: 2 },
+    { id: 'IMP-3', title: 'Waiting one', status: 'new', added: 3 },
+  ]
+  const html = improvementsScreen({ items: rows, counts: { accepted: 1, rejected: 1, new: 1 } }, '')
+  for (const r of rows) {
+    const face = html.slice(html.indexOf(`data-finding="${r.id}"`), html.indexOf(`id="imp-more-${r.id}"`))
+    assert.match(face, new RegExp(`data-act="improve-accept" data-id="${r.id}"`), `${r.id} has an override button`)
+    assert.match(face, /data-act="improve-reject-open"/)
+    if (r.reason) assert.ok(face.includes(`<dt>Why</dt><dd>${r.reason}</dd>`), `${r.id} shows its reason on its face`)
+  }
+  const phone = fs.readFileSync(new URL('../../src/screens/Improvements.tsx', import.meta.url), 'utf8')
+  assert.match(phone, /face=\{\(\s*<>\s*\{waiting \? null :[^]*<Decide /, 'the phone shows the buttons on every row')
+  assert.match(phone, /label: 'Why', value: item\.reason/, 'the phone shows the reason as a fact on the face')
 })

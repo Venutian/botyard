@@ -13,7 +13,7 @@ import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFile
 import { changeDetail } from './lib/changes.mjs'
 import { readTimers } from './lib/library.mjs'
 import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
-import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
+import { acceptSmallFixes, decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { crewFolder, readModels } from './lib/models.mjs'
 import { runningNow } from './lib/heavy.mjs'
 import { jobNames } from './lib/crew.mjs'
@@ -184,7 +184,10 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/run' && read) return send(res, 200, await runDetail(q('id')))
     if (url.pathname === '/api/studio/activity' && read) return send(res, 200, await activityPage({ page: Number(q('page')) || 0, bot: q('bot') }))
     if (url.pathname === '/api/studio/spend' && read) return send(res, 200, await moneyView())
-    if (url.pathname === '/api/studio/improvements' && read) return send(res, 200, improvementsView({ lead: (await leadOf().catch(() => null))?.name || '' }))
+    if (url.pathname === '/api/studio/improvements' && read) {
+      await acceptSmallFixes().catch(() => [])
+      return send(res, 200, improvementsView({ lead: (await leadOf().catch(() => null))?.name || '' }))
+    }
     // Shaping the studio: a bot's settings for its editor, what a new bot can be, the first run, setup, the helpers.
     if (url.pathname === '/api/studio/bot/settings' && read) return send(res, 200, await botSettings(q('id'), { connectors: connectorList({ crew: await connectorCrew().catch(() => []) }).connectors }))
     if (url.pathname === '/api/studio/bot/new' && read) return send(res, 200, await newBotChoices())
@@ -462,6 +465,9 @@ async function connectorRoute(req, res, url) {
 }
 
 /** The page's API: answers a path under /api, and hands any other request to `next` (Vite's, or the page server). */
+// Small fixes are decided and built the moment they arrive, not when the owner opens the page: every five minutes.
+setInterval(() => { acceptSmallFixes().catch(() => {}) }, 5 * 60 * 1000).unref()
+
 export async function apiMiddleware(req, res, next) {
   const { pathname } = new URL(req.url, 'http://x')
   const url = { pathname, searchParams: new URL(req.url, 'http://x').searchParams }

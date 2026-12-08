@@ -42,8 +42,8 @@ function Decide({ item, lead, busy, onDecide }: { item: Improvement; lead: strin
 
 /**
  * One finding, as on the PC: its state and title first, the smallest fix in a line, who found it, the decision
- * and the job, each labelled. A finding that waits for you has its buttons on its face; the evidence, the file,
- * the reason and the history, and the buttons of a decided one, open under it with Details.
+ * and the job, each labelled. The buttons are on its face whatever its state; the evidence, the file
+ * and the history open under it with Details. Every finding shows its reason and its override buttons on its face.
  */
 function Finding({ item, lead, open, onToggle, busy, onDecide, onJob }: { item: Improvement; lead: string; open: boolean; onToggle: () => void; busy: boolean; onDecide: (action: ImprovementAction, reason?: string) => void; onJob: (ref: string) => void }) {
   const { t } = useLook();
@@ -66,23 +66,22 @@ function Finding({ item, lead, open, onToggle, busy, onDecide, onJob }: { item: 
       facts={[
         { label: 'Found by', value: item.who || 'Not said' },
         { label: 'Decision', value: decided || 'Waiting for you' },
+        ...(decided ? [{ label: 'Why', value: item.reason || 'No reason written.' }] : []),
         item.job ? { label: 'Job', value: item.job, node: <Button kind="quiet" label={item.job} onPress={() => onJob(item.job)} /> } : { label: 'Job', value: 'No job yet' },
       ]}
-      face={waiting ? <Decide item={item} lead={lead} busy={busy} onDecide={onDecide} /> : undefined}
+      face={(
+        <>
+          {waiting ? null : <Txt size={13} weight={700} color={t.ink2}>Change your decision</Txt>}
+          <Decide item={item} lead={lead} busy={busy} onDecide={onDecide} />
+        </>
+      )}
       details={(
         <>
           <Notes items={[
             item.evidence ? { label: 'Evidence', text: item.evidence } : null,
             item.path ? { label: 'Where', text: item.path } : null,
-            decided ? { label: 'Why', text: item.reason || 'No reason written.' } : null,
             story ? { label: 'History', text: story } : null,
           ].filter((n): n is { label: string; text: string } => Boolean(n))} />
-          {waiting ? null : (
-            <>
-              <Txt size={13} weight={700} color={t.ink2}>Change your decision</Txt>
-              <Decide item={item} lead={lead} busy={busy} onDecide={onDecide} />
-            </>
-          )}
         </>
       )}
     />
