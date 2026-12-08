@@ -22,7 +22,7 @@ CARE: watch
 CARE: watch every 3 days
 ```
 
-Only you set it. When a bot or a script rewrites the description, the engine keeps the mark as it was.
+Only you set it. When a bot or a script rewrites the description, the engine keeps the mark as it was. One exception: the bot or script that made a project (a script that opens a project for a test, say) may set its level too, so it can wind the project down when its work ends; you can hand a project's care to another one with `PATCH /projects/:id { "careBy": "script:<name>" }`, or take it back with `null`.
 
 ## How it is held
 

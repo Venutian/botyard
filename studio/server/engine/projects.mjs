@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { NO_PROJECT_CODE, PROJECT_CODE } from './codes.mjs'
 import { Refused, note } from './write.mjs'
-import { keepCare } from './guard.mjs'
+import { creatorOf, keepCare } from './guard.mjs'
 import { nameProblem } from './project-names.mjs'
 
 const iso = (now) => new Date(now).toISOString()
@@ -119,6 +119,8 @@ export function createProject(store, companyId, body = {}, { now = Date.now(), a
       id: randomUUID(), companyId, goalId: null, name, description: text(body.description, 200_000) || null, status: body.status || 'in_progress', leadAgentId: null,
       targetDate: null, color: body.color || null, icon: null, archivedAt: null, urlKey: urlKeyFor(store, name), code: body.code === undefined ? codeFor(store, name) : codeFrom(store, body.code, null), goalIds: [], goals: [],
       workspaces: [], primaryWorkspace: null, codebase: null, createdAt: iso(now), updatedAt: iso(now),
+      // A bot or script that makes a project may set its care level later (guard.mjs keepCare); the owner's need no mark.
+      careBy: creatorOf({ agent: actor?.agent, user: actor?.user }) || null,
     }
     store.put('projects', project, { position: store.row('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM projects').n })
     if (body.workspace) addFolder(store, project, body.workspace, now)
@@ -143,7 +145,13 @@ export function patchProject(store, id, body = {}, { now = Date.now(), actor } =
     }
   }
   if (body.code !== undefined) next.code = codeFrom(store, body.code, id)
-  if (body.description !== undefined) next.description = keepCare(project.description, text(body.description, 200_000), actor)
+  // Who besides the owner may set the care level: only the owner hands it on ('script:<name>' or 'bot:<id>'), or takes it back (null).
+  if (body.careBy !== undefined) {
+    if (creatorOf({ agent: actor?.agent, user: actor?.user })) throw new Refused(403, 'Only the owner hands a project\'s care to a bot or script')
+    if (body.careBy !== null && !/^(script:[\w.-]{1,64}|bot:[0-9a-f-]{36})$/i.test(String(body.careBy))) throw new Refused(400, 'careBy is script:<name> or bot:<id>, or null')
+    next.careBy = body.careBy
+  }
+  if (body.description !== undefined) next.description = keepCare(project.description, text(body.description, 200_000), actor, next.careBy || null)
   if (body.status !== undefined) next.status = text(body.status, 40)
   if (body.color !== undefined) { if (body.color !== null && !COLOR.test(body.color)) throw new Refused(400, 'A colour is written like #3366ff'); next.color = body.color }
   const archive = body.archived !== undefined ? Boolean(body.archived) : body.archivedAt !== undefined ? Boolean(body.archivedAt) : null
