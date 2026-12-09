@@ -82,7 +82,11 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         print(f'note: {ASKED} is unreadable ({e}); treating it as empty')
         asked = {}
-    models = [m for m, _, _ in _bots().free_list()]
+    try:
+        models = [m for m, _, _ in _bots().free_list()]
+    except (OSError, ValueError) as e:  # a state file the free list reads: name the failure, never a bare traceback
+        print(f'cannot list the free models: {type(e).__name__}: {e}; nothing was asked')
+        return 1
     new = ungraded(models, table, asked)
     if not new:
         print('every free model has a grade or a recorded "no published score"')
