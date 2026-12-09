@@ -374,7 +374,7 @@ export async function saveGoal(projectId, body, { now = new Date(), tell = true,
     if (lead) {
       const chat = await call(`/companies/${id}/chats/${lead.id}`, { ...options, method: 'POST', body: {} })
       const said = onlyCare ? careNote(project.name, parts.care) : goalNote(project.name, parts)
-      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: said, clientRequestId: randomUUID() } })
+      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: `${said}\n\n<!-- botyard-script: goal-note -->`, clientRequestId: randomUUID() } })
       told = true
     }
   }
