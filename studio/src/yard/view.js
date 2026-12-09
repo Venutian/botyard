@@ -8,7 +8,8 @@ import * as THREE from 'three'
  */
 
 const NEAR = 14
-const FAR = 260
+/** Far enough back for the largest yard (five rings and a full quiet lot) to be seen whole. */
+const FAR = 640
 /** Looked at from well above, like a plan: the angle between the line of sight and straight down. */
 const LEAN = THREE.MathUtils.degToRad(38)
 const LEAN_MIN = THREE.MathUtils.degToRad(8)
@@ -54,6 +55,49 @@ export function distanceToFit(points, aim, how) {
   return clamp(need, NEAR, FAR)
 }
 
+/**
+ * The framing that shows every point as large as it can be: where to aim and how far back to stand, so that what
+ * is seen sits in the middle of the free part of the picture. The middle of the points on the ground is not the
+ * middle of what is seen (what is far is drawn smaller, and the view leans), so the aim is slid until it is.
+ * Plain numbers, so it is tested without a browser.
+ *
+ * @param {{x:number,y?:number,z:number}[]} points on or above the ground
+ * @param {Parameters<typeof distanceToFit>[2]} how as for `distanceToFit`
+ * @returns {{ aim: {x:number,z:number}, back: number }}
+ */
+export function frameOf(points, how) {
+  if (!points.length) return { aim: { x: 0, z: 0 }, back: NEAR }
+  const { side, lean, fov, w, h } = how
+  const tan = Math.tan(THREE.MathUtils.degToRad(fov) / 2)
+  const aspect = w / h
+  const across = { x: Math.cos(side), z: -Math.sin(side) }
+  const away = { x: -Math.sin(side), z: -Math.cos(side) }
+  const sight = { x: away.x * Math.sin(lean), y: -Math.cos(lean), z: away.z * Math.sin(lean) }
+  const up = { x: away.x * Math.cos(lean), y: Math.sin(lean), z: away.z * Math.cos(lean) }
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (const p of points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z) }
+  const aim = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 }
+  let back = distanceToFit(points, aim, how)
+  for (let pass = 0; pass < 8; pass++) {
+    // Where the points fall in the picture from here, in shares of the half picture, measured from the aim.
+    let a0 = Infinity, a1 = -Infinity, u0 = Infinity, u1 = -Infinity
+    for (const p of points) {
+      const dx = p.x - aim.x, dy = p.y || 0, dz = p.z - aim.z
+      const d = back + dx * sight.x + dy * sight.y + dz * sight.z
+      const a = (dx * across.x + dz * across.z) / (d * tan * aspect)
+      const u = (dx * up.x + dy * up.y + dz * up.z) / (d * tan)
+      a0 = Math.min(a0, a); a1 = Math.max(a1, a); u0 = Math.min(u0, u); u1 = Math.max(u1, u)
+    }
+    const offA = (a0 + a1) / 2, offU = (u0 + u1) / 2
+    if (Math.abs(offA) < 0.002 && Math.abs(offU) < 0.002) break
+    const slideA = offA * back * tan * aspect, slideU = (offU * back * tan) / Math.cos(lean)
+    aim.x += across.x * slideA + away.x * slideU
+    aim.z += across.z * slideA + away.z * slideU
+    back = distanceToFit(points, aim, how)
+  }
+  return { aim, back }
+}
+
 export class View {
   /**
    * @param {import('./stage.js').Stage} stage
@@ -91,21 +135,27 @@ export class View {
   /** Put all of these points in the free part of the picture, and remember it as "the whole yard". */
   frame(points, { glide = true } = {}) {
     if (!points.length) return
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
-    for (const p of points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z) }
-    this.home = { points, aim: { x: (x0 + x1) / 2, z: (z0 + z1) / 2 } }
+    this.home = { points }
     this.whole({ glide })
   }
 
-  /** Back to the whole yard, seen from the usual side. */
+  /** Back to the whole yard, seen from the usual side, in the middle of the free part of the picture. */
   whole({ glide = true } = {}) {
     if (!this.home) return
     const { w, h } = this.stage.size
+    // Signs stand over the bays and names under the bots, so the top and the bottom are given room beyond what the points ask.
+    let left = this.covered.left + 36, right = this.covered.right + 36, top = this.covered.top + 80, bottom = this.covered.bottom + 34
+    // Something that covers nearly the whole picture hides the yard anyway: the free part is never taken to be
+    // less than a third of the picture, so the framing stays a sensible one to come back to.
+    const wide = (left + right) / (w * 0.66), high = (top + bottom) / (h * 0.66)
+    if (wide > 1) { left /= wide; right /= wide }
+    if (high > 1) { top /= high; bottom /= high }
+    const fit = frameOf(this.home.points, { side: SIDE, lean: LEAN, fov: this.stage.camera.fov, w, h, left, right, top, bottom })
+    this.home.aim = fit.aim
     this.want.side = SIDE
     this.want.lean = LEAN
-    this.want.aim.set(this.home.aim.x, 0, this.home.aim.z)
-    // Signs stand over the bays, so the top is given room beyond what the points ask.
-    this.want.back = distanceToFit(this.home.points, this.home.aim, { side: SIDE, lean: LEAN, fov: this.stage.camera.fov, w, h, left: this.covered.left + 24, right: this.covered.right + 24, top: this.covered.top + 76, bottom: this.covered.bottom + 28 })
+    this.want.aim.set(fit.aim.x, 0, fit.aim.z)
+    this.want.back = fit.back
     if (!glide) this._arrive()
     this.stage.redraw()
   }
@@ -150,6 +200,14 @@ export class View {
     camera.position.set(this.aim.x + Math.sin(this.side) * flat, Math.cos(this.lean) * this.back, this.aim.z + Math.cos(this.side) * flat)
     camera.lookAt(this.aim)
     camera.updateMatrixWorld()
+    // What is drawn reaches from just in front of the eye to well past the yard, however far back the eye stands:
+    // the depth the card can tell apart is spent where the yard is, and the ground is never cut short.
+    const near = clamp(this.back * 0.05, 1, 24), far = this.back * 4 + 600
+    if (near !== camera.near || far !== camera.far) {
+      camera.near = near
+      camera.far = far
+      camera.updateProjectionMatrix()
+    }
   }
 
   /** The aim is drawn in the middle of the free part of the picture, not of the whole of it. */
