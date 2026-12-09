@@ -24,7 +24,7 @@
  * used: `view` is one of the names in SHOTS, and it resolves when the view is up. Otherwise the
  * page's own controls are clicked, by the attributes in SHOTS (`[data-tab=…]`, `[data-line]`,
  * `[data-act=open-bot]`, `[data-act=bot-edit]`). Night is the page's own switch (`[data-act=shift]`,
- * or `show('night')`): the yard and the plates are one setting.
+ * or `show('night')`): the yard and the pages are one setting.
  */
 import fs from 'node:fs'
 import net from 'node:net'
@@ -47,40 +47,34 @@ const VIEW_WAIT_MS = 25_000
  * `size` is the window, 1440 by 900 when not given; `needs` is how much more text the view must put on the page before it counts as filled.
  */
 export const SHOTS = [
-  { name: 'crewmap', file: 'crew-map.png', what: 'the crew map: who leads, who does what, who tells whom', view: 'crew', clicks: [], needs: 0 },
-  { name: 'crewmap-night', file: 'crew-map-night.png', what: 'the crew map after dark', view: 'crew-night', clicks: [['[data-act="shift"]']], needs: 0, fewer: true, pause: 1500 },
-  { name: 'map', file: 'map.png', what: 'the map: the yard with its crew at work', view: 'map', clicks: [['[data-home="yard"]']], needs: 0, fewer: true },
+  // The yard is the home: by day, and after dark with the work list open beside it.
+  { name: 'map', file: 'map.png', what: 'the yard: a bay for each project, the crew where their work is', view: 'map', clicks: [['[data-home="yard"]']], needs: 0, fewer: true, pause: 1500 },
+  { name: 'night', file: 'map-night.png', what: 'the yard after dark, with the work list open', view: 'night', clicks: [['[data-act="shift"]'], ['[data-tab="work"]']], needs: 200, pause: 3500 },
   { name: 'needs', file: 'needs-you.png', what: 'Needs you: what waits for the owner', view: 'needs', clicks: [['[data-tab="attention"]']], needs: 60 },
-  { name: 'job', file: 'job.png', what: 'a job with a question from its bot', view: 'job', clicks: [['[data-tab="work"]'], ['[data-line] >> checkout', '.line[data-line]:not(.done)', '[data-line]']], needs: 200 },
-  // Jobs coloured by the bot on them: the list at full width and after dark, and the list and a job page at a phone's width.
-  { name: 'jobs', file: 'jobs.png', what: 'every job, in the colour of the bot on it', view: 'jobs-list', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200 },
-  { name: 'jobs-night', file: 'jobs-night.png', what: 'every job by its bot after dark', view: 'jobs-night', clicks: [['[data-act="shift"]'], ['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200, pause: 1200 },
-  { name: 'jobs-phone', file: 'jobs-phone.png', what: 'the jobs by their bots at a phone\'s width', view: 'jobs-list', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200, size: [390, 844], atLeast: 200 },
-  { name: 'job-phone', file: 'job-phone.png', what: 'a job page by its bot at a phone\'s width', view: 'jobs-list', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]'], ['[data-act="open-job"]']], needs: 200, size: [390, 844], atLeast: 200 },
-  { name: 'jobs-phone-night', file: 'jobs-phone-night.png', what: 'the jobs by their bots at a phone\'s width, after dark', view: 'jobs-night-phone', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]']], needs: 200, size: [390, 844], pause: 1200 },
-  { name: 'job-page', file: 'job-page.png', what: 'a job\'s page, in the colour of the bot on it', view: 'job-page', clicks: [['[data-tab="work"]'], ['[data-line] >> checkout', '.line[data-line]:not(.done)', '[data-line]']], needs: 200 },
-  { name: 'job-page-night', file: 'job-page-night.png', what: 'a job\'s page by its bot after dark', view: 'job-page-night', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-line] >> checkout', '.line[data-line]:not(.done)', '[data-line]']], needs: 200, pause: 1200 },
-  { name: 'job-phone-night', file: 'job-phone-night.png', what: 'a job page by its bot at a phone\'s width, after dark', view: 'job-phone-night', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-act="all-jobs"]'], ['[data-act="open-job"]']], needs: 200, size: [390, 844], pause: 1200 },
-  // The tasks view: the work in hand, at both widths and in both themes.
-  { name: 'tasks', file: 'tasks.png', what: 'the tasks in hand, each in the colour of its bot', view: 'tasks-list', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200 },
-  { name: 'tasks-night', file: 'tasks-night.png', what: 'the tasks in hand after dark', view: 'tasks-night-list', plates: 'night', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200, pause: 1200 },
-  { name: 'tasks-phone', file: 'tasks-phone.png', what: 'the tasks in hand at a phone\'s width', view: 'tasks-phone-list', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200, size: [390, 844] },
-  { name: 'tasks-phone-night', file: 'tasks-phone-night.png', what: 'the tasks in hand at a phone\'s width, after dark', view: 'tasks-phone-night-list', plates: 'night', clicks: [['[data-tab="work"]']], needs: 0, fewer: true, atLeast: 200, size: [390, 844], pause: 1200 },
+  // Work: one list of pieces of work, filtered in place by its tabs.
+  { name: 'work', file: 'work.png', what: 'Work: every piece of work in one list, with its tabs and filters', view: 'work-all', clicks: [['[data-tab="work"]'], ['[data-work-tab="all"]']], needs: 200 },
+  { name: 'work-night', file: 'work-night.png', what: 'the Work list after dark', view: 'work-all-night', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-work-tab="all"]']], needs: 200, pause: 1200 },
+  // A job: its summary first, then what the bot did step by step.
+  { name: 'job', file: 'job.png', what: 'a job: a short summary, then what the bot did step by step', view: 'job-page', clicks: [['[data-tab="work"]'], ['[data-work-tab="all"]'], ['.line.work[data-line] >> Search: find', '.line.work[data-line]']], needs: 200, pause: 1500 },
+  { name: 'job-night', file: 'job-night.png', what: 'a job after dark', view: 'job-page-night', plates: 'night', clicks: [['[data-tab="work"]'], ['[data-work-tab="all"]'], ['.line.work[data-line] >> Search: find', '.line.work[data-line]']], needs: 200, pause: 1500 },
+  // Status (docs/status.md): whether everything works, the week's work mix, and every project's progress.
+  { name: 'status', file: 'status.png', what: 'Status: whether everything works and where every project stands', view: 'status', clicks: [['[data-tab="status"]']], needs: 200 },
+  { name: 'crewmap', file: 'crew-map.png', what: 'the crew map: who leads, who does what, who tells whom', view: 'crew', clicks: [['[data-home="map"]']], needs: 0, fewer: true },
+  { name: 'crewmap-night', file: 'crew-map-night.png', what: 'the crew map after dark', view: 'crew-night', clicks: [['[data-act="shift"]'], ['[data-home="map"]']], needs: 0, fewer: true, pause: 1500 },
   { name: 'run', file: 'run.png', what: 'one run: how it ended, what it used, what the bot did', view: 'run', clicks: [['[data-tab="runs"]'], ['[data-act="open-run"]:not(.failed)', '[data-act="open-run"]']], needs: 200 },
   { name: 'crew', file: 'crew-editor.png', what: 'the crew editor: one bot\'s settings', view: 'bot-edit', clicks: [['[data-tab="bots"]'], ['[data-act="open-bot"] >> Hands out the work', '[data-act="open-bot"]'], ['[data-act="bot-edit"]']], needs: 150 },
   { name: 'rules', file: 'instructions.png', what: 'a bot\'s instructions, with their earlier versions', view: 'bot-rules', clicks: [['[data-tab="bots"]'], ['[data-act="open-bot"] >> Hands out the work', '[data-act="open-bot"]'], ['[data-act="bot-rules"]']], needs: 150 },
   { name: 'setup', file: 'setup.png', what: 'Setup: what is signed in and how to fix what is not', view: 'setup', clicks: [['[data-tab="setup"]']], needs: 200 },
-  // Engram, the Brain view, on the demo yard's made-up vault: at 1440 and at a phone's 375, day and night.
-  { name: 'engram', file: 'engram.png', what: 'Engram: the notes vault as strata of areas over time', view: 'engram', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]']], needs: 0, fewer: true, pause: 1200 },
-  { name: 'engram-note', file: 'engram-note.png', what: 'Engram with a note open on the side', view: 'engram-note', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]'], ['[data-mode="list"]'], ['[data-note*="release-when-green"]'], ['[data-mode="field"]']], needs: 0, fewer: true, pause: 3000 },
+  // Engram, the notes page, on the demo yard's made-up vault.
+  { name: 'engram', file: 'engram.png', what: 'Engram: the notes as a brain of areas, with the timeline under it', view: 'engram', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]']], needs: 0, fewer: true, pause: 1200 },
+  { name: 'engram-note', file: 'engram-note.png', what: 'Engram with a note open beside the view', view: 'engram-note', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]'], ['[data-mode="list"]'], ['[data-note*="release-when-green"]'], ['[data-mode="field"]']], needs: 0, fewer: true, pause: 3000 },
   { name: 'engram-night', file: 'engram-night.png', what: 'Engram after dark', view: 'engram-night', clicks: [['[data-act="shift"]'], ['[data-act="close-col"]', 'body'], ['[data-home="brain"]']], needs: 0, fewer: true, pause: 1800 },
-  { name: 'engram-375', file: 'engram-phone.png', what: 'Engram at a phone\'s width', view: 'engram-375', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]']], needs: 0, fewer: true, pause: 1200, size: [375, 812], atLeast: 200 },
-  { name: 'engram-375-night', file: 'engram-phone-night.png', what: 'Engram at a phone\'s width after dark', view: 'engram-375-night', plates: 'night', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]']], needs: 0, fewer: true, pause: 1800, size: [375, 812], atLeast: 200 },
-  // Night is switched to on the page, as a person would: the map's light follows the switch.
-  { name: 'night', file: 'map-night.png', what: 'the map at night, with the work in hand open', view: 'night', clicks: [['[data-act="shift"]'], ['[data-tab="work"]']], needs: 200, pause: 3500 },
-  // Status (docs/status.md): every project's progress, read by its own reader. At 1440 and at a phone's width.
-  { name: 'status', file: 'status.png', what: 'Status: where every project stands, what is done, what is left and by how much', view: 'status', clicks: [['[data-tab="status"]']], needs: 200 },
-  { name: 'status-390', file: 'status-phone.png', what: 'Status at a phone\'s width', view: 'status-390', clicks: [['[data-tab="status"]']], needs: 200, size: [390, 844], atLeast: 200 },
+  // A window as narrow as a phone: no yard, a manager's home, a bar of five, every page full-screen.
+  { name: 'home-phone', file: 'home-phone.png', what: 'the manager\'s home at a phone\'s width', view: 'home-phone', clicks: [], needs: 0, fewer: true, atLeast: 200, size: [390, 844] },
+  { name: 'work-phone', file: 'work-phone.png', what: 'the Work list at a phone\'s width', view: 'work-phone', clicks: [['[data-tab="work"]'], ['[data-work-tab="all"]']], needs: 100, size: [390, 844] },
+  { name: 'job-phone', file: 'job-phone.png', what: 'a job at a phone\'s width', view: 'job-phone', clicks: [['[data-tab="work"]'], ['[data-work-tab="all"]'], ['.line.work[data-line] >> Search: find', '.line.work[data-line]']], needs: 100, size: [390, 844], pause: 1500 },
+  { name: 'status-phone', file: 'status-phone.png', what: 'Status at a phone\'s width', view: 'status-phone', clicks: [['[data-tab="status"]']], needs: 200, size: [390, 844] },
+  { name: 'engram-phone', file: 'engram-phone.png', what: 'Engram at a phone\'s width', view: 'engram-phone', clicks: [['[data-act="close-col"]', 'body'], ['[data-home="brain"]']], needs: 0, fewer: true, atLeast: 200, pause: 1200, size: [390, 844] },
   // The phone app is another program (`npm run web` in the top folder): taken only when its address is given.
   { name: 'phone', file: 'phone.png', what: 'the phone app', view: 'phone', clicks: [], needs: 0, phone: true },
 ]
