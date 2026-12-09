@@ -68,19 +68,19 @@
 .sheet-body > .trouble.bad > i { background: var(--red-paint); }
 
 /* Who is in the project now. */
-.sheet-body .bot { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'who name model' 'who doing doing'; column-gap: var(--s-3); row-gap: 1px; align-items: center; width: 100%; padding: var(--s-2) var(--s-3); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.sheet-body h3 + .bot { border-top: 0; }
-.sheet-body .bot:hover { background: var(--sunk); }
-.sheet-body .bot .who { grid-area: who; position: relative; }
-.sheet-body .bot .who .face { width: 34px; height: 34px; display: block; font-size: var(--t-body); }
-.sheet-body .bot .who i.face { display: grid; }
-.sheet-body .bot .light { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--grey-paint); border: 2px solid var(--surface); }
-.sheet-body .bot.running .light { background: var(--green-paint); }
-.sheet-body .bot.paused .light { background: var(--yellow-paint); }
-.sheet-body .bot.error .light { background: var(--red-paint); }
-.sheet-body .bot .name { grid-area: name; font-weight: 600; }
-.sheet-body .bot .model { grid-area: model; color: var(--dim); font-size: var(--t-caption); }
-.sheet-body .bot .doing { grid-area: doing; color: var(--muted); font-size: var(--t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body button.bot { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'who name model' 'who doing doing'; column-gap: var(--s-3); row-gap: 1px; align-items: center; width: 100%; padding: var(--s-2) var(--s-3); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sheet-body h3 + button.bot { border-top: 0; }
+.sheet-body button.bot:hover { background: var(--sunk); }
+.sheet-body button.bot .who { grid-area: who; position: relative; }
+.sheet-body button.bot .who .face { width: 34px; height: 34px; display: block; font-size: var(--t-body); }
+.sheet-body button.bot .who i.face { display: grid; }
+.sheet-body button.bot .light { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--grey-paint); border: 2px solid var(--surface); }
+.sheet-body button.bot.running .light { background: var(--green-paint); }
+.sheet-body button.bot.paused .light { background: var(--yellow-paint); }
+.sheet-body button.bot.error .light { background: var(--red-paint); }
+.sheet-body button.bot .name { grid-area: name; font-weight: 600; }
+.sheet-body button.bot .model { grid-area: model; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body button.bot .doing { grid-area: doing; color: var(--muted); font-size: var(--t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The lead's plan, and the folded details. */
 .sheet-body .plan-card { border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); overflow: hidden; }

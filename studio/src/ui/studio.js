@@ -1081,7 +1081,7 @@ export class Studio {
       const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}${botFace(who)}<span class="about">${esc(about)}${a.times > 1 ? ` (${a.times} times)` : ''}</span><span class="chip plain ${tone}">${esc(word)}</span></span>
         <b>${esc(plainWords(a.title))}</b>${d?.question ? `<small>${esc(d.question)}</small>` : a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}${d && d.kind !== 'must' && d.line ? `<small class="default">${esc(d.line)}</small>` : ''}`
       // Only what waits for the owner's own answer wears the owner's yellow; the rest is news to look at.
-      const cls = `ask ${a.read ? 'read' : 'unread'} ${who ? 'bot' : ''} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
+      const cls = `ask ${a.read ? 'read' : 'unread'} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
       if (a.kind === 'approval') {
         return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}"><div class="ask-open">${label}</div><div class="ask-foot"><span class="pair"><button type="button" class="btn primary small" data-act="approve" data-id="${esc(a.id)}">Approve</button><button type="button" class="btn small" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div></div>`
       }
