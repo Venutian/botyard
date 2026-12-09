@@ -72,8 +72,8 @@
 .hud .top-chip .chev { width: 14px; height: 14px; color: var(--dim); transition: transform 0.15s var(--ease); }
 .hud .top-chip[aria-expanded='true'] .chev { transform: rotate(180deg); }
 .hud .top-chip .run-chip { color: inherit; }
-.hud .top-chip .run-chip:is(.warn, .busy) { color: var(--amber); }
-.hud .top-chip .run-chip:is(.bad, .heavy) { color: var(--red); }
+.hud .top-chip .run-chip[data-level='busy'] { color: var(--amber); }
+.hud .top-chip .run-chip[data-level='hot'] { color: var(--red); font-weight: 600; }
 .hud .top-chip .meters { display: flex; align-items: center; gap: var(--s-3); }
 .hud .top-chip .meters:empty { display: none; }
 .hud .top-chip .usage-word { display: none; }

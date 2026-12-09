@@ -1,0 +1,43 @@
+/*
+ * Library and Routines: what the crew made, the files in each project's folders, the skills the
+ * crew can be given; and the work that starts by itself.
+ */
+
+/* ── what the crew made ──────────────────────────────────────────────────────────── */
+.sheet-body table.made td.look { width: 64px; }
+.sheet-body table.made .view-img { display: block; width: 56px; height: 42px; border: 1px solid var(--line); border-radius: var(--r-1); overflow: hidden; background: var(--sunk); }
+.sheet-body table.made .view-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sheet-body :is(table.made, .pf-acts) .kind { display: inline-grid; place-items: center; min-width: 40px; height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--r-1); background: var(--sunk); color: var(--muted); font: 500 var(--t-micro)/1 var(--font-body); }
+.sheet-body table.grid td .face { width: 22px; height: 22px; margin-right: var(--s-2); border-radius: 6px; font-size: 11px; vertical-align: -5px; }
+.sheet-body table.grid td .face.empty { display: none; }
+
+/* ── project files: pictures as a wall, the rest as cards ────────────────────────── */
+.sheet-body .pf-find { flex: 1 1 220px; display: flex; }
+.sheet-body .pf-find .search { width: 100%; }
+.sheet-body .pf-group { margin-bottom: var(--s-5); }
+.sheet-body .pf-group h3 { display: flex; align-items: baseline; gap: var(--s-2); }
+.sheet-body .pf-group .pf-area { color: var(--muted); font: 400 var(--t-small)/1 var(--font-body); }
+.sheet-body .pf-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--s-2); margin-bottom: var(--s-3); }
+.sheet-body .pf-pics .view-img { display: block; aspect-ratio: 1; border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; background: var(--sunk); }
+.sheet-body .pf-pics .view-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sheet-body .pf-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s-2); }
+.sheet-body .pf-card { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); min-width: 0; }
+.sheet-body .pf-card.playing { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.sheet-body .pf-name { font-weight: 600; font-size: var(--t-small); overflow-wrap: anywhere; }
+.sheet-body .pf-acts { display: flex; align-items: center; gap: var(--s-2); }
+.sheet-body .pf-play { width: var(--h-md); min-width: var(--h-md); padding: 0; }
+.sheet-body .pf-track { width: 100%; max-height: 220px; border-radius: var(--r-2); }
+.sheet-body audio.pf-track { height: 32px; }
+.sheet-body .pf-cap { color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.sheet-body .pf-voice { font-style: italic; }
+.sheet-body .pf-meta { color: var(--dim); font-size: var(--t-caption); overflow-wrap: anywhere; }
+
+/* ── a skill: its file read as written, or edited ────────────────────────────────── */
+.sheet-body .instr-edit textarea { width: 100%; min-height: 50vh; font-family: var(--font-mono); font-size: var(--t-small); line-height: 1.55; }
+
+/* ── routines ────────────────────────────────────────────────────────────────────── */
+.sheet-body form.routine-add { margin: var(--s-3) 0 var(--s-5); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body :is(form.routine-add, form[data-part='routine-edit']) > label:not(.stack) { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body :is(form.routine-add, form[data-part='routine-edit']) > label:not(.stack) select { min-width: 200px; }
+.sheet-body tr.paused td { color: var(--muted); }
+.sheet-body .warnish { color: var(--amber); }

@@ -137,6 +137,8 @@ const SHOWN_LINES = 12
 const SHOWN_FEED = 10
 /** How often the owner's own asks (approvals, questions) are read again: they are heavier than the map's poll. */
 const NEEDS_EVERY_MS = 60_000
+/** Lists whose last answer is shown again while they are read afresh: read-only pages that take a moment to answer. */
+const KEPT = new Set(['bots', 'runs', 'improvements', 'models'])
 /** Where the window keeps which home it last stood on (the yard or the crew map). */
 const HOME_KEY = 'botyard.home.v2'
 /** Work that can still be called off. Past its check it is merged or waiting to be, not cleared. */
@@ -244,6 +246,8 @@ const ICONS = {
   sun: svg('<circle cx="12" cy="12" r="3.6"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>'),
   moon: svg('<path d="M19.5 14.2A7.8 7.8 0 0 1 9.8 4.5a7.8 7.8 0 1 0 9.7 9.7z"/>'),
   more: svg('<circle cx="5.5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18.5" cy="12" r="1.2" fill="currentColor"/>'),
+  up: svg('<path d="m6 14 6-6 6 6"/>'),
+  down: svg('<path d="m6 10 6 6 6-6"/>'),
   house: svg('<path d="M4.5 11 12 4.5l7.5 6.5v8.5h-5V14h-5v5.5h-5z"/>'),
   plug: svg('<path d="M9 3v5M15 3v5"/><path d="M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0z"/><path d="M12 17v4"/>'),
   gauge: svg('<path d="M4.5 16a8 8 0 1 1 15 0"/><path d="m12 13 3.5-4"/><circle cx="12" cy="13" r="1.2"/>'),
@@ -272,27 +276,30 @@ const hueOf = (name) => [...name].reduce((hue, c) => (hue * 31 + c.charCodeAt(0)
 
 const HELP = `
   <h2>Keys and help</h2>
-  <p class="sub">The map is your yard: a bay for each project, the crew standing where their work is, and free bots waiting in the Depot. The sign over a bay says how much of its work is being built, checked and waiting; click the sign to open the project. The rail on the left opens a list, and what you pick in it opens beside the list. Click a bot, in the yard or in the roster along the bottom, to talk to it.</p>
+  <p class="sub">The yard has a bay for each project. The crew stand where their work is; free bots wait in the Depot. The sign over a bay says how much of its work is being built, checked and waiting: click it to open the project. The rail on the left opens a page; what you pick in a list opens beside it. Click a bot, in the yard or along the bottom, to talk to it.</p>
   <div class="cols">
     <div>
-      <div class="k"><span>Open a rail page</span><kbd>1</kbd> to <kbd>9</kbd></div>
+      <div class="k"><span>Open a page</span><span><kbd>1</kbd> to <kbd>9</kbd></span></div>
+      <div class="k"><span>Go to the yard</span><kbd>0</kbd></div>
+      <div class="k"><span>Crew map</span><kbd>M</kbd></div>
       <div class="k"><span>Close the page on the right</span><kbd>Esc</kbd></div>
-      <div class="k"><span>Round the page</span><kbd>Tab</kbd></div>
+      <div class="k"><span>Move round the page</span><kbd>Tab</kbd></div>
       <div class="k"><span>Open the row in focus</span><kbd>Enter</kbd></div>
-      <div class="k"><span>See the whole yard</span><kbd>0</kbd></div>
       <div class="k"><span>This sheet</span><kbd>?</kbd></div>
     </div>
     <div>
       <div class="k"><span>Move the yard</span><kbd>drag</kbd></div>
       <div class="k"><span>Tilt and turn</span><kbd>right-drag</kbd></div>
-      <div class="k"><span>Zoom</span><kbd>scroll</kbd></div>
-      <div class="k"><span>Hide everything but the map</span><kbd>H</kbd></div>
-      <div class="k"><span>Day or night, picture quality</span><kbd>S</kbd></div>
-      <div class="k"><span>Take a picture</span><kbd>P</kbd></div>
+      <div class="k"><span>Come closer, step back</span><span><kbd>scroll</kbd> <kbd>+</kbd> <kbd>-</kbd></span></div>
+      <div class="k"><span>Next bot that is stopped or waiting</span><kbd>N</kbd></div>
+      <div class="k"><span>Hide everything but the yard</span><kbd>H</kbd></div>
+      <div class="k"><span>Yard settings</span><kbd>S</kbd></div>
+      <div class="k"><span>Save a picture of the yard</span><kbd>P</kbd></div>
     </div>
   </div>
-  <p class="sub">Yellow and black stripes mean one thing: something waits for your own answer. Green is being built, blue is being checked, grey waits its turn, red has stopped; the word is always written on it.</p>
-  <div class="acts"><button class="btn primary" data-part="help-close">Close</button></div>`
+  <p class="sub">Colour means state, and the word is always written beside it.</p>
+  <p class="legend"><span class="chip yours">Waits for you</span><span class="chip go">Working</span><span class="chip look">Being checked</span><span class="chip warn">Waiting or slow</span><span class="chip bad">Stopped</span><span class="chip">Idle</span></p>
+  <div class="acts"><button type="button" class="btn primary" data-part="help-close">Close</button></div>`
 
 /** Botyard's mark: the yard's yellow hex nut. The same shapes as public/icon.svg, without the plate. */
 const MARK = '<svg class="mark-nut" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.5 27.7 9.25v13.5L16 29.5 4.3 22.75V9.25z" fill="#ffc61a"/><path d="M16 2.5 27.7 9.25 16 16 4.3 9.25z" fill="#ffd95c"/><path d="M16 16v13.5L4.3 22.75V9.25z" fill="#e6ad0c"/><circle cx="16" cy="16" r="5.2" fill="#15181d"/></svg>'
@@ -300,7 +307,7 @@ const MARK = '<svg class="mark-nut" viewBox="0 0 32 32" aria-hidden="true"><path
 const TEMPLATE = `
 <header class="studio-top panel">
   <button type="button" class="brand" data-home="yard" data-brand title="The yard (0)" aria-label="Botyard: go to the yard">${MARK}<strong class="mark">Botyard</strong></button>
-  <p class="studio-state" aria-live="polite"></p>
+  <p class="studio-state"></p>
   <div class="top-tools">
     <div class="ld" data-part="load"></div>
     <button type="button" class="top-chip usage-btn run-btn" data-act="running" aria-expanded="false" aria-controls="running-pop" title="What runs on this PC now, and for which bot and job"><span class="run-chip" data-part="run-chip">PC</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -950,6 +957,13 @@ export class Studio {
       this.root.classList.toggle('sheet-full', full)
       this._yardShown()
     })
+  }
+
+  /** The well changes width when a chat opens or closes: measure now, and again once it has finished moving. */
+  _coverSoon() {
+    this._cover()
+    clearTimeout(this._coverTimer)
+    this._coverTimer = setTimeout(() => this._cover(), 280)
   }
 
   /** Tell the page whether the yard can be seen at all: it is drawn only then. */
@@ -1760,12 +1774,14 @@ setView(view) {
     const m = this.view.manager
     const pick = m.projects.find((p) => p.name === project)?.id || (m.projects.length === 1 ? m.projects[0].id : '')
     const body = this._openSheet('newjob', 'New job', 'The lead takes it and hands it on, unless you pick who does it')
-    body.innerHTML = `<form class="fields">
+    body.innerHTML = `<form class="fields newjob">
       <label class="stack">What should be done<input name="title" maxlength="180" required placeholder="One line, the outcome you want"></label>
-      <label class="stack">Details<textarea name="description" rows="5" placeholder="What done looks like, where to look, what not to touch"></textarea></label>
-      <label>Project <select name="projectId"><option value="">None</option>${m.projects.map((p) => `<option value="${esc(p.id)}"${p.id === pick ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-      <label>Who <select name="botId"><option value="">The lead decides</option>${m.bots.filter((b) => b.status !== 'paused').map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></label>
-      <button class="btn primary" type="submit">Give the job</button>
+      <label class="stack">Details<textarea name="description" rows="6" placeholder="What done looks like, where to look, what not to touch"></textarea></label>
+      <div class="pair">
+        <label class="stack">Project<select name="projectId"><option value="">None</option>${m.projects.map((p) => `<option value="${esc(p.id)}"${p.id === pick ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+        <label class="stack">Who<select name="botId"><option value="">The lead decides</option>${m.bots.filter((b) => b.status !== 'paused').map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></label>
+      </div>
+      <div class="acts"><button class="btn primary" type="submit">Give the job</button></div>
     </form>`
     body.querySelector('input').focus()
   }
@@ -2351,7 +2367,7 @@ setView(view) {
     const rows = [...chats].sort((a, b) => Date.parse(b.lastActiveAt || 0) - Date.parse(a.lastActiveAt || 0))
     col.el.querySelector('.sheet-body').innerHTML = rows.map((c) => {
       const said = c.lastMessage ? `${c.lastMessage.mine ? 'You: ' : ''}${c.lastMessage.text}` : 'Nothing said yet'
-      return `<button class="chat-row" data-bot="${esc(c.id)}">
+      return `<button type="button" class="chat-row ${c.lastMessage ? '' : 'quiet'}" data-bot="${esc(c.id)}">
         ${this._face(c)}
         <span class="name">${esc(c.name)}</span><time>${c.lastActiveAt ? esc(since(Date.parse(c.lastActiveAt))) : ''}</time>
         <span class="said">${esc(said)}</span>
@@ -2363,16 +2379,20 @@ setView(view) {
     const g = await call('/api/studio/settings')
     const col = this._colOf('settings')
     if (!col) return
-    col.el.querySelector('.sheet-body').innerHTML = `<form>
+    col.el.querySelector('.sheet-body').innerHTML = `<form class="settings-limits">
       <h3>Claude's week</h3>
       <p class="hint">The crew's Claude bots pause when this much of the weekly limit is used, and start again when it resets. The rest is yours.</p>
-      <label>The crew stops at <span class="num"><input name="weekCeiling" type="number" min="50" max="100" step="1" value="${Math.round(g.weekCeiling * 100)}" required> %</span></label>
-      <label>The lead stops at <span class="num"><input name="leadCeiling" type="number" min="50" max="100" step="1" value="${Math.round(g.leadCeiling * 100)}" required> %</span></label>
+      <div class="set-card">
+        <label>The crew stops at <span class="num"><input name="weekCeiling" type="number" min="50" max="100" step="1" value="${Math.round(g.weekCeiling * 100)}" required> %</span></label>
+        <label>The lead stops at <span class="num"><input name="leadCeiling" type="number" min="50" max="100" step="1" value="${Math.round(g.leadCeiling * 100)}" required> %</span></label>
+      </div>
       <h3>Token limit</h3>
       <p class="hint">A second stop, counted in Claude tokens over 7 days. ${(g.used / 1e6).toFixed(1)} million used so far.</p>
-      <label class="check"><input name="enabled" type="checkbox" ${g.enabled ? 'checked' : ''}> Pause the Claude bots at a token limit</label>
-      <label>Limit <span class="num"><input name="limit" type="number" min="0" max="100000" step="1" value="${Math.round(g.limit / 1e6)}"> million</span></label>
-      <button class="btn primary" type="submit">Save settings</button>
+      <div class="set-card">
+        <label class="check"><input name="enabled" type="checkbox" ${g.enabled ? 'checked' : ''}> Pause the Claude bots at a token limit</label>
+        <label>Limit <span class="num"><input name="limit" type="number" min="0" max="100000" step="1" value="${Math.round(g.limit / 1e6)}"> million</span></label>
+      </div>
+      <div class="acts"><button class="btn primary" type="submit">Save settings</button></div>
     </form>
     <h3>Projects</h3>
     <p class="hint">A project on the shelf gets no new work: The lead briefs nothing for it and gives the bots on free models nothing from it, until you take it off.</p>
@@ -2420,11 +2440,11 @@ setView(view) {
     }
     const row = (p, at, isQuiet) => `<div class="proj-row ${isQuiet ? 'shelved' : ''}">
           <span class="rank" title="${isQuiet ? 'Quiet: not ranked' : `Rank ${at + 1}`}">${isQuiet ? '–' : at + 1}</span>
-          <button class="proj ${isQuiet ? 'shelved' : ''}" data-project="${esc(p.name)}">
+          <button type="button" class="proj ${isQuiet ? 'shelved' : ''}" data-project="${esc(p.name)}">
             <b>${esc(p.name)}</b>${chip(p)}
             <span class="counts">${this._counts(p)}</span>
           </button>
-          <span class="rank-moves">${isQuiet ? '' : `<button class="btn icon ghost" data-act="rank" data-by="-1" data-project="${esc(p.name)}" title="Rank higher" aria-label="Rank ${esc(p.name)} higher" ${at === 0 ? 'disabled' : ''}>▲</button><button class="btn icon ghost" data-act="rank" data-by="1" data-project="${esc(p.name)}" title="Rank lower" aria-label="Rank ${esc(p.name)} lower" ${at === live.length - 1 ? 'disabled' : ''}>▼</button>`}</span>
+          <span class="rank-moves">${isQuiet ? '' : `<button type="button" class="btn icon ghost" data-act="rank" data-by="-1" data-project="${esc(p.name)}" title="Rank higher" aria-label="Rank ${esc(p.name)} higher" ${at === 0 ? 'disabled' : ''}>${ICONS.up}</button><button class="btn icon ghost" data-act="rank" data-by="1" data-project="${esc(p.name)}" title="Rank lower" aria-label="Rank ${esc(p.name)} lower" ${at === live.length - 1 ? 'disabled' : ''}>${ICONS.down}</button>`}</span>
         </div>`
     return live.map((p, i) => row(p, i, false)).join('')
       + (quiet.length ? `<details class="proj-quiet"><summary>Quiet: ${quiet.length} <small>keep, watch, frozen or shelved, in the yard's quiet lot</small></summary>${quiet.map((p) => row(p, -1, true)).join('')}</details>` : '')
@@ -2915,6 +2935,7 @@ setView(view) {
     }
     this.chat.hidden = false
     this.root.classList.add('studio-chatting')
+    this._coverSoon()
     if (this.view) this._putCrew()
     this._syncChatHead()
     this._loadChat()
@@ -2943,6 +2964,7 @@ setView(view) {
     this.chatBot = null
     this.chat.hidden = true
     this.root.classList.remove('studio-chatting')
+    this._coverSoon()
     clearTimeout(this._chatTimer)
     if (this.view) this._putCrew()
     return true
@@ -3211,18 +3233,30 @@ setView(view) {
     bar.querySelector('[data-act="confirm-no"]').focus()
   }
 
-  /** Fill the open screen if it is still the one asked for. */
+  /**
+   * Fill the open screen if it is still the one asked for. While the answer is on its way the sheet's head shows a
+   * thin moving line; a list that was read before (KEPT) shows its last answer meanwhile, so a page that takes a
+   * second to read does not start from blank each time it is opened.
+   */
   async _fill(screen, seq, load, render) {
     const col = this.cur
     const body = col.el.querySelector('.sheet-body')
+    const kept = KEPT.has(screen) ? (this._kept ||= new Map()) : null
+    if (kept?.has(screen) && body.querySelector(':scope > .skeleton')) body.innerHTML = kept.get(screen)
+    col.el.classList.add('reading')
+    const settled = () => { if (col.screen !== screen || seq === col.seq) col.el.classList.remove('reading') }
     try {
       const data = await load()
       if (col.screen !== screen || seq !== col.seq) return null
-      body.innerHTML = render(data)
+      const html = render(data)
+      body.innerHTML = html
+      kept?.set(screen, html)
       if (col === this.cols.a) this._applyPick()
+      settled()
       return data
     } catch (err) {
-      if (col.screen === screen && seq === col.seq) body.innerHTML = `<p class="none">${esc(err.message)}</p><div class="acts"><button class="btn" data-act="retry">Try again</button></div>`
+      if (col.screen === screen && seq === col.seq) body.innerHTML = `<p class="none err">This could not be read: ${esc(err.message)}.</p><div class="acts"><button type="button" class="btn" data-act="retry">Try again</button></div>`
+      settled()
       return null
     }
   }

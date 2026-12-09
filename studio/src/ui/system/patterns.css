@@ -49,6 +49,12 @@
 /* A wide sheet reads in a column of its own width, not edge to edge. */
 .studio-sheet.wide .sheet-body > * { max-width: 1120px; }
 
+/* Reading: a thin line moves under the head while the page's answer is on its way. */
+.studio-sheet .col-head { position: relative; }
+.studio-sheet.reading .col-head::after { content: ''; position: absolute; left: 0; bottom: -1px; width: 30%; height: 2px; background: var(--accent); animation: sheet-reading 1.1s ease-in-out infinite; }
+@keyframes sheet-reading { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .studio-sheet.reading .col-head::after { animation: none; width: 100%; opacity: 0.4; } }
+
 /* The bar that asks before something is lost. */
 .studio-sheet .sheet-confirm {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2);
@@ -303,3 +309,12 @@
 
 /* ── small print in a row: facts about one thing, side by side ───────────────────── */
 .hud .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-4); color: var(--muted); font-size: var(--t-small); }
+
+/* A job row in a very narrow column: the state moves down beside the note, so the title keeps the width. */
+@container sheet (max-width: 400px) {
+  .sheet-body .line { grid-template-areas: 'ref title title' 'ref note stage'; }
+  .sheet-body .line .stage { align-self: end; }
+}
+@container sheet (max-width: 560px) {
+  .hud table.grid tbody tr.bot-row { padding-left: var(--s-4); }
+}
