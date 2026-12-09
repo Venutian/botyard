@@ -161,7 +161,7 @@
 .hud :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']), textarea, select) {
   min-height: var(--h-md);
   padding: 0 var(--s-3);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--field);
   border-radius: var(--r-2);
   background: var(--raise);
   color: var(--text);
@@ -171,7 +171,7 @@
 .hud textarea { padding: var(--s-2) var(--s-3); resize: vertical; min-height: 84px; line-height: 1.5; }
 .hud select { padding-right: 28px; cursor: pointer; }
 .hud :is(input, textarea, select)::placeholder { color: var(--dim); opacity: 1; }
-.hud :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):hover { border-color: var(--dim); }
+.hud :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):hover { border-color: var(--muted); }
 .hud :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .hud :is(input, textarea, select):disabled { opacity: 0.55; cursor: not-allowed; background: var(--sunk); }
 .hud :is(input[type='checkbox'], input[type='radio']):not(.toggle) { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
@@ -188,7 +188,7 @@
 .hud .row .label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* An on/off switch (a checkbox drawn as a switch). */
-.hud input.toggle { appearance: none; margin: 0; position: relative; width: 36px; height: 20px; flex: none; border-radius: var(--r-full); background: var(--line-strong); cursor: pointer; transition: background-color 0.15s; }
+.hud input.toggle { appearance: none; margin: 0; position: relative; width: 36px; height: 20px; flex: none; border-radius: var(--r-full); background: var(--field); cursor: pointer; transition: background-color 0.15s; }
 .hud input.toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); transition: transform 0.15s var(--ease); }
 .hud input.toggle:checked { background: var(--green-paint); }
 .hud input.toggle:checked::after { transform: translateX(16px); }

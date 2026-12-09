@@ -34,7 +34,7 @@ spacing on small text, no text smaller than 11px.
 **Colour.** Named by what it is for, never by its hue in a page's own CSS:
 
 - Surfaces: `--bg` (the frame), `--surface` (a sheet), `--raise` (a card, a field), `--sunk` (a well, a hover).
-- Lines: `--line` (hairline), `--line-strong` (a field's edge).
+- Lines: `--line` (hairline), `--line-strong` (a stronger rule), `--field` (the edge of a field or a switch: 3:1 on its ground).
 - Text: `--text`, `--muted`, `--dim`.
 - `--accent`: links, the focus ring, what is picked.
 - `--go`: the owner's yellow. It marks **what waits for you** and **the one main action** of a page. Nothing else is yellow.

@@ -166,7 +166,7 @@
 /* A button that looks like a search field: it opens the place where the search is. */
 .sheet-body .find {
   display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: var(--h-md); padding: 0 var(--s-3);
-  border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--raise); color: var(--dim);
+  border: 1px solid var(--field); border-radius: var(--r-2); background: var(--raise); color: var(--dim);
   font: 400 var(--t-small)/1 var(--font-body); text-align: left; cursor: pointer;
 }
 .sheet-body .find:hover { border-color: var(--dim); color: var(--text); }

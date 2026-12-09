@@ -86,7 +86,8 @@
   --raise: #ffffff;       /* what stands on a sheet: a card, a field, a picked row */
   --sunk: #eceff3;        /* a well: a track, a hovered row, a quiet chip */
   --line: #dde2e8;        /* the hairline between things */
-  --line-strong: #c3cad3; /* a field's edge, a rule that must hold at 3:1 with its neighbours' text */
+  --line-strong: #c3cad3; /* a stronger rule: a quiet button's edge, a divider that must be seen */
+  --field: #848e9b;       /* the edge of something you work (a field, a switch that is off): 3:1 on a sheet and on a card */
   --text: #161b22;
   --muted: #4c5765;
   --dim: #5f6a79;      /* 4.6:1 on the frame's ground, 5.1:1 on a sheet */
@@ -138,6 +139,7 @@
   --sunk: #10141a;
   --line: #252b35;
   --line-strong: #3a424f;
+  --field: #6f7a89;
   --text: #e8ecf1;
   --muted: #a6b0bd;
   --dim: #808b9a;
@@ -184,7 +186,7 @@
   --panel: var(--surface);
   --panel-solid: var(--surface);
   --edge: var(--line-strong);
-  --field-edge: var(--line-strong);
+  --field-edge: var(--field);
   --thick: var(--shadow-1);
   --lift: var(--shadow-2);
   --good: var(--green);
