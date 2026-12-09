@@ -89,7 +89,7 @@
   --line-strong: #c3cad3; /* a field's edge, a rule that must hold at 3:1 with its neighbours' text */
   --text: #161b22;
   --muted: #4c5765;
-  --dim: #667180;
+  --dim: #5f6a79;      /* 4.6:1 on the frame's ground, 5.1:1 on a sheet */
   --accent: #1f5bd8;      /* a link, the focus ring, what is picked */
   --accent-ink: #ffffff;
   --accent-soft: #e3ebfb;
