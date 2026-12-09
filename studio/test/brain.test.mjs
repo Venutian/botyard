@@ -9,9 +9,9 @@ import os from 'node:os'
 import path from 'node:path'
 import * as THREE from 'three'
 import { DEMO_BRAIN, brainFolder, brainNote, brainRoute, frontmatter, looksSecret, newNote, readBrain, saveNote, setBrainFolder } from '../server/lib/brain.mjs'
-import { matches } from '../src/ui/brain-map.js'
+import { fieldChanges, matches, noteParts, noteText } from '../src/ui/brain-map.js'
 import { RADIUS, SHAPE, brainDust, fieldLayout } from '../src/ui/brain-layout.js'
-import { clampBox, edgePoint, layoutTitles, nearestNote, placeExcerpt, titlesAt, zoomFactor, DAY_INKS } from '../src/ui/brain-field.js'
+import { clampBox, edgePoint, fitDistance, layoutTitles, nearestNote, placeExcerpt, placeNames, titlesAt, zoomFactor, DAY_INKS, INKS } from '../src/ui/brain-field.js'
 
 const demo = DEMO_BRAIN()
 
@@ -244,6 +244,46 @@ test('the excerpt plate flips and clamps so it stays fully on the stage', () => 
   assert.ok(huge.left >= 6 && huge.top >= 6, 'even a plate as big as the stage starts inside it')
 })
 
+test('an area\'s name stands by its own neurons: over them when it can, never on a neuron or another name, always on the stage', () => {
+  const w = 900
+  const h = 600
+  const dot = (x, y) => ({ x, y, r: 10 })
+  const area = (id, dots, depth = 0.5) => ({
+    id, depth, hw: 60, hh: 13,
+    x: dots.reduce((s, d) => s + d.x, 0) / dots.length,
+    top: Math.min(...dots.map((d) => d.y - d.r)), bottom: Math.max(...dots.map((d) => d.y + d.r)),
+    left: Math.min(...dots.map((d) => d.x - d.r)), right: Math.max(...dots.map((d) => d.x + d.r)),
+  })
+  const covers = (box, d) => d.x > box.left - d.r && d.x < box.right + d.r && d.y > box.top - d.r && d.y < box.bottom + d.r
+  // Alone on the stage: over its neurons, on their middle.
+  const mine = [dot(400, 300), dot(440, 330)]
+  const alone = placeNames([area('a', mine)], mine, { w, h }).get('a')
+  assert.equal(alone.spot, 0)
+  assert.equal(alone.x, 420)
+  assert.ok(alone.box.bottom < 290, 'clear of its highest neuron')
+  // Another area's neuron sits where the name would go: it goes somewhere that covers nothing.
+  const other = [dot(420, 262)]
+  const all = [...mine, ...other]
+  const placed = placeNames([area('a', mine, 0.4), area('b', other, 0.6)], all, { w, h })
+  for (const id of ['a', 'b']) for (const d of all) assert.ok(!covers(placed.get(id).box, d), `${id}'s name covers no neuron`)
+  assert.notEqual(placed.get('a').spot, 0, 'the first place was taken by a neuron')
+  assert.ok(!overlap(placed.get('a').box, placed.get('b').box), 'and the two names stand apart')
+  // In a corner: still wholly on the stage, and clear of the key along its foot.
+  const corner = [dot(880, 590)]
+  const edge = placeNames([area('c', corner)], corner, { w, h, foot: 40 }).get('c')
+  assert.ok(edge.box.left >= 0 && edge.box.right <= w && edge.box.top >= 0 && edge.box.bottom <= h - 40)
+  // Where it stood before is tried first, so a name does not hop about while the brain turns.
+  assert.equal(placeNames([area('a', mine)], mine, { w, h, last: new Map([['a', 1]]) }).get('a').spot, 1)
+  assert.equal(placeNames([], [], { w, h }).size, 0)
+  // The excerpt steps to another side of its neuron when its usual side would cover an area's name.
+  const name = { left: 420, top: 315, right: 540, bottom: 341 }
+  const usual = placeExcerpt(400, 300, 200, 60, w, h)
+  assert.ok(overlap(usual, name), 'below right would cover the name')
+  const moved = placeExcerpt(400, 300, 200, 60, w, h, 6, [name])
+  assert.ok(!overlap(moved, name) && insideOf(w, h)(moved), 'so it goes to a side that is free')
+  assert.deepEqual(placeExcerpt(400, 300, 200, 60, w, h, 6, []), usual, 'with nothing to keep off, it is where it always was')
+})
+
 test('a pooled plate that is hidden is not painted: the hidden rule beats the plates\' own display', () => {
   const css = fs.readFileSync(new URL('../src/ui/brain-map.css', import.meta.url), 'utf8')
   assert.match(css, /\.bf-node-label\[hidden\][^{]*\{\s*display:\s*none/, '.bf-node-label[hidden] is display none')
@@ -253,7 +293,16 @@ test('a pooled plate that is hidden is not painted: the hidden rule beats the pl
   assert.match(label, /display: inline-flex/)
 })
 
-test('the day inks read on the pale day window: each area colour is at least 3:1 on #b9c2ce', () => {
+test('the day inks read on the day sheet: each area colour is at least 3:1 on every day ground a mark stands on', () => {
+  // The field stands on the sheet's own ground and its marks are repeated on cards and wells: the day values of
+  // those tokens, read from the design system itself so the test follows it.
+  const tokens = fs.readFileSync(new URL('../src/ui/system/tokens.css', import.meta.url), 'utf8')
+  const day = tokens.slice(tokens.indexOf("color-scheme: light"), tokens.indexOf("color-scheme: dark"))
+  const grounds = ['--surface', '--raise', '--sunk'].map((name) => {
+    const value = new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, 'i').exec(day)?.[1]
+    assert.ok(value, `${name} has a day value in tokens.css`)
+    return value
+  })
   const lum = (hex) => {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
     assert.ok(m, `${hex} is a six-digit hex colour`)
@@ -266,10 +315,88 @@ test('the day inks read on the pale day window: each area colour is at least 3:1
   }
   const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
   assert.equal(DAY_INKS.length, 10, 'one ink per area slot')
-  for (const ink of DAY_INKS) {
-    const r = ratio(ink, '#b9c2ce')
-    assert.ok(r >= 3, `${ink} on #b9c2ce is ${r.toFixed(2)}:1, below 3:1`)
+  assert.equal(INKS.length, DAY_INKS.length, 'a night ink for every day ink')
+  for (const ink of DAY_INKS) for (const ground of grounds) {
+    const r = ratio(ink, ground)
+    assert.ok(r >= 3, `${ink} on ${ground} is ${r.toFixed(2)}:1, below 3:1`)
   }
+})
+
+test('the camera stands back far enough for the whole brain, whatever the stage\'s shape', () => {
+  const wide = fitDistance(1300, 640)
+  const split = fitDistance(660, 640)
+  const phone = fitDistance(343, 430)
+  // Seen from `d`, a ball of radius r reaches tan = r / sqrt(d*d - r*r) from the middle of the view.
+  const reach = (r, d) => r / Math.sqrt(d * d - r * r)
+  const half = Math.tan((42 * Math.PI) / 360)
+  assert.ok(reach(RADIUS * SHAPE.y, wide) <= half * 0.81, 'a wide stage is fitted by its height, with room over the brain for the area names')
+  assert.ok(reach(RADIUS * SHAPE.z, wide) <= half * (1300 / 640), 'and its length is inside the width')
+  assert.ok(split > wide, 'a stage made narrower by the note beside it steps the camera back')
+  assert.ok(reach(RADIUS * SHAPE.z, split) <= half * (660 / 640), 'so the brain still fits its width')
+  assert.ok(phone > split, 'a phone\'s stage steps back further')
+  assert.ok(reach(RADIUS * SHAPE.x, phone) <= half * (343 / 430), 'and holds the brain\'s width, end on')
+  assert.equal(fitDistance(800, 400), fitDistance(1600, 800), 'the same shape, the same distance: the picture scales with the box')
+})
+
+test('a note as the editor\'s fields: read from its text, and nothing but what was changed is rewritten', () => {
+  // Every demo note goes through untouched when nothing is changed, and when a field is set to what it already says.
+  const b = readBrain(demo)
+  for (const n of b.notes) {
+    const raw = brainNote(n.id, demo).raw
+    assert.equal(noteText(raw, {}), raw, `${n.id}: no change, no rewrite`)
+    const p = noteParts(raw)
+    assert.equal(noteText(raw, { title: p.title, text: p.text }), raw, `${n.id}: the same title and text give the same file`)
+  }
+  const green = brainNote('2026-10-14-release-when-green', demo).raw
+  const p = noteParts(green)
+  assert.equal(p.title, 'Release when green')
+  assert.deepEqual([p.fields.type, p.fields.status, p.fields.date, p.fields.tags, p.fields.supersedes, p.fields.supersededBy], ['decision', 'accepted', '2026-10-14', 'shop, releases', '2026-09-05-weekly-release-train', ''])
+  assert.equal(p.fields.area, null, 'no area line in this note')
+  assert.match(p.text, /^## Decision\nA shop releases/)
+  assert.ok(!p.text.includes('# Release when green'), 'the title is its own field, not in the text')
+
+  // One field changed: one line changed, the rest byte for byte.
+  const lines = (text) => text.split('\n')
+  const diff = (a, b) => lines(b).filter((line, i) => line !== lines(a)[i])
+  assert.deepEqual(diff(green, noteText(green, { status: 'superseded' })), ['status: superseded'])
+  assert.deepEqual(diff(green, noteText(green, { title: 'Release as soon as it is green' })), ['# Release as soon as it is green'])
+  assert.deepEqual(diff(green, noteText(green, { tags: 'shop, releases, checks' })), ['tags: [shop, releases, checks]'])
+  assert.deepEqual(diff(green, noteText(green, { supersededBy: '2026-11-12-harbour-shop-first' })), ['superseded_by: [[2026-11-12-harbour-shop-first]]'])
+  assert.match(noteText(green, { supersedes: '' }), /\nsupersedes:\n/, 'an emptied field keeps its line, with no value, as the templates have it')
+  assert.match(noteText(green, { area: 'releases' }), /\nsuperseded_by: \narea: releases\n---\n/, 'a field the note had no line for is added at the end of the frontmatter')
+  assert.equal(noteText(green, { area: '' }), green, 'an empty field with no line adds nothing')
+  const text = noteText(green, { text: `${p.text}\n\n## Revisit when\nA release breaks twice in a week.` })
+  assert.ok(text.startsWith(green.trimEnd()), 'text added at the end leaves everything above it alone')
+  assert.ok(text.endsWith('twice in a week.\n'), 'and the file ends in one newline')
+
+  // A preference keeps its date under `updated`; a private flag and unknown lines are kept as they are written.
+  const plain = brainNote('plain-copy', demo).raw
+  assert.deepEqual(diff(plain, noteText(plain, { date: '2026-12-01' })), ['updated: 2026-12-01'])
+  const odd = '---\ntype: decision\nreviewed_by: someone\nprivate: true\n---\n# A title\n\nBody.\n'
+  assert.equal(noteParts(odd).fields.other, 'reviewed_by: someone')
+  assert.equal(noteParts(odd).fields.private, true)
+  assert.equal(noteText(odd, { private: false }), odd.replace('private: true', 'private: false'))
+  assert.equal(noteText(odd, { other: 'reviewed_by: someone\nweight: 3' }), '---\ntype: decision\nprivate: true\nreviewed_by: someone\nweight: 3\n---\n# A title\n\nBody.\n')
+  assert.equal(noteText('---\ntype: note\n---\n# T\n\nBody.\n', { private: false }), '---\ntype: note\n---\n# T\n\nBody.\n', 'not private, and no line to say so: nothing is added')
+
+  // A note with no frontmatter, a note with no heading, and Windows line ends.
+  assert.equal(noteText('# Bare\n\nText.\n', { type: 'fact' }), '---\ntype: fact\n---\n# Bare\n\nText.\n')
+  assert.equal(noteParts('Just words.\n').title, null)
+  assert.equal(noteText('Just words.\n', { title: 'Named now' }), '# Named now\n\nJust words.\n')
+  assert.equal(noteText('---\r\ntype: decision\r\n---\r\n# T\r\n\r\nBody.\r\n', { status: 'accepted' }), '---\r\ntype: decision\r\nstatus: accepted\r\n---\r\n# T\r\n\r\nBody.\r\n')
+
+  // What the server reads back is what the editor wrote.
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-'))
+  try {
+    fs.cpSync(demo, vault, { recursive: true })
+    const open = brainNote('2026-10-02-night-runs-only-tests', vault)
+    const saved = saveNote({ id: open.id, text: noteText(open.raw, { title: 'Nights are for tests', type: 'fact', tags: 'night, checks', date: '2026-10-03' }), version: open.version }, vault)
+    assert.deepEqual([saved.title, saved.kind, saved.date, saved.tags], ['Nights are for tests', 'fact', '2026-10-03', ['night', 'checks']])
+    assert.deepEqual(saved.supersededBy, open.supersededBy, 'what it was replaced by is untouched')
+  } finally {
+    fs.rmSync(vault, { recursive: true, force: true })
+  }
+  assert.deepEqual(fieldChanges({ title: 'A', tags: 'x', private: false }, { title: 'A', tags: 'x, y', private: false }), { tags: 'x, y' })
 })
 
 test('the owner edits a note: saved whole, refused when it changed meanwhile or holds a secret; a new note goes to inbox/', () => {
