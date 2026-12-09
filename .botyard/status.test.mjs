@@ -102,7 +102,7 @@ test('pages: a repo without the dock list is not measured, never 0 of 0 met', ()
 })
 
 test('crew suite: a failure of this repo on main is measured and not met; another repo\'s is not counted', () => {
-  const r = read(yard({ crew: { 'crew-watch.json': watch({ evidence: ['botyard: tests.test_a.A.test_x', 'studio-own: tests.test_b'] }) } }))
+  const r = read(yard({ crew: { 'crew-watch.json': watch({ evidence: ['botyard: tests.test_a.A.test_x', 'other-repo: tests.test_b'] }) } }))
   const crew = partOf(r.json, 'crew tests failing')
   assert.equal(crew.number, 1)
 })
