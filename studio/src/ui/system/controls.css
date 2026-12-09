@@ -1,0 +1,208 @@
+/*
+ * Controls: the parts every page is built from. One button, one field, one chip, one tab bar.
+ * A page that needs a control picks one of these; it does not draw its own.
+ */
+
+/* ── buttons ─────────────────────────────────────────────────────────────────────────
+ * .btn            a quiet button: an edge on a raised ground
+ * .btn.primary    the one main action of a page or a card: the owner's yellow
+ * .btn.ghost      no ground until hovered: a row of small actions, an icon in a bar
+ * .btn.danger     removes or stops something
+ * .btn.icon       a square holding one icon (always with aria-label)
+ * .btn.small      a dense row's button
+ */
+.hud .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-height: var(--h-md);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  background: var(--raise);
+  color: var(--text);
+  font: 500 var(--t-small)/1 var(--font-body);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-1);
+  transition: background-color 0.12s, border-color 0.12s, box-shadow 0.12s, transform 0.06s;
+}
+.hud .btn:hover { background: var(--sunk); border-color: var(--dim); }
+.hud .btn:active { transform: translateY(1px); box-shadow: none; }
+.hud .btn svg { width: 16px; height: 16px; flex: none; }
+.hud .btn.primary { background: var(--go); border-color: color-mix(in srgb, var(--go) 70%, #000); color: var(--go-ink); font-weight: 600; }
+.hud .btn.primary:hover { background: var(--go-hover); border-color: color-mix(in srgb, var(--go) 60%, #000); }
+.hud .btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
+.hud .btn.ghost:hover { background: var(--sunk); color: var(--text); }
+.hud .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, var(--line-strong)); }
+.hud .btn.danger:hover { background: var(--red-soft); border-color: var(--red); }
+.hud .btn.icon { width: var(--h-md); min-width: var(--h-md); padding: 0; }
+.hud .btn.icon svg { width: 18px; height: 18px; }
+.hud .btn:is(.small, .slim) { min-height: var(--h-sm); padding: 0 var(--s-2); font-size: var(--t-caption); }
+.hud .btn[aria-pressed='true'] { background: var(--text); border-color: var(--text); color: var(--surface); }
+.hud .btn:disabled, .hud .btn[aria-disabled='true'] { opacity: 0.45; cursor: default; box-shadow: none; pointer-events: none; }
+.hud .btn.busy { cursor: progress; opacity: 0.7; }
+
+/* A button that reads as a link: an action inside a sentence. */
+.hud :is(button.link, .btn.link) {
+  display: inline; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none;
+  color: var(--accent); font: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer;
+}
+.hud :is(button.link, .btn.link):hover { text-decoration-thickness: 2px; background: none; }
+
+/* A row of actions under what they act on. */
+.hud .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+
+/* ── a choice of one: tabs that switch what a page shows ───────────────────────────── */
+.hud .seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-2);
+  background: var(--sunk);
+  border: 1px solid var(--line);
+}
+.hud .seg > :is(button, a) {
+  min-height: calc(var(--h-sm) + 1px);
+  padding: 0 var(--s-3);
+  border: 0;
+  border-radius: calc(var(--r-2) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font: 500 var(--t-small)/1 var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+.hud .seg > :is(button, a):hover { color: var(--text); }
+.hud .seg > :is([aria-pressed='true'], [aria-selected='true'], .on) { background: var(--raise); color: var(--text); font-weight: 600; box-shadow: var(--shadow-1); }
+.hud .seg > :is(button, a) b { margin-left: 6px; font-weight: 500; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+/* ── chips: a state in a word ──────────────────────────────────────────────────────
+ * One shape. The colour says which kind of state; the word says the state.
+ *   go    working, built, live          (green)
+ *   look  being checked, for a reader   (blue)
+ *   warn  waits, slow, needs a hand     (amber)
+ *   bad   stopped, failed, blocked      (red)
+ *   yours waits for the owner           (yellow)
+ *   wait  queued, off, nothing yet      (grey, the default)
+ */
+.hud :is(.chip, .stage, .state) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-full);
+  background: var(--sunk);
+  color: var(--muted);
+  font: 500 var(--t-caption)/1 var(--font-body);
+  white-space: nowrap;
+}
+.hud :is(.chip, .stage, .state)::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--grey-paint); flex: none; }
+.hud :is(.chip, .stage, .state).plain::before { content: none; }
+.hud :is(.chip, .stage, .state):is(.go, .ok, .good, .done) { background: var(--green-soft); color: var(--green); }
+.hud :is(.chip, .stage, .state):is(.go, .ok, .good, .done)::before { background: var(--green-paint); }
+.hud :is(.chip, .stage, .state):is(.look, .info) { background: var(--blue-soft); color: var(--blue); }
+.hud :is(.chip, .stage, .state):is(.look, .info)::before { background: var(--blue-paint); }
+.hud :is(.chip, .stage, .state):is(.warn, .late) { background: var(--amber-soft); color: var(--amber); }
+.hud :is(.chip, .stage, .state):is(.warn, .late)::before { background: var(--yellow-paint); }
+.hud :is(.chip, .stage, .state).bad { background: var(--red-soft); color: var(--red); }
+.hud :is(.chip, .stage, .state).bad::before { background: var(--red-paint); }
+.hud :is(.chip, .stage, .state).yours { background: var(--go); color: var(--go-ink); font-weight: 600; }
+.hud :is(.chip, .stage, .state).yours::before { content: none; }
+
+/* A count beside a name: how many, nothing more. */
+.hud .count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-full);
+  background: var(--sunk); color: var(--muted);
+  font: 600 var(--t-micro)/1 var(--font-body); font-variant-numeric: tabular-nums;
+}
+.hud .count.yours { background: var(--go); color: var(--go-ink); }
+
+/* A light: a state with no room for a word (always with a title or beside the word). */
+.hud .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--grey-paint); flex: none; }
+.hud .dot:is(.go, .good, .running) { background: var(--green-paint); }
+.hud .dot:is(.look) { background: var(--blue-paint); }
+.hud .dot:is(.warn, .paused) { background: var(--yellow-paint); }
+.hud .dot:is(.bad, .error) { background: var(--red-paint); }
+
+/* State as coloured words inside a sentence or a table cell. */
+.hud :is(.go, .good):not(.chip, .stage, .state, .btn, .dot, tr, td, .vb-fill, .vb-dot) { color: var(--green); }
+.hud .warn:not(.chip, .stage, .state, .btn, .dot, tr, td, .vb-fill, .vb-dot) { color: var(--amber); }
+.hud .bad:not(.chip, .stage, .state, .btn, .dot, tr, td, .vb-fill, .vb-dot, b.bad) { color: var(--red); }
+.hud .dim { color: var(--dim); }
+.hud .nowrap { white-space: nowrap; }
+
+/* ── a bot's face: its initial (or portrait) on its own colour ─────────────────────── */
+.hud .face {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--r-2);
+  background: var(--bot);
+  color: var(--bot-ink);
+  font: 700 var(--t-small)/1 var(--font-head);
+  font-style: normal;
+  overflow: hidden;
+}
+.hud .face.empty { background: var(--sunk); border: 1px dashed var(--line-strong); }
+.hud .face img, .hud .face svg { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ── fields ──────────────────────────────────────────────────────────────────────── */
+.hud :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']), textarea, select) {
+  min-height: var(--h-md);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  background: var(--raise);
+  color: var(--text);
+  font: 400 var(--t-body)/1.4 var(--font-body);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.hud textarea { padding: var(--s-2) var(--s-3); resize: vertical; min-height: 84px; line-height: 1.5; }
+.hud select { padding-right: 28px; cursor: pointer; }
+.hud :is(input, textarea, select)::placeholder { color: var(--dim); opacity: 1; }
+.hud :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):hover { border-color: var(--dim); }
+.hud :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.hud :is(input, textarea, select):disabled { opacity: 0.55; cursor: not-allowed; background: var(--sunk); }
+.hud :is(input[type='checkbox'], input[type='radio']) { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+.hud input[type='range'] { accent-color: var(--accent); }
+
+/* A named field: the name over the field, a hint under it. */
+.hud .fields { display: grid; gap: var(--s-4); }
+.hud label.stack, .hud .field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.hud label.stack > :is(input, textarea, select), .hud .field > :is(input, textarea, select) { width: 100%; font-weight: 400; }
+.hud .hint { color: var(--dim); font-size: var(--t-caption); line-height: 1.45; font-weight: 400; }
+/* A setting on one line: what it is on the left, its control on the right. */
+.hud .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: 44px; }
+.hud .row .label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+/* An on/off switch (a checkbox drawn as a switch). */
+.hud .toggle { appearance: none; position: relative; width: 36px; height: 20px; flex: none; border-radius: var(--r-full); background: var(--line-strong); cursor: pointer; transition: background-color 0.15s; }
+.hud .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); transition: transform 0.15s var(--ease); }
+.hud .toggle:checked { background: var(--green-paint); }
+.hud .toggle:checked::after { transform: translateX(16px); }
+
+/* ── a key cap ───────────────────────────────────────────────────────────────────── */
+.hud kbd {
+  display: inline-block; min-width: 20px; padding: 2px 6px;
+  border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-1);
+  background: var(--raise); color: var(--muted);
+  font: 500 var(--t-micro)/1.3 var(--font-body); text-align: center;
+}
+
+/* ── a fold: more, on request ────────────────────────────────────────────────────── */
+.hud details > summary { cursor: pointer; list-style: none; }
+.hud details > summary::-webkit-details-marker { display: none; }
+.hud details:not(.plain) > summary::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 9px; vertical-align: 1px;
+  border-right: 1.5px solid var(--dim); border-bottom: 1.5px solid var(--dim);
+  transform: rotate(-45deg); transition: transform 0.15s var(--ease);
+}
+.hud details[open]:not(.plain) > summary::before { transform: rotate(45deg); }

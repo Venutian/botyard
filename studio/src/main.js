@@ -34,6 +34,7 @@ yard.motion = motion
 let studio = null
 const shell = new Shell(app, settings, {
   whole: () => view.whole(),
+  zoom: (by) => view.zoom(by),
   next: () => nextBot(),
   notify: () => notices(),
 })
@@ -65,8 +66,10 @@ studio = new Studio(shell.el, {
   redraw: () => stage.redraw(),
   refresh: () => ask(),
   toast: (text, kind) => shell.toast(text, kind),
-  // The crew map is the home: the yard is not drawn under it, so an idle page draws no frames.
-  homeChanged: (mode) => { stage.pause(mode !== 'yard'); if (mode === 'yard') { view.whole({ glide: false }); motion.start() } },
+  // The yard is drawn only while some of it can be seen: not under the crew map or Engram, not under a page that
+  // fills the window, and never in a window as narrow as a phone. A page left open costs no frames.
+  yardShown: (shown) => { stage.pause(!shown); if (shown) motion.start() },
+  homeChanged: (mode) => { if (mode === 'yard') view.whole({ glide: false }) },
 })
 
 // ── settings ───────────────────────────────────────────────────────────────────────
@@ -135,7 +138,7 @@ function watchCover() {
     if (framed) view.whole({ glide: false })
   }
   const watch = new ResizeObserver(measure)
-  for (const sel of ['.studio-top', '.studio-dock', '.studio-crew', '.rail']) {
+  for (const sel of ['.studio-top', '.studio-dock', '.studio-crew', '.rail', '.studio-deck .col-a', '.studio-deck .col-b', '.studio-chat']) {
     const el = shell.$(sel)
     if (el) watch.observe(el)
   }
@@ -222,11 +225,11 @@ window.addEventListener('keydown', (e) => {
     return void view.nudge(...SLIDE[key])
   }
   if (/^[1-9]$/.test(key) && studio.on) return void studio.dockKey(key)
-  if (key === '0') return void view.whole()
+  if (key === '0') { if (studio.on && (studio.home !== 'yard' || studio.tab || studio.cols.a.screen)) studio.goHome('yard'); return void view.whole() }
   if (key === '?') return void shell.toggleHelp()
   if (key === '+' || key === '=') return void view.zoom(0.8)
   if (key === '-') return void view.zoom(1.25)
-  if (key === 'm' && studio.on) return void studio.setHome(studio.home === 'map' ? 'yard' : 'map')
+  if (key === 'm' && studio.on) return void studio.goHome(studio.home === 'map' ? 'yard' : 'map')
   if (key === 'n') return void nextBot()
   if (key === 'h') return void shell.toggleUi()
   if (key === 's') return void shell.toggleSettings()

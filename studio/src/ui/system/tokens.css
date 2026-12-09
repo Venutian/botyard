@@ -1,0 +1,194 @@
+/*
+ * Botyard's design tokens: every colour, size, radius and shadow a page may use. Nothing else in the
+ * tree names a colour or a font. A page that needs a value it cannot find here is missing a token,
+ * not a hex code.
+ *
+ * The look, in one paragraph. Botyard is a yard where bots build things, and its controls borrow from
+ * yard wayfinding: a signage face for names and numbers (Barlow Semi Condensed), a plain reading face
+ * for everything else (IBM Plex Sans), calm flat surfaces with hairline edges, and colour kept for
+ * meaning. Safety yellow is the owner's colour: it marks what waits for you and the one main action
+ * on a page. Green is working, blue is being checked, red has stopped, grey waits its turn. Each bot
+ * keeps its own colour, worn small: a face, a dot, a rule down the side of a row.
+ *
+ * Day and night are the same tokens with other values (`data-plates` on the layer, set by the yard's
+ * own day/night setting), so the yard and the pages always change together.
+ *
+ * The names in the "kept names" block further down are the ones the owner's own pages
+ * (`pages/` in a yard's home) were written against. They stay, with the new values.
+ */
+
+/* Type comes from npm (@fontsource), so no font file is kept in this tree. Latin only. */
+@import '@fontsource/barlow-semi-condensed/latin-500.css';
+@import '@fontsource/barlow-semi-condensed/latin-600.css';
+@import '@fontsource/barlow-semi-condensed/latin-700.css';
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+@import '@fontsource/ibm-plex-sans/latin-500.css';
+@import '@fontsource/ibm-plex-sans/latin-600.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-500.css';
+
+:root, .hud {
+  /* ── type ─────────────────────────────────────────────────────────────────────── */
+  --font-head: 'Barlow Semi Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Sizes, in px so a row's height can be counted on. 14 is what is read; 13 is a dense list. */
+  --t-micro: 11px;
+  --t-caption: 12px;
+  --t-small: 13px;
+  --t-body: 14px;
+  --t-lead: 16px;
+  --t-h3: 18px;
+  --t-h2: 22px;
+  --t-h1: 28px;
+  --t-figure: 34px;
+
+  /* ── space: a 4px step ────────────────────────────────────────────────────────── */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+
+  /* ── corners ──────────────────────────────────────────────────────────────────── */
+  --r-1: 4px;   /* a key cap, a bar's end */
+  --r-2: 7px;   /* a button, a field, a chip that is not a pill */
+  --r-3: 10px;  /* a card, a popover */
+  --r-4: 14px;  /* a sheet, a dialog */
+  --r-full: 999px;
+
+  /* ── controls ─────────────────────────────────────────────────────────────────── */
+  --h-sm: 28px;
+  --h-md: 34px;
+  --h-lg: 42px;
+
+  /* ── the frame ────────────────────────────────────────────────────────────────── */
+  --top-h: 52px;
+  --nav-w: 212px;
+  --gap: 12px;          /* between a sheet and the frame, and between two sheets */
+  --sheet-side: 440px;  /* a list beside the yard */
+  --sheet-page: 640px;  /* the page of what was picked in a list */
+  --read: 68ch;         /* the longest line that is still read easily */
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ── day ──────────────────────────────────────────────────────────────────────────── */
+:root, .hud, .hud[data-plates='day'] {
+  color-scheme: light;
+  --bg: #e9ecf0;          /* the frame, and the floor under a page */
+  --surface: #f6f7f9;     /* a sheet */
+  --raise: #ffffff;       /* what stands on a sheet: a card, a field, a picked row */
+  --sunk: #eceff3;        /* a well: a track, a hovered row, a quiet chip */
+  --line: #dde2e8;        /* the hairline between things */
+  --line-strong: #c3cad3; /* a field's edge, a rule that must hold at 3:1 with its neighbours' text */
+  --text: #161b22;
+  --muted: #4c5765;
+  --dim: #667180;
+  --accent: #1f5bd8;      /* a link, the focus ring, what is picked */
+  --accent-ink: #ffffff;
+  --accent-soft: #e3ebfb;
+
+  /* The owner's yellow: what waits for you, and the main action. */
+  --go: #ffc61a;
+  --go-hover: #ffd247;
+  --go-ink: #1c1600;
+  --yours: #fff6d6;
+  --yours-line: #e9b70c;
+  --yours-ink: #4a3600;
+
+  /* State, as ink on a sheet and as a soft ground under that ink. */
+  --green: #0a7a42;
+  --green-soft: #def3e6;
+  --amber: #8a5600;
+  --amber-soft: #fbefcb;
+  --red: #b8261b;
+  --red-soft: #fbe1de;
+  --blue: #1d55c9;
+  --blue-soft: #e0e9fb;
+
+  /* State as paint: a dot, a bar's fill, a light on a bot. */
+  --green-paint: #20b36b;
+  --yellow-paint: #ffc61a;
+  --red-paint: #ee4c3d;
+  --blue-paint: #3f7df2;
+  --grey-paint: #98a2af;
+
+  --shadow-1: 0 1px 2px rgb(22 27 34 / 0.06);
+  --shadow-2: 0 6px 16px -4px rgb(22 27 34 / 0.14), 0 2px 4px -2px rgb(22 27 34 / 0.08);
+  --shadow-3: 0 20px 44px -12px rgb(22 27 34 / 0.28), 0 6px 14px -6px rgb(22 27 34 / 0.12);
+  --scrim: rgb(233 236 240 / 0.82);
+
+  /* A bot's own colour, set on the element that shows the bot (ui/crew-colours.js). */
+  --bot: #7d8590;
+  --bot-ink: #ffffff;
+}
+
+/* ── night ────────────────────────────────────────────────────────────────────────── */
+.hud[data-plates='night'] {
+  color-scheme: dark;
+  --bg: #0d1015;
+  --surface: #14181e;
+  --raise: #1b2028;
+  --sunk: #10141a;
+  --line: #252b35;
+  --line-strong: #3a424f;
+  --text: #e8ecf1;
+  --muted: #a6b0bd;
+  --dim: #808b9a;
+  --accent: #8ab4ff;
+  --accent-ink: #0b1220;
+  --accent-soft: #17233a;
+
+  --go: #ffc61a;
+  --go-hover: #ffd247;
+  --go-ink: #1c1600;
+  --yours: #2b2409;
+  --yours-line: #d4a70b;
+  --yours-ink: #ffe9a3;
+
+  --green: #52d691;
+  --green-soft: #11301f;
+  --amber: #f0b849;
+  --amber-soft: #33270b;
+  --red: #ff7c6f;
+  --red-soft: #3b1714;
+  --blue: #8ab4ff;
+  --blue-soft: #15233f;
+
+  --green-paint: #2fc47c;
+  --yellow-paint: #ffc61a;
+  --red-paint: #f25a4b;
+  --blue-paint: #5b8ff5;
+  --grey-paint: #6c7685;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 8px 20px -4px rgb(0 0 0 / 0.55), 0 2px 6px -2px rgb(0 0 0 / 0.4);
+  --shadow-3: 0 24px 48px -12px rgb(0 0 0 / 0.7), 0 8px 16px -6px rgb(0 0 0 / 0.5);
+  --scrim: rgb(13 16 21 / 0.84);
+}
+
+/*
+ * Kept names. The owner's own pages and a few older parts ask for these; each is one of the tokens
+ * above under the name it had before. New code uses the names above.
+ */
+:root, .hud {
+  --sign: var(--font-head);
+  --body: var(--font-body);
+  --mono: var(--font-mono);
+  --panel: var(--surface);
+  --panel-solid: var(--surface);
+  --edge: var(--line-strong);
+  --field-edge: var(--line-strong);
+  --thick: var(--shadow-1);
+  --lift: var(--shadow-2);
+  --good: var(--green);
+  --bad: var(--red);
+  --go-paint: var(--go);
+  --test-paint: var(--blue-paint);
+}

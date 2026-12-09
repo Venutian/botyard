@@ -1,0 +1,75 @@
+/*
+ * The page's base: the full-window yard, the layer everything else sits in, and how plain text,
+ * links, focus and scrolling look before any component says more. Tokens come from tokens.css.
+ */
+
+*, *::before, *::after { box-sizing: border-box; }
+/* Hidden is hidden, whatever a component's own `display` says. */
+[hidden] { display: none !important; }
+
+/* `clip`, not `hidden`: a hidden box can still be scrolled by a focus or scrollIntoView, which slid every panel sideways. */
+html, body, #app { height: 100%; margin: 0; overflow: clip; }
+body {
+  background: #0d1015;
+  color: var(--text);
+  font: 400 var(--t-body)/1.5 var(--font-body);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The yard is handled by hand: nothing on it is selected by a drag. What is read on a sheet is. */
+#app { position: relative; user-select: none; }
+#app :is(.studio-deck, .studio-chat, .crewmap, .brainmap, .help .sheet, .toast, .usage-pop) { user-select: text; }
+#app :is(input, textarea, [contenteditable]) { user-select: text; }
+#app :is(button, summary, label, .btn, .seg, nav) { user-select: none; }
+
+.yard-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; outline: none; touch-action: none; cursor: grab; }
+.yard-canvas:active { cursor: grabbing; }
+.yard-canvas.over-bot { cursor: pointer; }
+/* The picture's edge shade: holds the eye on the yard. Drawn once by the page, never by the map. */
+.yard-veil { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 75% at 55% 50%, transparent 60%, rgb(30 38 52 / 0.16) 100%); }
+.yard-veil[data-hour='night'] { background: radial-gradient(ellipse 78% 72% at 55% 50%, transparent 48%, rgb(2 4 10 / 0.46) 100%); }
+
+/* The layer everything sits in: the window's size, open to the yard below except where something stands. */
+.hud { position: absolute; inset: 0; overflow: clip; pointer-events: none; color: var(--text); font-family: var(--font-body); }
+.hud :is(.panel, .btn, .toggle, select, input, textarea, a, button, summary, label, .help.open, .toast) { pointer-events: auto; }
+.hud.hidden > :not(.boot):not(.toasts) { visibility: hidden; }
+
+/* ── text ─────────────────────────────────────────────────────────────────────────── */
+.hud :is(h1, h2, h3, h4, h5) { margin: 0; font-family: var(--font-head); font-weight: 600; line-height: 1.2; letter-spacing: 0.005em; color: var(--text); text-wrap: balance; }
+.hud h1 { font-size: var(--t-h1); }
+.hud h2 { font-size: var(--t-h2); }
+.hud h3 { font-size: var(--t-h3); }
+.hud h4 { font-size: var(--t-lead); }
+.hud p { margin: 0; text-wrap: pretty; }
+.hud small { font-size: var(--t-caption); }
+.hud :is(code, kbd, pre, samp) { font-family: var(--font-mono); font-size: 0.92em; }
+.hud code { padding: 1px 5px; border-radius: var(--r-1); background: var(--sunk); border: 1px solid var(--line); }
+.hud pre { margin: 0; padding: var(--s-3); border-radius: var(--r-2); background: var(--sunk); border: 1px solid var(--line); overflow-x: auto; line-height: 1.5; }
+.hud pre code { padding: 0; border: 0; background: none; }
+.hud a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.hud a:hover { text-decoration-thickness: 2px; }
+.hud ::selection { background: color-mix(in srgb, var(--go) 60%, transparent); color: var(--text); }
+.hud hr { border: 0; border-top: 1px solid var(--line); margin: var(--s-4) 0; }
+.hud :is(b, strong) { font-weight: 600; }
+.hud time { font-variant-numeric: tabular-nums; }
+
+/* ── focus: one ring, everywhere ─────────────────────────────────────────────────── */
+:focus-visible { outline: 2px solid var(--accent, #1f5bd8); outline-offset: 2px; border-radius: var(--r-1); }
+.hud :is(button, a, input, textarea, select, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ── scrolling ───────────────────────────────────────────────────────────────────── */
+.hud * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.hud ::-webkit-scrollbar { width: 10px; height: 10px; }
+.hud ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: var(--r-full); border: 3px solid transparent; background-clip: content-box; }
+.hud ::-webkit-scrollbar-thumb:hover { background-color: var(--dim); }
+
+/* What a screen reader hears and the eye does not need. */
+.hud .sr-only, .hud .vb-hide { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}

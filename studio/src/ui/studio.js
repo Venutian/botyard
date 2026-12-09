@@ -1,6 +1,8 @@
 import { LOT_KEYS, quietTag } from '../yard/looks.js'
-import './studio.css'
-import './plates.css'
+import './system/patterns.css'
+import './system/shell.css'
+import './system/yard-labels.css'
+import './pages/pages.css'
 import './crew-map.css'
 import './brain-map.css'
 import './marks.js'
@@ -135,20 +137,25 @@ const SHOWN_LINES = 12
 const SHOWN_FEED = 10
 /** How often the owner's own asks (approvals, questions) are read again: they are heavier than the map's poll. */
 const NEEDS_EVERY_MS = 60_000
+/** Where the window keeps which home it last stood on (the yard or the crew map). */
+const HOME_KEY = 'botyard.home.v2'
 /** Work that can still be called off. Past its check it is merged or waiting to be, not cleared. */
 const CLEARABLE = new Set(['build', 'check', 'ruling', 'fix', 'blocked', 'queued'])
 const CLOSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
 
 /** The dock: what each button opens. Chats and settings are the same screens their rooms open. */
 const DOCK = [
+  { id: 'home:yard', home: 'yard', name: 'Yard', icon: 'yard', group: 'home', title: 'The yard: every project, and the crew where their work is', key: '0' },
   { id: 'attention', name: 'Needs you', icon: 'bell', group: 'now', key: '1' },
   { id: 'work', name: 'Work', icon: 'work', group: 'now', key: '2' },
   { id: 'projects', name: 'Projects', icon: 'rooms', group: 'now', key: '3' },
   { id: 'status', name: 'Status', icon: 'status', screen: true, group: 'now', title: 'Status: what the crew is doing, where every project stands, whether everything works' },
   { id: 'bots', name: 'Crew', icon: 'bots', screen: true, group: 'crew', title: 'The crew: who runs on what, and how their runs go', key: '4' },
+  { id: 'home:map', home: 'map', name: 'Crew map', icon: 'tree', group: 'crew', title: 'Crew map: who does what and who tells whom', key: 'M' },
   { id: 'chats', name: 'Chats', icon: 'chat', screen: true, group: 'crew', key: '5' },
   { id: 'runs', name: 'Runs', icon: 'runs', screen: true, group: 'crew', key: '6' },
-  { id: 'improvements', name: 'Improve', icon: 'rise', screen: true, group: 'crew', title: 'Improvements: what the audits found worth improving, and who is on it' },
+  { id: 'improvements', name: 'Improvements', icon: 'rise', screen: true, group: 'crew', title: 'Improvements: what the audits found worth improving, and who is on it' },
+  { id: 'home:brain', home: 'brain', name: 'Engram', icon: 'notes', group: 'make', title: 'Engram: your notes, decisions and preferences' },
   { id: 'library', name: 'Library', icon: 'book', screen: true, group: 'make', title: 'What the crew made, and its skills', key: '7' },
   { id: 'routines', name: 'Routines', icon: 'clock', screen: true, group: 'make', title: 'Routines and helpers', key: '8' },
   { id: 'tracks', name: 'Tracks', icon: 'track', screen: true, group: 'make', title: 'Tracks: how each request moves, step by step, and what it cost' },
@@ -157,6 +164,16 @@ const DOCK = [
   { id: 'models', name: 'Models', icon: 'gauge', screen: true, group: 'setup', title: 'Models, limits and money' },
   { id: 'connectors', name: 'Connectors', icon: 'plug', screen: true, group: 'setup', title: 'Services the crew may use, and its sign-ins' },
   { id: 'settings', name: 'Settings', icon: 'dials', screen: true, group: 'setup' },
+]
+/** The rail's groups, in order, and the word over each. The first has none: it is the yard itself. */
+const DOCK_GROUPS = { home: '', now: 'Now', crew: 'Bots', make: 'Studio', setup: 'System', own: 'Yours' }
+/** What the bar along the bottom of a narrow window holds: the four places opened most, and the rest. */
+const TABS = [
+  { id: 'home', name: 'Home', icon: 'house' },
+  { id: 'attention', name: 'Needs you', icon: 'bell' },
+  { id: 'work', name: 'Work', icon: 'work' },
+  { id: 'chats', name: 'Chats', icon: 'chat' },
+  { id: 'more', name: 'More', icon: 'more' },
 ]
 /** What a job row says under its title: who is on it, by first name, and only once. */
 const noteOf = (l) => {
@@ -221,6 +238,13 @@ const ICONS = {
   bots: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/>'),
   runs: svg('<path d="M4 18h3l3-11 4 13 3-8h3"/>'),
   shift: svg('<circle cx="12" cy="12" r="7.5"/><path d="M12 4.5v15"/><path d="M12 4.5a7.5 7.5 0 0 1 0 15z" fill="currentColor" stroke="none"/>'),
+  yard: svg('<path d="M12 3.5 19.5 7.8v8.4L12 20.5 4.5 16.2V7.8z"/><circle cx="12" cy="12" r="2.2"/>'),
+  tree: svg('<rect x="9" y="3.5" width="6" height="4.5" rx="1.2"/><rect x="3.5" y="16" width="6" height="4.5" rx="1.2"/><rect x="14.5" y="16" width="6" height="4.5" rx="1.2"/><path d="M12 8v4M6.5 16v-2.5A1.5 1.5 0 0 1 8 12h8a1.5 1.5 0 0 1 1.5 1.5V16"/>'),
+  notes: svg('<circle cx="6" cy="7" r="2.2"/><circle cx="17.5" cy="6" r="2.2"/><circle cx="12" cy="17.5" r="2.6"/><path d="m8.1 6.7 7.2-.5M7.1 8.9l3.5 6.3M16.5 8l-3.2 7.1"/>'),
+  sun: svg('<circle cx="12" cy="12" r="3.6"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>'),
+  moon: svg('<path d="M19.5 14.2A7.8 7.8 0 0 1 9.8 4.5a7.8 7.8 0 1 0 9.7 9.7z"/>'),
+  more: svg('<circle cx="5.5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18.5" cy="12" r="1.2" fill="currentColor"/>'),
+  house: svg('<path d="M4.5 11 12 4.5l7.5 6.5v8.5h-5V14h-5v5.5h-5z"/>'),
   plug: svg('<path d="M9 3v5M15 3v5"/><path d="M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0z"/><path d="M12 17v4"/>'),
   gauge: svg('<path d="M4.5 16a8 8 0 1 1 15 0"/><path d="m12 13 3.5-4"/><circle cx="12" cy="13" r="1.2"/>'),
   coin: svg('<circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2c-.5-.8-1.5-1.3-2.8-1.3-1.7 0-2.8.9-2.8 2.1 0 2.8 5.8 1.6 5.8 4.3 0 1.2-1.2 2.1-3 2.1-1.4 0-2.5-.6-3-1.5M12 6.5v1.4M12 16.4v1.1"/>'),
@@ -270,36 +294,43 @@ const HELP = `
   <p class="sub">Yellow and black stripes mean one thing: something waits for your own answer. Green is being built, blue is being checked, grey waits its turn, red has stopped; the word is always written on it.</p>
   <div class="acts"><button class="btn primary" data-part="help-close">Close</button></div>`
 
+/** Botyard's mark: the yard's yellow hex nut. The same shapes as public/icon.svg, without the plate. */
+const MARK = '<svg class="mark-nut" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.5 27.7 9.25v13.5L16 29.5 4.3 22.75V9.25z" fill="#ffc61a"/><path d="M16 2.5 27.7 9.25 16 16 4.3 9.25z" fill="#ffd95c"/><path d="M16 16v13.5L4.3 22.75V9.25z" fill="#e6ad0c"/><circle cx="16" cy="16" r="5.2" fill="#15181d"/></svg>'
+
 const TEMPLATE = `
 <header class="studio-top panel">
-  <strong class="mark">Botyard</strong>
-  <p class="studio-state"></p>
-  <div class="home-seg" role="group" aria-label="Home view"><button type="button" data-home="map" aria-pressed="true" title="Who does what and who tells whom (M)">Crew map</button><button type="button" data-home="yard" aria-pressed="false" title="The 3D yard (M)">Yard</button><button type="button" data-home="brain" aria-pressed="false" title="Engram: your notes, decisions and preferences">Engram</button></div>
-  <button class="btn primary new-job" data-act="new-job">${ICONS.plus}<span>New job</span></button>
-  <div class="ld" data-part="load"></div>
-  <button type="button" class="usage-btn run-btn" data-act="running" aria-expanded="false" aria-controls="running-pop" title="What runs on this PC now, and for which bot and job"><span class="run-chip" data-part="run-chip">PC</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-  <button type="button" class="usage-btn" data-act="usage" aria-expanded="false" aria-controls="usage-pop" title="Usage of each AI, and what is left">${ICONS.gauge}<span class="meters" data-part="meters"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-  <button class="btn icon ghost" data-act="shift" title="Day plates or night plates">${ICONS.shift}</button>
-  <button class="btn icon ghost" data-act="home" title="See the whole studio (0)">${ICONS.home}</button>
-  <button class="btn icon ghost" data-act="look" title="Map settings">${ICONS.look}</button>
-  <button class="btn icon ghost" data-act="help" title="Keys and help (?)">${ICONS.help}</button>
+  <button type="button" class="brand" data-home="yard" data-brand title="The yard (0)" aria-label="Botyard: go to the yard">${MARK}<strong class="mark">Botyard</strong></button>
+  <p class="studio-state" aria-live="polite"></p>
+  <div class="top-tools">
+    <div class="ld" data-part="load"></div>
+    <button type="button" class="top-chip usage-btn run-btn" data-act="running" aria-expanded="false" aria-controls="running-pop" title="What runs on this PC now, and for which bot and job"><span class="run-chip" data-part="run-chip">PC</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button type="button" class="top-chip usage-btn usage-open" data-act="usage" aria-expanded="false" aria-controls="usage-pop" title="Usage of each AI, and what is left">${ICONS.gauge}<span class="meters" data-part="meters"></span><span class="usage-word">Usage</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button type="button" class="btn primary new-job" data-act="new-job" title="Give the crew a job">${ICONS.plus}<span>New job</span></button>
+    <i class="top-sep" aria-hidden="true"></i>
+    <button type="button" class="btn icon ghost" data-act="shift" title="Switch between day and night" aria-label="Switch between day and night"><span class="when-day">${ICONS.moon}</span><span class="when-night">${ICONS.sun}</span></button>
+    <button type="button" class="btn icon ghost" data-act="look" title="Yard settings (S)" aria-label="Yard settings">${ICONS.look}</button>
+    <button type="button" class="btn icon ghost" data-act="help" title="Keys and help (?)" aria-label="Keys and help">${ICONS.help}</button>
+  </div>
 </header>
 <div class="ld-layer" data-part="load-layer"></div>
 <div class="usage-pop panel" id="usage-pop" role="dialog" aria-label="Usage of each AI" hidden></div>
 <div class="usage-pop running-pop panel" id="running-pop" role="dialog" aria-label="What runs on this PC now" hidden></div>
-<nav class="studio-dock panel" aria-label="Studio"></nav>
+<nav class="studio-dock panel" aria-label="Pages"></nav>
+<main class="studio-manager" aria-label="Home" hidden></main>
+<div class="studio-scrim" data-act="scrim" aria-hidden="true"></div>
 <div class="studio-deck">${COL('a')}${COL('b')}</div>
 <footer class="studio-crew panel" aria-label="The crew"></footer>
+<nav class="studio-tabs panel" aria-label="Main pages"></nav>
 <div class="studio-tags" aria-hidden="true"></div>
-<aside class="studio-chat panel" hidden>
+<aside class="studio-chat panel" hidden aria-label="Chat with a bot">
   <header>
     <span class="portrait"></span>
     <i class="light"></i>
     <div class="who"><strong></strong><span></span></div>
-    <button class="btn ghost" data-act="review" data-part="review" title="Mark exact places in what this bot said or made, and send every mark at once">Review</button>
-    <button class="btn ghost" data-act="bot-page" title="Engine, runs, cost and instructions">Page</button>
-    <button class="btn ghost" data-act="pause"></button>
-    <button class="btn icon ghost" data-act="close" title="Close (Esc)">${CLOSE_ICON}</button>
+    <button type="button" class="btn ghost small" data-act="review" data-part="review" title="Mark exact places in what this bot said or made, and send every mark at once">Review</button>
+    <button type="button" class="btn ghost small" data-act="bot-page" title="Engine, runs, cost and instructions">Page</button>
+    <button type="button" class="btn ghost small" data-act="pause"></button>
+    <button type="button" class="btn icon ghost" data-act="close" title="Close (Esc)" aria-label="Close the chat">${CLOSE_ICON}</button>
   </header>
   <p class="doing"></p>
   <div class="talk" tabindex="0"></div>
@@ -307,7 +338,7 @@ const TEMPLATE = `
     <div class="tray" hidden aria-label="Pictures to send"></div>
     <button class="btn icon ghost attach" type="button" data-act="add-picture" title="Add a picture (or paste one)" aria-label="Add a picture">${ICONS.picture}</button>
     <input type="file" accept="${PICTURE_TYPES.join(',')}" multiple hidden>
-    <textarea rows="2" maxlength="4000" placeholder="Write to this bot"></textarea>
+    <textarea rows="2" maxlength="4000" placeholder="Write to this bot" aria-label="Write to this bot"></textarea>
     <button class="btn primary" type="submit">Send</button>
   </form>
 </aside>`
@@ -421,8 +452,9 @@ export class Studio {
       if (step) return this.openFirst(step)
       const act = e.target.closest('[data-act]')?.dataset.act
       const home = e.target.closest('[data-home]')?.dataset.home
-      if (home) return this.setHome(home)
+      if (home) return this.goHome(home)
       if (act === 'new-job') return this._beside(() => this.openNewJob())
+      if (act === 'needs') return this.show('attention')
       if (act === 'shift') return this._shift()
       if (act === 'usage') return this.usageOpen ? this.closeUsage() : this.openUsage()
       if (act === 'running') return this.runningOpen ? this.closeRunning() : this.openRunning()
@@ -431,7 +463,7 @@ export class Studio {
     this._load = mountThrottle(this.top.querySelector('[data-part="load"]'), { call, layer: this.root.querySelector('[data-part="load-layer"]') })
     document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.ld, .ld-layer')) this._load.close() })
     // A click anywhere else closes the usage list.
-    document.addEventListener('pointerdown', (e) => { if (this.usageOpen && !e.target.closest('.usage-pop, .usage-btn')) this.closeUsage() })
+    document.addEventListener('pointerdown', (e) => { if (this.usageOpen && !e.target.closest('.usage-pop, .usage-open')) this.closeUsage() })
     this.root.querySelector('.usage-pop').addEventListener('click', (e) => { if (e.target.closest('[data-act="usage-more"]')) { this.closeUsage(); this._enter('a', () => this.openMoney()) } })
     window.addEventListener('resize', () => this.usageOpen && this._placeUsage())
     // What runs on this PC: the chip reads every 20 s, the open list every 5 s (lib/heavy.mjs takes about a second).
@@ -443,7 +475,24 @@ export class Studio {
     window.addEventListener('resize', () => this.runningOpen && this._placeRunning())
     this._readRunning()
     this._runningTimer = setInterval(() => this._readRunning(), 20_000)
-    this.dock.addEventListener('click', (e) => this._dockOpen(this._dockItems().find((d) => d.id === e.target.closest('[data-tab]')?.dataset.tab)))
+    this.dock.addEventListener('click', (e) => {
+      const home = e.target.closest('[data-home]')?.dataset.home
+      if (home) return this.goHome(home)
+      const act = e.target.closest('[data-act]')?.dataset.act
+      if (act === 'shift') return this._shift()
+      if (act === 'nav-close') return this._nav(false)
+      if (act) return void this.actions[act]?.()
+      const item = this._dockItems().find((d) => d.id === e.target.closest('[data-tab]')?.dataset.tab)
+      if (item) { this._nav(false); this._dockOpen(item) }
+    })
+    // A narrow window: the bar along the bottom, and the home that stands in for the yard.
+    this.tabs = this.root.querySelector('.studio-tabs')
+    this.manager = this.root.querySelector('.studio-manager')
+    this.tabs.addEventListener('click', (e) => this._tabOpen(e.target.closest('[data-go]')?.dataset.go))
+    this.manager.addEventListener('click', (e) => this._managerClick(e))
+    this.root.querySelector('.studio-scrim').addEventListener('click', () => this._guard(() => this._closeCol(this.cols.a)))
+    this._narrow = window.matchMedia('(max-width: 760px)')
+    this._narrow.addEventListener('change', () => { this._nav(false); this._putManager(); this._layout() })
     this.crewBar.addEventListener('click', (e) => {
       const bot = e.target.closest('[data-bot]')?.dataset.bot
       if (bot) this.actions.pickBot(bot)
@@ -463,8 +512,9 @@ export class Studio {
     // Engram is opened by a click and sleeps when left: the page never starts on it, and after five idle minutes
     // it hands the screen back to the yard.
     this.brainMap = new BrainMap(this.root, { sleep: () => { if (this.home === 'brain') this.setHome('yard') } })
-    let home = 'map'
-    try { const kept = localStorage.getItem('botyard.home'); home = kept === 'yard' || kept === 'brain' ? 'yard' : 'map' } catch { /* storage off */ }
+    // The yard is the home. A window that last stood on the crew map opens on it again; Engram never opens by itself.
+    let home = 'yard'
+    try { home = localStorage.getItem(HOME_KEY) === 'map' ? 'map' : 'yard' } catch { /* storage off */ }
     this.setHome(home, { quiet: true })
   }
 
@@ -473,14 +523,48 @@ export class Studio {
    * the map is the home, so the page draws nothing while the owner only looks.
    */
   setHome(mode) {
-    this.home = mode === 'yard' || mode === 'brain' ? mode : 'map'
-    // Engram stands where the map stands: the yard is not drawn behind either.
+    this.home = mode === 'map' || mode === 'brain' ? mode : 'yard'
+    // The crew map and Engram are pages that stand where the yard stands: the yard is not drawn behind either.
     this.root.classList.toggle('map-home', this.home !== 'yard')
-    for (const b of this.top.querySelectorAll('[data-home]')) b.setAttribute('aria-pressed', String(b.dataset.home === this.home))
+    this.root.dataset.home = this.home
     this.crewMap.show(this.home === 'map')
     this.brainMap.show(this.home === 'brain')
-    try { localStorage.setItem('botyard.home', this.home) } catch { /* storage off */ }
+    try { localStorage.setItem(HOME_KEY, this.home) } catch { /* storage off */ }
+    if (this.view) { this._putDock(); this._putManager() }
+    this._layout()
+    this._yardShown()
     this.actions.homeChanged?.(this.home)
+  }
+
+  /** Go to one of the three homes from the rail or the mark: what is open over it closes first. */
+  goHome(mode) {
+    if (this._unsaved()) return this._guard(() => this.goHome(mode))
+    this._nav(false)
+    if (!this.cols.a.el.hidden) this._closeCol(this.cols.a)
+    if (this.chatBot && this._narrow?.matches) this.closeChat()
+    this.setHome(mode)
+  }
+
+  /** Is the window as narrow as a phone? Then there is no yard: the manager's home stands in for it. */
+  get narrow() { return Boolean(this._narrow?.matches) }
+
+  /** The whole list of pages over a narrow window, opened by More. */
+  _nav(open) {
+    this.root.classList.toggle('nav-open', Boolean(open))
+    if (this.view) this._putTabs()
+  }
+
+  /** The bar along the bottom of a narrow window. */
+  _tabOpen(id) {
+    if (!id) return
+    if (id === 'more') return this._nav(!this.root.classList.contains('nav-open'))
+    this._nav(false)
+    if (id === 'home') return this.goHome('yard')
+    const item = DOCK.find((d) => d.id === id)
+    if (!item) return
+    const here = item.screen ? this.cols.a.screen === item.id : this.tab === item.id
+    if (here && !this.cols.a.el.hidden) return
+    this._dockOpen(item)
   }
 
   /** The rail: the map's own entries, then the owner's own pages (server/lib/own-pages.mjs). */
@@ -490,7 +574,7 @@ export class Studio {
 
   /** A dock item by its number key. */
   dockKey(key) {
-    this._dockOpen(DOCK.find((d) => d.key === key))
+    this._dockOpen(DOCK.find((d) => d.key === key && !d.home))
   }
 
   /** A column is leaving one of the owner's pages: the page tidies up what it started. */
@@ -782,7 +866,7 @@ export class Studio {
     this.cur = A
     A.el.hidden = false
     A.el.classList.remove('wide')
-    A.el.classList.toggle('tab-wide', tab === 'work' || tab === 'attention')
+    A.el.classList.toggle('tab-wide', tab === 'attention')
     const body = A.el.querySelector('.sheet-body')
     body.classList.add('studio-body')
     this.root.classList.add('studio-open')
@@ -846,6 +930,34 @@ export class Studio {
     const need = (A.screen ? 460 : 360) + 12 + 560
     this.deck.classList.toggle('stacked', a && b && this.deck.clientWidth < need)
     this._syncBack(B)
+    this.root.classList.toggle('sheet-open', a)
+    this._cover()
+  }
+
+  /**
+   * Whether the sheets leave any of the home to see. When they do not (a page that fills the well, a list
+   * with its page beside it on a small window, any sheet on a narrow one) the home is shaded, the roster steps
+   * aside and the yard is not drawn. Measured after the columns have taken their widths.
+   */
+  _cover() {
+    cancelAnimationFrame(this._coverFrame)
+    this._coverFrame = requestAnimationFrame(() => {
+      const { a: A, b: B } = this.cols
+      const open = [A, B].filter((c) => !c.el.hidden)
+      const used = open.reduce((sum, c) => sum + c.el.getBoundingClientRect().width + 12, 0)
+      const free = this.deck.clientWidth - used
+      const full = open.length > 0 && (this.narrow || free < 220)
+      this.root.classList.toggle('sheet-full', full)
+      this._yardShown()
+    })
+  }
+
+  /** Tell the page whether the yard can be seen at all: it is drawn only then. */
+  _yardShown() {
+    const shown = this.home === 'yard' && !this.narrow && !this.root.classList.contains('sheet-full')
+    if (shown === this._yardWas) return
+    this._yardWas = shown
+    this.actions.yardShown?.(shown)
   }
 
   /** Back shows where there is a step back, and on B when it covers A (it goes back to the list). */
@@ -925,48 +1037,63 @@ export class Studio {
     this._alsoHtml = ''
     if (!all.length) return digestHtml(this._digest) + rulesHtml(this._rules) + '<div class="tray-slot" data-part="tray"></div>'
     const KIND = { approval: 'Wants your yes or no', question: 'Asks you', blocked: 'Blocked', review: 'To review', failed: 'Failed' }
+    // The digest (lib/digest.mjs) says which of these only the owner may answer and which have a default: said on
+    // the card itself, so no question is listed twice. A digest card with no card of its own here keeps its own.
+    const fromDigest = new Map((this._digest?.cards || []).map((c, i) => [c.jobId, { ...c, order: i }]))
+    const merged = new Set()
     const card = (a) => {
       const n = all.indexOf(a)
+      const d = a.kind === 'question' || a.kind === 'approval' ? fromDigest.get(a.id) : null
+      if (d) merged.add(d.id)
       // One action: Archive. Opening a card marks it read; the phone does the same.
       const sort = `<span class="sort">${a.archived
-        ? `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="false" title="Back to the list">Restore</button>`
-        : `<button class="btn ghost small" data-act="card" data-card="${n}" data-archived="true" title="Put away; it comes back if anything new is asked">Archive</button>`}</span>`
-      const tone = { approval: 'warn', question: 'warn', review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
+        ? `<button type="button" class="btn ghost small" data-act="card" data-card="${n}" data-archived="false" title="Back to the list">Restore</button>`
+        : `<button type="button" class="btn ghost small" data-act="card" data-card="${n}" data-archived="true" title="Put away; it comes back if anything new is asked">Archive</button>`}</span>`
+      const tone = d ? (d.kind === 'must' ? 'yours' : 'wait') : { approval: 'yours', question: 'yours', review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
+      const word = d ? (d.kind === 'must' ? 'Only you' : 'Has a default') : KIND[a.kind] || a.kind
       // Whose the card is: the bot that asked it, or the bot the job it is about belongs to.
       const who = this._cardBot(a)
-      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}${botFace(who)}<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span>${a.times > 1 ? ` ${a.times} times` : ''}</span><b>${esc(plainWords(a.title))}</b>${a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}`
-      // Only what waits for the owner's own answer wears the stripes; the rest is news to look at.
+      const about = [who ? who.split(' ')[0] : '', d?.job || ''].filter(Boolean).join(', ')
+      const label = `<span class="kind">${a.read ? '' : '<i class="new" aria-label="New"></i>'}${botFace(who)}<span class="about">${esc(about)}${a.times > 1 ? ` (${a.times} times)` : ''}</span><span class="chip plain ${tone}">${esc(word)}</span></span>
+        <b>${esc(plainWords(a.title))}</b>${d?.question ? `<small>${esc(d.question)}</small>` : a.detail ? `<small>${esc(plainWords(a.detail))}${a.runs ? ` Its runs failed ${a.runs} time${a.runs === 1 ? '' : 's'}.` : ''}</small>` : ''}${d && d.kind !== 'must' && d.line ? `<small class="default">${esc(d.line)}</small>` : ''}`
+      // Only what waits for the owner's own answer wears the owner's yellow; the rest is news to look at.
       const cls = `ask ${a.read ? 'read' : 'unread'} ${who ? 'bot' : ''} ${a.kind === 'approval' || a.kind === 'question' ? 'wants' : ''}`
       if (a.kind === 'approval') {
-        return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${label}<span class="pair"><button class="btn primary" data-act="approve" data-id="${esc(a.id)}">Approve</button><button class="btn ghost" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div>`
+        return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}"><div class="ask-open">${label}</div><div class="ask-foot"><span class="pair"><button type="button" class="btn primary small" data-act="approve" data-id="${esc(a.id)}">Approve</button><button type="button" class="btn small" data-act="reject" data-id="${esc(a.id)}">Reject</button></span>${sort}</div></div>`
       }
       // A question asked in a chat is answered in that chat; one on a job, on the job's page.
       // A bot that stopped on an error opens its page, where it can start fresh or be paused.
       const stopped = !a.id && !a.botId && a.kind === 'failed' ? this.view?.manager.bots.find((b) => b.name === a.title) : null
       const open = a.botId ? `data-bot="${esc(a.botId)}"` : stopped ? `data-act="open-bot" data-id="${esc(stopped.id)}"` : a.id ? `data-line="${esc(a.id)}"` : ''
       const go = a.botId ? 'Open the chat to answer'
-        : stopped ? `Open ${stopped.name.split(' ')[0]}'s page to start it again or pause it`
-        : a.kind === 'blocked' ? 'Open the job to see what blocks it'
-        : a.kind === 'failed' ? 'Open the job: its last runs and why they failed'
-        : a.kind === 'review' ? 'Open the job to look at it' : ''
-      const goLine = go ? `<small class="go">${esc(go)} →</small>` : ''
+        : stopped ? `Open ${stopped.name.split(' ')[0]}'s page`
+        : a.kind === 'question' ? 'Open the job to answer'
+        : a.kind === 'blocked' ? 'See what blocks it'
+        : a.kind === 'failed' ? 'See why it failed'
+        : a.kind === 'review' ? 'Open the job' : ''
+      const goButton = go && open ? `<button type="button" class="btn small ${a.kind === 'question' ? 'primary' : ''}" ${open}>${esc(go)}</button>` : ''
       // A question is also answered right here, into the tray, to send with the others at once (tray.js).
-      const here = a.kind === 'question' && !a.archived && (a.id || a.botId) ? `<button class="btn small tray-here" data-act="tray-answer" ${a.botId ? `data-bot="${esc(a.botId)}"` : `data-job="${esc(a.id)}"`} data-title="${esc(a.title)}">Answer here</button>` : ''
-      return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${open ? `<button class="ask-open" ${open}>${label}${goLine}</button>` : `<div class="ask-open">${label}</div>`}${here}${sort}</div>`
+      const here = a.kind === 'question' && !a.archived && (a.id || a.botId) ? `<button type="button" class="btn small tray-here" data-act="tray-answer" ${a.botId ? `data-bot="${esc(a.botId)}"` : `data-job="${esc(a.id)}"`} data-title="${esc(a.title)}">Answer here</button>` : ''
+      return `<div class="${cls}" data-card="${n}" style="${who ? botStyle(who) : ''}">${open ? `<button type="button" class="ask-open" ${open}>${label}</button>` : `<div class="ask-open">${label}</div>`}<div class="ask-foot">${goButton}${here}${sort}</div></div>`
     }
     // "Needs you" holds only what waits for the owner's answer; the rest is news, listed under "Also going on".
-    const decide = live.filter(isDecision)
+    // The digest's order comes first: what only the owner may answer, then what has a default.
+    const place = (a) => fromDigest.get(a.id)?.order ?? 99
+    const decide = live.filter(isDecision).sort((x, y) => place(x) - place(y))
     const other = live.filter((a) => !isDecision(a))
     this._alsoHtml = other.map((a) => {
       const n = all.indexOf(a)
       const stopped = !a.id && !a.botId && a.kind === 'failed' ? this.view?.manager.bots.find((b) => b.name === a.title) : null
       const open = a.kind !== 'question' && a.botId && !a.id ? `data-bot="${esc(a.botId)}"` : stopped ? `data-act="open-bot" data-id="${esc(stopped.id)}"` : a.id ? `data-line="${esc(a.id)}"` : ''
-      const tone = { review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || 'info'
-      const words = `<span class="state ${tone}">${esc(KIND[a.kind] || a.kind)}</span> ${esc(plainWords(a.title))}${a.times > 1 ? ` (${a.times} times)` : ''}`
+      const tone = { review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
+      const words = `<span class="chip ${tone}">${esc(KIND[a.kind] || a.kind)}</span><span>${esc(plainWords(a.title))}${a.times > 1 ? ` (${a.times} times)` : ''}</span>`
       return open ? `<button type="button" class="also" data-card="${n}" ${open}>${words}</button>` : `<p class="also" data-card="${n}">${words}</p>`
     }).join('')
-    return digestHtml(this._digest) + rulesHtml(this._rules) + '<div class="tray-slot" data-part="tray"></div>' + decide.map(card).join('')
+    const cards = decide.map(card).join('')
+    const rest = this._digest ? { ...this._digest, cards: (this._digest.cards || []).filter((c) => !merged.has(c.id)) } : null
+    return '<div class="tray-slot" data-part="tray"></div>' + cards + digestHtml(rest)
       + (archived.length ? `<details class="archived-cards"><summary>Archived (${archived.length})</summary>${archived.map(card).join('')}</details>` : '')
+      + rulesHtml(this._rules)
   }
 
   /** Mark cards read or archived, here and on the phone, and redraw at once. */
@@ -1134,21 +1261,27 @@ setView(view) {
     const busy = m.bots.filter((b) => b.status === 'running').length
     // What waits for the owner is counted once: the top bar says the same number as the bell and the bays.
     const waiting = waitingCount(this._cards || this._needs || [])
-    const said = m.state.replace(/ \d+ things? needs? a look\./, '') + (waiting ? ` ${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for you.` : '')
+    const said = m.state.replace(/ \d+ things? needs? a look\./, '')
     // Pairing a phone is optional: it never keeps the top bar asking on its own.
     const left = (this._first?.left || []).filter((s) => s !== 'phone')
     const stepNames = { name: 'name your yard', setup: 'connect an AI', crew: 'pick a crew', chat: 'say hello to a bot', project: 'add a project', job: 'give a first job' }
     const next = left.length && !busy ? `<button type="button" class="next-step" data-first-step="${esc(left[0])}">Next: ${esc(stepNames[left[0]] || 'finish setting up')}</button>` : ''
-    this._put('state', this.top.querySelector('.studio-state'), `<span class="long">${next || esc(said)}</span><span class="short">${next || `${busy ? `${busy} working` : 'All free'}${waiting ? `, ${waiting} for you` : ''}`}</span>`)
+    const stopped = m.bots.some((b) => b.status === 'error')
+    const light = stopped ? 'bad' : busy ? 'go' : ''
+    const yours = waiting ? `<button type="button" class="chip yours state-yours" data-act="needs" title="Open Needs you">${waiting} for you</button>` : ''
+    this._put('state', this.top.querySelector('.studio-state'), next
+      ? next
+      : `<i class="dot ${light}" aria-hidden="true"></i><span class="long" title="${esc(said)}">${esc(said)}</span><span class="short">${busy ? `${busy} working` : 'All free'}</span>${yours}`)
     const meter = (name, plan) => {
       if (!plan) return ''
       const share = Math.min(1, Math.max(0, plan.week || 0))
       const level = share >= 0.9 ? 'bad' : share >= 0.75 ? 'warn' : ''
-      // Ten cells, filled as the week's limit is used: the crew's charge, read at a glance.
-      const cells = Array.from({ length: 10 }, (_, n) => `<u class="${share * 10 > n + 0.05 ? 'on' : ''}"></u>`).join('')
-      return `<span class="meter ${level}" title="${name}: ${Math.round(share * 100)}% of this week's limit is used"><b>${name}</b><i class="cells">${cells}</i><em>${Math.round(share * 100)}% used</em></span>`
+      return `<span class="meter ${level}" title="${name}: ${Math.round(share * 100)}% of this week's limit is used"><b>${name}</b><i class="bar-track"><i class="bar-fill ${level}" style="width:${Math.round(share * 100)}%"></i></i><em>${Math.round(share * 100)}%</em></span>`
     }
-    this._put('meters', this.top.querySelector('[data-part="meters"]'), plans ? meter('Claude', plans.claude) + meter('Codex', plans.codex) : '')
+    const meters = plans ? meter('Claude', plans.claude) + meter('Codex', plans.codex) : ''
+    this._put('meters', this.top.querySelector('[data-part="meters"]'), meters)
+    // With no limit to show, the button says what it opens instead of standing empty.
+    this.top.querySelector('.usage-open').classList.toggle('bare', !meters)
   }
 
   get usageOpen() { return Boolean(this._usagePop && !this._usagePop.hidden) }
@@ -1157,7 +1290,7 @@ setView(view) {
   async openUsage() {
     this.closeRunning()
     const pop = (this._usagePop = this.root.querySelector('.usage-pop'))
-    const button = this.top.querySelector('.usage-btn')
+    const button = this.top.querySelector('.usage-open')
     pop.hidden = false
     this._placeUsage()
     button.setAttribute('aria-expanded', 'true')
@@ -1173,7 +1306,7 @@ setView(view) {
 
   /** Under its button, its right edge on the button's, kept inside the window. */
   _placeUsage() {
-    const b = this.top.querySelector('.usage-btn').getBoundingClientRect()
+    const b = this.top.querySelector('.usage-open').getBoundingClientRect()
     const host = this.root.getBoundingClientRect()
     this._usagePop.style.top = `${Math.round(b.bottom - host.top + 10)}px`
     this._usagePop.style.right = `${Math.max(8, Math.round(host.right - b.right))}px`
@@ -1225,8 +1358,14 @@ setView(view) {
   closeUsage() {
     if (!this.usageOpen) return false
     this._usagePop.hidden = true
-    this.top.querySelector('.usage-btn').setAttribute('aria-expanded', 'false')
+    this.top.querySelector('.usage-open').setAttribute('aria-expanded', 'false')
     return true
+  }
+
+  /** Where the owner is: the page open in the first column, or else the home under it. */
+  _here() {
+    const A = this.cols.a
+    return A.el.hidden ? `home:${this.home}` : A.screen || this.tab
   }
 
   _putDock() {
@@ -1238,17 +1377,32 @@ setView(view) {
       attention: waiting,
       work: m.lines.filter((l) => l.open && !this._cleared.has(l.id)).length,
     }
-    const urgent = waiting > 0
-    const A = this.cols.a
-    const here = A.el.hidden ? '' : A.screen || this.tab
+    const here = this._here()
     const items = this._dockItems()
-    this._put('dock', this.dock, items.map((d, n) => {
+    const entry = (d) => {
       const on = here === d.id
-      const gap = n > 0 && d.group !== items[n - 1].group ? '<i class="dock-gap" aria-hidden="true"></i>' : ''
-      return `${gap}<button data-tab="${d.id}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${esc(d.title || d.name)}${d.key ? ` (${d.key})` : ''}">
-      ${ICONS[d.icon]}<span>${esc(d.name)}</span>${d.key ? `<kbd aria-hidden="true">${d.key}</kbd>` : ''}${counts[d.id] ? `<b class="${d.id === 'attention' && urgent ? 'bad' : ''}">${counts[d.id]}</b>` : ''}
-    </button>`
-    }).join(''))
+      const count = counts[d.id] ? `<b class="count ${d.id === 'attention' ? 'yours' : ''}">${counts[d.id]}</b>` : ''
+      return `<button type="button" ${d.home ? `data-home="${d.home}"` : `data-tab="${d.id}"`} class="nav-item ${on ? 'on' : ''}" ${on ? 'aria-current="page"' : ''} title="${esc(d.title || d.name)}${d.key ? ` (${d.key})` : ''}">
+      ${ICONS[d.icon]}<span>${esc(d.name)}</span>${count}${d.key ? `<kbd aria-hidden="true">${d.key}</kbd>` : ''}</button>`
+    }
+    const groups = Object.keys(DOCK_GROUPS).map((g) => [g, items.filter((d) => d.group === g)]).filter(([, list]) => list.length)
+    this._put('dock', this.dock, `<div class="nav-head"><strong>All pages</strong><button type="button" class="btn icon ghost" data-act="nav-close" aria-label="Close the list of pages">${CLOSE_ICON}</button></div>
+    <div class="nav-scroll">${groups.map(([g, list]) => `<div class="nav-group" role="group" ${DOCK_GROUPS[g] ? `aria-label="${DOCK_GROUPS[g]}"` : ''}>${DOCK_GROUPS[g] ? `<h2 class="nav-label">${DOCK_GROUPS[g]}</h2>` : ''}${list.map(entry).join('')}</div>`).join('')}</div>
+    <div class="nav-foot">
+      <button type="button" class="nav-item" data-act="shift"><span class="when-day">${ICONS.moon}</span><span class="when-night">${ICONS.sun}</span><span class="when-day">Night</span><span class="when-night">Day</span></button>
+      <button type="button" class="nav-item" data-act="help">${ICONS.help}<span>Keys and help</span></button>
+    </div>`)
+    this._putTabs()
+  }
+
+  /** The bar along the bottom of a narrow window: four places and the rest. */
+  _putTabs() {
+    if (!this.tabs || !this.view) return
+    const here = this._here()
+    const waiting = waitingCount(this._cards || this._needs || [])
+    const open = this.root.classList.contains('nav-open')
+    const at = open ? 'more' : here.startsWith('home:') ? 'home' : TABS.some((t) => t.id === here) ? here : 'more'
+    this._put('tabs', this.tabs, TABS.map((t) => `<button type="button" data-go="${t.id}" class="${at === t.id ? 'on' : ''}" ${at === t.id ? 'aria-current="page"' : ''}>${ICONS[t.icon]}<span>${t.name}</span>${t.id === 'attention' && waiting ? `<b class="count yours">${waiting}</b>` : ''}</button>`).join(''))
   }
 
   /**
@@ -1261,11 +1415,51 @@ setView(view) {
       const many = busyWords(b.jobs)
       const doing = many || (b.job ? `${b.job.stage}${/[A-Z]+-\d+/.test(b.job.stage) ? '' : ` ${b.job.ref}`}` : b.why || (b.last ? `Last on ${b.last.ref}` : 'Nothing given yet'))
       const tier = n > 0 && b.tier !== crew[n - 1].tier ? `<i class="tier-gap" aria-hidden="true"></i>` : ''
-      return `${tier}<button class="mate ${esc(b.status)} ${this.chatBot === b.id ? 'on' : ''}" style="${botStyle(b.name)}" data-bot="${esc(b.id)}" title="${esc(b.name)}: ${esc(doing)}${many ? `\n${esc(jobsTitle(b.jobs))}` : ''}" aria-label="${esc(b.name)}: ${esc(doing)}${b.copies ? `, on ${esc(b.on)}` : ''}">
+      return `${tier}<button type="button" class="mate ${esc(b.status)} ${this.chatBot === b.id ? 'on' : ''}" style="${botStyle(b.name)}" data-bot="${esc(b.id)}" title="${esc(b.name)}: ${esc(doing)}${many ? `\n${esc(jobsTitle(b.jobs))}` : ''}" aria-label="${esc(b.name)}: ${esc(doing)}${b.copies ? `, on ${esc(b.on)}` : ''}">
         <span class="who">${this._face(b)}<i class="light"></i></span>
         <span class="text"><b>${esc(b.name.split(' ')[0])}${copyTag(b)}</b><small>${esc(b.status === 'running' ? doing : b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : 'Free')}</small></span>
       </button>`
     }).join(''))
+    this._putManager()
+  }
+
+  /**
+   * The manager's home: what a narrow window shows in place of the yard. What waits for the owner, who is
+   * working on what, and every project with its counts; each line opens the thing it names.
+   */
+  _putManager() {
+    if (!this.manager || !this.view) return
+    const show = this.narrow && this.home === 'yard'
+    this.manager.hidden = !show
+    if (!show) return
+    const m = this.view.manager
+    const waiting = waitingCount(this._cards || this._needs || [])
+    const busy = m.bots.filter((b) => b.status === 'running')
+    const rest = m.bots.filter((b) => b.status !== 'running')
+    const word = (b) => (b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : 'Free')
+    const bot = (b) => `<button type="button" class="mh-row" data-bot="${esc(b.id)}" style="${botStyle(b.name)}">${this._face(b)}<span class="mh-text"><b>${esc(b.name)}</b><small>${esc(b.status === 'running' ? (busyWords(b.jobs) || (b.job ? `${b.job.stage}: ${b.job.title}` : 'Working')) : word(b))}</small></span><i class="dot ${esc(b.status)}" aria-hidden="true"></i></button>`
+    const project = (p) => {
+      const parts = [p.running ? `<span class="go">${p.running} in hand</span>` : '', p.queued ? `${p.queued} waiting` : '', p.blocked ? `<span class="bad">${p.blocked} blocked</span>` : '', p.doneToday ? `${p.doneToday} done today` : ''].filter(Boolean)
+      return `<button type="button" class="mh-row" data-project="${esc(p.name)}"><span class="mh-text"><b>${esc(p.name)}</b><small>${parts.join(', ') || 'Nothing open'}</small></span>${ICONS.back.replace('<svg', '<svg class="mh-go"')}</button>`
+    }
+    const trouble = m.trouble.filter((t) => t.level === 'bad').slice(0, 3)
+    this._put('manager', this.manager, `
+      <header class="mh-head"><h1>${esc(this.view.yard || 'Your yard')}</h1><p>${busy.length ? `${busy.length} of ${m.bots.length} bots working` : `All ${m.bots.length} bots are free`}</p></header>
+      <button type="button" class="mh-needs ${waiting ? 'yours' : ''}" data-go="attention"><b>${waiting || 'Nothing'}</b><span>${waiting === 1 ? 'waits for your answer' : waiting ? 'wait for your answer' : 'waits for you'}</span>${ICONS.back.replace('<svg', '<svg class="mh-go"')}</button>
+      ${trouble.length ? `<section><h2>Stopped</h2>${trouble.map((t) => `<p class="mh-trouble"><i class="dot bad" aria-hidden="true"></i>${esc(t.text)}</p>`).join('')}</section>` : ''}
+      <section><h2>Working now</h2>${busy.length ? busy.map(bot).join('') : '<p class="none">No bot is working. Give the crew a job.</p>'}</section>
+      <section><h2>Projects</h2>${m.projects.length ? m.projects.map(project).join('') : '<p class="none">No projects yet. A project is a folder of code the crew works in.</p>'}</section>
+      ${rest.length ? `<section><h2>The rest of the crew</h2>${rest.map(bot).join('')}</section>` : ''}
+      <button type="button" class="btn primary mh-new" data-act="new-job">${ICONS.plus}<span>New job</span></button>`)
+  }
+
+  _managerClick(e) {
+    const el = e.target.closest('[data-bot],[data-project],[data-go],[data-act]')
+    if (!el) return
+    if (el.dataset.bot) return this.actions.pickBot(el.dataset.bot)
+    if (el.dataset.project) return this.openProject(el.dataset.project)
+    if (el.dataset.go) return this._tabOpen(el.dataset.go)
+    if (el.dataset.act === 'new-job') return this._beside(() => this.openNewJob())
   }
 
   // ── the panel ────────────────────────────────────────────────────────────────────
@@ -1274,8 +1468,8 @@ setView(view) {
     if (!this.tab || !this.view || this.cols.a.screen) return
     const m = this.view.manager
     const A = this.cols.a.el
-    // The Work list is wider than the others: a job's title reads on one or two lines, not cut short.
-    A.classList.toggle('tab-wide', this.tab === 'work' || this.tab === 'attention')
+    // Needs you is wider than the lists: a card is read, not scanned.
+    A.classList.toggle('tab-wide', this.tab === 'attention')
     // A list's name and what it is for go in the column's own head, which stays put while the list scrolls.
     const head = (title, sub = '') => {
       A.querySelector('.col-head strong').textContent = title
@@ -1286,11 +1480,11 @@ setView(view) {
     if (this.tab === 'attention') {
       const asks = this._asks()
       const waiting = waitingCount(this._cards || [])
-      const also = (this._alsoHtml || '') + m.trouble.map((t) => `<p class="trouble ${esc(t.level)}"><i></i>${esc(t.text)}</p>`).join('')
+      const also = (this._alsoHtml || '') + m.trouble.map((t) => `<p class="trouble ${esc(t.level)}"><i class="dot ${esc(t.level)}" aria-hidden="true"></i><span>${esc(t.text)}</span></p>`).join('')
       html = head('Needs you', waiting ? `${waiting} ${waiting === 1 ? 'card waits' : 'cards wait'} for your answer` : 'Your answers and approvals')
         + (waiting ? asks : `<p class="none">Nothing waits for your answer. The crew is getting on with it.</p>${asks}`)
-        + (also ? `<h3>Also going on</h3>${also}` : '')
-        + (m.feed.length ? `<h3>Lately</h3>${m.feed.slice(0, SHOWN_FEED).map((f) => `<p class="event ${esc(f.kind)}"><time>${clock(f.at)}</time>${esc(f.text)}</p>`).join('')}` : '')
+        + (also ? `<h3>Also going on</h3><div class="also-list">${also}</div>` : '')
+        + (m.feed.length ? `<h3>Lately</h3><div class="feed">${m.feed.slice(0, SHOWN_FEED).map((f) => `<p class="event ${esc(f.kind)}"><time>${clock(f.at)}</time><span>${esc(f.text)}</span></p>`).join('')}</div>` : '')
     } else if (this.tab === 'work') {
       const done = m.lines.filter((l) => !l.open).slice(0, 10)
       html = head('Work', 'What the crew has in hand, newest step first')
