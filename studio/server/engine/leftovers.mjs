@@ -5,22 +5,37 @@
  *
  * Every process a run starts carries BOTYARD_RUN_ID. Once a run has been over for GRACE_MS, its processes are told to
  * stop (SIGTERM), and on a later turn killed (SIGKILL) if they are still there. A run the store does not know is left
- * alone, as are the shared servers in SHARED (adb's server serves every run that uses the test phone). A job the run's
- * keeper started to outlive the run (detached.mjs, DETACHED_VAR in its environment) is given its time cap instead.
+ * alone, as are the shared servers in SHARED (adb's server serves every run that uses the test phone).
+ *
+ * A job the run's keeper started to outlive the run (detached.mjs) is never stopped here. It is known by its systemd
+ * scope (`botyard-detached-*`), which a process cannot leave or drop, whatever it does to its environment; its scope's
+ * time cap and the unit sweeper (once its job is closed) end it. Where there is no scope (no systemd), DETACHED_VAR in
+ * its environment gives it the time cap instead. (9 Dec 2026: the sweep knew detached jobs only by that variable, which
+ * the /proc reader dropped, and stopped four sims ten minutes after their runs ended.)
  */
+import fs from 'node:fs'
 import { readAll } from '../lib/heavy.mjs'
 import { RUN_VARS } from './names.mjs'
-import { DETACHED_MAX_SEC, DETACHED_VAR } from './detached.mjs'
+import { DETACHED_MAX_SEC, DETACHED_PREFIX, DETACHED_VAR } from './detached.mjs'
 
 export const GRACE_MS = 10 * 60_000
 export const EVERY_MS = 5 * 60_000
 const SHARED = /(^|\/)adb$/
 
+/** True when the process lives in a detached job's systemd scope (its cgroup path, which only systemd sets). */
+export function inDetachedScope(pid, { read = (file) => fs.readFileSync(file, 'utf8') } = {}) {
+  try {
+    return read(`/proc/${pid}/cgroup`).split('\n').some((line) => line.split('/').some((part) => part.startsWith(DETACHED_PREFIX) && part.endsWith('.scope')))
+  } catch {
+    return false // gone, or not ours: the env mark alone decides
+  }
+}
+
 /**
  * One sweep. `processes` is a Map of pid → { pid, cmd, env } (lib/heavy.mjs readAll). Returns what was stopped:
  * [{ pid, runId, what, signal }].
  */
-export function stopLeftovers(store, { processes = readAll(), now = Date.now(), kill = process.kill.bind(process), told = new Map(), self = process.pid } = {}) {
+export function stopLeftovers(store, { processes = readAll(), now = Date.now(), kill = process.kill.bind(process), told = new Map(), self = process.pid, detachedScope = inDetachedScope } = {}) {
   const runOf = new Map()
   const ended = (id, grace = GRACE_MS) => {
     if (!runOf.has(id)) {
@@ -35,6 +50,7 @@ export function stopLeftovers(store, { processes = readAll(), now = Date.now(), 
     const runId = p.env?.[RUN_VARS.runId]
     const grace = p.env?.[DETACHED_VAR] ? GRACE_MS + DETACHED_MAX_SEC * 1000 : GRACE_MS
     if (!runId || p.pid === self || SHARED.test(p.cmd[0] || '') || !ended(runId, grace)) continue
+    if (detachedScope(p.pid)) continue // a detached job: its own scope ends it, never this sweep
     const signal = told.has(p.pid) && now - told.get(p.pid) >= 60_000 ? 'SIGKILL' : 'SIGTERM'
     if (signal === 'SIGTERM' && told.has(p.pid)) continue // told already; waits a minute before the kill
     try { kill(p.pid, signal) } catch { continue } // gone already, or not ours

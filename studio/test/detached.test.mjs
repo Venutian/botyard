@@ -13,7 +13,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, unitSweeper } from '../server/engine/boundary.mjs'
 import { DETACHED_MAX_SEC, DETACH_FOLDER, MOST_PER_RUN, detachedStart, detachedUnit, makeDetacher, readRequest, runOfDetached, unanswered, wordsIn } from '../server/engine/detached.mjs'
-import { GRACE_MS, stopLeftovers } from '../server/engine/leftovers.mjs'
+import { GRACE_MS, inDetachedScope, stopLeftovers } from '../server/engine/leftovers.mjs'
 import { sandboxHealth, sandboxSettings } from '../server/engine/sandbox.mjs'
 import { readAll } from '../server/lib/heavy.mjs'
 import { openStore } from '../server/engine/store.mjs'
@@ -105,6 +105,39 @@ test('the leftover sweep, reading real processes from /proc, spares a detached j
   } finally {
     plain.kill('SIGKILL')
     detached.kill('SIGKILL')
+  }
+})
+
+test('a process in a real detached scope is never stopped by the sweep, even with its environment mark gone', async (t) => {
+  // The scope is the mark a job cannot drop: `env -i`, a tool that cleans its environment, or a reader that keeps only
+  // some variables (9 Dec 2026) all lose BOTYARD_DETACHED, but systemd keeps the process in its scope.
+  if (!canBound().ok) return t.skip('no systemd user manager here')
+  const NOW = Date.now()
+  const store = openStore(':memory:')
+  const runId = `ended-scope-${process.pid}-${NOW}`
+  store.put('runs', { id: runId, companyId: 'co', agentId: 'b', issueId: 'j9', status: 'succeeded', createdAt: new Date(NOW - 7_200_000).toISOString(), updatedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW - GRACE_MS - 60_000).toISOString() })
+  const env = { ...process.env, BOTYARD_RUN_ID: runId }
+  delete env.BOTYARD_DETACHED
+  const unit = detachedUnit(`scope-test-${process.pid}-${NOW}`, 1)
+  const scoped = spawn('systemd-run', ['--user', '--scope', '--quiet', '--collect', `--unit=${unit}`, '--', 'sleep', '30'], { env, stdio: 'ignore' })
+  const plain = spawn('sleep', ['30'], { env, stdio: 'ignore' })
+  try {
+    let pid = 0
+    for (let i = 0; i < 40 && !pid; i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+      // systemd-run --scope becomes the job itself once its scope is made: the same pid, now in the scope
+      pid = readAll().get(scoped.pid)?.env.BOTYARD_RUN_ID === runId && inDetachedScope(scoped.pid) ? scoped.pid : 0
+    }
+    assert.ok(pid, `the job is running in ${unit}`)
+    assert.equal(readAll().get(pid).env.BOTYARD_DETACHED, undefined, 'its environment carries no detached mark')
+    const sent = []
+    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (p, sig) => sent.push([p, sig]), self: process.pid })
+    const mine = sent.filter(([p]) => p === pid || p === plain.pid)
+    assert.deepEqual(mine, [[plain.pid, 'SIGTERM']], 'the plain leftover is stopped; the job in the detached scope is not')
+  } finally {
+    plain.kill('SIGKILL')
+    spawnSync('systemctl', ['--user', 'kill', '--signal=SIGKILL', unit], { stdio: 'ignore' })
+    scoped.kill('SIGKILL')
   }
 })
 
