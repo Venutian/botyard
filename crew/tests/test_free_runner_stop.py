@@ -40,3 +40,35 @@ class PausedTimeIsNotTheRuns(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OpenCodeGate(unittest.TestCase):
+    def setUp(self):
+        self.state = os.path.join(tempfile.mkdtemp(), 'free-opencode.json')
+        self.notes = []
+
+    def gate(self, found, now):
+        return fr.opencode_gate(find=lambda: found, now=now, state_file=self.state, notify=self.notes.append)
+
+    def test_missing_pauses_after_two_and_tells_once(self):
+        self.assertIsNone(self.gate(None, 0)[0])
+        self.assertEqual(self.notes, [])
+        self.assertIsNone(self.gate(None, 10)[0])
+        self.assertEqual(len(self.notes), 1)
+        for t in (20, 600, 1700):                       # inside the pause: no new notice
+            self.assertIsNone(self.gate(None, t)[0])
+        self.assertEqual(len(self.notes), 1)
+        self.assertIsNone(self.gate(None, 10 + 1801)[0])   # pause over, still missing: paused again, no second notice
+        self.assertEqual(len(self.notes), 1)
+        self.assertIsNone(self.gate(None, 10 + 1801 + 60)[0])
+
+    def test_dispatch_resumes_when_found_and_next_outage_is_told(self):
+        self.gate(None, 0); self.gate(None, 1)
+        self.assertEqual(self.gate('/bin/opencode', 5000), ('/bin/opencode', ''))
+        self.assertFalse(os.path.exists(self.state))
+        self.gate(None, 6000); self.gate(None, 6001)
+        self.assertEqual(len(self.notes), 2)
+
+    def test_present_costs_nothing(self):
+        self.assertEqual(self.gate('/bin/opencode', 0), ('/bin/opencode', ''))
+        self.assertFalse(os.path.exists(self.state))

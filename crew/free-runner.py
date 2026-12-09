@@ -837,7 +837,63 @@ def with_connectors(env, folder=None):
         return own
 
 
+OPENCODE_STATE = botyard_home.state('free-opencode.json')
+OPENCODE_MISSES = 2          # misses in a row before free dispatch is paused
+OPENCODE_PAUSE = 30 * 60     # seconds the pause lasts
+
+
+def opencode_gate(find=None, now=None, state_file=None, notify=None):
+    """Before a run: is OpenCode there? Returns (path, why). A miss is counted; the second in a row pauses free runs
+    for 30 minutes (each launch in the pause stops at once, silently) and sends one notice per outage, not one per
+    wake. A found OpenCode clears the count, so the next outage is told again."""
+    find = find or (lambda: botyard_home.tool('opencode'))
+    now = clock() if now is None else now
+    state_file = state_file or OPENCODE_STATE
+    try:
+        with open(state_file, encoding='utf8') as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    found = find()
+    if found:
+        if st:
+            try:
+                os.remove(state_file)
+            except OSError:
+                pass
+        return found, ''
+    if st.get('until', 0) > now:
+        return None, 'OpenCode is missing; free runs are paused until it is back.'
+    st['misses'] = st.get('misses', 0) + 1
+    if st['misses'] >= OPENCODE_MISSES:
+        st['until'] = now + OPENCODE_PAUSE
+        if not st.get('noticed'):
+            st['noticed'] = True
+            (notify or send_notice)('OpenCode is not installed: free runs are paused for 30 minutes and tried again after. '
+                                    + botyard_home.INSTALL['opencode'])
+    try:
+        with open(state_file, 'w', encoding='utf8') as f:
+            json.dump(st, f)
+    except OSError:
+        pass
+    return None, botyard_home.INSTALL['opencode']
+
+
+def send_notice(text):
+    """One line for the owner in the crew's notices file."""
+    try:
+        with open(botyard_home.state('notices.jsonl'), 'a', encoding='utf8') as f:
+            f.write(json.dumps({'id': f'{int(time.time() * 1000):x}', 'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                                'kind': 'free-opencode-missing', 'needsDecision': False, 'text': text}) + '\n')
+    except OSError:
+        pass
+
+
 def main():
+    if sys.argv[1:2] == ['run']:
+        found, why = opencode_gate()
+        if not found:
+            sys.exit(why)
     if os.environ.get('OPENCODE_CONFIG'):
         botyard_home.ensure_providers(os.environ['OPENCODE_CONFIG'])   # a provider added since setup-bots ran
     settings = with_connectors(os.environ)
