@@ -15,6 +15,7 @@ import { bounded, canBound, endUnit, unitSweeper } from '../server/engine/bounda
 import { DETACHED_MAX_SEC, DETACH_FOLDER, MOST_PER_RUN, detachedStart, detachedUnit, makeDetacher, readRequest, runOfDetached, unanswered, wordsIn } from '../server/engine/detached.mjs'
 import { GRACE_MS, stopLeftovers } from '../server/engine/leftovers.mjs'
 import { sandboxHealth, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { readAll } from '../server/lib/heavy.mjs'
 import { openStore } from '../server/engine/store.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -81,6 +82,30 @@ test('the keeper answers each request once: started, or refused with the reason;
   assert.equal(d.units.length, MOST_PER_RUN)
   fs.rmSync(dir, { recursive: true, force: true })
   fs.rmSync(logDir, { recursive: true, force: true })
+})
+
+test('the leftover sweep, reading real processes from /proc, spares a detached job and stops a plain leftover', async () => {
+  // 9 Dec 2026: the test below fed the sweep processes with the mark already set, and passed, while the real /proc
+  // read (lib/heavy.mjs readProcess) dropped every variable but its tags: four detached sims were stopped ten minutes
+  // after their runs ended. Here both processes are real, and the sweep reads them as it does in the yard.
+  if (process.platform !== 'linux') return
+  const NOW = Date.now()
+  const store = openStore(':memory:')
+  const runId = `ended-${process.pid}-${NOW}`
+  store.put('runs', { id: runId, companyId: 'co', agentId: 'b', issueId: 'j9', status: 'succeeded', createdAt: new Date(NOW - 7_200_000).toISOString(), updatedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW - GRACE_MS - 60_000).toISOString() })
+  const start = (extra) => spawn('sleep', ['30'], { env: { ...process.env, BOTYARD_RUN_ID: runId, ...extra }, stdio: 'ignore' })
+  const plain = start({})
+  const detached = start({ BOTYARD_DETACHED: '1' })
+  try {
+    await new Promise((r) => setTimeout(r, 150))
+    const sent = []
+    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: process.pid })
+    const mine = sent.filter(([pid]) => pid === plain.pid || pid === detached.pid)
+    assert.deepEqual(mine, [[plain.pid, 'SIGTERM']], 'only the plain leftover is stopped; the detached job keeps its time')
+  } finally {
+    plain.kill('SIGKILL')
+    detached.kill('SIGKILL')
+  }
 })
 
 test('a detached job is not a leftover until its time cap, and its scope ends once its job is closed', async () => {
