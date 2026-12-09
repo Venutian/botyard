@@ -14,9 +14,13 @@ const api = () => ({
   name: 'botyard-api',
   async configureServer(server) {
     const demo = process.env.BOTYARD_DEMO === '1'
+    // When a file the server is made of changes, Vite makes the new dev server before it closes the old one. The old
+    // engine has to let go of its port first, or the new page comes up with no engine behind it.
+    await globalThis.botyardDevStudio?.close().catch(() => {})
     const studio = await createStudio(demo ? { demo: true, lenient: true } : { phone: false, timetable: false, lenient: true })
+    globalThis.botyardDevStudio = studio
     server.middlewares.use(studio.middleware)
-    server.httpServer?.once('close', () => studio.close())
+    server.httpServer?.once('close', () => { if (globalThis.botyardDevStudio === studio) { globalThis.botyardDevStudio = null; studio.close() } })
   },
 })
 
