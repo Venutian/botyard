@@ -204,6 +204,8 @@ const phoneBot = ({ instructions, revisions, ...page }) => ({
 
 /** What a job's page adds on a phone: what it hangs off and waits on, its documents (cut short), files, runs and cost. */
 const phoneJobMore = (page) => ({
+  // What was done and where it stands, for the top of the phone's job screen (lib/job-summary.mjs).
+  summary: page.summary,
   parent: page.parent, children: page.children, blockedBy: page.blockedBy, blocks: page.blocks,
   documents: page.documents.map(({ key, title, body, trimmed, revision, by, at }) => {
     const cut = clip(body, PHONE_DOC_CHARS)

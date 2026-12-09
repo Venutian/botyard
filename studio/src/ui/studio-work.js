@@ -121,19 +121,34 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
   const said = job.comments.filter((c) => !/^\s*#*\s*Workspace Ready\b/i.test(c.text || '')).slice(0, 6).reverse()
   // A comment is the bot's that wrote it: its face and its colour on the line it stands in.
   const noteRow = (c) => `<div class="note-row" style="${rowPaint(c.from)}">${botFace(c.from)}<div class="said-body"><span class="from">${esc(c.from)} <time>${esc(at(c.at))}</time></span><div class="said ${String(c.text || '').length > 700 ? 'clip' : ''}">${md(c.text)}</div>${String(c.text || '').length > 700 ? '<button class="link more" data-act="unclip">Show all of it</button>' : ''}</div></div>`
+  // The top of the page answers "what was done, and where does it stand" in the bot's own one or two sentences
+  // (server/lib/job-summary.mjs), then what the job waits on. A job on the map that is blocked or queued says why
+  // in its line's note when the summary names nothing.
+  const sum = job.summary || {}
+  const stuck = line && ['blocked', 'queued', 'stopped'].includes(line.stage) ? line.note || '' : ''
+  const waiting = sum.waiting || (line?.pill === 'waits' ? line.note || 'Waits for you' : stuck)
+  const outcome = { met: ['go', 'Outcome met'], 'not met': ['bad', 'Outcome not met'], 'report only': ['', 'Report only'], pass: ['go', 'Check passed'], fail: ['bad', 'Check failed'] }[sum.outcome]
+  const summary = `<section class="job-summary ${waiting ? 'waits' : ''}" aria-label="Summary">
+      <p class="js-text ${sum.text ? '' : 'none-yet'}">${sum.text ? esc(sum.text) : job.runs.length ? 'Nothing has been reported on this job yet.' : 'No bot has started on this job yet.'}</p>
+      ${waiting ? `<p class="js-wait"><i class="dot warn" aria-hidden="true"></i><span>${esc(waiting)}</span></p>` : ''}
+      ${sum.text || outcome ? `<p class="js-meta meta">${outcome ? `<span class="chip ${outcome[0]}">${outcome[1]}</span>` : ''}${sum.text ? `<span class="js-from">${botFace(sum.from)}${esc(sum.from || 'A bot')}${sum.at ? `, ${esc(at(sum.at))}` : ''}</span>` : ''}${sum.text && !sum.written ? '<span class="dim" title="This report has no Summary line, so these are its first sentences">From the start of its last report</span>' : ''}</p>` : ''}
+    </section>`
+  const count = (n) => `<small>${n}</small>`
   return `${line ? `<p class="steps big">${line.steps.map((s, i) => `<span class="${esc(s)}"><i></i>${steps[i]}</span>`).join('')}</p>` : ''}
-    <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    ${summary}
     ${acts}${edit}
     ${cards ? `<div class="asked">${cards}</div>` : ''}
+    <div data-part="job-feed"></div>
+    <form class="fields comment"><label class="stack">Say something on this job<textarea name="text" rows="2" required placeholder="The bot on it is woken to read it"></textarea></label><button class="btn" type="submit">Comment</button></form>
     <div data-part="job-changes"></div>
     ${files}
+    <h3>Details</h3>
+    <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     ${job.children?.length ? `<h3>Sub-jobs</h3><ul class="files">${job.children.map((c) => `<li>${link(c)} <span class="dim">${esc(c.state)}</span></li>`).join('')}</ul>` : ''}
-    ${said.length ? `<h3>Last said</h3>${said.map(noteRow).join('')}` : ''}
-    <form class="fields comment"><label class="stack">Add a comment<textarea name="text" rows="2" required placeholder="The bot on it is woken to read it"></textarea></label><button class="btn primary" type="submit">Comment</button></form>
+    ${said.length ? `<details class="fold job-fold"><summary>What was said ${count(said.length)}</summary>${said.map(noteRow).join('')}</details>` : ''}
     ${job.description ? `<details class="doc-box"><summary><b>The brief</b></summary><div class="said doc">${md(job.description)}</div></details>` : ''}
     ${docs}
-    ${job.runs.length ? `<h3>Runs</h3><div class="grid-wrap"><table class="grid runs"><thead><tr><th>When</th><th>Bot</th><th>How it ended</th><th class="n">Took</th><th class="n">Tokens</th></tr></thead><tbody>${job.runs.map((r) => runRowHtml(r, true, false)).join('')}</tbody></table></div>
-      <div data-part="job-feed"></div>` : ''}`
+    ${job.runs.length ? `<details class="fold job-fold"><summary>Runs ${count(job.runs.length)}</summary><div class="grid-wrap"><table class="grid runs"><thead><tr><th>When</th><th>Bot</th><th>How it ended</th><th class="n">Took</th><th class="n">Tokens</th></tr></thead><tbody>${job.runs.map((r) => runRowHtml(r, true, false)).join('')}</tbody></table></div></details>` : ''}`
 }
 
 /** A document's earlier versions, each one restorable. */

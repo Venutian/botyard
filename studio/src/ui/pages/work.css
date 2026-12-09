@@ -20,7 +20,37 @@
 .sheet-body table.grid tr.bot-row > td:first-child { box-shadow: inset 3px 0 0 var(--bot, transparent); }
 .sheet-body .pager { display: flex; align-items: center; justify-content: center; gap: var(--s-3); margin-top: var(--s-3); color: var(--muted); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 
-/* ── one job ─────────────────────────────────────────────────────────────────────── */
+/* ── one job ─────────────────────────────────────────────────────────────────────────
+ * It reads top to bottom like a session with the bot: where the job stands (its steps), what was done in one or
+ * two sentences, what it waits on, what the owner can do, what the bot is doing now step by step, and a box to
+ * say something. Everything else (details, what was said, the brief, the runs) is under that, folded. */
+
+/* The summary: the bot's own one or two sentences, read first. */
+.sheet-body .job-summary { margin: 0 0 var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); box-shadow: var(--shadow-1); }
+.sheet-body .job-summary.waits { border-color: var(--yours-line); box-shadow: inset 3px 0 0 var(--go), var(--shadow-1); }
+.sheet-body .job-summary .js-text { font-size: var(--t-lead); line-height: 1.5; color: var(--text); max-width: var(--read); text-wrap: pretty; }
+.sheet-body .job-summary .js-text.none-yet { color: var(--muted); font-size: var(--t-body); }
+.sheet-body .job-summary .js-wait { display: flex; align-items: baseline; gap: var(--s-2); margin-top: var(--s-2); color: var(--amber); font-size: var(--t-body); font-weight: 500; }
+.sheet-body .job-summary .js-wait .dot { transform: translateY(-1px); }
+.sheet-body .job-summary .js-meta { margin-top: var(--s-3); }
+.sheet-body .job-summary .js-from { display: inline-flex; align-items: center; gap: var(--s-2); }
+.sheet-body .job-summary .js-from .face { width: 20px; height: 20px; border-radius: 6px; font-size: 10px; }
+.sheet-body .job-summary .js-from .face.empty { display: none; }
+.sheet-body .job-summary + .acts { margin-top: 0; }
+
+/* What the bot is doing, right under it. */
+.sheet-body [data-part='job-feed']:empty { display: none; }
+.sheet-body [data-part='job-feed'] { margin: var(--s-5) 0 var(--s-4); }
+.sheet-body .job-feed-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-2); }
+.sheet-body .job-feed-head h3 { margin: 0; }
+.sheet-body .job-feed-head .link { font-size: var(--t-small); }
+.sheet-body [data-part='job-feed'] .run-feed { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body [data-part='job-feed'] .run-feed .feed-box { max-height: min(52vh, 520px); padding-left: 0; border-left: 0; }
+.run-feed .feed-earlier { display: block; margin: 0 0 var(--s-2); font-size: var(--t-small); }
+.run-feed .feed-earlier[hidden] { display: none; }
+.sheet-body .job-fold > .note-row:first-of-type { margin-top: var(--s-4); }
+.sheet-body .job-fold > .grid-wrap { margin-top: var(--s-4); }
+
 /* Its five steps, as a line: done, now, still to come. */
 .sheet-body .steps.big { display: flex; align-items: flex-start; margin: 0 0 var(--s-5); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
 .sheet-body .steps.big > span {
@@ -71,9 +101,10 @@
 .sheet-body .said.clip { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .sheet-body .note-row .more { margin-top: 6px; font-size: var(--t-small); }
 
-.sheet-body form.comment { display: grid; gap: var(--s-2); margin: var(--s-4) 0 var(--s-5); }
-.sheet-body form.comment textarea { min-height: 64px; }
-.sheet-body form.comment > .btn { justify-self: end; }
+.sheet-body form.comment { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--s-2); margin: var(--s-4) 0 var(--s-5); }
+.sheet-body form.comment textarea { min-height: var(--h-lg); height: var(--h-lg); }
+.sheet-body form.comment > .btn { min-height: var(--h-lg); }
+@container sheet (max-width: 420px) { .sheet-body form.comment { grid-template-columns: 1fr; } .sheet-body form.comment > .btn { justify-self: end; } }
 
 /* A document or the brief: folded, read in a column of reading width. */
 .sheet-body .doc-box { margin-bottom: var(--s-2); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }

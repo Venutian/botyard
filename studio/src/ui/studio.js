@@ -1845,14 +1845,16 @@ setView(view) {
     })
     const col = this._colOf('job')
     if (!job || !col) return
-    // Under its runs, what the bot on it is doing now, or did in its last run, read like its own transcript.
+    // Right under the summary: what the bot on it is doing now, or did in its last run, step by step like its own
+    // transcript. A run that is going follows its newest step; one that has ended shows its last steps first.
     const shown = job.runs.find((r) => r.status === 'running' || r.status === 'queued') || job.runs[0]
     const spot = col.el.querySelector('[data-part="job-feed"]')
     if (shown && spot) {
       const live = shown.status === 'running' || shown.status === 'queued'
-      spot.innerHTML = `<h3>${live ? `What ${esc(shown.bot.split(' ')[0])} is doing now` : `${esc(shown.bot.split(' ')[0])}'s last run`} <button class="link" data-act="open-run" data-id="${esc(shown.id)}">Open the run</button></h3>${feedFrameHtml()}`
+      const who = esc(shown.bot.split(' ')[0])
+      spot.innerHTML = `<div class="job-feed-head"><h3>${live ? `What ${who} is doing now` : `What ${who} did in its last run`}</h3><button type="button" class="link" data-act="open-run" data-id="${esc(shown.id)}">Open the whole run</button></div>${feedFrameHtml()}`
       const jobSeq = col.seq
-      this._followRun(spot.querySelector('[data-part="run-feed"]'), shown.id, () => this._colOf('job') === col && col.seq === jobSeq && this._job?.id === job.id)
+      this._followRun(spot.querySelector('[data-part="run-feed"]'), shown.id, () => this._colOf('job') === col && col.seq === jobSeq && this._job?.id === job.id, null, { keep: 30 })
     }
     col.el.querySelector('.col-head strong').textContent = `${job.ref} ${job.title}`
     if (!line) col.el.querySelector('.col-head p').textContent = [job.project || 'No project', job.bot].filter(Boolean).join(', ')
@@ -3348,9 +3350,9 @@ setView(view) {
    * Show a run's feed in `root` and keep it current while the run goes: read every few seconds while
    * `here()` holds and the feed is on the page. `run` is a run already read, or its id.
    */
-  async _followRun(root, run, here, ended) {
+  async _followRun(root, run, here, ended, { keep = 0 } = {}) {
     if (!root) return
-    const view = new FeedView(root)
+    const view = new FeedView(root, { keep })
     let wasLive = false
     let data = typeof run === 'object' ? run : null
     const id = typeof run === 'object' ? run.id : run
