@@ -279,7 +279,7 @@ const HELP = `
   <p class="sub">The yard has a bay for each project. The crew stand where their work is; free bots wait in the Depot. The sign over a bay says how much of its work is being built, checked and waiting: click it to open the project. The rail on the left opens a page; what you pick in a list opens beside it. Click a bot, in the yard or along the bottom, to talk to it.</p>
   <div class="cols">
     <div>
-      <div class="k"><span>Open a page</span><span><kbd>1</kbd> to <kbd>9</kbd></span></div>
+      <div class="k"><span>Open a page (its key shows when you point at it)</span><span><kbd>1</kbd> to <kbd>8</kbd></span></div>
       <div class="k"><span>Go to the yard</span><kbd>0</kbd></div>
       <div class="k"><span>Crew map</span><kbd>M</kbd></div>
       <div class="k"><span>Close the page on the right</span><kbd>Esc</kbd></div>
