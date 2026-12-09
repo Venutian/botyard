@@ -216,27 +216,27 @@ test('an older server with no standing list still parks its shelved projects', (
 // ── the crew map ─────────────────────────────────────────────────────────────
 
 test('the crew map folds quiet lanes into a closed Quiet group with a care badge; a red watch lane stays up', async () => {
-  const { careBadge, flowHtml, flowList, layoutFlow } = await import('../src/ui/crew-map.js')
+  const { careBadge, lanesHtml } = await import('../src/ui/crew-map.js')
   const lane = (name, extra = {}) => ({ id: name, name, rank: 0, care: 'build', state: '', quiet: false, red: false, open: 1, running: 0, bots: [], ...extra })
   const flow = {
     window: '24h', nodes: [], edges: [], kinds: [], needs: 0,
     lanes: [lane('Top', { rank: 1 }), lane('Site', { care: 'watch', red: true }), lane('Shop', { care: 'keep', quiet: true }), lane('Ice', { care: 'frozen', quiet: true }), lane('Old', { state: 'shelved', quiet: true })],
   }
-  const layout = layoutFlow(flow, { width: 1400, height: 800 })
-  assert.deepEqual(layout.lanes.map((l) => l.name), ['Top', 'Site'])
-  assert.deepEqual(layout.quiet.map((l) => l.name), ['Shop', 'Ice', 'Old'])
-  const html = flowHtml(flow, layout)
-  assert.match(html, /<details class="cm-quiet"><summary><span>Quiet<\/span><b>3<\/b>/, 'closed by default')
-  assert.match(flowHtml(flow, layout, { quietOpen: true }), /<details class="cm-quiet" open>/)
+  const html = lanesHtml(flow)
+  const [worked, quiet] = html.split('<details')
+  assert.deepEqual([...worked.matchAll(/data-lane="([^"]+)"/g)].map((m) => m[1]), ['Top', 'Site'])
+  assert.deepEqual([...quiet.matchAll(/data-lane="([^"]+)"/g)].map((m) => m[1]), ['Shop', 'Ice', 'Old'])
+  assert.match(html, /<details class="cm-quiet"><summary><span>Quiet<\/span><b class="count">3<\/b>/, 'closed by default')
+  assert.match(lanesHtml(flow, { quietOpen: true }), /<details class="cm-quiet" open>/)
   assert.match(html, /cm-care c-keep">Keep/)
   assert.match(html, /cm-care c-frozen">Frozen/)
   assert.match(html, /cm-care c-parked">Shelved/)
   assert.match(html, /class="cm-lane red"[^>]*data-lane="Site"/)
   assert.ok(html.indexOf('data-lane="Site"') < html.indexOf('cm-quiet'), 'the red watch lane is with the worked ones')
   assert.deepEqual(careBadge(lane('x')), ['', ''])
-  const list = flowList(flow)
-  assert.match(list, /<h2>Quiet projects<\/h2>/)
-  assert.match(list, /Shop \(Keep\)/)
+  // The same list stands beside the picture and beside the List, and reads each project's level aloud.
+  assert.match(html, /aria-label="Shop, Keep: 1 open job, nobody working\. Open the project\."/)
+  assert.match(html, /aria-label="1\. Top: 1 open job/)
 })
 
 test('a quiet bay\'s board says its level in a word', async () => {
