@@ -1,8 +1,9 @@
 /**
- * `ngen-throttle show` and `show --json` are one contract (NGE-5169, NGE-6042): the pace bar and every bot read them. // release-check: allow
- * The real tool runs against a temporary NGEN_THROTTLE_JSON, so no level on this PC is ever set (show only reads). // release-check: allow
- * The 1 Dec reading "ngen-heavy: running at the full level with 1 threads" is the line `ngen-heavy` itself prints on // release-check: allow
- * stderr when it starts a job; `show` never prints it, and a caller that read that line instead has no pace at all.
+ * The yard's throttle tool (config/pc-load.json) answers `show` and `show --json` as one contract: the pace bar and
+ * every bot read them. The real tool runs against a temporary settings file, so no level on this PC is ever set
+ * (show only reads). Skipped when the yard names no tool.
+ * The line "ngen-heavy: running at the full level with 1 threads" (release-check: allow) is what the heavy-job runner
+ * prints on stderr when it starts a job; `show` never prints it, and a caller that read that line instead has no pace.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,16 +11,21 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { throttleState } from '../server/lib/throttle.mjs'
+import { throttleState, throttleTool } from '../server/lib/throttle.mjs'
 
-const found = spawnSync('sh', ['-c', 'command -v ngen-throttle'], { encoding: 'utf8' }).stdout.trim() // release-check: allow
-const skip = !found && 'ngen-throttle is not on this PATH' // release-check: allow
+/** The tool this yard names (BOTYARD_THROTTLE_TOOL or config/pc-load.json); falls back to the variable alone when the config folder cannot be read. */
+const found = (() => { try { return throttleTool() } catch { return throttleTool({ settingsFile: path.join(os.tmpdir(), 'no-pc-load.json') }) } })()
+const skip = !found && 'this yard names no throttle tool'
+/** The tool reads its settings and writes its log where these variables say (this yard's tool, set up by its owner). */
+const SETTINGS_VAR = 'NGEN_THROTTLE_JSON' // release-check: allow
+const LOG_VAR = 'NGEN_THROTTLE_LOG' // release-check: allow
+const sandbox = (cfg, dir) => ({ ...process.env, [SETTINGS_VAR]: cfg, [LOG_VAR]: path.join(dir, 'log') })
 
 function show(day, night, ...args) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pace-contract-'))
   const cfg = path.join(dir, 'throttle.json')
   fs.writeFileSync(cfg, JSON.stringify({ day, night }))
-  const r = spawnSync(found, ['show', ...args], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, NGEN_THROTTLE_JSON: cfg, NGEN_THROTTLE_LOG: path.join(dir, 'log') } }) // release-check: allow
+  const r = spawnSync(found, ['show', ...args], { encoding: 'utf8', timeout: 30_000, env: sandbox(cfg, dir) })
   assert.equal(r.status, 0, r.stderr)
   return r.stdout
 }
@@ -64,7 +70,7 @@ test('the pace bar reads the real tool: Run says its meaning, and a caller that 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pace-bar-'))
   const cfg = path.join(dir, 'throttle.json')
   fs.writeFileSync(cfg, JSON.stringify({ day: 'run', night: 'run' }))
-  const real = await throttleState({ tool: found, env: { ...process.env, NGEN_THROTTLE_JSON: cfg, NGEN_THROTTLE_LOG: path.join(dir, 'log') } }) // release-check: allow
+  const real = await throttleState({ tool: found, env: sandbox(cfg, dir) })
   assert.equal(real.now, 'run')
   assert.match(real.line, /^Run: /)
   const runnerOnly = path.join(dir, 'runner.sh')

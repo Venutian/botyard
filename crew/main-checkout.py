@@ -57,12 +57,25 @@ def ignored(repo, settings=None):
         return ()
 
 
+# A session editing in place is working, not forgetting: its files are judged once they have sat this long (9 Dec 2026: the
+# check failed 424 times running while edits to a different file were open every time it looked, then were committed).
+GRACE = 3 * 3600
+
+
+def _settled(repo, path, now=None):
+    """True when the file was last written more than GRACE ago, or is gone (a deleted file has no edit in progress)."""
+    try:
+        return (time.time() if now is None else now) - os.path.getmtime(os.path.join(repo, path)) > GRACE
+    except OSError:
+        return True
+
+
 def uncommitted(repo, settings=None):
-    """'' unless code files in the main checkout differ from its commit: the service runs them, and nothing tested them
-    (20 Nov 2026: six engine and runner files edited in place ran live through every restart)."""
+    """'' unless code files in the main checkout differ from its commit and have for over GRACE: the service runs them, and
+    nothing tested them (20 Nov 2026: six engine and runner files edited in place ran live through every restart)."""
     skip = ignored(repo, settings)
     files = [line.split(None, 1)[-1] for line in git(repo, 'status', '--porcelain', '--untracked-files=no')[1].splitlines() if line.strip()]
-    code = [f for f in files if f.endswith(CODE) and not f.startswith(skip)]
+    code = [f for f in files if f.endswith(CODE) and not f.startswith(skip) and _settled(repo, f)]
     if not code:
         return ''
     return (f'{os.path.basename(repo)}: main checkout has uncommitted code edits ({", ".join(code[:6])}'

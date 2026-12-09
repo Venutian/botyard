@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { createJob } from '../server/engine/write.mjs'
-import { setMixSettings } from '../server/engine/guard.mjs'
+import { refusalsSince, setMixSettings } from '../server/engine/guard.mjs'
 import { kindOf, mixOf, mixSettings, refusable, workKey } from '../server/lib/work-mix.mjs'
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
@@ -56,6 +56,10 @@ test('the same work is one key whatever its day, time, round or job number', () 
   assert.notEqual(workKey('Lamp: rows 131 and 42'), workKey('Lamp: rows 12 and 7'))
   assert.equal(refusable({ title: 'Rule on landing: LH-3' }), false)
   assert.equal(refusable({ title: 'Unblock: LH-3 cannot land' }), false)
+  assert.equal(refusable({ title: 'Check NGE-6918' }), false)
+  assert.equal(refusable({ title: 'Ruling: Lamp: accept the fix?' }), false)
+  assert.equal(refusable({ title: 'Land NGE-6918' }), false)
+  assert.equal(refusable({ title: 'Check the logs' }), true)
   assert.equal(refusable({ title: 'Doctor: x', priority: 'critical' }), false)
   assert.equal(refusable({ title: 'Doctor: x' }), true)
 })
@@ -97,6 +101,11 @@ test('the guard refuses the crew\'s upkeep past its share, but never project wor
     createJob(store, 'co', { title: 'Unblock: LH-3 cannot land' }, { now: NOW + 12 * MIN, ...bot })
     createJob(store, 'co', { title: 'Crew: the engine is down', priority: 'critical' }, { now: NOW + 12 * MIN, ...bot })
     createJob(store, 'co', { title: 'Improve: what I want' }, { now: NOW + 12 * MIN, actor: { user: 'local-board' } })
+    // Checks, rulings and landing of work already built pass, with upkeep over its share; new upkeep does not.
+    createJob(store, 'co', { title: 'Check NGE-6918' }, { now: NOW + 12 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Ruling: allow the merge?' }, { now: NOW + 12 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Land NGE-6918' }, { now: NOW + 12 * MIN, ...bot })
+    assert.throws(() => createJob(store, 'co', { title: 'Improve: another note' }, { now: NOW + 12 * MIN, ...bot }), (err) => err.status === 429)
     // A check of project work is project work.
     createJob(store, 'co', { title: 'Check LH-1: Lamp: part 0' }, { now: NOW + 13 * MIN, ...bot })
   } finally { setMixSettings(null) }
@@ -122,5 +131,22 @@ test('looking for new work is held to the yard\'s number a day', () => {
     open(1, 0); open(2, 1)
     assert.throws(() => open(3, 2), (err) => err.status === 429 && /2 jobs looking for new work/.test(err.message))
     open(4, 26)
+  } finally { setMixSettings(null) }
+})
+
+test('every refusal is counted by opener and work, so a refusal asked for again and again is seen', () => {
+  setMixSettings(settings({ repeatLimit: 1 }))
+  try {
+    const store = yard()
+    const open = (m) => createJob(store, 'co', { title: 'Scout: 01 Dec 01:35, write the test: lamp-idea', projectId: 'p1' }, { now: NOW + m * MIN, actor: { agent: 'b1' } })
+    open(0)
+    for (const m of [1, 2, 3]) assert.throws(() => open(m), (err) => err.status === 429)
+    const [row, ...rest] = refusalsSince(store, NOW + 4 * MIN)
+    assert.equal(rest.length, 0, 'one row for the one piece of work')
+    assert.equal(row.count, 3)
+    assert.equal(row.who, 'bot:b1')
+    assert.match(row.title, /write the test: lamp-idea/)
+    assert.match(row.why, /^Repeat guard:/)
+    assert.deepEqual(refusalsSince(store, NOW + 30 * 3_600_000), [], 'a day later the window holds none')
   } finally { setMixSettings(null) }
 })

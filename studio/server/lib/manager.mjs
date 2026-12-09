@@ -181,7 +181,10 @@ export function requestLine(r, issue, projectNames, now, names = new Map()) {
   let note = ''
   if (r.status === 'done') { stage = 'merged'; note = 'In main' }
   else if (r.status === 'not-in-main' || trip.status === 'not-in-main') { stage = 'passed'; note = 'Done, not in main yet' }
+  // A job closed by hand while its track was held is what it says, not held up (an older engine leaves the trip stuck).
+  else if (['stopped', 'stuck', 'paused'].includes(trip.status) && issue?.status === 'done') { stage = 'done'; note = 'Closed as done; its track had stopped short' }
   else if (r.status === 'stopped' || trip.status === 'stopped') { stage = 'stopped'; note = 'Stopped' }
+  else if (['stuck', 'paused'].includes(trip.status) && issue?.status === 'cancelled') { stage = 'stopped'; note = 'Stopped: its job was cancelled' }
   else if (trip.status === 'stuck') { stage = 'blocked'; note = `Stuck: ${trip.reason || 'see its trip'}` }
   else if (trip.status === 'paused') { stage = 'queued'; note = `Paused at ${said}` }
   else if (trip.currentKind === 'gate') { stage = 'queued'; pill = 'waits'; note = `Waiting for you: ${said}` }
@@ -200,13 +203,13 @@ export function requestLine(r, issue, projectNames, now, names = new Map()) {
   // for a bot to take its step, or moving.
   const tab = stage === 'stopped' ? 'cancelled'
     : stage === 'blocked' || trip.status === 'paused' || pill === 'waits' ? 'blocked'
-    : ['merged', 'passed'].includes(stage) ? 'done'
+    : ['merged', 'passed', 'done'].includes(stage) ? 'done'
     : at2 === 'queued' ? 'next' : 'running'
   return {
     tab,
     id: issue?.id || r.jobId, ref: issue ? refOf(issue, projectNames) : r.jobCode, title: short(plainTitle(withRefs(r.title))), project: projectNames.get(r.projectId) || '', projectId: r.projectId || '',
     bot: who, stage, pill: pill || stage, note: `${note}${cost > 0 ? `, ${usd(cost)} so far` : ''}`, steps: STEPS.map(state), fixes: rounds, since: at, late: false,
-    open: !['merged', 'stopped'].includes(stage), at, track: { tripId: trip.id || '', cost, costText: usd(cost), status: r.status },
+    open: !['merged', 'stopped', 'done'].includes(stage), at, track: { tripId: trip.id || '', cost, costText: usd(cost), status: r.status },
   }
 }
 

@@ -322,6 +322,21 @@ test('a job marked in progress with no run going waits; with a run going it is b
   assert.deepEqual([project.running, project.queued], [1, 1])
 })
 
+test('a request whose job was closed while its track was held stands with the finished or cancelled work, not under Blocked', async () => {
+  const { requestLine } = await import('../server/lib/manager.mjs')
+  const base = { id: 'r1', jobId: 'j1', jobCode: 'LH-9', title: 'Town kit', status: 'working', updatedAt: new Date(NOW).toISOString() }
+  const stuck = { id: 't1', status: 'stuck', reason: 'Step "review" needs commit, and nothing left it', current: 'review', rounds: {} }
+  const line = (status, trip = stuck, r = base) => requestLine({ ...r, trip }, { id: 'j1', identifier: 'LH-9', title: 'Town kit', status }, new Map(), NOW)
+  assert.equal(line('blocked').tab, 'blocked', 'still stuck with its job open: held up')
+  assert.deepEqual([line('done').tab, line('done').stage], ['done', 'done'])
+  assert.match(line('done').note, /Closed as done/)
+  assert.deepEqual([line('cancelled').tab, line('cancelled').stage], ['cancelled', 'stopped'])
+  // Once the engine has ended it, the same.
+  const ended = { ...stuck, status: 'stopped' }
+  assert.equal(line('done', ended, { ...base, status: 'stopped' }).tab, 'done')
+  assert.equal(line('cancelled', ended, { ...base, status: 'stopped' }).tab, 'cancelled')
+})
+
 test('a request on a track is being worked on only while a run goes on its step', async () => {
   const { requestLine } = await import('../server/lib/manager.mjs')
   const names = new Map([['b1', 'Builder']])

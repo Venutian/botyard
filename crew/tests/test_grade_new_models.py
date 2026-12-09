@@ -40,5 +40,32 @@ class GradeNew(unittest.TestCase):
         self.assertIn('not valid JSON', out.getvalue())
 
 
+    def test_the_committed_grade_table_is_valid_json_with_whole_rows(self):
+        """The table is edited by hand by a bot (a trailing comma once stopped the hourly check for days); landing it bad fails here."""
+        table = g.load_json(g.GRADES)
+        self.assertTrue(table['models'])
+        for row in table['models']:
+            for key in ('name', 'match', 'grade'):
+                self.assertIn(key, row, row)
+            self.assertIsInstance(row['match'], list)
+
+    def test_a_free_list_that_cannot_be_read_is_reported_not_a_crash(self):
+        import io, contextlib
+
+        class Broken:
+            def free_list(self):
+                raise ValueError('Expecting property name enclosed in double quotes: line 22 column 1 (char 1044)')
+        old = g._bots
+        g._bots = Broken
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = g.main(['--dry'])
+        finally:
+            g._bots = old
+        self.assertEqual(code, 1)
+        self.assertIn('cannot list the free models', out.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

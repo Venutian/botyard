@@ -318,7 +318,7 @@ export function improvementsScreen(data, filter = 'open') {
   const answer = (data.items || []).length
     ? open ? `<b>${open} waiting for you.</b>` : `<b>Nothing waits for you.</b> Every finding is decided; open one to change it.`
     : ''
-  return `<div class="rec-intro">${answer ? `<p class="rec-answer">${answer}</p>` : ''}<p class="hint">What the crew's audits found worth improving. Small fixes are decided and built the moment they arrive and sit here as accepted with their reason. Your decision wins over ${esc(lead || 'the lead')}'s, and you can change it again.</p></div>
+  return `<div class="rec-intro">${answer ? `<p class="rec-answer">${answer}</p>` : ''}<p class="hint">What the industry offers and what works best now, to adopt or adjust in our setup. Small fixes are decided and built the moment they arrive and sit here as accepted with their reason. Your decision always wins over ${esc(lead || 'the lead')}'s, and you can change it again.</p></div>
     ${head}
     ${items.length ? `<ol class="recs findings">${items.map(card).join('')}</ol>` : `<p class="none">${(data.items || []).length ? 'Nothing in this state.' : 'No improvements listed yet. The crew\'s audits add them here.'}</p>`}`
 }

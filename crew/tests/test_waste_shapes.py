@@ -93,7 +93,8 @@ class Payload(unittest.TestCase):
 
 class Transient(unittest.TestCase):
     def test_which_errors_are_waited_out(self):
-        for text in ('Too Many Requests: {"status":429}', 'EPROTO: The TLS handshake failed', 'socket hang up', 'overloaded'):
+        for text in ('Too Many Requests: {"status":429}', 'EPROTO: The TLS handshake failed', 'socket hang up', 'overloaded',
+                     'SSE read timed out', 'stream read timed out', 'read timed out'):
             self.assertTrue(guards.transient(text), text)
         for text in ('Rate limit exceeded: free-models-per-day-high-balance.', 'model not found', '403 not available in your region', ''):
             self.assertFalse(guards.transient(text), text)
@@ -167,6 +168,16 @@ print(json.dumps({{"type": "text", "sessionID": "ses_1", "part": {{"text": "done
         self.assertIn('--session', calls[1])
         self.assertEqual(calls[1][calls[1].index('--session') + 1], 'ses_1')
         self.assertFalse(hasattr(fb, 'aside'), 'a 429 never sets the model aside on its first occurrence')
+
+    def test_an_sse_read_timeout_is_retried_in_the_same_run_and_session_and_then_succeeds(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, waits, calls, fb = self.run_main(['SSE read timed out'], d)
+        self.assertEqual(code, 0)
+        self.assertEqual(waits, [20])
+        self.assertEqual(len(calls), 2)
+        self.assertIn('--session', calls[1])
+        self.assertEqual(calls[1][calls[1].index('--session') + 1], 'ses_1')
+        self.assertFalse(hasattr(fb, 'aside'), 'a stream read timeout never sets the model aside on its first occurrence')
 
     def test_backoff_is_20_60_180_and_a_fourth_failure_hands_over(self):
         with tempfile.TemporaryDirectory() as d:
