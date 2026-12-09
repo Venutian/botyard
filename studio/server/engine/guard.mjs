@@ -105,9 +105,14 @@ export function guardCare(store, body, actor) {
   if (why) throw new Refused(409, why)
 }
 
-/** A bot or script that rewrites a project's description keeps its CARE mark: only the owner sets the care level. */
-export function keepCare(before, after, actor) {
-  if (!creatorOf({ agent: actor?.agent, user: actor?.user })) return after
+/**
+ * A bot or script that rewrites a project's description keeps its CARE mark: only the owner sets the care level,
+ * and the one bot or script the project's care is handed to (`careBy`: the one that made the project, or one the
+ * owner names), so a script that opens a project for a test can also wind it down when the test ends.
+ */
+export function keepCare(before, after, actor, careBy = null) {
+  const who = creatorOf({ agent: actor?.agent, user: actor?.user })
+  if (!who || (careBy && who === careBy)) return after
   const was = careIn(before)
   return careIn(after) === was ? after : withCare(after, was)
 }

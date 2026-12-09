@@ -10,6 +10,7 @@ import path from 'node:path'
 import { guardFolder, readGuard } from './guard.mjs'
 import { readPlans } from './plans.mjs'
 import { managerWithRecords } from './manager.mjs'
+import { readWatch, standings } from './standing.mjs'
 
 const HOUR_MS = 60 * 60 * 1000
 const FRESH_MS = 24 * HOUR_MS
@@ -104,6 +105,8 @@ export async function studioView({ now = Date.now, ...options } = {}) {
         const [faces, plans] = await Promise.all([crewFaces(manager.bots, { now: now() }), readPlans().catch(() => null)])
         const guard = readGuard(guardFolder())
         studioCache = { at: now(), view: { on: true, threads: studioRoster({ manager, records, now: now() }), manager, faces, plans, depot: CREW_ROOM, yard: records.name || '', shelved: guard.shelved, ranked: guard.ranked, screens: SCREENS,
+          // Each project's care level and state in the work order: the yard puts the quiet ones in their own lot.
+          standing: standings(records.projects, { ranked: guard.ranked, shelved: guard.shelved, watch: readWatch() }),
           scannedAt: now() } }
         return studioCache.view
       })

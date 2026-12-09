@@ -510,7 +510,8 @@ export function projectAddForm({ from = 'folder', error = null } = {}) {
     </div>
     <label class="stack from-folder" ${from === 'folder' ? '' : 'hidden'}>Folder<input name="folder" placeholder="~/projects/tea-shop" spellcheck="false" autocomplete="off"></label>
     <label class="stack from-repo" ${from === 'repo' ? '' : 'hidden'}>Address<input name="repo" placeholder="https://github.com/you/tea-shop" spellcheck="false" autocomplete="off"></label>
-    <label class="stack">Name<input name="name" maxlength="80" placeholder="Leave empty to use the folder's name" autocomplete="off"></label>
+    <label class="stack">Name<input name="name" maxlength="14" placeholder="Short, like “Tea Shop”: left empty, made from the folder" autocomplete="off"></label>
+    <p class="hint">One or two words, 14 characters at most: the name every page, the phone and the crew show.</p>
     <p class="hint from-repo" ${from === 'repo' ? '' : 'hidden'}>It is copied into the <code>projects</code> folder inside Botyard's own folder. A private one needs GitHub signed in first, in Setup.</p>
     ${error?.canInit ? `<p class="flag warn"><i></i><span>${esc(error.message)}. <button class="link" type="button" data-act="project-init">Start git in that folder and add it</button></span></p>` : ''}
     <div class="acts"><button class="btn primary" type="submit">Add the project</button></div>
@@ -521,7 +522,7 @@ export function projectAddForm({ from = 'folder', error = null } = {}) {
 export function projectEditScreen(p, { error = null } = {}) {
   const main = p.folders.find((f) => f.primary) || p.folders[0]
   return `<form class="fields" data-part="project-rename"><section class="plate-sec"><h3>Name</h3>
-      <label class="stack">Project name<input name="name" value="${esc(p.name)}" maxlength="80" required autocomplete="off"></label>
+      <label class="stack">Project name<input name="name" value="${esc(p.name)}" maxlength="${Math.max(14, String(p.name || '').length)}" required autocomplete="off" title="One or two words, 14 characters at most"></label>
       <div class="acts"><button class="btn primary" type="submit">Save the name</button></div></section></form>
     <form class="fields" data-part="project-move"><section class="plate-sec"><h3>Folder</h3>
       <p class="hint">Where its code is on this computer. New jobs branch from here; jobs already going stay where they are.</p>

@@ -1,0 +1,6 @@
+{
+  "about": "A project's name: at most `words` words and `most` characters. Read by project-names.mjs and the crew's find-projects.py. `upper` are short forms written in capitals when a name is made from a folder.",
+  "most": 14,
+  "words": 2,
+  "upper": ["ai", "api", "ui", "ux", "ar", "vr", "io", "db", "ci", "seo", "crm", "saas", "sdk", "cli", "gpt", "llm", "pdf", "eu", "uk", "us", "hvac", "nis2"]
+}

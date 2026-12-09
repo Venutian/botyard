@@ -35,9 +35,12 @@ No bot can push, merge, publish, send mail or spend money: each of those comes t
 4. **A script sends the build to its check**, with no AI (`crew/pipeline.py`, every minute on the
    timetable as `review-guard`). A free build goes to Checker; a Claude build to Reviewer, or to Checker
    while Reviewer is off. A build that kept nothing in the project gets no check: its report goes to the Lead.
-   **Projects from GitHub:** `crew/github-projects.py` (daily on the timetable, and the Projects page's
-   "Sync from GitHub" button, which lists first and adds on your click) turns repos that look like projects
-   into backlog projects by the rules in `crew/github-project-rules.json`. It never writes to GitHub and never clones.
+   **Finding projects:** `crew/find-projects.py` looks at the git folders in your project folders and the
+   repos on your GitHub, and leaves out what is not a project (forks, archives, backups, mirrors, worktree
+   copies, coursework, anything with no commit in six months) with a reason for each. Daily on the timetable
+   it asks you on one card ("Found 2 new projects: add?"); the Projects page's "Find projects" button lists
+   them with Add and Not a project beside each. It matches by folder or remote, never by name, never clones
+   and never writes to GitHub. See `studio/docs/projects.md`.
 5. **The check ends `VERDICT: PASS` or `VERDICT: FAIL`.** The checker lists what it finds and never
    changes the work. A finding blocks only with its proof: a failing test, or the command it ran and
    what that printed (`crew/findings.py`). A fail with no proven item is read as notes and goes on like

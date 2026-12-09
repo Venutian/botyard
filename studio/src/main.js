@@ -1,4 +1,5 @@
 import { MapSettings, QUALITIES } from './yard/settings.js'
+import { Motion } from './yard/motion.js'
 import { Stage } from './yard/stage.js'
 import { View } from './yard/view.js'
 import { Yard } from './yard/yard.js'
@@ -24,6 +25,11 @@ const settings = new MapSettings()
 const stage = new Stage(app, settings)
 const view = new View(stage)
 const yard = new Yard(stage)
+// The yard's clock (yard/motion.js): bots walk and work, bays glow, clouds and fireflies drift, capped and backing off.
+const motion = new Motion(stage, settings)
+motion.parts.add((t, dt) => yard.live(t, dt))
+motion.rests.add(() => yard.rest())
+yard.motion = motion
 
 let studio = null
 const shell = new Shell(app, settings, {
@@ -60,7 +66,7 @@ studio = new Studio(shell.el, {
   refresh: () => ask(),
   toast: (text, kind) => shell.toast(text, kind),
   // The crew map is the home: the yard is not drawn under it, so an idle page draws no frames.
-  homeChanged: (mode) => { stage.pause(mode !== 'yard'); if (mode === 'yard') view.whole({ glide: false }) },
+  homeChanged: (mode) => { stage.pause(mode !== 'yard'); if (mode === 'yard') { view.whole({ glide: false }); motion.start() } },
 })
 
 // ── settings ───────────────────────────────────────────────────────────────────────
@@ -99,10 +105,10 @@ async function ask() {
     }
     studio.setView(answer)
     const projects = answer.manager.projects.map((p) => p.name)
-    const key = JSON.stringify([projects, answer.depot, answer.shelved || [], answer.threads.map((t) => [t.id, t.project, t.crew?.status, t.crew?.job?.stage, t.crew?.look, t.crew?.alsoIn])])
+    const key = JSON.stringify([projects, answer.depot, answer.shelved || [], answer.standing || [], answer.threads.map((t) => [t.id, t.project, t.crew?.status, t.crew?.job?.stage, t.crew?.look, t.crew?.alsoIn])])
     if (key !== lastKey) {
       lastKey = key
-      const moved = yard.show({ projects, depot: answer.depot, crew: answer.threads, shelved: answer.shelved })
+      const moved = yard.show({ projects, depot: answer.depot, crew: answer.threads, shelved: answer.shelved, standing: answer.standing })
       if (moved || !framed) {
         // The first picture with the yard in it is marked, so how soon the map shows can be measured.
         if (!framed) {
@@ -147,7 +153,7 @@ const screenOf = (agent, lift = 0.95) => {
 }
 stage.drawn.add(() => {
   if (!studio.on) return
-  studio.placeBoards(yard.plotOrder, (p) => stage.toPage(p), yard.gateAnchor)
+  studio.placeBoards(yard.plotOrder, (p) => stage.toPage(p), yard.gateAnchor, yard.lotAnchor)
   studio.placeTags(yard.agents, screenOf)
 })
 

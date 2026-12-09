@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { jobsOf, paceOf, phaseOf, readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
+import { jobsOf, paceOf, phaseOf, rankedProjects, readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
 import { projectBlocks } from '../server/lib/status-crew.mjs'
 import { statusScreen } from '../src/ui/studio-status.js'
 
@@ -186,24 +186,67 @@ test('the card says where the project is heading, its ship date, its pace and it
   assert.match(html, /Goal not measured: no reader/)
   assert.match(html, /Nothing open/)
   assert.match(html, /<b>1<\/b> past their ship date/)
-  assert.match(html, /Parked and finished: 1/)
+  assert.match(html, /Quiet: 1/)
   assert.match(html, /Read again/)
+})
+
+test('cards show the care level; keep, watch and frozen fold into Quiet with the watch check; a red check comes back up', async () => {
+  const at = NOW - 2 * 3600_000
+  const watch = {
+    Site: { at, ok: false, red: ['links'], checks: [{ name: 'links', ok: false, at }], none: false },
+    Docs: { at, ok: true, red: [], checks: [{ name: 'links', ok: true, at }, { name: 'speed', ok: true, at }], none: false },
+  }
+  const rows = await statusRows([
+    { id: 'a', name: 'Lamp', description: 'GOAL: a light.' },
+    { id: 'b', name: 'Docs', description: 'GOAL: docs. CARE: watch every 3 days' },
+    { id: 'c', name: 'Shop', description: 'CARE: keep' },
+    { id: 'd', name: 'Ice', description: 'CARE: frozen' },
+    { id: 'e', name: 'Site', description: 'CARE: watch' },
+  ], { dir: dir(), now: NOW, issues: ISSUES, watch })
+  const by = Object.fromEntries(rows.map((r) => [r.name, r]))
+  assert.equal(by.Lamp.care, 'build')
+  assert.equal(by.Lamp.quiet, false)
+  for (const n of ['Docs', 'Shop', 'Ice']) assert.equal(by[n].quiet, true, `${n} is quiet`)
+  assert.equal(by.Site.quiet, false)
+  assert.equal(by.Site.red, true)
+  const html = statusScreen({ rows, checkedAt: NOW }, { now: NOW })
+  const list = html.slice(html.indexOf('status-list'), html.indexOf('st-rest'))
+  assert.ok(list.indexOf('Site') < list.indexOf('Lamp'), 'the red watch project is first')
+  assert.match(list, /class="st-row [^"]*red/)
+  assert.match(list, /Check red: links fails · 2 h ago/)
+  assert.match(list, /st-chip care c-build/)
+  assert.match(html, /Quiet: 3/)
+  const fold = html.slice(html.indexOf('st-rest'))
+  assert.match(fold, /c-watch[^>]*>Watch · 3 d/)
+  assert.match(fold, /All 2 checks pass · 2 h ago/)
+  assert.match(fold, /c-keep/)
+  assert.match(fold, /c-frozen/)
+  assert.match(html, /<b>1<\/b> watch check red/)
+
+  const blocks = projectBlocks({ rows }, { now: NOW })
+  const text = JSON.stringify(blocks)
+  assert.match(text, /Watch check red: Site \(links\)/)
+  const quiet = blocks.find((b) => b.kind === 'fold' && /^Quiet: 3$/.test(b.title))
+  assert.ok(quiet)
+  assert.match(JSON.stringify(quiet), /Checks pass, 2 h ago/)
+  assert.deepEqual(quiet.blocks[0].items.map((i) => i.right), ['Watch', 'Keep', 'Frozen'])
+  assert.equal(blocks.find((b) => b.kind === 'bars').items[0].label, 'Site')
 })
 
 test('the phone gets the same: where each project heads, its pace and jobs, and who needs the crew', async () => {
   const [lamp] = await statusRows([{ id: 'p', name: 'Lamp', description: 'GOAL: a light. SHIP BY: 2026-12-10.' }], { dir: dir(), now: NOW, issues: ISSUES })
-  const blocks = projectBlocks({ rows: [lamp, { ...lamp, name: 'Shed', phase: 'idle' }, { ...lamp, name: 'Barn', phase: 'parked' }] })
+  const blocks = projectBlocks({ rows: [lamp, { ...lamp, name: 'Shed', phase: 'idle' }, { ...lamp, name: 'Barn', phase: 'parked', quiet: true }] })
   assert.match(JSON.stringify(blocks), /Needs the crew: Shed \(nothing open\)/)
   const fold = blocks.find((b) => b.kind === 'fold' && /^Lamp/.test(b.title))
   assert.match(JSON.stringify(fold), /Heading to: a light/)
   assert.match(JSON.stringify(fold), /Working now/)
-  assert.ok(blocks.some((b) => b.kind === 'fold' && /Parked and finished: 1/.test(b.title)))
+  assert.ok(blocks.some((b) => b.kind === 'fold' && /Quiet: 1/.test(b.title)))
   for (const b of blocks.filter((x) => x.kind === 'bars')) for (const i of b.items) assert.ok(i.note.length <= 80)
 })
 
 test('the demo has a sample reader for each of its sample projects, so its Status page and pictures show progress', async () => {
   const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'tools', 'sample-status')
-  const names = ['Harbour Shop', 'Tide Tables', 'Lighthouse Site', 'Signal Kit']
+  const names = ['Harbour Shop', 'Tide Tables', 'Studio Site', 'Signal Kit']
   for (const name of names) {
     const file = readerFile(dir, name)
     assert.ok(file, `${name} has a sample reader`)
@@ -211,4 +254,23 @@ test('the demo has a sample reader for each of its sample projects, so its Statu
     assert.equal(read.ok, true)
     assert.equal(typeof read.data.percent, 'number')
   }
+})
+
+test('the rows come in the owner\'s ranking, the projects it does not name after them as the engine lists them', () => {
+  const projects = [{ name: 'Lamp' }, { name: 'Pond' }, { name: 'Kite' }, { name: 'Mill' }, { name: 'Reed' }]
+  assert.deepEqual(rankedProjects(projects, ['Kite', 'Mill', 'Lamp']).map((p) => p.name), ['Kite', 'Mill', 'Lamp', 'Pond', 'Reed'])
+  assert.deepEqual(rankedProjects(projects, []).map((p) => p.name), ['Lamp', 'Pond', 'Kite', 'Mill', 'Reed'])
+  assert.deepEqual(rankedProjects(projects, undefined).map((p) => p.name), ['Lamp', 'Pond', 'Kite', 'Mill', 'Reed'])
+})
+
+test('a plan counts its own jobs, not the checks, reviews and fixes opened after it', () => {
+  const at = (h) => new Date(Date.parse('2026-12-08T00:00:00Z') + h * 3600_000).toISOString()
+  const issues = [
+    { id: 'p', identifier: 'NGE-1', projectId: 'x', title: 'Plan: build the offer', status: 'done', createdAt: at(0) },
+    { id: 'a', identifier: 'NGE-2', projectId: 'x', title: 'Offer page', status: 'done', createdAt: at(1) },
+    { id: 'b', identifier: 'NGE-3', projectId: 'x', title: 'Mail list', status: 'in_progress', createdAt: at(1) },
+    { id: 'c', identifier: 'NGE-4', projectId: 'x', title: 'Check NGE-2: Offer page', status: 'done', createdAt: at(2) },
+    { id: 'd', identifier: 'NGE-5', projectId: 'x', title: 'Fix 2 of Offer page', status: 'done', createdAt: at(3) },
+  ]
+  assert.deepEqual(jobsOf(issues, 'x', { now: Date.parse(at(4)) }).plan, { ref: 'NGE-1', at: at(0), jobs: 2, done: 1 })
 })

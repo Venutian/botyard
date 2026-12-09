@@ -346,9 +346,14 @@ export function layoutFlow(flow, { width, height }) {
   }
 
   // The lanes on the right, in the work order, in a column of their own that scrolls when they are many.
-  const laneH = Math.max(46, Math.min(LANE_H, Math.floor((height - top - 40) / Math.max(1, flow.lanes.length)) - 8))
-  const lanes = laneW ? flow.lanes.map((lane, i) => ({ ...lane, x: 0, y: i * (laneH + 8), w: laneW - 8, h: laneH })) : []
-  return { width, height, chartW, laneW, laneX: chartW + GAP * 2, laneTop: top + 30, laneH, bandY: scripts.length ? bandY : null, bandH, box, lanes, lines }
+  // The quiet ones (keep, watch, frozen, shelved, parked, finished) fold into a group under them, so the live lanes
+  // share the height; the group's own head takes one short row.
+  const live = flow.lanes.filter((l) => !l.quiet)
+  const quietRow = flow.lanes.length > live.length ? 44 : 0
+  const laneH = Math.max(46, Math.min(LANE_H, Math.floor((height - top - 40 - quietRow) / Math.max(1, live.length)) - 8))
+  const lanes = laneW ? live.map((lane, i) => ({ ...lane, x: 0, y: i * (laneH + 8), w: laneW - 8, h: laneH })) : []
+  const quiet = laneW ? flow.lanes.filter((l) => l.quiet) : []
+  return { width, height, chartW, laneW, laneX: chartW + GAP * 2, laneTop: top + 30, laneH, bandY: scripts.length ? bandY : null, bandH, box, lanes, quiet, lines }
 }
 
 const face = (node, faces) => {
@@ -411,8 +416,35 @@ const chipHtml = (l, nodes, window, part = '') => `<button type="button" class="
  */
 export const shapeOf = (flow, size) => JSON.stringify([size, flow.window, flow.nodes.map((n) => [n.id, n.kind, n.role]), bundleEdges(flow.edges).map((l) => [l.id, pillW(l)]), flow.lanes])
 
+/** A care level or state as a short badge: its class and its word. */
+export function careBadge(lane) {
+  if (lane.red) return ['red', 'Check red']
+  if (lane.care && lane.care !== 'build') return [lane.care, CARE_BADGE[lane.care] || lane.care]
+  return lane.state ? ['parked', STATE_BADGE[lane.state] || 'Parked'] : ['', '']
+}
+const CARE_BADGE = { keep: 'Keep', watch: 'Watch', frozen: 'Frozen' }
+const STATE_BADGE = { shelved: 'Shelved', parked: 'Parked', finished: 'Finished' }
+
+/** One project lane: its rank (or its care badge when it is quiet), its name, its open jobs, who works in it. */
+function laneHtml(lane, nodes, faces) {
+  const who = lane.bots.map((id) => nodes.find((n) => n.id === id)).filter(Boolean)
+  const [cls, word] = careBadge(lane)
+  const place = lane.rank ? `${lane.rank}. ` : ''
+  return `<button type="button" class="cm-lane${lane.quiet ? ' quiet' : ''}${lane.red ? ' red' : ''}" data-lane="${esc(lane.name)}" data-bots="${esc(lane.bots.join(' '))}" ${lane.h ? `style="min-height:${lane.h}px"` : ''} title="${esc(lane.name)}" aria-label="${esc(`${place}${lane.name}${word ? `, ${word}` : ''}: ${plural(lane.open, 'open job')}, ${who.length ? `${who.map((n) => n.name).join(', ')} working` : 'nobody working'}. Open the project.`)}">
+      ${lane.rank ? `<span class="cm-rank" title="${esc(DESCRIBE.map.rank)}">${lane.rank}</span>` : ''}<span class="cm-lane-text"><span class="cm-name">${esc(lane.name)}</span><span class="cm-lane-sub">${word ? `<i class="cm-care c-${cls}">${esc(word)}</i>` : ''}${plural(lane.open, 'open job')}${who.length || lane.quiet ? '' : ', nobody on it'}</span></span>
+      <span class="cm-lane-who">${who.slice(0, 4).map((n) => face(n, faces)).join('')}${who.length > 4 ? `<i class="cm-more" title="${esc(DESCRIBE.map.more)}">+${who.length - 4}</i>` : ''}</span>
+    </button>`
+}
+
+/** The quiet projects, folded under the worked ones: closed unless the owner opened it. */
+function quietGroup(quiet, nodes, faces, open) {
+  if (!quiet.length) return ''
+  return `<details class="cm-quiet"${open ? ' open' : ''}><summary><span>Quiet</span><b>${quiet.length}</b><small>keep, watch, frozen, parked</small></summary>
+    <div class="cm-quiet-list">${quiet.map((l) => laneHtml(l, nodes, faces)).join('')}</div></details>`
+}
+
 /** The picture: lines under the plates, the pills on the lines, the lanes and the legend, the machine room. */
-export function flowHtml(flow, layout, { faces = {}, window = '24h' } = {}) {
+export function flowHtml(flow, layout, { faces = {}, window = '24h', quietOpen = false } = {}) {
   const nodes = flow.nodes
   const svg = [
     `<svg class="cm-lines" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true"><defs>`,
@@ -428,13 +460,7 @@ export function flowHtml(flow, layout, { faces = {}, window = '24h' } = {}) {
   const chips = layout.lines.map((l) => chipHtml(l, nodes, window, l.chip.part || 'solo')).join('')
   const lanes = layout.laneW ? `<div class="cm-lanes" style="left:${layout.laneX}px;width:${layout.laneW}px">
       <h2 class="cm-lanes-head">Projects, in work order</h2>
-      <div class="cm-lane-list">${layout.lanes.map((lane) => {
-    const who = lane.bots.map((id) => nodes.find((n) => n.id === id)).filter(Boolean)
-    return `<button type="button" class="cm-lane" data-lane="${esc(lane.name)}" data-bots="${esc(lane.bots.join(' '))}" style="min-height:${lane.h}px" aria-label="${esc(`${lane.rank}. ${lane.name}: ${plural(lane.open, 'open job')}, ${who.length ? `${who.map((n) => n.name).join(', ')} working` : 'nobody working'}. Open the project.`)}">
-      <span class="cm-rank" title="${esc(DESCRIBE.map.rank)}">${lane.rank}</span><span class="cm-lane-text"><span class="cm-name">${esc(lane.name)}</span><span class="cm-lane-sub">${plural(lane.open, 'open job')}${who.length ? '' : ', nobody on it'}</span></span>
-      <span class="cm-lane-who">${who.slice(0, 4).map((n) => face(n, faces)).join('')}${who.length > 4 ? `<i class="cm-more" title="${esc(DESCRIBE.map.more)}">+${who.length - 4}</i>` : ''}</span>
-    </button>`
-  }).join('')}</div>
+      <div class="cm-lane-list">${layout.lanes.map((lane) => laneHtml(lane, nodes, faces)).join('')}${quietGroup(layout.quiet || [], nodes, faces, quietOpen)}</div>
       <div class="cm-legend-side" aria-label="What the lines mean">${legendHtml(flow)}</div>
     </div>` : ''
   return svg + band + lanes + plates + chips
@@ -450,12 +476,16 @@ export function flowList(flow, { window = '24h' } = {}) {
     const lines = [...out(n.id), ...into(n.id).filter((e) => n.kind === 'owner' || nodes.find((x) => x.id === e.from)?.kind === 'script' || e.from === 'owner')]
     return `<li><button type="button" class="cm-list-node" data-node="${esc(n.id)}">${esc(nodeSentence(n, nodes))}</button>${lines.length ? `<ul>${lines.map(edgeItem).join('')}</ul>` : ''}</li>`
   }
-  const lanes = flow.lanes.map((l) => {
+  const laneItem = (l) => {
     const who = l.bots.map((id) => nodes.find((n) => n.id === id)?.name).filter(Boolean)
-    return `<li><button type="button" data-lane="${esc(l.name)}">${l.rank}. ${esc(l.name)}: ${plural(l.open, 'open job')}${who.length ? `, ${esc(who.join(', '))} working` : ''}.</button></li>`
-  }).join('')
+    const [, word] = careBadge(l)
+    return `<li><button type="button" data-lane="${esc(l.name)}">${l.rank ? `${l.rank}. ` : ''}${esc(l.name)}${word ? ` (${esc(word)})` : ''}: ${plural(l.open, 'open job')}${who.length ? `, ${esc(who.join(', '))} working` : ''}.</button></li>`
+  }
+  const lanes = flow.lanes.filter((l) => !l.quiet).map(laneItem).join('')
+  const quiet = flow.lanes.filter((l) => l.quiet).map(laneItem).join('')
   return `<h2>The crew, ${esc(WINDOW_WORDS[window] || window)}</h2><ul class="cm-list-nodes">${nodes.map(nodeItem).join('')}</ul>
-    ${lanes ? `<h2>Projects, in work order</h2><ol class="cm-list-lanes">${lanes}</ol>` : ''}`
+    ${lanes ? `<h2>Projects, in work order</h2><ol class="cm-list-lanes">${lanes}</ol>` : ''}
+    ${quiet ? `<h2>Quiet projects</h2><ul class="cm-list-lanes">${quiet}</ul>` : ''}`
 }
 
 /** The legend: the kinds of line in this picture, and what dashed and red mean. */
@@ -586,7 +616,11 @@ export class CrewMap {
       this.legend.hidden = layout.laneW > 0
       const shape = shapeOf(flow, size)
       if (shape === this._shape && this._drawnFlow) this._patch(flow, layout)
-      else this.stage.innerHTML = flowHtml(flow, layout, { faces: this.acts.faces?.(), window: this.window })
+      else {
+        this.stage.innerHTML = flowHtml(flow, layout, { faces: this.acts.faces?.(), window: this.window, quietOpen: this.quietOpen })
+        // The quiet group stays as the owner left it when the map is drawn again.
+        this.stage.querySelector('.cm-quiet')?.addEventListener('toggle', (e) => { this.quietOpen = e.target.open })
+      }
       this._shape = shape
       this._drawnFlow = flow
       // The pulse starts on the next frame: it is motion after the drawing, not part of it.

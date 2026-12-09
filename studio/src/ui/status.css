@@ -11,7 +11,7 @@
 .studio-sheet .st-row { border: 2px solid var(--edge); border-radius: 10px; background: var(--panel); box-shadow: 0 3px 0 var(--edge); padding: 12px 14px; }
 .studio-sheet .st-row.unread { border-style: dashed; }
 .studio-sheet .st-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.studio-sheet .st-top b { font: 800 21px/1.1 var(--sign, inherit); letter-spacing: 0.01em; }
+.studio-sheet .st-top b { font: 800 21px/1.1 var(--sign, inherit); letter-spacing: 0.01em; min-width: 0; overflow-wrap: anywhere; }
 .studio-sheet .st-pct { font: 800 21px/1 var(--sign, inherit); color: var(--text); }
 .studio-sheet .st-pct.none { font-size: 14px; font-weight: 600; color: var(--muted); }
 .studio-sheet .st-bar { height: 12px; margin: 8px 0 6px; border: 2px solid var(--edge); border-radius: 999px; background: color-mix(in srgb, var(--raise) 70%, transparent); overflow: hidden; }
@@ -151,8 +151,33 @@
 .studio-sheet .st-fold { margin: 8px 0 0; font-size: 13px; }
 .studio-sheet .st-fold summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .studio-sheet .st-fold p { margin: 6px 0 0; line-height: 1.45; }
-.studio-sheet .st-rest { margin: 14px 4px 0; }
-.studio-sheet .st-rest summary { cursor: pointer; font-weight: 700; color: var(--muted); }
-.studio-sheet .st-rest ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.studio-sheet .st-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; }
-.studio-sheet .st-quiet small { flex-basis: 100%; color: var(--muted); }
+/* The care level: a filled chip, so it reads apart from the outlined phase and ship chips. */
+.studio-sheet .st-chip.care { border-color: transparent; letter-spacing: 0.04em; }
+.studio-sheet .st-chip.c-build { background: var(--sunk); color: var(--text); border-color: var(--line-strong); }
+.studio-sheet .st-chip.c-keep { background: #3d4a5c; color: #fff; }
+.studio-sheet .st-chip.c-watch { background: #0f6b58; color: #fff; }
+.studio-sheet .st-chip.c-frozen { background: #dcebf5; color: #17384f; }
+.studio-sheet .st-chip.care.red { background: #b3261e; color: #fff; }
+/* A watch project whose check fails: back at the top, edged red. */
+.studio-sheet .st-row.red { border-left: 6px solid var(--red); }
+.studio-sheet .st-watch { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.studio-sheet .st-watch.good { color: var(--green); }
+.studio-sheet .st-watch.warn { color: var(--amber); }
+.studio-sheet .st-watch.bad { color: var(--red); }
+.studio-sheet .st-watch::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+
+/* The quiet fold: kept, watched, frozen, parked and finished projects, one compact card each. */
+.studio-sheet .st-rest { margin: 16px 0 0; border: 2px dashed var(--line-strong); border-radius: 10px; padding: 10px 12px; }
+.studio-sheet .st-rest summary { cursor: pointer; font: 800 17px/1.2 var(--sign, inherit); color: var(--text); display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.studio-sheet .st-rest summary small { font: 500 13px/1.2 var(--body); color: var(--muted); }
+.studio-sheet .st-rest summary { list-style: none; }
+.studio-sheet .st-rest summary::-webkit-details-marker { display: none; }
+.studio-sheet .st-rest summary::before { content: '▸'; font-size: 13px; color: var(--muted); transition: transform 0.15s; }
+.studio-sheet .st-rest[open] summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .studio-sheet .st-rest summary::before { transition: none; } }
+.studio-sheet .st-rest ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 8px; }
+.studio-sheet .st-quiet { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 14px; }
+.studio-sheet .st-quiet-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.studio-sheet .st-quiet-top b { font: 800 16px/1.2 var(--sign, inherit); min-width: 0; overflow-wrap: anywhere; }
+.studio-sheet .st-quiet .st-watch { margin: 0; }
+.studio-sheet .st-quiet small { color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

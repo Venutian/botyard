@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_OFF_AFTER, createTimetable, findCommand, helperNeeds, nextAt, parseAt, parseSpan, readEnvFile, readTimetable, spanWords, timetableAct, timetableState, trimLog, withOwn } from '../server/lib/timetable.mjs'
+import { DEFAULT_OFF_AFTER, RETRY_FIRST_MS, RETRY_MAX_MS, createTimetable, findCommand, helperNeeds, nextAt, retryAt, parseAt, parseSpan, readEnvFile, readTimetable, spanWords, timetableAct, timetableState, trimLog, withOwn } from '../server/lib/timetable.mjs'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'studio-timetable-'))
@@ -352,6 +352,52 @@ test('a failing timer tells once, is switched off after its failures in a row, a
   const third = make(jobs, { dir, onNotice: (n) => told.push(n.kind) })
   await runOnce(third.table, third.job, 'broken')
   assert.deepEqual(told, ['first-failure'])
+})
+
+test('a timer switched off by its failures is tried again an hour later, then longer, and a good try turns it back on', async () => {
+  const dir = temp()
+  let clock = Date.now()
+  const notices = []
+  const flag = path.join(dir, 'broken.flag')
+  fs.writeFileSync(flag, 'x')
+  const body = `import fs from 'node:fs'; if (fs.existsSync(${JSON.stringify(flag)})) { console.error('still broken'); process.exit(2) }`
+  const { table, job } = make([{ name: 'lands', command: ['{node}', script(dir, 'lands.mjs', body)], every: '1h', offAfter: 2 }], { dir, now: () => clock, onNotice: (n) => notices.push(n.kind) })
+  await runOnce(table, job, 'lands')
+  await runOnce(table, job, 'lands')
+  assert.equal(job('lands').offBy, 'failures')
+  // Not before the hour is up.
+  clock += RETRY_FIRST_MS - 1000
+  table.tick()
+  assert.equal(job('lands').running, false)
+  // An hour after: one try, still failing, so it stays off and waits two hours, saying nothing new.
+  clock += 2000
+  table.tick()
+  assert.equal(job('lands').running, true)
+  assert.ok(await until(() => !job('lands').running))
+  assert.equal(job('lands').offBy, 'failures')
+  assert.deepEqual(notices, ['first-failure', 'switched-off'])
+  clock += RETRY_FIRST_MS + 1000
+  table.tick()
+  assert.equal(job('lands').running, false, 'the second try waits two hours')
+  // Fixed meanwhile: the next try works and the timer is back on, with a notice.
+  fs.rmSync(flag)
+  clock += RETRY_FIRST_MS
+  table.tick()
+  assert.equal(job('lands').running, true)
+  assert.ok(await until(() => !job('lands').running))
+  assert.equal(job('lands').on, true)
+  assert.equal(job('lands').offBy, '')
+  assert.equal(job('lands').failing, 0)
+  assert.deepEqual(notices, ['first-failure', 'switched-off', 'healed'])
+  assert.deepEqual(helperNeeds({ stateFile: path.join(dir, 'state.json') }), [], 'nothing is left on Needs you')
+  await table.stop()
+})
+
+test('the wait before a switched-off timer is tried doubles, and stops at eight hours', () => {
+  assert.equal(retryAt({ since: 0 }), RETRY_FIRST_MS)
+  assert.equal(retryAt({ since: 0, tries: 1 }), 2 * RETRY_FIRST_MS)
+  assert.equal(retryAt({ since: 0, tries: 2 }), 4 * RETRY_FIRST_MS)
+  assert.equal(retryAt({ since: 0, tries: 9 }), RETRY_MAX_MS)
 })
 
 test('a check that finds something is not a failing timer: it tells once, keeps running, and is never switched off', async () => {
