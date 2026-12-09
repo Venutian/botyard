@@ -3,7 +3,7 @@ import * as SystemUI from 'expo-system-ui';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, TextStyle, useColorScheme } from 'react-native';
 import { OwnLook } from '../mascot/look';
-import { alpha, contrast, inkOn, mix, readable, shiftHue } from './color';
+import { contrast, inkOn, mix, readable, shiftHue } from './color';
 import { FontChoice, FONT_CHOICES, FontId, fontStyle, loadFont, loadSign, signStyle, Weight } from './fonts';
 import { LookChoice, Plates, platesFor } from './plates';
 
@@ -86,17 +86,14 @@ export const DEFAULT_PREFS: Prefs = {
 export type Corners = { card: number; button: number; chip: number; field: number };
 /**
  * What a screen paints with: the look's colours, plus what is worked out from them. `shadow` is the soft
- * one under a card; `lift` is the one under what floats over a screen (a popover, a name over a chat).
+ * one under a card and a button; every edge is one point wide.
  */
-export type Theme = Plates & { glass: string; hair: number; shadow: string; lift: string; r: Corners };
+export type Theme = Plates & { shadow: string; r: Corners };
 
 function themeFor(plates: Plates, accent: string | null): Theme {
   const base: Theme = {
     ...plates,
-    glass: alpha(plates.raised, 0.96),
-    hair: 1,
     shadow: plates.dark ? '0px 1px 2px rgba(0,0,0,0.4)' : '0px 1px 2px rgba(22,27,34,0.06)',
-    lift: plates.dark ? '0px 8px 20px -4px rgba(0,0,0,0.55), 0px 2px 6px -2px rgba(0,0,0,0.4)' : '0px 6px 16px -4px rgba(22,27,34,0.14), 0px 2px 4px -2px rgba(22,27,34,0.08)',
     r: { card: 12, button: 8, chip: 999, field: 8 },
   };
   if (!accent) return base;

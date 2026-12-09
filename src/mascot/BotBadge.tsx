@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, Path, Rect } from 'react-native-svg';
-import { mix } from '../theme/color';
+import { mix, readable } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { BotState, Build, Hat, Portrait, STATE_WORDS } from './look';
 
@@ -196,8 +196,10 @@ export const BotBadge = memo(function BotBadge({ who, size, state, tag }: Props)
   const showTag = (tag ?? size >= 30) && now !== 'free';
   // The ground is the suit colour, soft: deepened by night and lightened by day, with a faint edge of the same
   // colour so it holds on a card. The robot is the colour itself.
-  const plate = mix(who.colour, t.dark ? t.app : '#ffffff', t.dark ? 0.66 : 0.76);
-  const rim = mix(who.colour, plate, 0.6);
+  // A suit as dark as the night's cards (or as pale as the day's) is moved just far enough to stand off one.
+  const soft = mix(who.colour, t.dark ? t.app : '#ffffff', t.dark ? 0.66 : 0.76);
+  const plate = t.dark ? readable(soft, [t.card], 1.3, '#ffffff') : soft;
+  const rim = readable(mix(who.colour, plate, 0.6), [t.card], 1.25, t.dark ? '#ffffff' : '#000000');
   const trim = mix(who.colour, '#05070a', 0.62);
   const light = mix(who.colour, '#ffffff', 0.55);
   const lit = who.screen === 'light';

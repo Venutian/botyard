@@ -7,7 +7,7 @@ import { readView, viewPath } from './ownView';
 import { doorHeaders, doorPath, pairAnswer, pairAsk, refusalOf, signs, tooOld } from './door';
 import type { Held, Refusal } from './door';
 import { NOT_A_LINK, connectProblem, parsePairLink } from './pairLink';
-import { MANAGER_LISTS, SUMMARY_LISTS, readChat, readHello, withLists } from './read';
+import { MANAGER_LISTS, SUMMARY_LISTS, readChat, readHello, readJobMore, readRun, withLists } from './read';
 import type { HelloAnswer, NeedsKind } from './read';
 import { fromBase64, sha256Hex } from './sign';
 
@@ -678,7 +678,24 @@ export type BotPage = Omit<CrewBot, 'tokensToday' | 'tokensWeek'> & {
   instructions: { file: string } | null;
 };
 export type RunPage = { runs: RunRow[]; total: number; page: number; pages: number; bots: (Looked & { id: string; name: string })[] };
-export type RunDetail = RunRow & { model: string; started: string; trimmed: boolean; log: { kind: 'said' | 'tool' | 'error' | 'note'; text: string }[] };
+/**
+ * One step of a run, as the bot's own tool wrote it down: what it said (markdown), its thinking where the tool
+ * shows it, a tool it ran with what went in and what came back, an error, or a note. `depth` is above 0 for a
+ * step a helper of the bot took. `id` is the tool call's own, when the door names one.
+ */
+export type RunStep = {
+  kind: 'said' | 'thinking' | 'tool' | 'error' | 'note';
+  text: string; name: string; summary: string; input: string; output: string;
+  state: 'running' | 'done' | 'failed' | ''; depth: number; id: string;
+};
+/**
+ * A run in full. `feed` is its steps, oldest first, and `live` says it is still going; an older door sends
+ * neither, and then `feed` is null and the screen shows `log`, the end of its log in plain lines.
+ */
+export type RunDetail = RunRow & {
+  model: string; started: string; trimmed: boolean; log: { kind: 'said' | 'tool' | 'error' | 'note'; text: string }[];
+  live: boolean; feedTrimmed: boolean; feed: RunStep[] | null;
+};
 export type ActivityItem = { at: number; who: string; what: string; to: string; job: JobLink | null; kind: string; times: number; run?: string };
 export type ActivityPage = { items: ActivityItem[]; total: number; page: number; pages: number; bots: (Looked & { id: string; name: string })[]; since: string | null };
 export type SpendLine = { name: string; tokens: number; cached: number; cents: number; runs: number };
@@ -695,7 +712,15 @@ export type Pile = { id: JobPile; name: string; count: number };
 export type JobListRow = { id: string; ref: string; title: string; status: string; state: string; priority: string; bot: string; project: string; at: number | null; snippet?: string };
 export type JobListPage = { jobs: JobListRow[]; page: number; more: boolean; piles?: Pile[]; bots: (Looked & { id: string; name: string })[]; projects: { id: string; name: string }[] };
 export type LinkedJob = JobLink & { status: string; state: string };
+/**
+ * What was done on a job and where it stands, in one or two plain sentences (`text`, empty when nothing was
+ * reported yet), who wrote them and when, how the job's outcome was judged, and what the job waits on.
+ * `written` false means the text is the start of the last report, not a Summary line the bot wrote.
+ */
+export type JobSummary = { text: string; from: string; at: string | null; written: boolean; outcome: '' | 'met' | 'not met' | 'report only' | 'pass' | 'fail'; waiting: string };
 export type JobMore = {
+  /** Null from an older door, which sends none: then the screen has no summary card. */
+  summary: JobSummary | null;
   parent: LinkedJob | null; children: LinkedJob[]; blockedBy: LinkedJob[]; blocks: LinkedJob[];
   documents: { key: string; title: string; body: string; trimmed: boolean; revision: number; by: string; at: string | null }[];
   files: { id: string; name: string; kind: string; size: number }[];
@@ -734,7 +759,7 @@ const query = (params: Record<string, string | number | undefined>) => {
 export const getBots = (c: Connection) => call<CrewList>(c, '/bots');
 export const getBot = (c: Connection, id: string) => call<BotPage>(c, `/bots/${id}`);
 export const getRuns = (c: Connection, p: { bot?: string; status?: string; page?: number }) => call<RunPage>(c, `/runs${query(p)}`);
-export const getRun = (c: Connection, id: string) => call<RunDetail>(c, `/runs/${id}`);
+export const getRun = async (c: Connection, id: string) => readRun<RunDetail>(await call(c, `/runs/${id}`));
 export const getActivity = (c: Connection, p: { bot?: string; page?: number }) => call<ActivityPage>(c, `/activity${query(p)}`);
 export const getSpend = (c: Connection) => call<SpendView>(c, '/spend');
 export type ImprovementState = 'new' | 'ask' | 'accepted' | 'done' | 'rejected' | 'stale';
@@ -746,7 +771,7 @@ export type ImprovementAction = 'accept' | 'reject' | 'ask' | 'send';
 export const decideImprovement = (c: Connection, id: string, action: ImprovementAction, reason = '') =>
   call<{ ok: boolean; jobRef: string }>(c, `/improvements/${id}`, 'POST', { action, reason });
 export const getJobs = (c: Connection, p: { pile?: JobPile; project?: string; bot?: string; q?: string; page?: number }) => call<JobListPage>(c, `/jobs${query(p)}`);
-export const getJobMore = (c: Connection, id: string) => call<JobMore>(c, `/jobs/${id}/more`);
+export const getJobMore = async (c: Connection, id: string) => readJobMore<JobMore>(await call(c, `/jobs/${id}/more`));
 export const getProjects = (c: Connection) => call<ProjectList>(c, '/projects');
 export const getProject = (c: Connection, id: string) => call<ProjectPage>(c, `/projects/${id}`);
 export const setGoal = (c: Connection, id: string, goal: Partial<Pick<ProjectGoal, 'about' | 'goal' | 'doneWhen' | 'first' | 'parked' | 'care'>> & { tell: boolean }) =>
@@ -941,9 +966,10 @@ export type RuleTry = {
   rule: Omit<CardRule, 'used'>; days: number; count: number; line: string;
   cards: { id: string; jobId: string; job: string; title: string; askedAt: string; answer: string }[];
 };
-export const getCardRules = (c: Connection) => call<CardRules>(c, '/card-rules');
+// A door that leaves a list out (an older one) draws an empty one, never an error.
+export const getCardRules = async (c: Connection) => withLists<CardRules>(await call(c, '/card-rules'), ['rules', 'kinds']);
 export const tryCardRule = (c: Connection, ask: RuleAsk) => call<RuleTry>(c, '/card-rules', 'POST', { action: 'try', ...ask });
-export const removeCardRule = (c: Connection, id: string) => call<CardRules>(c, '/card-rules', 'POST', { action: 'remove', id });
+export const removeCardRule = async (c: Connection, id: string) => withLists<CardRules>(await call(c, '/card-rules', 'POST', { action: 'remove', id }), ['rules', 'kinds']);
 /** Answer a card and save the answer as a rule for its kind. Refused (403) for a card only the owner may answer. */
 export const answerAlways = (c: Connection, ask: RuleAsk) =>
   call<{ ok: boolean; rule: CardRule | null }>(c, `/jobs/${ask.jobId}/questions/${ask.cardId}/${ask.verb}`, 'POST', { answers: ask.answers, reason: ask.reason, always: ask.always });

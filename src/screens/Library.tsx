@@ -11,7 +11,6 @@ const KIND_WORDS: Record<string, string> = { image: 'Picture', document: 'Docume
 
 /** What the crew made, newest first: the pictures as a strip, everything else as a list, each with its job. */
 export function LibraryScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
-  const { t } = useLook();
   const first = useLoad(() => getLibrary(connection), [connection]);
   const [extra, setExtra] = useState<{ items: LibraryItem[]; next: string | null }>({ items: [], next: null });
   const [busy, setBusy] = useState(false);

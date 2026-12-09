@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  acceptQuestion, addComment, addJob, Answer, answerQuestion, Connection, DocRevision, getDocRevisions, getJob, restoreDoc, getJobMore, getSummary, jobAction, JobDetail, JobMore, LinkedJob, Project, Question, QuestionItem, rejectQuestion,
+  acceptQuestion, addComment, addJob, Answer, answerQuestion, Connection, DocRevision, getDocRevisions, getJob, restoreDoc, getJobMore, getSummary, jobAction, JobDetail, JobMore, JobSummary, LinkedJob, Project, Question, QuestionItem, rejectQuestion,
 } from '../api';
 import { Crew, handsOf, leadOf, Nav } from '../crew';
 import { BotBadge } from '../mascot/BotBadge';
@@ -18,6 +18,8 @@ import { Button, cardOf, Chips, Dot, Field, Group, Label, Segmented, plainField,
 import { Small, useAct } from '../ui/form';
 import { AlwaysFor } from '../ui/Always';
 import { ago, Banner, Line, PageHead, plural, seconds, Tag, tokens } from '../ui/page';
+import { firstName, OUTCOME_WORDS, shownRun } from '../runFeed';
+import { RunFeed, useRunFeed } from '../ui/RunFeed';
 import { RunLine } from './Crew';
 
 const REFRESH_MS = 20_000;
@@ -281,6 +283,45 @@ function JobExtras({ more, nav, job, connection, onChange, face }: { more: JobMo
   );
 }
 
+/**
+ * The top of a job: what was done and where it stands, in one or two plain sentences; what the job waits on, in
+ * the owner's yellow when there is something; then how its outcome was judged, and who wrote the words and when.
+ */
+function SummaryCard({ summary, started, face }: { summary: JobSummary; /** A bot has run on the job. */ started: boolean; face: (name?: string) => Portrait | null }) {
+  const { t } = useLook();
+  const outcome = summary.outcome ? OUTCOME_WORDS[summary.outcome] : null;
+  const who = summary.from ? face(summary.from) : null;
+  return (
+    <View accessibilityLabel="Summary" style={[cardOf(t), styles.summary, summary.waiting ? { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 } : null]}>
+      <Txt size={12} weight={600} color={t.ink2} accessibilityRole="header">Summary</Txt>
+      {summary.text
+        ? <Txt size={16} selectable style={styles.summaryText}>{summary.text}</Txt>
+        : <Txt size={14} color={t.ink2}>{started ? 'Nothing has been reported on this job yet.' : 'No bot has started on this job yet.'}</Txt>}
+      {summary.waiting ? (
+        <View style={[styles.waits, { backgroundColor: t.yours, borderRadius: t.r.button }]}>
+          <View style={styles.waitsDot}><Dot color={t.go} /></View>
+          <Txt size={14} weight={600} color={t.yoursInk} style={styles.flex}>{summary.waiting}</Txt>
+        </View>
+      ) : null}
+      {summary.text || outcome ? (
+        <View style={styles.summaryMeta}>
+          {outcome ? <Tag text={outcome.words} color={outcome.tone === 'good' ? t.good : outcome.tone === 'bad' ? t.bad : t.ink2} /> : null}
+          {summary.text ? (
+            <View style={styles.summaryFrom}>
+              {who ? <BotBadge who={who} size={18} tag={false} /> : null}
+              <Txt size={12} color={t.ink2}>{[summary.from || 'A bot', summary.at ? ago(summary.at) : ''].filter(Boolean).join(', ')}</Txt>
+            </View>
+          ) : null}
+          {summary.text && !summary.written ? <Txt size={12} color={t.ink3}>From the start of its last report</Txt> : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** The steps of a run a job shows before "Show the earlier steps": where the run has got to, not its whole history. */
+const SHOWN_STEPS = 30;
+
 export function JobScreen({ id, connection, crew, nav }: { id: string; connection: Connection; crew: Crew; nav: Nav }) {
   const { p, t } = useLook();
   const insets = useSafeAreaInsets();
@@ -349,6 +390,21 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
   };
   const jobBot = job?.bot ? faceOf(job.bot) : null;
 
+  // The run whose steps are read out: the one going on this job, else its newest. A run that starts or ends
+  // changes the summary and the list of runs, so the rest of the page is read again then.
+  const runNow = `${job?.run?.id ?? ''}:${job?.run?.live ? 'live' : ''}`;
+  const sawRun = useRef('');
+  useEffect(() => {
+    if (!job) return;
+    if (sawRun.current && sawRun.current !== runNow) loadMore();
+    sawRun.current = runNow;
+  }, [job, runNow, loadMore]);
+  const shown = more ? shownRun(more.runs) : null;
+  const feed = useRunFeed(connection, shown?.run.id ?? '', shown?.live ?? false, () => { load(); loadMore(); });
+  // An older door sends no steps: then the screen is as it was, with its line that says a bot is at work.
+  const steps = shown && feed.run?.feed ? feed.run.feed : null;
+  const stop = () => confirm('Stop this run?', 'The job stays open. Comment on it to start it again.', 'Stop', () => jobAction(connection, id, 'stop'));
+
   const closed = job?.status === 'done' || job?.status === 'cancelled';
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
@@ -373,6 +429,8 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
                 </View>
               ) : null}
             </PageHead>
+            {/* What was done and where it stands, in the bot's own sentence or two; then what waits for the owner. */}
+            {more?.summary ? <SummaryCard summary={more.summary} started={more.runs.length > 0} face={faceOf} /> : null}
             <Words words={[STATUS_WORDS[job.status] ?? job.status]} />
 
             {more?.blockedBy.length ? (
@@ -382,13 +440,13 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
               </>
             ) : null}
 
-            {job.run?.live ? (
+            {job.run?.live && !steps ? (
               <View style={[cardOf(t), styles.banner]}>
                 <Dot color={t.goodPaint} />
                 <View style={styles.flex}>
                   <Txt size={15} weight={600}>{job.run.bot || 'A bot'} is working on this</Txt>
                 </View>
-                <Button label="Stop" kind="danger" hint={DESCRIBE.act['Stop the run']} busy={acting} onPress={() => confirm('Stop this run?', 'The job stays open. Comment on it to start it again.', 'Stop', () => jobAction(connection, id, 'stop'))} />
+                <Button label="Stop" kind="danger" hint={DESCRIBE.act['Stop the run']} busy={acting} onPress={stop} />
               </View>
             ) : null}
             {job.run?.why ? (
@@ -410,6 +468,21 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
                 <AlwaysFor question={question} connection={connection} jobId={id} busy={acting} onSaved={() => act(async () => undefined)} />
               </Fragment>
             ))}
+
+            {/* The run itself, step by step, like a session with the bot: what it is doing now, or did in its last run. */}
+            {shown && steps ? (
+              <>
+                <View style={styles.feedHead}>
+                  <Sign size={17} accessibilityRole="header" style={styles.flex}>{feed.live ? `What ${firstName(shown.run.bot)} is doing now` : `What ${firstName(shown.run.bot)} did in its last run`}</Sign>
+                  {job.run?.live ? <Small label="Stop" danger disabled={acting} onPress={stop} /> : null}
+                </View>
+                <RunFeed feed={steps} live={feed.live} trimmed={Boolean(feed.run?.feedTrimmed)} keep={SHOWN_STEPS} />
+                <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'run', id: shown.run.id })} style={({ pressed }) => [styles.wholeRun, pressed && styles.pressed]}>
+                  <Txt size={13} weight={600} color={t.accentText}>Open the whole run</Txt>
+                  <Icon name="chevron" size={14} color={t.accentText} />
+                </Pressable>
+              </>
+            ) : null}
 
             {job.previews.map((preview) => (preview.ok ? (
               <View key={preview.name} style={[cardOf(t), styles.play]}>
@@ -513,4 +586,12 @@ const styles = StyleSheet.create({
   round: { borderRadius: 10 },
   square: { borderRadius: 5 },
   rule: { height: 6 },
+  summary: { gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  summaryText: { lineHeight: 24 },
+  waits: { alignItems: 'flex-start', flexDirection: 'row', gap: 8, paddingHorizontal: 10, paddingVertical: 8 },
+  waitsDot: { marginTop: 6 },
+  summaryMeta: { alignItems: 'center', columnGap: 10, flexDirection: 'row', flexWrap: 'wrap', rowGap: 4 },
+  summaryFrom: { alignItems: 'center', flexDirection: 'row', gap: 6 },
+  feedHead: { alignItems: 'center', flexDirection: 'row', gap: 10, marginTop: 14 },
+  wholeRun: { alignItems: 'center', alignSelf: 'flex-start', flexDirection: 'row', gap: 4, minHeight: 36 },
 });

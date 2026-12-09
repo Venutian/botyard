@@ -6,7 +6,10 @@ import { useLook } from '../theme/prefs';
 const KIND: Record<string, string> = { bot: 'Bot', script: 'Script', gate: 'You', track: 'Track' };
 
 export function TrackDrawing({ steps, lines, states = {}, current = '', title }: { steps: TrackStep[]; lines: TrackLine[]; states?: Record<string, string>; current?: string; title: string }) {
-  const { t } = useLook();
+  const { t, font } = useLook();
+  // The words in the drawing are set in the app's own face, the same as the words round it.
+  const plain = font(400).fontFamily;
+  const strong = font(600).fontFamily;
   const W = 360;
   const H = 46;
   const GAP = 26;
@@ -39,7 +42,7 @@ export function TrackDrawing({ steps, lines, states = {}, current = '', title }:
         return (
           <G key={n}>
             <Path d={`M${x0} ${y(a) + H * 0.62} H${x} V${y(b) + H * 0.38} H${x0 - 3}`} stroke={t.bad} strokeWidth={1.4} strokeDasharray="4 3" fill="none" markerEnd="url(#tk-b)" />
-            {line.rounds ? <SvgText x={x - 4} y={(y(a) + y(b) + H) / 2} fill={t.bad} fontSize={12} fontWeight="600" textAnchor="end">{`×${line.rounds}`}</SvgText> : null}
+            {line.rounds ? <SvgText x={x - 4} y={(y(a) + y(b) + H) / 2} fill={t.bad} fontSize={12} fontFamily={strong} fontWeight={strong ? undefined : "600"} textAnchor="end">{`×${line.rounds}`}</SvgText> : null}
           </G>
         );
       })}
@@ -49,8 +52,8 @@ export function TrackDrawing({ steps, lines, states = {}, current = '', title }:
         return (
           <G key={s.id}>
             <Rect x={x0} y={y(i)} width={x1 - x0} height={H} rx={8} fill={s.kind === 'script' ? t.control : t.card} stroke={edge(state, s.id)} strokeWidth={s.id === current ? 2 : state ? 1.5 : 1} strokeDasharray={s.kind === 'gate' ? '5 3' : undefined} />
-            <SvgText x={x0 + 12} y={y(i) + 17} fill={t.ink3} fontSize={12}>{`${KIND[s.kind] || s.kind}${s.ruling ? ', ruling' : ''}`}</SvgText>
-            <SvgText x={x0 + 12} y={y(i) + 35} fill={state === 'not-started' ? t.ink3 : t.ink} fontSize={14} fontWeight="600">{name.length > 30 ? `${name.slice(0, 29)}…` : name}</SvgText>
+            <SvgText x={x0 + 12} y={y(i) + 17} fill={t.ink3} fontSize={12} fontFamily={plain}>{`${KIND[s.kind] || s.kind}${s.ruling ? ', ruling' : ''}`}</SvgText>
+            <SvgText x={x0 + 12} y={y(i) + 35} fill={state === 'not-started' ? t.ink3 : t.ink} fontSize={14} fontFamily={strong} fontWeight={strong ? undefined : "600"}>{name.length > 30 ? `${name.slice(0, 29)}…` : name}</SvgText>
           </G>
         );
       })}

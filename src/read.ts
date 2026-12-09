@@ -71,3 +71,60 @@ export function readChat<T>(raw: unknown): T {
   }
   return c as T;
 }
+
+export const FEED_KINDS = ['said', 'thinking', 'tool', 'error', 'note'] as const;
+export const TOOL_STATES = ['running', 'done', 'failed'] as const;
+export const OUTCOMES = ['met', 'not met', 'report only', 'pass', 'fail'] as const;
+export const JOB_MORE_LISTS = ['children', 'blockedBy', 'blocks', 'documents', 'files', 'products', 'runs'] as const;
+
+/**
+ * A run's steps, oldest first. A step of a kind the app has no word for is shown as a note when it has words
+ * and left out when it has none; a tool in a state the app does not know has no state. An older door sends
+ * no feed at all: that is null, and the screen shows the run's plain log instead.
+ */
+export function readFeed(raw: unknown) {
+  if (!Array.isArray(raw)) return null;
+  return raw.flatMap((item) => {
+    const f = obj(item);
+    if (!f) return [];
+    const kind = known(f.kind, FEED_KINDS);
+    const words = text(f.text);
+    if (kind === 'other' && !words) return [];
+    const state = known(f.state, TOOL_STATES);
+    return [{
+      kind: kind === 'other' ? ('note' as const) : kind,
+      text: words, name: text(f.name), summary: text(f.summary), input: text(f.input), output: text(f.output),
+      state: state === 'other' ? ('' as const) : state,
+      depth: typeof f.depth === 'number' && f.depth > 0 ? Math.floor(f.depth) : 0,
+      id: text(f.id),
+    }];
+  });
+}
+
+/** A run in full: its feed read as above, and `live` only when the door says so. */
+export function readRun<T>(raw: unknown): T {
+  const r: Raw = { ...(obj(raw) ?? {}) };
+  r.log = list(r.log).filter((line) => obj(line));
+  r.feed = readFeed(r.feed);
+  r.live = r.live === true;
+  r.feedTrimmed = r.feedTrimmed === true;
+  return r as T;
+}
+
+/** What a job comes to, in a sentence or two. Null when the door sent none (an older door). */
+export function readJobSummary(raw: unknown) {
+  const s = obj(raw);
+  if (!s) return null;
+  const outcome = known(s.outcome, OUTCOMES);
+  return {
+    text: text(s.text).trim(), from: text(s.from), at: typeof s.at === 'string' && s.at ? s.at : null,
+    written: s.written === true, outcome: outcome === 'other' ? ('' as const) : outcome, waiting: text(s.waiting).trim(),
+  };
+}
+
+/** The rest of a job's page: its lists always there, and its summary read as above. */
+export function readJobMore<T>(raw: unknown): T {
+  const m = withLists<Raw>(raw, JOB_MORE_LISTS);
+  m.summary = readJobSummary(m.summary);
+  return m as T;
+}

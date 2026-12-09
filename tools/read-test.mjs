@@ -3,7 +3,7 @@
  * The app's readers (src/read.ts, src/ownView.ts) ignore what they do not know and never throw.
  */
 import assert from 'node:assert/strict'
-import { MANAGER_LISTS, SUMMARY_LISTS, known, readChat, readHello, readNeeds, withLists } from '../src/read.ts'
+import { MANAGER_LISTS, SUMMARY_LISTS, known, readChat, readFeed, readHello, readJobMore, readJobSummary, readNeeds, readRun, withLists } from '../src/read.ts'
 import { readView } from '../src/ownView.ts'
 
 // Anything at all, where an answer should be: a reader gives its empty shape, never an error.
@@ -15,7 +15,53 @@ for (const odd of ODD) {
   assert.doesNotThrow(() => withLists(odd, MANAGER_LISTS))
   assert.doesNotThrow(() => readChat(odd))
   assert.doesNotThrow(() => readView(odd))
+  assert.doesNotThrow(() => readFeed(odd))
+  assert.doesNotThrow(() => readRun(odd))
+  assert.doesNotThrow(() => readJobSummary(odd))
+  assert.doesNotThrow(() => readJobMore(odd))
 }
+
+// A run from an older door has no steps and never says it is live: the screen shows its plain log, and reads it once.
+const oldRun = readRun({ id: 'u1', bot: 'Builder', status: 'running', log: [{ kind: 'said', text: 'Reading.' }, 'junk'] })
+assert.equal(oldRun.feed, null)
+assert.equal(oldRun.live, false)
+assert.equal(oldRun.feedTrimmed, false)
+assert.deepEqual(oldRun.log, [{ kind: 'said', text: 'Reading.' }])
+assert.equal(oldRun.bot, 'Builder', 'what the reader does not touch is kept')
+// A run with steps: each has every field a screen reads, whatever the door left out or added.
+const newRun = readRun({ id: 'u2', live: true, feedTrimmed: 1, feed: [
+  { kind: 'said', text: 'Found it.' },
+  { kind: 'tool', id: 7, name: 'Bash', summary: 'npm test', input: 'npm test', output: null, state: 'running', depth: 1.8, cost: 3 },
+  { kind: 'tool', name: 'Read', state: 'paused', depth: -2 },
+  { kind: 'hologram', text: 'A step of a kind this app has no word for.' },
+  { kind: 'hologram' },
+  'junk', null, 4,
+] })
+assert.equal(newRun.live, true)
+assert.equal(newRun.feedTrimmed, false, 'only a plain true counts')
+assert.deepEqual(newRun.feed, [
+  { kind: 'said', text: 'Found it.', name: '', summary: '', input: '', output: '', state: '', depth: 0, id: '' },
+  { kind: 'tool', text: '', name: 'Bash', summary: 'npm test', input: 'npm test', output: '', state: 'running', depth: 1, id: '7' },
+  { kind: 'tool', text: '', name: 'Read', summary: '', input: '', output: '', state: '', depth: 0, id: '' },
+  { kind: 'note', text: 'A step of a kind this app has no word for.', name: '', summary: '', input: '', output: '', state: '', depth: 0, id: '' },
+])
+assert.deepEqual(readFeed([]), [], 'a run that wrote nothing has an empty feed, not none')
+assert.equal(readFeed(undefined), null)
+assert.equal(readFeed({ 0: { kind: 'said' } }), null)
+
+// A job's summary: null from an older door, and otherwise every field there with a known outcome or none.
+assert.equal(readJobMore({ runs: [{ id: 'u1' }] }).summary, null)
+assert.deepEqual(readJobMore({}).runs, [], 'the lists a screen walks are always there')
+assert.deepEqual(readJobMore({ children: 'none', documents: null }).children, [])
+assert.deepEqual(
+  readJobSummary({ text: '  The fix is in.  ', from: 'Builder', at: '2026-01-05T10:00:00Z', written: true, outcome: 'met', waiting: '', score: 9 }),
+  { text: 'The fix is in.', from: 'Builder', at: '2026-01-05T10:00:00Z', written: true, outcome: 'met', waiting: '' },
+)
+assert.deepEqual(
+  readJobSummary({ text: null, at: 12, written: 'yes', outcome: 'glorious', waiting: 'Waiting on your answer: which size?' }),
+  { text: '', from: '', at: null, written: false, outcome: '', waiting: 'Waiting on your answer: which size?' },
+)
+for (const outcome of ['met', 'not met', 'report only', 'pass', 'fail']) assert.equal(readJobSummary({ outcome }).outcome, outcome)
 
 // hello: an older door sends two fields, a newer one more than this app knows.
 assert.deepEqual(readHello({ away: null }), { away: null, tailnet: null, edge: null, version: '', features: [] })

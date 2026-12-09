@@ -333,7 +333,33 @@ const jobRows = [
   jobRow('j4', 'LH-30', 'Lighthouse timetable readability', 'in_review', 'To review', 'Reviewer', 'Lighthouse', 12),
 ];
 const named = (list: string[]) => list.map((name) => ({ id: name.toLowerCase(), name }));
+
+// A run step by step, as the door sends it: what the bot said, its thinking, each tool with what went in and came back.
+const ranTool = (name: string, summary: string, input: string, output: string, state = 'done', depth = 0) => ({ kind: 'tool', name, summary, input, output, state, depth });
+const readFirst = ['src/map/load.ts', 'src/map/tiles.ts', 'src/map/cache.ts', 'src/save/read.ts', 'src/save/format.ts', 'test/map.test.ts', 'test/save.test.ts', 'package.json']
+  .map((path) => ranTool('Read', path, path, `(${path}, 120 lines)`));
+const runFeed = (live: boolean) => [
+  { kind: 'said', text: 'I will start with the crash log, then read how a saved map is loaded.' },
+  ranTool('Read', 'crash-log.txt', 'crash-log.txt', 'RangeError: Maximum call stack size exceeded\n    at fillTile (src/map/tiles.ts:88)\n    at fillTile (src/map/tiles.ts:102)\n    at fillTile (src/map/tiles.ts:102)'),
+  { kind: 'thinking', text: 'The stack repeats in fillTile, so the fill calls itself once per tile.\nA 200 by 200 map is 40,000 tiles deep, far past what the stack holds.' },
+  ranTool('Grep', 'fillTile', 'fillTile in src/', 'src/map/tiles.ts:88\nsrc/map/tiles.ts:102\nsrc/map/load.ts:41'),
+  ...readFirst, ...readFirst.map((step) => ({ ...step, summary: step.summary.replace('src/', 'src/old/'), input: step.input.replace('src/', 'src/old/') })), ...readFirst.slice(0, 6).map((step) => ({ ...step, name: 'Glob', summary: `${step.summary}*` })),
+  { kind: 'said', text: 'Found it. `fillTile` calls itself for every neighbour, so a large map runs out of stack.\n\n- Replace the fill with a queue\n- Keep the order tiles are filled in, so saves still match' },
+  ranTool('Edit', 'src/map/tiles.ts', '- function fillTile(x, y) {\n-   fillTile(x + 1, y)\n+ function fillTiles(start) {\n+   const queue = [start]', 'Edited src/map/tiles.ts, +24 -11'),
+  ranTool('TodoWrite', '', '', ''),
+  ranTool('Bash', 'npm test -- map', 'npm test -- map', '✗ loads a 200 by 200 map\n  expected 40000 tiles, got 39999\n1 failed, 21 passed', 'failed'),
+  { kind: 'error', text: 'Test failed: loads a 200 by 200 map (expected 40000 tiles, got 39999)' },
+  { kind: 'said', text: 'One tile short: the start tile was never filled. Fixing that and running the tests again.' },
+  ranTool('Edit', 'src/map/tiles.ts', '+   fill(start)', 'Edited src/map/tiles.ts, +1 -0'),
+  ranTool('Task', 'check that old saves still read', 'Read three old save files with the new fill and compare the tiles.', 'All three saves read the same as before.'),
+  ranTool('Read', 'test/saves/old-1.json', 'test/saves/old-1.json', '(a save from version 1.2)', 'done', 1),
+  { kind: 'note', text: 'Work kept on the branch lh-31-map-crash.' },
+  ranTool('Bash', 'npm test', 'npm test', live ? '' : '22 passed', live ? 'running' : 'done'),
+  ...(live ? [] : [{ kind: 'said', text: 'All 22 tests pass. The fix is on the branch and ready for its check.' }]),
+];
+
 const jobMore = {
+  summary: { text: 'The crash is a fill that calls itself once for every tile, so a large map runs out of stack. The fix is written and its tests are running.', from: 'Builder', at: minutes(4), written: true, outcome: '', waiting: 'Waiting on your answer: Which map size should ship?' },
   parent: { ...link('j0', 'LH-20', 'Lighthouse first release'), status: 'in_progress', state: 'Working' },
   children: [{ ...link('j7', 'LH-35', 'Add a loading test for large maps'), status: 'done', state: 'Done' }, { ...link('j8', 'LH-36', 'Clear the tile cache on load'), status: 'in_progress', state: 'Working' }],
   blockedBy: [], blocks: [{ ...link('j4', 'LH-30', 'Lighthouse timetable readability'), status: 'in_review', state: 'To review' }],
@@ -738,6 +764,12 @@ export function sample(path: string, method: string, _body?: unknown) {
   const [route] = path.split('?');
   const shaped = shaping(route, method, (_body ?? {}) as Record<string, any>);
   if (shaped !== undefined) return shaped;
+  if (route === '/card-rules') {
+    return {
+      rules: method === 'POST' ? [] : [{ id: 'rule1', kind: 'merge', kindWords: 'Merge into main', botId: 'lead', bot: 'Lead', projectId: null, project: '', answer: { type: 'accept' }, answerWords: 'Yes', line: 'Merge into main: yes, from Lead, in any project', uses: 4, lastUsedAt: minutes(200), createdAt: minutes(9000), used: 'Used 4 times, last 3 h ago' }],
+      kinds: [{ id: 'merge', words: 'Merge into main', rule: true }, { id: 'money', words: 'Money', rule: false }, { id: 'release', words: 'A store release', rule: false }, { id: 'signin', words: 'A sign-in', rule: false }],
+    };
+  }
   if (route === '/launch') return launchSample;
   if (route === '/tracks') return tracksSample;
   if (route === '/marks/sources') return reviewSample;
@@ -750,7 +782,17 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (route === '/bots') return crewBots;
   if (route.startsWith('/bots/') && method === 'GET') return botPage(route.slice('/bots/'.length));
   if (route === '/runs') return { runs, total: runs.length, page: 0, pages: 1, bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']) };
-  if (route.startsWith('/runs/')) return { ...runs[1], model: 'DeepSeek V4.1 Flash, free', started: 'Given a job', trimmed: true, log: [{ kind: 'said', text: 'Reading the save loader first.' }, { kind: 'tool', text: 'bash: npm test -- saves' }, { kind: 'error', text: 'Rate limit exceeded: free-models-per-day' }] };
+  if (route.startsWith('/runs/')) {
+    // Add ?old to the web address to see a run as an older door sends it: no steps, the end of its log.
+    const old = typeof window !== 'undefined' && window.location.search.includes('old');
+    const run = runs.find((r) => r.id === route.slice('/runs/'.length)) ?? runs[1];
+    const live = run.status === 'running';
+    return {
+      ...run, model: 'DeepSeek V4.1 Flash, free', started: 'Given a job', trimmed: true,
+      log: [{ kind: 'said', text: 'Reading the save loader first.' }, { kind: 'tool', text: 'bash: npm test -- saves' }, { kind: 'error', text: 'Rate limit exceeded: free-models-per-day' }],
+      ...(old ? {} : { live, feedTrimmed: false, feed: run.failed ? [...runFeed(false).slice(0, 5), { kind: 'error', text: 'Rate limit exceeded: free-models-per-day' }] : runFeed(live) }),
+    };
+  }
   if (route === '/activity') return { items: [{ at: ago(4), who: 'Reviewer', what: 'commented on', to: '', job: map, kind: 'commented', times: 3 }, { at: ago(18), who: 'Builder', what: 'had a run fail on', to: '', job: saves, kind: 'failed', run: 'u2', times: 1 }, { at: ago(40), who: 'Lead', what: 'handed on', to: 'Builder', job: map, kind: 'delegated', times: 1 }], total: 3, page: 0, pages: 1, since: null };
   if (route === '/spend') return spend;
   if (route === '/improvements') return improvements;
@@ -769,7 +811,7 @@ export function sample(path: string, method: string, _body?: unknown) {
     const rows = pile === 'done' ? [jobRow('j5', 'LH-29', 'Write the Harbour store text', 'done', 'Done', 'Builder', 'Harbour', 300)] : pile === 'backlog' ? [] : jobRows;
     return { jobs: rows, page: 0, more: false, bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']), projects: named(['Lighthouse', 'Harbour', 'Jetty']) };
   }
-  if (route.endsWith('/more')) return jobMore;
+  if (route.endsWith('/more')) return typeof window !== 'undefined' && window.location.search.includes('old') ? { ...jobMore, summary: undefined } : jobMore;
   if (route === '/projects') return ranked;
   if (route.startsWith('/projects/')) return projectPage(route.slice('/projects/'.length));
   if (route === '/timers') return { timers };

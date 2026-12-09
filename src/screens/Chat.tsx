@@ -23,6 +23,8 @@ import { CAN_TALK, speak, stopSpeaking, useDictation } from '../voice';
 const CHAT_WORKING_MS = 2_500;
 const CHAT_IDLE_MS = 8_000;
 const HEADER = 60;
+/** The strip that says an answer waits, folded: the newest messages start under it, not behind it. */
+const WAITING_HEAD = 44;
 /** Within this distance of the newest message, a new one scrolls into view by itself. */
 const NEAR_BOTTOM = 120;
 type Item = ChatMessage | ChatCard;
@@ -224,7 +226,7 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
         keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: NEAR_BOTTOM }}
         // The list is flipped, so its top padding sits under the composer and its bottom padding under the header.
-        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.top + HEADER, paddingHorizontal: 12 }}
+        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.top + HEADER + (waiting.length ? WAITING_HEAD : 0), paddingHorizontal: 12 }}
         renderItem={({ item, index }) => {
           if (isCard(item) && item.state === 'pending') {
             return (
