@@ -73,14 +73,18 @@ export function specOf(bot = {}) {
   }
 }
 
-/** The states a robot is drawn in, and the paint of its lamp in each. */
+/**
+ * The states a robot is drawn in, and the light of its lamp in each: the page's own state colours, so a lamp in the
+ * yard and a dot in a list say the same thing. Green is working, blue is checking, amber waits (dimmer when
+ * paused), red has stopped, and a free bot's lamp is plain white.
+ */
 export const STATES = {
-  building: { lamp: '#35d07f', word: 'building' },
-  checking: { lamp: '#6ea8ff', word: 'checking' },
-  waiting: { lamp: '#c9ced6', word: 'waiting' },
-  stopped: { lamp: '#ff5b4d', word: 'stopped' },
-  free: { lamp: '#f2f4f6', word: 'free' },
-  paused: { lamp: '#3a4049', word: 'paused' },
+  building: { lamp: '#2fd67f', word: 'building' },
+  checking: { lamp: '#5b9bff', word: 'checking' },
+  waiting: { lamp: '#ffb224', word: 'waiting' },
+  stopped: { lamp: '#ff5546', word: 'stopped' },
+  free: { lamp: '#eef1f5', word: 'free' },
+  paused: { lamp: '#b9801a', word: 'paused' },
 }
 
 /**
