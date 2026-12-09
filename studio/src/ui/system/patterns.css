@@ -19,6 +19,8 @@
   pointer-events: auto;
 }
 .studio-sheet[hidden] { display: none; }
+/* The sheet itself holds the focus when it opens; the ring is for the controls inside it. */
+.studio-sheet:focus, .studio-sheet:focus-visible { outline: none; }
 
 .studio-sheet .col-head {
   display: flex;

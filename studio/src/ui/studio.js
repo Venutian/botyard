@@ -199,11 +199,11 @@ const SKELETON = `<div class="skeleton" aria-label="Reading" role="status">${'<i
 /** What a row in the list column is, so the row whose page is open beside it can be marked. */
 const PICKABLE = '[data-line],[data-project],[data-id],[data-routine],[data-bot],[data-shelf]'
 const pickKey = (el) => el?.dataset.line || el?.dataset.project || el?.dataset.id || el?.dataset.routine || el?.dataset.bot || ''
-const COL = (key) => `<section class="deck-col studio-sheet col-${key}" data-col="${key}" hidden aria-labelledby="deck-${key}-title">
+const COL = (key) => `<section class="deck-col studio-sheet col-${key}" data-col="${key}" hidden tabindex="-1" aria-labelledby="deck-${key}-title">
   <header class="col-head">
-    <button class="btn icon ghost back" data-act="back" title="Back" hidden>${ICONS.back}</button>
+    <button type="button" class="btn icon ghost back" data-act="back" title="Back" aria-label="Back" hidden>${ICONS.back}</button>
     <div><strong id="deck-${key}-title"></strong><p></p></div>
-    <button class="btn icon ghost" data-act="close-col" title="Close (Esc)">${CLOSE_ICON}</button>
+    <button type="button" class="btn icon ghost" data-act="close-col" title="Close (Esc)" aria-label="Close">${CLOSE_ICON}</button>
   </header>
   <div class="sheet-body studio-body"></div>
   <footer class="sheet-confirm" hidden role="alertdialog" aria-live="assertive">
@@ -1768,7 +1768,8 @@ setView(view) {
     this._syncBack(col)
     if (!same || fresh) this._animate(col, fresh)
     this._layout()
-    if (fresh) col.el.querySelector('[data-act="close-col"]').focus({ preventScroll: true })
+    // A sheet that opens takes the focus itself: Tab goes on into it, Esc closes it, and no one button is ringed.
+    if (fresh) col.el.focus({ preventScroll: true })
     return body
   }
 
