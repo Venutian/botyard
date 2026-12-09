@@ -36,8 +36,9 @@ const UPKEEP = [
 const REF = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/
 /** Steps that only carry another job's work: they take the kind of the job they name. */
 const CARRIES = /^\s*(Check|Fix \d+ of|Review|Rule on landing|Ruling|Unblock|Decide next step|Answer a bot|Land)\b/i
-/** Kinds that are never refused: the steps that put finished work into main, and the plan that opens the projects' work. */
-const NEVER_REFUSED = /^\s*(Rule on landing|Unblock|Land\b|Decide next step|Plan:)/i
+/** Kinds that are never refused: the steps that put finished work into main, the checks of a named job and the rulings
+ * that finish work already built (the owner, 9 Dec 2026), and the plan that opens the projects' work. New upkeep is still held. */
+const NEVER_REFUSED = /^\s*(Rule on landing|Unblock|Land\b|Decide next step|Plan:|Ruling\b|Check\s+[A-Z][A-Z0-9]{1,9}-\d+)/i
 
 const patterns = (list) => (Array.isArray(list) ? list : []).flatMap((p) => { try { return [new RegExp(String(p), 'i')] } catch { return [] } })
 

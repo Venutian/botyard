@@ -56,6 +56,10 @@ test('the same work is one key whatever its day, time, round or job number', () 
   assert.notEqual(workKey('Lamp: rows 131 and 42'), workKey('Lamp: rows 12 and 7'))
   assert.equal(refusable({ title: 'Rule on landing: LH-3' }), false)
   assert.equal(refusable({ title: 'Unblock: LH-3 cannot land' }), false)
+  assert.equal(refusable({ title: 'Check NGE-6918' }), false)
+  assert.equal(refusable({ title: 'Ruling: Lamp: accept the fix?' }), false)
+  assert.equal(refusable({ title: 'Land NGE-6918' }), false)
+  assert.equal(refusable({ title: 'Check the logs' }), true)
   assert.equal(refusable({ title: 'Doctor: x', priority: 'critical' }), false)
   assert.equal(refusable({ title: 'Doctor: x' }), true)
 })
@@ -97,6 +101,11 @@ test('the guard refuses the crew\'s upkeep past its share, but never project wor
     createJob(store, 'co', { title: 'Unblock: LH-3 cannot land' }, { now: NOW + 12 * MIN, ...bot })
     createJob(store, 'co', { title: 'Crew: the engine is down', priority: 'critical' }, { now: NOW + 12 * MIN, ...bot })
     createJob(store, 'co', { title: 'Improve: what I want' }, { now: NOW + 12 * MIN, actor: { user: 'local-board' } })
+    // Checks, rulings and landing of work already built pass, with upkeep over its share; new upkeep does not.
+    createJob(store, 'co', { title: 'Check NGE-6918' }, { now: NOW + 12 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Ruling: allow the merge?' }, { now: NOW + 12 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Land NGE-6918' }, { now: NOW + 12 * MIN, ...bot })
+    assert.throws(() => createJob(store, 'co', { title: 'Improve: another note' }, { now: NOW + 12 * MIN, ...bot }), (err) => err.status === 429)
     // A check of project work is project work.
     createJob(store, 'co', { title: 'Check LH-1: Lamp: part 0' }, { now: NOW + 13 * MIN, ...bot })
   } finally { setMixSettings(null) }
