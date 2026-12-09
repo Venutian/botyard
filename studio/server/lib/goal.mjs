@@ -174,7 +174,7 @@ export function careNote(project, care) {
  * never reads it as the owner saying something: two projects set to Watch were reported as the owner repeating himself
  * (NGE-6698, 8 Dec 2026).
  */
-export const asScript = (note) => `${note}\n\n<!-- ngen-script: studio goal form -->`
+export const asScript = (note) => `${note}\n\n<!-- ngen-script: studio goal form -->` // release-check: allow
 
 /** The note the lead gets in his chat when the owner changes a goal, so he works toward it from his next wake. */
 export function goalNote(project, parts) {
