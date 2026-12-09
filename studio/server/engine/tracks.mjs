@@ -1200,14 +1200,16 @@ export function baseOf(store, tripId, stepId) {
 
 /**
  * How often a step was tried toward the cap on tries. A ruling that decided (a verdict of its own, not a failed script or a
- * cancelled job) opens a new budget: its plan is a fresh start, so the rounds before it do not count against it. Without this a
+ * cancelled job) opens a new budget for the other steps: its plan is a fresh start, so the rounds before it do not count against
+ * them (the ruling's own tries still count, or a ruling that keeps saying PASS to a refused landing would loop). Without this a
  * trip whose builds were cancelled five times stayed stuck after the ruling had named what to do.
  */
 function triesOf(store, trip, version, stepId) {
   const rulings = new Set(version.steps.filter((s) => s.ruling).map((s) => s.id))
   let since = ''
   for (const row of rowsOf(store, trip.id)) {
-    if (rulings.has(row.stepId) && row.snapshot?.leaves?.verdict && verdictOf(row.snapshot.leaves.verdict) && String(row.createdAt || '') > since) since = String(row.createdAt)
+    // A ruling's own tries are never reset by itself: a ruling that keeps saying PASS to a refused landing stops at the cap.
+    if (row.stepId !== stepId && rulings.has(row.stepId) && row.snapshot?.leaves?.verdict && verdictOf(row.snapshot.leaves.verdict) && String(row.createdAt || '') > since) since = String(row.createdAt)
   }
   return store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, stepId).filter((r) => String(r.createdAt || '') > since).length
 }
