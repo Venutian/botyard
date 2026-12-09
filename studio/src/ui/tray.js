@@ -2,13 +2,13 @@
  * The answer tray, in Needs you: answer several questions where they wait, and send them all at once.
  *
  * Each question card in Needs you has "Answer here". It opens the job's waiting questions in a small
- * sheet; the owner's answer is held in the tray (kept by the service, so the phone holds the same
+ * dialog; the owner's answer is held in the tray (kept by the service, so the phone holds the same
  * tray) and the bots carry on meanwhile. At the top of Needs you the tray says how many answers are
  * held, and one press sends every one, each to the job that asked. A review whose marks are ready can
  * be held here too, from the review sheet. The Needs you count does not change until an answer is sent.
  */
 import './tray.css'
-import { esc } from './marks-core.js'
+import { CLOSE_ICON, WAIT, esc, keepFocus, sentence, toast } from './marks-core.js'
 
 async function call(url, payload) {
   const res = await fetch(url, payload === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -21,6 +21,8 @@ let items = []
 let loadedAt = 0
 let dialog = null
 let asked = null
+let opener = null
+let from = { job: '', bot: '' }
 
 /** The tray's own words: how many answers, reviews or both are held. */
 export function trayWords(list) {
@@ -55,7 +57,7 @@ function fill() {
   }
   for (const b of document.querySelectorAll('[data-act="tray-answer"]')) {
     const held = items.some((i) => (b.dataset.job && i.jobId === b.dataset.job) || (b.dataset.bot && i.botId === b.dataset.bot))
-    const words = held ? 'Answer held ✓' : 'Answer here'
+    const words = held ? 'Answer held' : 'Answer here'
     if (b.textContent !== words) b.textContent = words
   }
 }
@@ -73,15 +75,6 @@ export async function hold(item) {
   fill()
 }
 
-function toast(text, bad = false) {
-  const el = document.createElement('div')
-  el.className = `mk-toast${bad ? ' bad' : ''}`
-  el.setAttribute('role', 'status')
-  el.textContent = text
-  ;(document.querySelector('.hud.studio') || document.body).append(el)
-  setTimeout(() => el.remove(), 4200)
-}
-
 /** The answers a question form holds, the same way a card in a job is answered. */
 export function answersOf(form, q) {
   const data = new FormData(form)
@@ -95,18 +88,20 @@ export function answersOf(form, q) {
   return { answers, said }
 }
 
-function questionHtml(q) {
+/** One waiting question as a card: its choices (or a yes and a no), and the button that holds the answer. `shown` is the title the dialog's head already says. */
+function questionHtml(q, shown = '') {
+  const head = q.title && q.title !== shown ? `<h3>${esc(q.title)}</h3>` : ''
   if (q.kind === 'confirm') {
-    return `<form class="tray-q" data-q="${esc(q.id)}"><p><b>${esc(q.title)}</b></p>${q.prompt ? `<p class="prompt">${esc(q.prompt)}</p>` : ''}
+    return `<form class="tray-q" data-q="${esc(q.id)}">${head}${q.prompt ? `<p class="prompt">${esc(q.prompt)}</p>` : ''}
       <label class="stack">${q.stops ? `Why, if you choose “${esc(q.reject)}” (optional)` : q.tripId ? `What to change, if you choose “${esc(q.reject)}” (goes back with the work)` : 'Why, if no (optional)'}<textarea name="reason" rows="2" maxlength="4000"></textarea></label>
-      <div class="row"><button class="btn primary" type="button" data-hold="accept">${esc(q.accept)}: hold</button><button class="btn" type="button" data-hold="reject">${esc(q.reject)}: hold</button></div></form>`
+      <div class="acts"><button class="btn primary" type="button" data-hold="accept">${esc(q.accept)}: hold</button><button class="btn" type="button" data-hold="reject">${esc(q.reject)}: hold</button></div></form>`
   }
-  return `<form class="tray-q" data-q="${esc(q.id)}"><p><b>${esc(q.title)}</b></p>${q.items.map((item) => `
-    <fieldset>${item.prompt && item.prompt !== q.title ? `<legend>${esc(item.prompt)}</legend>` : ''}
-      ${item.options.map((o) => `<label><input type="${item.multiple ? 'checkbox' : 'radio'}" name="${esc(q.id)}:${esc(item.id)}" value="${esc(o.id)}"><span><b>${esc(o.label)}</b>${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</span></label>`).join('')}
-      <label class="other"><span><b>${item.options.length ? 'Other' : 'Your answer'}</b></span><textarea name="${esc(q.id)}:${esc(item.id)}::other" rows="2"></textarea></label>
+  return `<form class="tray-q" data-q="${esc(q.id)}">${head}${q.items.map((item) => `
+    <fieldset>${item.prompt && item.prompt !== q.title ? `<legend>${esc(item.prompt)}</legend>` : `<legend class="sr-only">${esc(q.title)}</legend>`}
+      ${item.options.map((o) => `<label class="opt"><input type="${item.multiple ? 'checkbox' : 'radio'}" name="${esc(q.id)}:${esc(item.id)}" value="${esc(o.id)}"><span><b>${esc(o.label)}</b>${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</span></label>`).join('')}
+      <label class="stack other">${item.options.length ? 'Other' : 'Your answer'}<textarea name="${esc(q.id)}:${esc(item.id)}::other" rows="2"></textarea></label>
     </fieldset>`).join('')}
-    <div class="row"><button class="btn primary" type="button" data-hold="answer">Hold this answer</button></div></form>`
+    <div class="acts"><button class="btn primary" type="button" data-hold="answer">Hold this answer</button></div></form>`
 }
 
 async function openAnswer({ job = '', bot = '', title = '' }) {
@@ -117,30 +112,53 @@ async function openAnswer({ job = '', bot = '', title = '' }) {
     dialog.setAttribute('aria-modal', 'true')
     dialog.setAttribute('aria-labelledby', 'tray-title')
     dialog.addEventListener('click', onDialog)
-    dialog.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeAnswer() } })
+    dialog.addEventListener('keydown', (e) => {
+      // The page under the dialog has keys of its own: none of them fires while it is open.
+      e.stopPropagation()
+      if (e.key === 'Escape') return closeAnswer()
+      keepFocus(dialog, e)
+    })
   }
+  opener = document.activeElement
+  from = { job, bot }
   ;(document.querySelector('.hud.studio') || document.body).append(dialog)
   dialog.hidden = false
-  dialog.innerHTML = `<div class="tray-frame"><header class="mk-head"><div><span class="mk-kicker">Answer here</span><h2 id="tray-title">${esc(title || 'A question')}</h2><p class="mk-sub">Reading the question…</p></div>
-    <button type="button" class="btn icon ghost" data-tray="close" aria-label="Close">×</button></header><div class="tray-body"></div></div>`
+  const shown = title || 'A question'
+  dialog.innerHTML = `<div class="tray-frame"><header class="mk-head"><div><span class="mk-kicker">Answer here</span><h2 id="tray-title">${esc(shown)}</h2><p class="mk-sub"></p></div>
+    <button type="button" class="btn icon ghost" data-tray="close" title="Close (Esc)" aria-label="Close">${CLOSE_ICON}</button></header><div class="tray-body">${WAIT}</div></div>`
+  dialog.querySelector('[data-tray="close"]').focus()
+  const body = dialog.querySelector('.tray-body')
   try {
     asked = { ...(await call(`/api/studio/tray/questions?${bot ? `bot=${encodeURIComponent(bot)}` : `job=${encodeURIComponent(job)}`}`)), botId: bot }
-    dialog.querySelector('.mk-sub').textContent = `${asked.job}. Held answers go together from the tray at the top of Needs you.`
-    const review = `<p class="hint">Something to point at instead? <button class="link" type="button" data-act="review" data-job="${esc(asked.jobId)}">Mark exact places…</button></p>`
-    dialog.querySelector('.tray-body').innerHTML = (asked.questions.length ? asked.questions.map(questionHtml).join('') : '<p class="mk-none">Nothing waits on this job any more.</p>') + review
-    dialog.querySelector('input, textarea, button[data-hold]')?.focus()
+    if (!body.isConnected) return
+    dialog.querySelector('.mk-sub').textContent = asked.job
+    const foot = `<p class="hint">Held answers go together from the tray at the top of Needs you. Something to point at instead? <button class="link" type="button" data-act="review" data-job="${esc(asked.jobId)}">Mark exact places…</button></p>`
+    body.innerHTML = (asked.questions.length ? asked.questions.map((q) => questionHtml(q, shown)).join('') : '<p class="none">Nothing waits on this job any more.</p>') + foot
+    body.querySelector('input, textarea, button[data-hold]')?.focus()
   } catch (err) {
-    dialog.querySelector('.mk-sub').textContent = err.message
+    if (body.isConnected) body.innerHTML = `<p class="none err">The question could not be read: ${esc(sentence(err.message))} Close this and try again.</p>`
   }
 }
 
-function closeAnswer() { if (dialog) dialog.hidden = true }
+/** The button that opened the dialog, or the same button as Needs you has drawn it again since (it is drawn again when an answer is held). */
+function theOpener() {
+  if (opener?.isConnected) return opener
+  const which = from.bot ? `[data-bot="${CSS.escape(from.bot)}"]` : from.job ? `[data-job="${CSS.escape(from.job)}"]` : ''
+  return which ? document.querySelector(`[data-act="tray-answer"]${which}`) : null
+}
+
+function closeAnswer() {
+  if (!dialog || dialog.hidden) return
+  dialog.hidden = true
+  theOpener()?.focus?.({ preventScroll: true })
+}
 
 async function onDialog(e) {
   if (e.target.closest('[data-tray="close"]') || e.target === dialog) return closeAnswer()
-  if (e.target.closest('[data-act="review"]')) return closeAnswer()
+  // The review sheet opens over this one; it takes the focus, so this one only steps aside.
+  if (e.target.closest('[data-act="review"]')) { dialog.hidden = true; return }
   const button = e.target.closest('[data-hold]')
-  if (!button) return
+  if (!button || !asked) return
   const form = button.closest('form')
   const q = asked.questions.find((x) => x.id === form.dataset.q)
   const kind = button.dataset.hold
@@ -148,13 +166,14 @@ async function onDialog(e) {
   let item
   if (kind === 'answer') {
     const got = answersOf(form, q)
-    if (!got) { toast('Pick an answer, or write your own', true); return }
+    if (!got) { toast('Pick an answer, or write your own', true); form.querySelector('input, textarea')?.focus(); return }
     item = { ...base, kind: 'answer', ...got }
   } else item = { ...base, kind, reason: String(new FormData(form).get('reason') || '').trim() }
   try {
     await hold(item)
-    form.outerHTML = `<p class="tray-held">Held: <b>${esc(q.title)}</b>, ${esc(itemWords(item))}.</p>`
+    form.outerHTML = `<div class="banner good tray-held" role="status"><p>Held: <b>${esc(q.title)}</b>, ${esc(itemWords(item))}.</p></div>`
     if (!dialog.querySelector('form.tray-q')) setTimeout(closeAnswer, 600)
+    else dialog.querySelector('form.tray-q :is(input, textarea, button[data-hold])')?.focus()
   } catch (err) { toast(err.message, true) }
 }
 
@@ -166,7 +185,7 @@ document.addEventListener('click', async (e) => {
   const act = el.dataset.act
   if (act === 'tray-answer') return openAnswer({ job: el.dataset.job || '', bot: el.dataset.bot || '', title: el.dataset.title || '' })
   if (act === 'tray-drop') {
-    items = (await call('/api/studio/tray', { action: 'drop', key: el.dataset.key })).items || []
+    try { items = (await call('/api/studio/tray', { action: 'drop', key: el.dataset.key })).items || [] } catch (err) { toast(err.message, true) }
     return fill()
   }
   el.disabled = true
@@ -177,6 +196,8 @@ document.addEventListener('click', async (e) => {
     toast(out.failed ? `${out.sent} sent; ${out.failed} did not go and ${out.failed === 1 ? 'stays' : 'stay'} in the tray` : `${out.sent} sent, each to the job that asked`, Boolean(out.failed))
   } catch (err) { toast(err.message, true) }
   loadedAt = Date.now()
+  // A send that did not go leaves the tray as it was: the button must say Send again, not "Sending…".
+  for (const slot of document.querySelectorAll('[data-part="tray"]')) delete slot.dataset.drawn
   fill()
   // Needs you reads the cards again, so the ones answered leave the list and the count.
   window.botyardStudio?.refreshNeeds?.()
@@ -190,4 +211,4 @@ new MutationObserver(() => {
   requestAnimationFrame(() => { queued = false; if (document.querySelector('[data-part="tray"]:not([data-drawn]), [data-act="tray-answer"]')) load() })
 }).observe(document.documentElement, { childList: true, subtree: true })
 
-window.botyardTray = { hold, load: () => load(true) }
+window.botyardTray = { hold, load: () => load(true), opener: theOpener }

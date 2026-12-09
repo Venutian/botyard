@@ -8,7 +8,7 @@ import { openStore } from '../server/engine/store.mjs'
 import { answer } from '../server/engine/api.mjs'
 import { BUILD_TRACK, saveTrack, startRequest, tickTracks } from '../server/engine/tracks.mjs'
 import { dollars, tracksPage, tripAct, tripPage } from '../server/lib/tracks.mjs'
-import { trackDiagram, tracksScreen, tripScreen } from '../src/ui/studio-tracks.js'
+import { mainLine, routeWords, trackFlow, tracksScreen, tripScreen } from '../src/ui/studio-tracks.js'
 
 const OWNER = { user: 'local-board' }
 
@@ -72,16 +72,35 @@ test('the owner sees a trip waiting at a gate, sends it back with a note, adds c
 })
 
 test('the screens draw a track, list what waits for the owner, and give the gate its three answers', () => {
-  const svg = trackDiagram(BUILD_TRACK.steps, BUILD_TRACK.lines, { states: { build: 'failed', check: 'working' }, current: 'check' })
-  assert.match(svg, /<svg class="track-diagram"/)
-  assert.equal((svg.match(/<g class="step/g) || []).length, BUILD_TRACK.steps.length)
-  assert.match(svg, /×2/, 'a back-line shows its rounds')
-  assert.match(svg, /class="step k-bot s-working now"/)
-  assert.match(svg, /aria-label="Track: Brief check, then Write the brief/)
-  const list = tracksScreen({ tracks: [{ key: 'crew', title: 'Crew', version: 2, steps: BUILD_TRACK.steps, lines: BUILD_TRACK.lines, delivers: 'change' }], requests: [{ id: 'r', tripId: 't1', job: 'LH-4', title: 'Add a lamp', track: 'crew', status: 'working', state: 'Moving', at: 'You look', waitsForOwner: true, cost: '$1.20', tripStatus: 'running' }] })
+  // A track is a flow of step boxes: the steps a request takes when every step passes, then the side steps.
+  const { main, side } = mainLine(BUILD_TRACK.steps, BUILD_TRACK.lines)
+  assert.deepEqual(main.map((s) => s.id), ['brief', 'build', 'tests', 'check', 'review', 'look-rule', 'look', 'land'])
+  assert.deepEqual(side.map((s) => s.id), ['write-brief', 'rule', 'owner'])
+  const flow = trackFlow(BUILD_TRACK.steps, BUILD_TRACK.lines)
+  assert.match(flow, /<ol class="flow"/)
+  assert.equal((flow.match(/<li class="flow-step/g) || []).length, BUILD_TRACK.steps.length, 'every step is drawn once')
+  assert.match(flow, /aria-label="Track: Brief check, then Build, then Tests/)
+  assert.match(flow, /class="flow-step k-gate" data-step="look"/, 'the owner\'s own step is marked as theirs')
+  assert.match(flow, /Public work only/)
+  assert.match(flow, /Only if <code>land_review<\/code> is <code>owner<\/code>/)
+  // Where a fail goes is said in words, with its rounds and who rules after them; steps that go the same way share a line.
+  const routes = routeWords(BUILD_TRACK.steps, BUILD_TRACK.lines)
+  const back = routes.find((r) => /<b>Tests<\/b>/.test(r.when))
+  assert.match(back.when, /<b>Check<\/b>.* or <b>.*<\/b> fails$/)
+  assert.equal(back.goes, 'Back to <b>Build</b>, up to 2 rounds, then <b>Ruling</b>')
+  assert.ok(routes.some((r) => r.when === '<b>Build</b> fails' && r.goes === 'Runs again, up to 1 round, then <b>Ruling</b>'))
+  assert.ok(routes.some((r) => r.when === '<b>Ruling</b> asks you' && r.goes === '<b>The owner decides</b>'))
+  assert.ok(!routes.some((r) => /<b>Brief check<\/b> passes/.test(r.when)), 'the main line is drawn, not listed')
+  const list = tracksScreen({ tracks: [{ key: 'crew', title: 'Crew', version: 2, steps: BUILD_TRACK.steps, lines: BUILD_TRACK.lines, delivers: 'change' }], requests: [{ id: 'r', tripId: 't1', job: 'LH-4', title: 'Add a lamp', track: 'crew', status: 'working', state: 'Moving', at: 'You look (waits for you)', waitsForOwner: true, cost: '$1.20', tripStatus: 'running' }, { id: 'q', tripId: 't0', job: 'LH-3', title: 'A sign', track: 'crew', status: 'working', state: 'Moving', at: 'Build', waitsForOwner: false, cost: '$0', tripStatus: 'running' }].reverse() })
   assert.match(list, /1 waits for you/)
   assert.match(list, /data-act="open-trip" data-id="t1"/)
   assert.match(list, /\$1\.20/)
+  assert.ok(list.indexOf('data-id="t1"') < list.indexOf('data-id="t0"'), 'what waits for the owner is listed first')
+  assert.match(list, /<span class="state yours">Waits for you<\/span><small>You look<\/small>/, 'the chip says it waits; the step is not told twice')
+  assert.match(list, /<table class="grid requests">/)
+  assert.match(list, /<article class="card track-card" data-track="crew">/)
+  assert.match(list, /Finished when in main/)
+  assert.match(tracksScreen({}), /No request is on a track yet[\s\S]*No tracks are saved/)
   const trip = tripScreen({
     status: 'running', state: 'Moving', current: 'look', reason: '', commit: '', track: { key: 'write', version: 1, title: 'Write', main: 'main' }, lines: [{ from: 'draft', to: 'look', on: 'always' }],
     request: { job: 'LH-4', cost: '$0.50', title: 'A page' }, cost: '$0.50',
@@ -96,6 +115,29 @@ test('the screens draw a track, list what waits for the owner, and give the gate
   assert.match(trip, /round 2/)
   assert.match(trip, /Your note:<\/b> shorter/)
   assert.match(trip, /\$0\.50 for the request/)
+  // The trip is a timeline: each step wears how it stands, and the step that waits for the owner is theirs, with its card first.
+  assert.match(trip, /<li class="tl-step passed" data-step="draft">/)
+  assert.match(trip, /<li class="tl-step yours now" data-step="look">/)
+  assert.ok(trip.indexOf('data-part="gate"') < trip.indexOf('<ol class="timeline">'), 'the owner\'s step comes before the steps')
+  assert.equal((trip.match(/class="btn primary"/g) || []).length, 1, 'one main action')
+  assert.match(trip, /<dl class="facts trip-facts">/)
+})
+
+test('a trip names a side step it never needed in one line, and shows the one it did', () => {
+  const step = (s, more = {}) => ({ id: s.id, kind: s.kind, title: s.title, bot: s.bot || '', state: 'not-started', tries: 1, current: false, leftNames: [], left: {}, numbers: {}, note: '', summary: '', findings: '', handedFindings: '', costUsd: 0, cost: '$0', startedAt: '', finishedAt: '', ...more })
+  const at = { brief: { state: 'passed' }, build: { state: 'passed', costUsd: 1.5, cost: '$1.50', startedAt: '2026-01-05T10:00:00Z', finishedAt: '2026-01-05T10:58:00Z' }, tests: { state: 'failed', findings: 'two tests failed' }, rule: { state: 'working', current: true } }
+  const trip = tripScreen({
+    id: 't2', status: 'running', state: 'Moving', current: 'rule', reason: '', commit: '', track: { key: 'build-check-land', version: 1, title: 'Build, check, land', main: 'main' }, lines: BUILD_TRACK.lines,
+    request: { job: 'LH-5', cost: '$1.50', title: 'A lamp' }, steps: BUILD_TRACK.steps.map((s) => step(s, at[s.id])), gate: null, can: { pause: true, resume: false, stop: true, rerun: [] },
+  })
+  assert.match(trip, /<li class="tl-step working now" data-step="rule">/, 'a side step that runs is on the timeline')
+  assert.doesNotMatch(trip, /data-step="write-brief"/)
+  assert.match(trip, /Not needed so far: Write the brief, The owner decides\./)
+  assert.match(trip, /<li class="tl-step failed" data-step="tests">[\s\S]*two tests failed/)
+  assert.match(trip, /<li class="tl-step todo" data-step="land">/)
+  assert.match(trip, /Took 58 min/)
+  assert.match(trip, /<span class="tl-cost">\$1\.50<\/span>/)
+  assert.doesNotMatch(trip, /data-part="gate"/)
 })
 
 test('a request waiting at its gate says so on its job page, names who has it and opens its trip; never "Working, nobody yet"', async () => {
