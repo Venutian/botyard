@@ -271,7 +271,7 @@ test('a small fix (repo tag and a path) becomes accepted with a job and a reason
   assert.deepEqual(done, ['IMP-7', 'IMP-9'])
   const items = read(folder, 'improvements.json')
   const small = items.find((i) => i.id === 'IMP-7')
-  assert.equal(small.status, 'accepted'); assert.equal(small.job, 'WRK-77'); assert.equal(small.decidedBy, 'tony'); assert.equal(small.decidedAt, T17)
+  assert.equal(small.status, 'accepted'); assert.equal(small.job, 'WRK-77'); assert.equal(small.decidedBy, 'lead'); assert.equal(small.decidedAt, T17)
   assert.equal(small.reason, SMALL_FIX_REASON)
   assert.equal(calls.filter((c) => c.where === '/companies/c1/issues').length, 2)
   assert.equal(calls.find((c) => c.where === '/companies/c1/issues').body.projectId, 'p-studio')

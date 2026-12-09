@@ -110,7 +110,7 @@ export const SMALL_FIX_REASON = 'Small fix with a named place in the repo: decid
 
 /**
  * Runs every small fix still New or Ask me through the owner's Accept path once: a job is made, the finding
- * becomes accepted by the lead ('tony') with a one-line reason. A finding the owner decided is left alone.
+ * becomes accepted by the lead ('lead') with a one-line reason. A finding the owner decided is left alone.
  * Returns the ids it accepted. A job that cannot be made (the engine is down) leaves the finding as it was.
  */
 export async function acceptSmallFixes({ folder = crewFolder(), now = Math.floor(Date.now() / 1000), engine, add = addJob } = {}) {
@@ -128,7 +128,7 @@ export async function acceptSmallFixes({ folder = crewFolder(), now = Math.floor
       item.history = pastOf(item)
       item.job = made.ref
       item.status = 'accepted'
-      item.decidedBy = 'tony'
+      item.decidedBy = 'lead'
       item.decidedAt = now
       item.reason = SMALL_FIX_REASON
       writeFile(file, items)
