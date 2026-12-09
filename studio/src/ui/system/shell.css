@@ -115,7 +115,22 @@
 .hud .ld-line.ld-unknown { display: inline; color: var(--amber); font-size: var(--t-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 .hud .ld-layer { position: absolute; z-index: 21; pointer-events: none; }
 .hud .ld-layer > * { pointer-events: auto; }
-.hud .ld-pop, .hud .ld-confirm { width: 300px; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface); box-shadow: var(--shadow-3); font-size: var(--t-small); }
+/* A bar without room for six paces keeps the one in force; pressing it, or the arrow beside it, lists them all. */
+@media (max-width: 1759px) {
+  .studio-top .ld-group .ld-seg:not(.on) { display: none; }
+  .studio-top .ld-group { padding: 0; border: 0; background: none; }
+  .studio-top .ld-group .ld-seg.on { min-height: var(--h-md); padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-2); box-shadow: none; }
+  .studio-top .ld-label, .studio-top .ld-more { display: none; }
+  .studio-top .ld-group .ld-seg.on::after { content: ''; width: 6px; height: 6px; margin-left: 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); opacity: 0.7; }
+}
+.hud .ld-opts { display: grid; gap: 2px; margin-bottom: var(--s-3); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
+.hud .ld-opt { display: grid; gap: 2px; width: 100%; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-2); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.hud .ld-opt:hover { background: var(--sunk); }
+.hud .ld-opt b { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: var(--t-small); }
+.hud .ld-opt small { color: var(--muted); font-size: var(--t-caption); line-height: 1.4; }
+.hud .ld-opt.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.hud .ld-opt[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
+.hud .ld-pop, .hud .ld-confirm { width: 320px; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface); box-shadow: var(--shadow-3); font-size: var(--t-small); }
 .hud .ld-pop[hidden] { display: none; }
 .hud .ld-pop p:empty { display: none; }
 .hud .ld-pop p { margin-bottom: var(--s-3); color: var(--muted); }

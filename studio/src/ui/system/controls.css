@@ -200,11 +200,13 @@
 }
 
 /* ── a fold: more, on request ────────────────────────────────────────────────────── */
-.hud details > summary { cursor: pointer; list-style: none; }
-.hud details > summary::-webkit-details-marker { display: none; }
-.hud details:not(.plain) > summary::before {
+/* (A page of the owner's own keeps the browser's marker: its summaries are laid out by its own styles.) */
+.hud details > summary { cursor: pointer; }
+.hud details:not(.own-page *) > summary { list-style: none; }
+.hud details:not(.own-page *) > summary::-webkit-details-marker { display: none; }
+.hud details:not(.plain, .own-page *) > summary::before {
   content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 9px; vertical-align: 1px;
   border-right: 1.5px solid var(--dim); border-bottom: 1.5px solid var(--dim);
   transform: rotate(-45deg); transition: transform 0.15s var(--ease);
 }
-.hud details[open]:not(.plain) > summary::before { transform: rotate(45deg); }
+.hud details[open]:not(.plain, .own-page *) > summary::before { transform: rotate(45deg); }

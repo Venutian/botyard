@@ -533,7 +533,8 @@ export class Studio {
     this.home = mode === 'map' || mode === 'brain' ? mode : 'yard'
     // The crew map and Engram are pages that stand where the yard stands: the yard is not drawn behind either.
     this.root.classList.toggle('map-home', this.home !== 'yard')
-    this.root.dataset.home = this.home
+    // Which home is under the sheets, for the styles (not `data-home`: that is what a button that goes home carries).
+    this.root.dataset.under = this.home
     this.crewMap.show(this.home === 'map')
     this.brainMap.show(this.home === 'brain')
     try { localStorage.setItem(HOME_KEY, this.home) } catch { /* storage off */ }
