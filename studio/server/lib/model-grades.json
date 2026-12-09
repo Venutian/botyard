@@ -69,6 +69,18 @@
       "note": "maker's claim"
     },
     {
+      "name": "SubQ Savant 1.4",
+      "match": [
+        "subq-savant-1.4"
+      ],
+      "score": 81.8,
+      "benchmark": "SWE-bench Verified",
+      "independent": false,
+      "grade": "Sonnet",
+      "source": "https://cryptobriefing.com/subquadratic-launches-savant-long-context-ai/",
+      "note": "maker's claim, reported as 'SWE-Bench Verified variants' (Crypto Briefing); no independent run found; the 81.8 figure is also on subq.ai for its earlier SubQ 1M-Preview"
+    },
+    {
       "name": "Flint 40B / V1.0",
       "match": [
         "flint"
