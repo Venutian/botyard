@@ -847,7 +847,6 @@ def opencode_gate(find=None, now=None, state_file=None, notify=None):
     for 30 minutes (each launch in the pause stops at once, silently) and sends one notice per outage, not one per
     wake. A found OpenCode clears the count, so the next outage is told again."""
     find = find or (lambda: botyard_home.tool('opencode'))
-    now = clock() if now is None else now
     state_file = state_file or OPENCODE_STATE
     try:
         with open(state_file, encoding='utf8') as f:
@@ -862,6 +861,7 @@ def opencode_gate(find=None, now=None, state_file=None, notify=None):
             except OSError:
                 pass
         return found, ''
+    now = clock() if now is None else now      # read only on a miss: a found OpenCode costs no clock look
     if st.get('until', 0) > now:
         return None, 'OpenCode is missing; free runs are paused until it is back.'
     st['misses'] = st.get('misses', 0) + 1
@@ -890,10 +890,6 @@ def send_notice(text):
 
 
 def main():
-    if sys.argv[1:2] == ['run']:
-        found, why = opencode_gate()
-        if not found:
-            sys.exit(why)
     if os.environ.get('OPENCODE_CONFIG'):
         botyard_home.ensure_providers(os.environ['OPENCODE_CONFIG'])   # a provider added since setup-bots ran
     settings = with_connectors(os.environ)
@@ -912,9 +908,13 @@ def main():
         # The sandbox gitconfig names an address that is not the studio's: no run until it is written again.
         sys.exit('\n'.join(wrong))
     bots = fallback.setup()
+    args = sys.argv[1:]
+    if args[:1] == ['run']:
+        found, why = opencode_gate(find=lambda: bots.OPENCODE)   # the same OpenCode the run would start
+        if not found:
+            sys.exit(why)
     if not bots.OPENCODE:
         sys.exit(botyard_home.INSTALL['opencode'])
-    args = sys.argv[1:]
     if args[:1] != ['run']:
         # The engine also lists models and checks the version through this command: those go straight through.
         os.execv(bots.OPENCODE, [bots.OPENCODE, *args])
