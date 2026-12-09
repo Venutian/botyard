@@ -125,10 +125,18 @@ test('the board lists what waits for you first, then a column per channel and a 
   assert.match(clear, /Nothing waits for you\./)
   assert.doesNotMatch(clear, /launch-yours/)
   const page = productScreen(data, 'Lamp')
-  assert.match(page, /<span class="mark">Yours<\/span>Google Play key added/)
+  assert.match(page, /<span class="chip yours mark">Yours<\/span>Google Play key added/)
   // A channel that cannot be read can be told where it stands.
   assert.match(page, /data-part="launch-tell"/)
   assert.match(launchScreen({ planFound: false, planFile: '~/x.json' }), /No launch plan yet/)
+  // With no plan the page says what Launch is and which file it needs, the path as code.
+  assert.match(launchScreen({ planFound: false, planFile: '~/x.json' }), /<code>~\/x\.json<\/code>/)
+  // While the channels are read again the board stays, and the bar says so; a read that failed says why.
+  const reading = launchScreen(data, { reading: true })
+  assert.match(reading, /Reading every channel…/)
+  assert.match(reading, /data-act="launch-check" disabled/)
+  assert.match(reading, /data-act="launch-product" data-name="Lamp"/)
+  assert.match(launchScreen(data, { failed: 'no answer' }), /Could not read again: no answer\./)
 })
 
 test('a store that refuses the key for one app says which step fixes it, and waits on the owner', async () => {
