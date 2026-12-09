@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { jobsOf, paceOf, phaseOf, readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
+import { jobsOf, paceOf, phaseOf, rankedProjects, readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
 import { projectBlocks } from '../server/lib/status-crew.mjs'
 import { statusScreen } from '../src/ui/studio-status.js'
 
@@ -254,4 +254,23 @@ test('the demo has a sample reader for each of its sample projects, so its Statu
     assert.equal(read.ok, true)
     assert.equal(typeof read.data.percent, 'number')
   }
+})
+
+test('the rows come in the owner\'s ranking, the projects it does not name after them as the engine lists them', () => {
+  const projects = [{ name: 'Lamp' }, { name: 'Pond' }, { name: 'Kite' }, { name: 'Mill' }, { name: 'Reed' }]
+  assert.deepEqual(rankedProjects(projects, ['Kite', 'Mill', 'Lamp']).map((p) => p.name), ['Kite', 'Mill', 'Lamp', 'Pond', 'Reed'])
+  assert.deepEqual(rankedProjects(projects, []).map((p) => p.name), ['Lamp', 'Pond', 'Kite', 'Mill', 'Reed'])
+  assert.deepEqual(rankedProjects(projects, undefined).map((p) => p.name), ['Lamp', 'Pond', 'Kite', 'Mill', 'Reed'])
+})
+
+test('a plan counts its own jobs, not the checks, reviews and fixes opened after it', () => {
+  const at = (h) => new Date(Date.parse('2026-12-08T00:00:00Z') + h * 3600_000).toISOString()
+  const issues = [
+    { id: 'p', identifier: 'NGE-1', projectId: 'x', title: 'Plan: build the offer', status: 'done', createdAt: at(0) },
+    { id: 'a', identifier: 'NGE-2', projectId: 'x', title: 'Offer page', status: 'done', createdAt: at(1) },
+    { id: 'b', identifier: 'NGE-3', projectId: 'x', title: 'Mail list', status: 'in_progress', createdAt: at(1) },
+    { id: 'c', identifier: 'NGE-4', projectId: 'x', title: 'Check NGE-2: Offer page', status: 'done', createdAt: at(2) },
+    { id: 'd', identifier: 'NGE-5', projectId: 'x', title: 'Fix 2 of Offer page', status: 'done', createdAt: at(3) },
+  ]
+  assert.deepEqual(jobsOf(issues, 'x', { now: Date.parse(at(4)) }).plan, { ref: 'NGE-1', at: at(0), jobs: 2, done: 1 })
 })
