@@ -142,6 +142,17 @@ export function summaryHtml(rows) {
   return `<div class="st-sum">${tiles.map(([n, w, t]) => `<span class="${t}"><b>${n}</b> ${w}</span>`).join('')}${soon ? `<span>Next to ship: <b>${esc(soon.name)}</b>, ${esc(shortDay(soon.ship.shipBy))}</span>` : ''}</div>`
 }
 
+/** How much of what the crew opened was project work, against the yard's limit on its own upkeep (lib/work-mix.mjs). */
+export function mixHtml(mix) {
+  if (!mix?.total) return ''
+  const pct = (n) => Math.round((n / mix.total) * 100)
+  const limit = mix.limit < 1 ? `, limit ${Math.round(mix.limit * 100)}%` : ''
+  const top = mix.over && mix.top?.length ? `<small>Most of it: ${mix.top.slice(0, 3).map((t) => `${esc(t.what)} (${t.n})`).join(', ')}</small>` : ''
+  return `<div class="st-sum st-mix"><span>Last ${mix.days} days</span><span class="good"><b>${pct(mix.work)}%</b> project work (${mix.work})</span>`
+    + `<span class="${mix.over ? 'bad' : ''}"><b>${pct(mix.upkeep)}%</b> crew upkeep (${mix.upkeep}${limit})</span>`
+    + `${mix.hunt ? `<span><b>${pct(mix.hunt)}%</b> money hunting (${mix.hunt})</span>` : ''}${top}</div>`
+}
+
 /** The project rows: a line over them, a card each for the ones being worked, and the parked and finished folded. */
 export function projectsHtml(data, { now = Date.now() } = {}) {
   const rows = data.rows || []
@@ -154,7 +165,7 @@ export function projectsHtml(data, { now = Date.now() } = {}) {
   const note = missing.length
     ? `<p class="st-note">No goal reader yet: ${missing.map((n) => esc(n)).join(', ')}. A reader is one script per project that measures its goal (docs/status.md).</p>`
     : ''
-  return `${head}${summaryHtml(rows)}${note}<ul class="status-list">${live.map((r) => rowHtml(r, now)).join('')}</ul>${rest.length
+  return `${head}${summaryHtml(rows)}${mixHtml(data.mix)}${note}<ul class="status-list">${live.map((r) => rowHtml(r, now)).join('')}</ul>${rest.length
     ? `<details class="st-rest"><summary>Quiet: ${rest.length} <small>kept, watched, frozen, parked or finished</small></summary><ul>${rest.map((r) => quietRow(r, now)).join('')}</ul></details>` : ''}`
 }
 

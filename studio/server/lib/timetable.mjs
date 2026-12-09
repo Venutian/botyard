@@ -16,6 +16,8 @@
  *     back on with a notice. (On 6 Dec 2026 the helper that lands passed work was switched off after a
  *     slow night, its fix landed the next day, and it stayed off for three days with nothing landing.) A keeper is never switched off: its restarts wait longer each
  *     time, and it raises one notice when it keeps falling over.
+ *   - a run that stops because it was told to wait (a 429: one of the engine's guards, or a service's rate limit) is
+ *     not a failure: its time comes round again;
  *   - a timer marked `"check": true` is a script that looks and reports: exit code 1 means it ran
  *     and found something, which is not a failure. Its last line is kept as what it found, one
  *     notice is raised when a finding first appears, and it goes on running; it is never switched
@@ -455,6 +457,8 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
       if (s.stopping) return finish(job, s, true, '')
       if (job.kind === 'keeper') return finish(job, s, false, `It stopped${code ? ` with exit code ${code}` : signal ? ` on ${signal}` : ''}${lastLine(job)}`)
       if (code === 0) return finish(job, s, true, '')
+      // Told to wait (a 429: the engine's guards, or a service's rate limit) is not a broken helper: it runs again on its times.
+      if (job.kind === 'timer' && toldToWait(job)) return finish(job, s, true, '')
       // Exit code 1 is also how a script that crashed ends: a run that printed a crash's trace did not look, it broke.
       if (job.check && code === 1 && !crashed(job)) return finish(job, s, true, '', lastLine(job).replace(/^: /, '') || 'it printed nothing')
       finish(job, s, false, `${signal ? `Ended by ${signal}` : `Exit code ${code}`}${lastLine(job)}`)
@@ -469,6 +473,14 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     const lines = tail(logFile(job), 4096).split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('--- '))
     const line = lines.at(-1)
     return line ? `: ${line.slice(0, 300)}` : ''
+  }
+
+  /** Whether the run that just ended stopped on a 429: refused by a guard of the engine (too many jobs, the work mix, a
+   *  repeat) or a service's rate limit. Its time comes round again; counting it as a failure switched helpers off. */
+  function toldToWait(job) {
+    const text = tail(logFile(job), 16_384)
+    const run = text.slice(text.lastIndexOf(' started\n') + 1)
+    return /HTTP Error 429\b|\b429\b[^\n]*(Runaway|Mix|Repeat) guard|(Runaway|Mix|Repeat) guard:/.test(run)
   }
 
   /** Whether the run that just ended printed the trace of a crash (Python's, or Node's). */

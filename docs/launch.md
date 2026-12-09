@@ -9,7 +9,8 @@ work, with the owner's yes at a gate before anything goes to review, goes live o
 | Word | Means |
 |---|---|
 | **channel** | One place a product is released: Google Play, the App Store, a web address, a Steam branch, an itch.io channel, a game portal, a GitHub release. |
-| **plan** | Which channels a product has, with its ids there (package name, bundle id, app id, address, repository). One file, written once per product. |
+| **plan** | Which channels a product has, with its ids there, and where its next release goes (`releaseTo`). One file, written once per product — and editable on the page. |
+| **release to** | The owner's choice of where a release goes: a checkbox per channel the product has, **none ticked by default**. It is kept in the plan's data, and the page then shows only those channels' cells and next steps for that product. Choosing never submits or publishes anything. |
 | **cell** | One product on one channel: a state, a version, when it was read, how it was read, the next step and who it waits on. |
 | **check** | A small script that reads one cell's true state. Checks run on a timer and on the owner's "Check now". |
 | **readiness** | A product's checklist for its next release: listing, build, signing, payments, monitoring, legal. |
@@ -34,6 +35,12 @@ work, with the owner's yes at a gate before anything goes to review, goes live o
   ("Play is one version behind").
 - **What changed.** Beside every release, a short plain list of what is different from the previous
   release, with its version and date (see below).
+- **Release to.** A product's page has a picker: one checkbox per channel it has, nothing ticked until
+  the owner ticks it. The choice is kept in the plan's data, and the board then shows only those
+  channels' cells and next steps for that product. The same page edits the product's channel list:
+  add a channel, take one off, set its ids (package name, bundle id, address, repository, itch
+  user/game, Steam app id). Ids are checked, and the reason is shown when one fails. A channel with no
+  API (the game portals, Steam's store page) stays told by a person.
 
 ## What changed
 
@@ -188,8 +195,11 @@ gate, publish, check the live version.
 
 ## Starting a release
 
-**Prepare release** on a product's row (page and phone) starts one trip on `release-app` for that product, with its
-package and bundle id from the plan. The plan's `release.inputs` name the studio's own bots: `builder`, `writer`
+**Prepare release** on a product's row (page and phone) starts one trip on `release-app` for that product,
+with the channels the owner chose under **Release to** and their ids from the plan. Nothing is pre-selected:
+with no channel ticked the release is refused, and the page says to choose first. The choice is kept with the
+release (its record and its words: "Release Lamp to Google Play and Web"), so the board and the trip say where
+it went. The plan's `release.inputs` name the studio's own bots: `builder`, `writer`
 (the listing), `artist` (the store images), `reviewer` (who scores them) and `ruler` (who decides a failure past its
 rounds; the crew's lead when the plan names none). A product's `regions` and `features` go to the store-rules scan. One release runs at a time per product;
 the board follows it to its trip and says when it waits for the owner.
@@ -204,7 +214,9 @@ listed as theirs, never failed.
 ## Where the files are
 
 - The plan: `launch-plan.json` in Botyard's data folder (`~/.botyard/`), one entry per product; a studio may
-  keep its own copy elsewhere and link it there.
+  keep its own copy elsewhere and link it there. Each product's `channels` hold its ids there, and
+  `releaseTo` names where its next release goes (empty until the owner chooses). The Launch page reads and
+  writes this file through the studio's own routes; nothing in it is in git.
 - What the checks read: `launch-state.json` in the same folder, with the history and each product's
   "what changed" beside it.
 - Keys: the key rows Botyard already has for each store; checks and release steps read them, bots do not.

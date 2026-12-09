@@ -80,7 +80,7 @@ function notInMainOf(options = {}) {
   const file = options.notInMainFile ?? (options.fetcher ? '' : path.join(crewFolder(), 'not-in-main.json'))
   if (!file) return new Set()
   // An older try whose goal landed later (marked `superseded`) is not shown as "not in main".
-  try { return new Set((JSON.parse(fs.readFileSync(file, 'utf8')).jobs || []).filter((j) => !j.superseded).map((j) => j.job).filter(Boolean)) } catch { return new Set() }
+  try { return new Set((JSON.parse(fs.readFileSync(file, 'utf8')).jobs || []).filter((j) => !j.superseded && !j.dropped).map((j) => j.job).filter(Boolean)) } catch { return new Set() }
 }
 
 const jobRow = (issue, n, snippet = '') => ({
@@ -374,7 +374,7 @@ export async function saveGoal(projectId, body, { now = new Date(), tell = true,
     if (lead) {
       const chat = await call(`/companies/${id}/chats/${lead.id}`, { ...options, method: 'POST', body: {} })
       const said = onlyCare ? careNote(project.name, parts.care) : goalNote(project.name, parts)
-      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: said, clientRequestId: randomUUID() } })
+      await call(`/issues/${chat.id}/comments`, { ...options, method: 'POST', body: { body: `${said}\n\n<!-- botyard-script: goal-note -->`, clientRequestId: randomUUID() } })
       told = true
     }
   }

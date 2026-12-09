@@ -4,11 +4,11 @@
  */
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Connection, getLaunch, launchAction, LaunchBoard, LaunchCell } from '../api';
+import { Connection, getLaunch, launchAction, LaunchAction, LaunchBoard, LaunchCell } from '../api';
 import { Nav } from '../crew';
 import { Theme, useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
-import { Button, Field, Group, Label, Txt } from '../ui/kit';
+import { Button, Chips, Field, Group, Label, Row, Txt, Toggle } from '../ui/kit';
 import { ago, Line, Page, Tag, useLoad } from '../ui/page';
 
 const HOW: Record<string, string> = { read: 'read', told: 'told', none: 'not known' };
@@ -23,7 +23,7 @@ export function LaunchScreen({ connection, nav, product }: { connection: Connect
   const [busy, setBusy] = useState(false);
   const shown = board ?? data;
 
-  const act = async (body: Parameters<typeof launchAction>[1]) => {
+  const act = async (body: LaunchAction) => {
     setBusy(true);
     try {
       setBoard(await launchAction(connection, body));
@@ -34,7 +34,12 @@ export function LaunchScreen({ connection, nav, product }: { connection: Connect
     }
   };
 
-  if (product) return <ProductScreen board={shown} name={product} nav={nav} busy={busy} onTell={(channel, state) => act({ action: 'tell', product, channel, state })} onRelease={() => act({ action: 'release', product })} onRefresh={load} error={error} />;
+  if (product) return <ProductScreen board={shown} name={product} nav={nav} busy={busy}
+    onTell={(channel, state) => act({ action: 'tell', product, channel, state })}
+    onRelease={() => act({ action: 'release', product })}
+    onReleaseTo={(releaseTo) => act({ action: 'release-to', product, releaseTo })}
+    onChannel={(op, channel, ids) => act({ action: 'channel', op, product, channel, ids })}
+    onRefresh={load} error={error} />;
 
   return (
     <Page title="Launch" note="Every product on every store and channel" onBack={nav.back} onRefresh={load} error={error} loading={!shown}>
@@ -65,12 +70,25 @@ export function LaunchScreen({ connection, nav, product }: { connection: Connect
   );
 }
 
-function ProductScreen({ board, name, nav, busy, onTell, onRelease, onRefresh, error }: {
-  board: LaunchBoard | null | undefined; name: string; nav: Nav; busy: boolean; onTell: (channel: string, state: string) => void; onRelease: () => void; onRefresh: () => Promise<void>; error: string;
+function ProductScreen({ board, name, nav, busy, onTell, onRelease, onReleaseTo, onChannel, onRefresh, error }: {
+  board: LaunchBoard | null | undefined; name: string; nav: Nav; busy: boolean;
+  onTell: (channel: string, state: string) => void; onRelease: () => void;
+  onReleaseTo: (releaseTo: string[]) => void; onChannel: (op: 'add' | 'remove' | 'ids', channel: string, ids: Record<string, string>) => void;
+  onRefresh: () => Promise<void>; error: string;
 }) {
   const { t } = useLook();
   const [said, setSaid] = useState<Record<string, string>>({});
+  const [to, setTo] = useState<string[] | null>(null);
+  const [ids, setIds] = useState<Record<string, Record<string, string>>>({});
+  const [adding, setAdding] = useState('');
   const r = board?.rows.find((x) => x.name === name);
+  const planned = r?.plan ?? [];
+  const chosen = to ?? r?.releaseTo ?? [];
+  const rest = (board?.all ?? []).filter((c) => !planned.some((p) => p.id === c.id));
+  const add = adding || rest[0]?.id || '';
+  const fields = board?.fields ?? {};
+  const idFields = (channel: string) => Object.entries(fields[channel] ?? {});
+  const saidIds = (channel: string, key: string, was: string) => ids[channel]?.[key] ?? was;
   return (
     <Page title={name} note="Its channels, readiness and history" onBack={nav.back} onRefresh={onRefresh} error={error} loading={!board}>
       {board && !r ? <Txt color={t.ink2}>That product is not in the launch plan.</Txt> : null}
@@ -78,6 +96,17 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onRefresh, e
         <>
           {r.note ? <Txt size={14} color={t.ink2}>{r.note}</Txt> : null}
           <Txt size={14} color={r.next?.waits === 'you' ? t.warn : t.ink2}>{r.next ? `Next: ${r.next.text}. Waits for ${r.next.waits}.` : 'Nothing waits'}</Txt>
+          <Label>Release to</Label>
+          {planned.length ? (
+            <Group>
+              {planned.map((c, index) => (
+                <Row key={c.id} title={c.name} last={index === planned.length - 1}
+                  right={<Toggle value={chosen.includes(c.id)} label={c.name} onChange={(next) => setTo(next ? [...chosen, c.id] : chosen.filter((id) => id !== c.id))} />} />
+              ))}
+            </Group>
+          ) : <Txt size={13} color={t.ink2}>No channels yet: add one below, then say where its release goes.</Txt>}
+          <Txt size={13} color={t.ink2}>Nothing is sent or published by choosing: this only says where the next release may go. Any send still asks you on a card.</Txt>
+          <Button label="Save where it goes" busy={busy} disabled={busy} onPress={() => onReleaseTo(chosen)} />
           {r.canRelease ? (
             <>
               <Label>Release</Label>
@@ -92,26 +121,49 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onRefresh, e
             </>
           ) : null}
           <Label>Channels</Label>
-          {board?.channels.filter((c) => r.cells[c.id]).map((c) => {
-            const cell = r.cells[c.id] as LaunchCell;
+          {planned.map((c) => {
+            const cell = r.cells[c.id];
+            const tone = cell ? toneOf(cell, t) : t.ink3;
             return (
               <View key={c.id} style={[styles.card, { backgroundColor: t.card, borderColor: t.line }]}>
                 <View style={styles.channel}>
                   <Txt size={15} weight={700} style={styles.channelName}>{c.name}</Txt>
-                  <Tag text={cell.state} color={toneOf(cell, t)} />
+                  <Tag text={cell ? cell.state : 'Not in this release'} color={tone} />
                 </View>
-                <Txt size={12} color={t.ink3}>{[HOW[cell.how], when(cell.checkedAt), cell.by ? `by ${cell.by}` : ''].filter(Boolean).join(', ')}</Txt>
-                {cell.detail ? <Txt size={13} color={t.ink2}>{cell.detail}</Txt> : null}
-                {cell.next ? <Txt size={13} color={t.ink2}>{`Next: ${cell.next}`}</Txt> : null}
-                {cell.how !== 'read' ? (
+                {cell ? (
                   <>
-                    <Field label="Where it stands now" value={said[c.id] ?? ''} onChangeText={(v) => setSaid((s) => ({ ...s, [c.id]: v }))} maxLength={200} placeholder="Like: In QA since Monday" />
-                    <Button label="Save" kind="quiet" busy={busy} disabled={busy || !(said[c.id] ?? '').trim()} onPress={() => { onTell(c.id, (said[c.id] ?? '').trim()); setSaid((s) => ({ ...s, [c.id]: '' })); }} />
+                    <Txt size={12} color={t.ink3}>{[HOW[cell.how], when(cell.checkedAt), cell.by ? `by ${cell.by}` : ''].filter(Boolean).join(', ')}</Txt>
+                    {cell.detail ? <Txt size={13} color={t.ink2}>{cell.detail}</Txt> : null}
+                    {cell.next ? <Txt size={13} color={t.ink2}>{`Next: ${cell.next}`}</Txt> : null}
+                    {cell.how !== 'read' ? (
+                      <>
+                        <Field label="Where it stands now" value={said[c.id] ?? ''} onChangeText={(v) => setSaid((s) => ({ ...s, [c.id]: v }))} maxLength={200} placeholder="Like: In QA since Monday" />
+                        <Button label="Save" kind="quiet" busy={busy} disabled={busy || !(said[c.id] ?? '').trim()} onPress={() => { onTell(c.id, (said[c.id] ?? '').trim()); setSaid((s) => ({ ...s, [c.id]: '' })); }} />
+                      </>
+                    ) : null}
                   </>
                 ) : null}
+                {c.problem ? <Txt size={13} color={t.bad}>{c.problem}</Txt> : null}
+                {idFields(c.id).map(([key, field]) => (
+                  <Field key={key} label={field.label} value={saidIds(c.id, key, c.ids[key] ?? '')} maxLength={200} placeholder={field.hint}
+                    onChangeText={(v) => setIds((s) => ({ ...s, [c.id]: { ...(s[c.id] ?? {}), [key]: v } }))} />
+                ))}
+                {idFields(c.id).length ? <Button label="Save ids" kind="quiet" busy={busy} disabled={busy} onPress={() => onChannel('ids', c.id, Object.fromEntries(idFields(c.id).map(([key]) => [key, saidIds(c.id, key, c.ids[key] ?? '')])))} /> : null}
+                <Button label={`Take ${c.name} off`} kind="quiet" busy={busy} disabled={busy} onPress={() => onChannel('remove', c.id, {})} />
               </View>
             );
           })}
+          {rest.length ? (
+            <>
+              <Label>Add a channel</Label>
+              <Chips value={add} options={rest} onChange={setAdding} />
+              {idFields(add).map(([key, field]) => (
+                <Field key={key} label={field.label} value={ids[add]?.[key] ?? ''} maxLength={200} placeholder={field.hint}
+                  onChangeText={(v) => setIds((s) => ({ ...s, [add]: { ...(s[add] ?? {}), [key]: v } }))} />
+              ))}
+              <Button label="Add the channel" busy={busy} disabled={busy || !add} onPress={() => onChannel('add', add, Object.fromEntries(idFields(add).map(([key]) => [key, ids[add]?.[key] ?? ''])))} />
+            </>
+          ) : null}
           <Label>Ready for its next release</Label>
           <Group>
             {r.readiness.map((i, index) => (

@@ -5,6 +5,7 @@
  */
 import { Refused, createCard, createJob, note } from './write.mjs'
 import { careIn, parseCare, withCare } from '../lib/goal.mjs'
+import { kindOf, mixSettings, refusable, workKey } from '../lib/work-mix.mjs'
 
 /** The limits, per creator and per hour. */
 export const GUARD = { jobsPerHour: 20, runsPerHour: 30 }
@@ -121,4 +122,83 @@ export function keepCare(before, after, actor, careBy = null) {
 export function careHold(store, job) {
   if (job.conversationAgentId || careLevel(store, job.projectId) !== 'frozen') return ''
   return 'The project is frozen (CARE: frozen): nothing runs on it until the owner changes that.'
+}
+
+/**
+ * The mix guard (the owner, 9 Dec 2026: "500 tasks out of 700 being overhead etc is unacceptable, maybe 10% tasks can be
+ * like that but most should be project real work"). lib/work-mix.mjs says what each job is; here every bot and script
+ * is held to it, whatever made the job, so no new timer or loop can fill the crew's days with its own upkeep again:
+ *   upkeep  refused while the crew's own upkeep is at its share of the jobs opened in the window (10% unless the yard says);
+ *   repeat  the same work (lib/work-mix.mjs workKey) opened `repeatLimit` times in the window is not opened again: a loop
+ *           that reopens what did not work (one idea's test was "written" 20 times in a week) stops at the limit;
+ *   hunt    looking for new work is held to the yard's own number a day, when it sets one.
+ * The owner and the engine are never refused, nor critical work, nor the steps that land finished work in main. A
+ * refusal is a 429 the opener reads, like the runaway guard's; it is noted once a day per opener, with no card.
+ */
+// The engine started by the service reads the yard's file (useMixFile), at most once a minute; an engine that was not
+// told (a test's store) holds nothing back, as a yard with no settings.
+let mixFile = null
+let mixCache = { at: 0, settings: null }
+const settingsNow = (now) => {
+  if (!mixCache.settings || now - mixCache.at > 60_000) mixCache = { at: now, settings: mixFile ? mixSettings(mixFile) : mixSettings('') }
+  return mixCache.settings
+}
+/** Read the yard's `work-mix.json` (the service's engine does, at its start). */
+export function useMixFile(file) { mixFile = file || null; mixCache = { at: 0, settings: null } }
+/** For tests: settings to use instead of a file (null goes back to the file, if one was named). */
+export function setMixSettings(settings) { mixCache = settings ? { at: Infinity, settings } : { at: 0, settings: null } }
+
+const MIX_ROWS = "SELECT id, identifier, title, project_id AS projectId, parent_id AS parentId, created_at AS createdAt FROM jobs WHERE created_at >= ? AND conversation_agent_id IS NULL AND hidden_at IS NULL"
+
+/** The kinds of the jobs opened since `since`, with the store looked in for the jobs they name. */
+export function mixRows(store, since, settings) {
+  const rows = store.rows(MIX_ROWS, since)
+  const byRef = new Map(rows.map((r) => [r.identifier, r]))
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const pick = 'SELECT id, identifier, title, project_id AS projectId, parent_id AS parentId FROM jobs WHERE '
+  const lookup = (ref) => byRef.get(ref) || store.row(`${pick}identifier = ?`, ref) || null
+  const parent = (id) => byId.get(id) || store.row(`${pick}id = ?`, id) || null
+  const projects = store.rows('SELECT name FROM projects WHERE archived_at IS NULL').map((r) => r.name)
+  return { rows, kind: (job) => kindOf(job, { lookup, parent, settings, projects }) }
+}
+
+/** Why the mix refuses this new job, or '' when it may be made. */
+export function mixRefusal(store, body, who, now, settings = settingsNow(now)) {
+  if (!who || !refusable(body)) return ''
+  const since = iso(now - settings.days * 86_400_000)
+  const { rows, kind } = mixRows(store, since, settings)
+  const mine = kind(body)
+  if (settings.repeatLimit > 0) {
+    const key = workKey(body.title)
+    const again = key ? rows.filter((r) => workKey(r.title) === key).length : 0
+    if (again >= settings.repeatLimit) {
+      return `Repeat guard: "${String(body.title).slice(0, 120)}" is the same work as ${again} jobs opened in the last ${settings.days} days; `
+        + 'it is not opened again. Find why it does not finish, and fix that instead.'
+    }
+  }
+  if (mine === 'hunt' && settings.huntPerDay > 0) {
+    const day = iso(now - 86_400_000)
+    const today = rows.filter((r) => r.createdAt >= day && kind(r) === 'hunt').length
+    if (today >= settings.huntPerDay) return `Mix guard: ${today} jobs looking for new work were opened in the last day; the yard allows ${settings.huntPerDay}.`
+  }
+  if (mine === 'upkeep') {
+    const upkeep = rows.filter((r) => kind(r) === 'upkeep').length
+    const share = (upkeep + 1) / (rows.length + 1)
+    if (rows.length + 1 >= settings.minJobs && share > settings.upkeepShare) {
+      return `Mix guard: the crew's own upkeep would be ${Math.round(share * 100)}% of the ${rows.length + 1} jobs opened in the last `
+        + `${settings.days} days; at most ${Math.round(settings.upkeepShare * 100)}% may be. Project work goes first: this job was not made. `
+        + 'Put it in a project\'s own job if it is that project\'s work.'
+    }
+  }
+  return ''
+}
+
+/** Refuse a new job the mix keeps out (429, like the runaway guard), noted once a day per opener. */
+export function guardMix(store, body, actor, now) {
+  const who = creatorOf({ agent: actor?.agent, user: actor?.user, description: body.description })
+  const why = mixRefusal(store, body, who, now)
+  if (!why) return
+  const key = `mix:${who}@${iso(now).slice(0, 10)}`
+  if (!store.row("SELECT id FROM activity WHERE entity_type = 'guard' AND entity_id = ?", key)) note(store, 'guard.mix', { type: 'guard', id: key }, ENGINE, { why }, now)
+  throw new Refused(429, why)
 }
