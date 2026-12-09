@@ -1675,7 +1675,7 @@ setView(view) {
 
   // ── work in hand, and calling it off ─────────────────────────────────────────────
 
-  _lines(all, none = 'No open jobs. Tell a bot what to do: click it on the map.') {
+  _lines(all, none = 'No open jobs. Give the crew one with New job, or click a bot in the yard and tell it what to do.') {
     const m = this.view.manager
     const known = new Set(m.lines.map((l) => l.id))
     for (const id of this._cleared) if (!known.has(id)) this._cleared.delete(id)

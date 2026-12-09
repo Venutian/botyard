@@ -261,6 +261,7 @@
   box-shadow: var(--shadow-2);
 }
 .studio-crew::-webkit-scrollbar { display: none; }
+.studio-crew:empty { display: none; }
 .hud.map-home .studio-crew, .hud.sheet-full .studio-crew { display: none; }
 .hud:is(.sheet-open, .studio-chatting) .studio-crew .mate { padding: 4px; }
 .hud:is(.sheet-open, .studio-chatting) .studio-crew .mate .text { display: none; }
