@@ -243,13 +243,17 @@
 .hud .pics .view-img { display: block; width: 96px; height: 72px; border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; background: var(--sunk); }
 .hud .pics .view-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-/* ── a popover: a small sheet under the button that opened it ────────────────────── */
+/* ── a popover: a small sheet under the button that opened it ──────────────────────
+ * The box clips and an inner box scrolls: a box that scrolls by itself over the yard's canvas can leave
+ * the canvas undrawn under what it has scrolled out of sight. */
 .hud .pop, .hud .usage-pop {
   position: absolute;
   z-index: 20;
   width: min(380px, calc(100% - 24px));
   max-height: min(70vh, 640px);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-3);
@@ -257,6 +261,7 @@
   box-shadow: var(--shadow-3);
   pointer-events: auto;
 }
+.hud :is(.pop, .usage-pop) > .pop-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .hud :is(.pop, .usage-pop)[hidden] { display: none; }
 
 /* ── a table in a narrow column: each row becomes a small card ────────────────────

@@ -320,8 +320,8 @@ const TEMPLATE = `
   </div>
 </header>
 <div class="ld-layer" data-part="load-layer"></div>
-<div class="usage-pop panel" id="usage-pop" role="dialog" aria-label="Usage of each AI" hidden></div>
-<div class="usage-pop running-pop panel" id="running-pop" role="dialog" aria-label="What runs on this PC now" hidden></div>
+<div class="usage-pop panel" id="usage-pop" role="dialog" aria-label="Usage of each AI" hidden><div class="pop-scroll"></div></div>
+<div class="usage-pop running-pop panel" id="running-pop" role="dialog" aria-label="What runs on this PC now" hidden><div class="pop-scroll"></div></div>
 <nav class="studio-dock panel" aria-label="Pages"></nav>
 <main class="studio-manager" aria-label="Home" hidden></main>
 <div class="studio-scrim" data-act="scrim" aria-hidden="true"></div>
@@ -1312,13 +1312,13 @@ setView(view) {
     pop.hidden = false
     this._placeUsage()
     button.setAttribute('aria-expanded', 'true')
-    if (!pop.innerHTML) pop.innerHTML = '<p class="u-empty">Reading what each AI has used…</p>'
+    if (!pop.firstElementChild.innerHTML) pop.firstElementChild.innerHTML = '<p class="u-empty">Reading what each AI has used…</p>'
     const seq = (this._usageSeq = (this._usageSeq || 0) + 1)
     try {
       const data = await call('/api/studio/usage')
-      if (seq === this._usageSeq && this.usageOpen) pop.innerHTML = usageHtml(data)
+      if (seq === this._usageSeq && this.usageOpen) pop.firstElementChild.innerHTML = usageHtml(data)
     } catch (err) {
-      if (seq === this._usageSeq && this.usageOpen) pop.innerHTML = `<p class="u-empty">${esc(err.message || 'The usage could not be read')}</p>`
+      if (seq === this._usageSeq && this.usageOpen) pop.firstElementChild.innerHTML = `<p class="u-empty">${esc(err.message || 'The usage could not be read')}</p>`
     }
   }
 
@@ -1340,9 +1340,9 @@ setView(view) {
       const data = await call('/api/studio/running')
       const chip = this.top.querySelector('[data-part="run-chip"]')
       if (chip) { chip.textContent = chipText(data) || 'PC'; chip.dataset.level = chipLevel(data) }
-      if (this.runningOpen) { const html = runningHtml(data); if (html !== this._runningHtml) this._runningPop.innerHTML = this._runningHtml = html }
+      if (this.runningOpen) { const html = runningHtml(data); if (html !== this._runningHtml) this._runningPop.firstElementChild.innerHTML = this._runningHtml = html }
     } catch (err) {
-      if (this.runningOpen && !this._runningHtml) this._runningPop.innerHTML = `<p class="u-empty">${esc(err.message || 'What runs could not be read')}</p>`
+      if (this.runningOpen && !this._runningHtml) this._runningPop.firstElementChild.innerHTML = `<p class="u-empty">${esc(err.message || 'What runs could not be read')}</p>`
     } finally { this._runningBusy = false }
   }
 
@@ -1352,7 +1352,7 @@ setView(view) {
     pop.hidden = false
     this._placeRunning()
     this.top.querySelector('.run-btn').setAttribute('aria-expanded', 'true')
-    if (!pop.innerHTML) pop.innerHTML = runningHtml(null)
+    if (!pop.firstElementChild.innerHTML) pop.firstElementChild.innerHTML = runningHtml(null)
     this._readRunning()
     clearInterval(this._runningFast)
     this._runningFast = setInterval(() => (this.runningOpen ? this._readRunning() : clearInterval(this._runningFast)), 5_000)
