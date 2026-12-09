@@ -1,205 +1,170 @@
 #!/usr/bin/env node
 /**
- * Botyard status reader for the Status page.
- * Reads the project's DONE WHEN and measures progress.
+ * Botyard's goal reader for the Status page (docs/status.md, "Writing a reader").
+ *
+ *   node .botyard/status.mjs --project "Botyard" --done-when "TEXT"
+ *
+ * The DONE WHEN text is passed in by the page; the parts below are Botyard's, so every one is read whatever the text.
+ * Prints one JSON object and exits 0 when the read finished. It runs no test suite and no build: every figure is
+ * counted from this repository's files or from a report file the crew already keeps. A part it cannot read is
+ * listed as "not measured" with the reason, and the percent counts only the parts it measured.
+ *
+ * Botyard's DONE WHEN, part by part, and where each part is read:
+ *   1. The studio test suite passes on main. Its documented command (`npm test` in studio/) builds the map first
+ *      and runs every file in studio/test: far past the 20 second limit, so it is not run here. No report of it on main is kept,
+ *      so the part is "not measured" until one is.
+ *   2. The crew test suite passes on main. The nightly crew watch (crew/own/crew-watch.py) runs this repository's
+ *      crew suite on a fresh worktree of main every night and writes the failures in crew-watch.json, signal
+ *      `tests_red`, one line "botyard: <test>" each. A listed failure means not met. No failure is not proof of a
+ *      pass (the file does not say which repos were run), so then the part is not measured. A report older than two
+ *      days is not used.
+ *   3. Every page has a phone view. The pages are the dock of the PC page (`const DOCK` in studio/src/ui/studio.js);
+ *      a phone view is a screen the phone app draws (`route.name === '...'` in App.tsx, or a bottom tab). Three
+ *      pages go by another name on the phone (PHONE_NAME below); a page with no screen of its name has none.
+ *   4. Crew watch 0 critical faults for 7 days. A critical fault is a signal the nightly watch found over its
+ *      threshold and wanted fixed: each is a fix record in crew-watch-state.json (topic and date) or, for the last
+ *      night, a topic in crew-watch.json `tonight` (fixed or skipped). Any of them in the last 7 days means not
+ *      met. Zero cannot be proven: the watch keeps no record of a clean night, so then the part is not measured.
  */
 
-import { spawnSync } from 'node:child_process';
-import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const REPO_ROOT = join(__dirname, '..');
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
+const DAY_MS = 24 * 3600 * 1000
+/** A nightly report older than this is not taken as the state of main. */
+const FRESH_MS = 2 * DAY_MS
+const WATCH_DAYS = 7
+/** A PC page whose phone screen has another name. Anything not here must have a phone screen of its own name. */
+const PHONE_NAME = { attention: 'home', work: 'jobs', chats: 'chat' }
 
-function parseArgs() {
-  const args = process.argv.slice(2);
-  const result = { project: '', doneWhen: '' };
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--project' && i + 1 < args.length) result.project = args[++i];
-    else if (args[i] === '--done-when' && i + 1 < args.length) result.doneWhen = args[++i];
-  }
-  return result;
+const argOf = (name) => {
+  const at = process.argv.indexOf(name)
+  return at > 0 && at + 1 < process.argv.length ? process.argv[at + 1] : ''
 }
 
-function runCommand(cmd, args, options = {}) {
-  const result = spawnSync(cmd, args, { ...options, encoding: 'utf8', timeout: 15000 });
-  return { code: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
-}
+/** Where the crew keeps its state files: $BOTYARD_HOME/crew, the same rule as crew/botyard_home.py. */
+const crewDir = () => join((process.env.BOTYARD_HOME || '').trim() || join(process.env.HOME || '', '.botyard'), 'crew')
 
-function countRootTests() {
-  const testCmd = 'npm test 2>&1';
-  const result = runCommand('bash', ['-c', `cd "${REPO_ROOT}" && ${testCmd}`], { cwd: REPO_ROOT });
-  const lines = result.stdout.split('\n').filter(l => l.trim());
-  let pass = 0, fail = 0;
-  for (const line of lines) {
-    if (line.includes('pass') || line.includes('ok')) pass++;
-    else if (line.includes('fail') || line.includes('FAIL')) fail++;
-  }
-  if (result.code === 0 && pass === 0) pass = 1;
-  return { total: pass + fail, passed: pass, failed: fail, output: result.stdout, code: result.code };
-}
-
-function countStudioTests() {
-  const studioDir = join(REPO_ROOT, 'studio');
-  const testCmd = 'node --test "test/**/*.test.mjs"';
-  const result = runCommand('bash', ['-c', `cd "${studioDir}" && ${testCmd}`], { cwd: studioDir, timeout: 30000 });
-  const lines = result.stdout.split('\n').filter(l => l.trim());
-  let pass = 0, fail = 0;
-  for (const line of lines) {
-    if (line.includes('pass') || /^\s*\d+\s+passing/.test(line)) pass++;
-    else if (line.includes('fail') || /^\s*\d+\s+failing/.test(line)) fail++;
-  }
-  return { total: pass + fail, passed: pass, failed: fail, output: result.stdout, code: result.code };
-}
-
-function countCrewTests() {
-  const crewDir = join(REPO_ROOT, 'crew');
-  const testCmd = 'timeout 30 python3 -m pytest tests/ -x -q 2>&1';
-  const result = runCommand('bash', ['-c', testCmd], { cwd: crewDir, timeout: 35000 });
-  let pass = 0, fail = 0;
-  const match = result.stdout.match(/(\d+)\s+passed/);
-  if (match) pass = parseInt(match[1], 10);
-  const matchFail = result.stdout.match(/(\d+)\s+failed/);
-  if (matchFail) fail = parseInt(matchFail[1], 10);
-  return { total: pass + fail, passed: pass, failed: fail, output: result.stdout, code: result.code };
-}
-
-function countPagesAndPhoneViews() {
-  const homeDir = process.env.HOME || process.env.USERPROFILE || '';
-  const pagesDir = join(homeDir, '.botyard', 'pages');
-  if (!existsSync(pagesDir)) return { pages: 0, phoneViews: 0, measured: true };
-  let pages = 0, phoneViews = 0;
+const readText = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null)
+const readJson = (file) => {
+  const text = readText(file)
+  if (text === null) return { missing: true }
   try {
-    const entries = readdirSync(pagesDir).filter(e => !e.startsWith('.'));
-    for (const entry of entries) {
-      const entryPath = join(pagesDir, entry);
-      if (!statSync(entryPath).isDirectory()) continue;
-      const pageJson = join(entryPath, 'page.json');
-      if (!existsSync(pageJson)) continue;
-      pages++;
-      try {
-        const manifest = JSON.parse(readFileSync(pageJson, 'utf8'));
-        if (manifest.phone === true && manifest.status !== true) phoneViews++;
-      } catch {}
-    }
-  } catch {}
-  return { pages, phoneViews, measured: true };
-}
-
-function readCareWatchState() {
-  const homeDir = process.env.HOME || process.env.USERPROFILE || '';
-  const stateFile = join(homeDir, '.botyard', 'crew', 'care-watch.json');
-  if (!existsSync(stateFile)) return { measured: false, reason: 'care-watch.json not found' };
-  try {
-    const data = JSON.parse(readFileSync(stateFile, 'utf8'));
-    const faults = data.faults || [];
-    const criticalFaults = faults.filter(f => !f.includes('accumulating') && !f.includes('job(s) were opened'));
-    return { measured: true, faults: faults.length, criticalFaults: criticalFaults.length, faultDetails: faults };
+    return { data: JSON.parse(text) }
   } catch (e) {
-    return { measured: false, reason: `failed to parse: ${e.message}` };
+    return { bad: e.message }
+  }
+}
+/** The local date, the way the crew watch dates its records. */
+const dayOf = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60e3).toISOString().slice(0, 10)
+const hoursAgo = (ms, now) => Math.round((now - ms) / 3600e3)
+
+/** Each part returns { part, measured, met, text, number } or { part, measured: false, why }. */
+
+function studioSuite() {
+  const tests = join(REPO, 'studio', 'test')
+  const files = existsSync(tests) ? readdirSync(tests, { recursive: true }).filter((f) => String(f).endsWith('.test.mjs')).length : 0
+  return {
+    part: 'Studio test suite passes on main',
+    measured: false,
+    why: `its command (npm test in studio/) builds the map and runs ${files} test files, past the 20 s limit, and no report of it on main is kept`,
   }
 }
 
-function extractDoneWhenItems(doneWhen) {
-  const text = doneWhen.replace(/^DONE WHEN:\s*/i, '');
-  const items = [];
-  let current = '';
-  let parenDepth = 0;
-  for (const char of text) {
-    if (char === '(') parenDepth++;
-    else if (char === ')') parenDepth--;
-    else if (char === ',' && parenDepth === 0) {
-      items.push(current.trim());
-      current = '';
-      continue;
-    }
-    current += char;
-  }
-  if (current.trim()) items.push(current.trim());
-  return items;
+function crewSuite(now) {
+  const part = 'Crew test suite passes on main'
+  const file = join(crewDir(), 'crew-watch.json')
+  const read = readJson(file)
+  if (read.missing) return { part, measured: false, why: 'crew-watch.json, the nightly run of it on main, is not there' }
+  if (read.bad) return { part, measured: false, why: `crew-watch.json cannot be read: ${read.bad}` }
+  const watch = read.data
+  const signal = (watch.signals || []).find((s) => s.id === 'tests_red')
+  const at = Number(watch.at) * 1000
+  if (!signal || !Number.isFinite(at)) return { part, measured: false, why: 'crew-watch.json has no tests_red signal' }
+  if (/not run/i.test(signal.detail || '')) return { part, measured: false, why: `the last crew watch did not run the suites (${signal.detail})` }
+  if (now - at > FRESH_MS) return { part, measured: false, why: `the last nightly run is ${hoursAgo(at, now)} h old` }
+  const failing = (signal.evidence || []).filter((line) => String(line).startsWith('botyard:'))
+  const when = `nightly crew watch on main, ${dayOf(at)}`
+  if (failing.length) return { part, measured: true, met: false, text: `crew tests failing on main (${when})`, number: failing.length }
+  // No failure of this repo is listed. That is not proof of a green suite: crew-watch.json does not say which repos
+  // it ran (it skips one past its 30 minute budget, and a worktree it cannot make reads as no failures), and it
+  // lists at most eight failures over all repos.
+  return { part, measured: false, why: `the ${when} lists no failure of this repo, but it does not record which repos it ran, so a pass cannot be told from a skipped run` }
 }
 
-async function main() {
-  const { project, doneWhen } = parseArgs();
-  if (!project || !doneWhen) {
-    console.error('Usage: node status.mjs --project "NAME" --done-when "TEXT"');
-    process.exit(1);
+function phoneViews() {
+  const part = 'Every page has a phone view'
+  const pc = readText(join(REPO, 'studio', 'src', 'ui', 'studio.js'))
+  const app = readText(join(REPO, 'App.tsx'))
+  if (pc === null || app === null) return { part, measured: false, why: 'studio/src/ui/studio.js or App.tsx is not in the repo' }
+  const dock = pc.match(/const DOCK = \[([\s\S]*?)\n\]/)
+  const pages = dock ? [...dock[1].matchAll(/\{\s*id:\s*'([^']+)'/g)].map((m) => m[1]) : []
+  if (!pages.length) return { part, measured: false, why: 'the dock list (const DOCK) was not found in studio/src/ui/studio.js' }
+  const screens = new Set([...app.matchAll(/route\.name === '([^']+)'/g)].map((m) => m[1]))
+  const tabs = app.match(/export type Tab = ([^;]+);/) || readText(join(REPO, 'src', 'crew.ts'))?.match(/export type Tab = ([^;]+);/)
+  for (const m of (tabs?.[1] || '').matchAll(/'([^']+)'/g)) screens.add(m[1])
+  if (!screens.size) return { part, measured: false, why: 'no phone screens were found in App.tsx' }
+  const missing = pages.filter((p) => !screens.has(PHONE_NAME[p] || p))
+  const how = `${pages.length - missing.length} of ${pages.length} PC pages have a phone screen`
+  if (!missing.length) return { part, measured: true, met: true, text: how }
+  return { part, measured: true, met: false, text: `PC pages with no phone screen: ${missing.join(', ')} (${how})`, number: missing.length }
+}
+
+function crewWatch(now) {
+  const part = 'Crew watch 0 critical faults for 7 days'
+  const state = readJson(join(crewDir(), 'crew-watch-state.json'))
+  const watch = readJson(join(crewDir(), 'crew-watch.json'))
+  if (state.missing && watch.missing) return { part, measured: false, why: 'the crew watch state files (crew-watch-state.json, crew-watch.json) are not there' }
+  if (state.bad || watch.bad) return { part, measured: false, why: `a crew watch file cannot be read: ${state.bad || watch.bad}` }
+  const since = dayOf(now - (WATCH_DAYS - 1) * DAY_MS)
+  const faults = new Map()
+  for (const fix of state.data?.fixes || []) {
+    if (fix.date >= since) faults.set(`${fix.date} ${fix.topic}`, fix.date)
   }
-
-  const items = extractDoneWhenItems(doneWhen);
-  const done = [];
-  const left = [];
-  let measuredCount = 0;
-  let passedCount = 0;
-
-  // Item 1: Studio test suite and crew test suite pass on main
-  if (items.some(i => i.toLowerCase().includes('studio test') && i.toLowerCase().includes('crew test'))) {
-    measuredCount++;
-    const rootResult = countRootTests();
-    const crewResult = countCrewTests();
-    
-    const rootPassed = rootResult.code === 0;
-    const crewPassed = crewResult.code === 0;
-    const totalFailed = (rootResult.failed || 0) + (crewResult.failed || 0);
-    
-    if (rootPassed && crewPassed) {
-      passedCount++;
-      done.push('Root and crew test suites pass');
-    } else {
-      left.push({ what: 'test suites not passing', number: totalFailed || 1 });
-    }
+  const tonight = watch.data?.tonight
+  const night = watch.data?.date
+  if (tonight && night >= since) {
+    for (const topic of [...(tonight.fixes || []), ...(tonight.skipped || []).map((s) => (Array.isArray(s) ? s[0] : s))]) faults.set(`${night} ${topic}`, night)
   }
-
-  // Item 2: Every page has a phone view
-  if (items.some(i => i.toLowerCase().includes('page') && i.toLowerCase().includes('phone view'))) {
-    measuredCount++;
-    const pageResult = countPagesAndPhoneViews();
-    if (pageResult.pages === 0) {
-      done.push('No own pages configured (0/0 have phone views)');
-      passedCount++;
-    } else if (pageResult.phoneViews === pageResult.pages) {
-      done.push(`All ${pageResult.pages} own page(s) have phone views`);
-      passedCount++;
-    } else {
-      left.push({ what: 'own pages without phone views', number: pageResult.pages - pageResult.phoneViews });
-    }
+  if (!faults.size) {
+    return { part, measured: false, why: 'no critical fault is on record since ' + since + ', but the watch keeps no record of a clean night, so 7 clean nights cannot be shown' }
   }
+  const nights = new Set(faults.values()).size
+  return { part, measured: true, met: false, text: `crew watch critical faults since ${since} (on ${nights} of the last ${WATCH_DAYS} nights)`, number: faults.size }
+}
 
-  // Item 3: Crew watch 0 critical faults for 7 days
-  if (items.some(i => i.toLowerCase().includes('crew watch') && i.toLowerCase().includes('critical fault'))) {
-    measuredCount++;
-    const watchResult = readCareWatchState();
-    if (!watchResult.measured) {
-      left.push({ what: 'crew watch state not measured', number: 0 });
-    } else if (watchResult.criticalFaults === 0) {
-      done.push('Crew watch has 0 critical faults');
-      passedCount++;
-    } else {
-      left.push({ what: 'crew watch critical faults', number: watchResult.criticalFaults });
-    }
+function main() {
+  const project = argOf('--project')
+  if (!project) {
+    console.error('Usage: node .botyard/status.mjs --project "NAME" --done-when "TEXT"')
+    process.exit(2)
   }
-
-  const percent = measuredCount > 0 ? Math.round((passedCount / measuredCount) * 100) : 0;
-  const percentHow = `${passedCount} of ${measuredCount} DONE WHEN items met`;
-
-  const output = {
+  const now = Date.now()
+  const parts = [studioSuite(), crewSuite(now), phoneViews(), crewWatch(now)]
+  const measured = parts.filter((p) => p.measured)
+  const met = measured.filter((p) => p.met)
+  const notMet = measured.filter((p) => !p.met)
+  const unread = parts.filter((p) => !p.measured)
+  const percent = measured.length ? Math.round((100 * met.length) / measured.length) : null
+  const out = {
     project,
-    headline: left.length > 0 ? `${left.map(l => l.number).reduce((a,b)=>a+b,0)} of ${measuredCount} DONE WHEN items not met` : `${measuredCount} of ${measuredCount} DONE WHEN items met`,
-    done,
-    left,
+    headline: measured.length
+      ? `${met.length} of ${measured.length} measured DONE WHEN parts met, ${unread.length} not measured`
+      : 'No DONE WHEN part could be measured',
+    done: met.map((p) => p.text),
+    left: [
+      ...notMet.map((p) => ({ what: p.text, number: p.number })),
+      ...unread.map((p) => ({ what: `${p.part}: ${p.why}`, number: 'not measured' })),
+    ],
     percent,
-    percentHow,
-    nextStep: left.length > 0 ? `Fix ${left.map(l => l.what).join(', ')}` : 'All DONE WHEN items met',
-    waits: left.length > 0 ? 'crew' : 'none',
-    updated: new Date().toISOString()
-  };
-
-  console.log(JSON.stringify(output));
+    percentHow: `${met.length} of ${measured.length} measured parts met; ${unread.length} of ${parts.length} parts not measured and not counted`,
+    nextStep: notMet.length ? `Fix: ${notMet[0].text}` : unread.length ? `Make ${unread[0].part.toLowerCase()} measurable` : 'Every DONE WHEN part is met',
+    waits: notMet.length || unread.length ? 'crew' : 'nothing',
+    updated: new Date(now).toISOString(),
+  }
+  console.log(JSON.stringify(out))
 }
 
-main().catch(err => {
-  console.error(err);
-  process.exit(1);
-});
+main()

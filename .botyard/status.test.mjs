@@ -1,76 +1,161 @@
 /**
- * Test for .botyard/status.mjs
+ * Tests for .botyard/status.mjs, Botyard's goal reader. Each case builds a small repo and crew folder in a temporary
+ * folder, so every figure the reader prints can be checked against files the test wrote. Run:
+ *   node --test .botyard/status.test.mjs
  */
-import { describe, it, before } from 'node:test';
-import assert from 'node:assert';
-import { spawnSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const STATUS_SCRIPT = join(__dirname, 'status.mjs');
-
-function runStatusScript(project, doneWhen) {
-  const result = spawnSync('node', [STATUS_SCRIPT, '--project', project, '--done-when', doneWhen], {
-    encoding: 'utf8',
-    timeout: 25000,
-  });
-  return result;
+const HERE = dirname(fileURLToPath(import.meta.url))
+const READER = join(HERE, 'status.mjs')
+const DONE_WHEN = 'studio test suite and crew test suite pass on main (run their documented test commands, count), every page has a phone view (count pages versus phone views from the repo), crew watch 0 critical faults for 7 days (read the watch state file; not measured if absent)'
+const NOW_S = Date.now() / 1000
+const today = (daysBack = 0) => {
+  const ms = Date.now() - daysBack * 86400e3
+  return new Date(ms - new Date(ms).getTimezoneOffset() * 60e3).toISOString().slice(0, 10)
 }
 
-function parseOutput(stdout) {
-  try {
-    return JSON.parse(stdout.trim());
-  } catch {
-    return null;
-  }
+/** A repo with the reader in .botyard/, a dock of pages, phone screens, and a crew folder with the given files. */
+function yard({ dock = ['attention', 'work', 'status'], screens = ['jobs', 'status'], tabs = ['home', 'studio'], studioTests = 3, crew = {} } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'botyard-status-'))
+  const repo = join(root, 'repo')
+  mkdirSync(join(repo, '.botyard'), { recursive: true })
+  copyFileSync(READER, join(repo, '.botyard', 'status.mjs'))
+  mkdirSync(join(repo, 'studio', 'src', 'ui'), { recursive: true })
+  mkdirSync(join(repo, 'studio', 'test'), { recursive: true })
+  for (let i = 0; i < studioTests; i++) writeFileSync(join(repo, 'studio', 'test', `t${i}.test.mjs`), '')
+  writeFileSync(join(repo, 'studio', 'src', 'ui', 'studio.js'), `const DOCK = [\n${dock.map((id) => `  { id: '${id}', name: 'X' },`).join('\n')}\n]\n`)
+  writeFileSync(join(repo, 'App.tsx'), `export type Tab = ${tabs.map((t) => `'${t}'`).join(' | ')};\n${screens.map((s) => `{route.name === '${s}' ? <X /> : null}`).join('\n')}\n`)
+  const home = join(root, 'home')
+  mkdirSync(join(home, 'crew'), { recursive: true })
+  for (const [name, data] of Object.entries(crew)) writeFileSync(join(home, 'crew', name), typeof data === 'string' ? data : JSON.stringify(data))
+  return { root, repo, home }
 }
 
-const DONE_WHEN_TEXT = 'DONE WHEN: studio test suite and crew test suite pass on main (run their documented test commands, count), every page has a phone view (count pages versus phone views from the repo), crew watch 0 critical faults for 7 days (read the watch state file; not measured if absent)';
+function read(y, args = ['--project', 'Botyard', '--done-when', DONE_WHEN]) {
+  const started = Date.now()
+  const out = spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), ...args], {
+    cwd: y.repo, encoding: 'utf8', timeout: 20000, env: { ...process.env, BOTYARD_HOME: y.home },
+  })
+  rmSync(y.root, { recursive: true, force: true })
+  return { code: out.status, json: out.status === 0 ? JSON.parse(out.stdout) : null, ms: Date.now() - started, stderr: out.stderr }
+}
 
-let cachedResult = null;
-let cachedParsed = null;
+const watch = ({ at = NOW_S, evidence = [], detail = 'every suite is green on main', tonight = { fixes: [], skipped: [] }, date = today() } = {}) => ({
+  date, at, tonight, signals: [{ id: 'tests_red', value: evidence.length, over: evidence.length > 0, detail, evidence }],
+})
+const partOf = (json, words) => json.left.find((l) => l.what.includes(words))
 
-describe('Botyard status reader', () => {
-  before(() => {
-    cachedResult = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    cachedParsed = parseOutput(cachedResult.stdout);
-  });
+test('the real repo: exits 0 well inside 20 s with one JSON object in the documented shape', () => {
+  const started = Date.now()
+  const out = spawnSync(process.execPath, [READER, '--project', 'Botyard', '--done-when', 'x'], { cwd: join(HERE, '..'), encoding: 'utf8', timeout: 20000 })
+  assert.equal(out.status, 0, out.stderr)
+  assert.ok(Date.now() - started < 20000)
+  const json = JSON.parse(out.stdout)
+  for (const key of ['project', 'headline', 'done', 'left', 'percent', 'percentHow', 'nextStep', 'waits', 'updated']) assert.ok(key in json, key)
+  assert.equal(json.project, 'Botyard')
+  assert.ok(json.percent >= 0 && json.percent <= 100)
+  for (const l of json.left) assert.ok(typeof l.what === 'string' && 'number' in l)
+})
 
-  it('exits with code 0', () => {
-    assert.strictEqual(cachedResult.status, 0, `Expected exit code 0, got ${cachedResult.status}. stderr: ${cachedResult.stderr}`);
-  });
+test('no crew files: the watch and the crew suite are not measured, and the percent counts only the pages', () => {
+  const r = read(yard())
+  assert.equal(r.code, 0)
+  assert.match(partOf(r.json, 'Crew watch').what, /not there/)
+  assert.equal(partOf(r.json, 'Crew watch').number, 'not measured')
+  assert.equal(partOf(r.json, 'Crew test suite').number, 'not measured')
+  assert.equal(r.json.percent, 100, 'the one measured part, the pages, is met')
+  assert.match(r.json.percentHow, /1 of 1 measured parts met; 3 of 4 parts not measured/)
+})
 
-  it('outputs valid JSON', () => {
-    assert.ok(cachedParsed, 'Output should be valid JSON');
-  });
+test('the studio suite is never counted as passing: it is not measured, with the file count read from studio/test', () => {
+  const r = read(yard({ studioTests: 7 }))
+  const studio = partOf(r.json, 'Studio test suite')
+  assert.equal(studio.number, 'not measured')
+  assert.match(studio.what, /runs 7 test files/)
+  assert.ok(!r.json.done.some((d) => /studio/i.test(d)))
+})
 
-  it('has all required fields', () => {
-    assert.ok(cachedParsed.project, 'Should have project field');
-    assert.ok(cachedParsed.headline, 'Should have headline field');
-    assert.ok(Array.isArray(cachedParsed.done), 'Should have done array');
-    assert.ok(Array.isArray(cachedParsed.left), 'Should have left array');
-    assert.ok(typeof cachedParsed.percent === 'number', 'Should have percent number');
-    assert.ok(cachedParsed.percentHow, 'Should have percentHow string');
-    assert.ok(cachedParsed.nextStep, 'Should have nextStep string');
-    assert.ok(cachedParsed.waits, 'Should have waits string');
-    assert.ok(cachedParsed.updated, 'Should have updated string');
-  });
+test('pages: a dock page with no phone screen of its name is counted as missing', () => {
+  const r = read(yard({ dock: ['attention', 'work', 'status', 'settings', 'tracks'], screens: ['jobs', 'status'] }))
+  const pages = partOf(r.json, 'phone screen')
+  assert.equal(pages.number, 2)
+  assert.match(pages.what, /settings, tracks \(3 of 5 PC pages/)
+})
 
-  it('percent is between 0 and 100', () => {
-    assert.ok(cachedParsed.percent >= 0 && cachedParsed.percent <= 100, `Percent should be 0-100, got ${cachedParsed.percent}`);
-  });
+test('pages: every dock page with a phone screen or tab is met', () => {
+  const r = read(yard({ dock: ['attention', 'work', 'chats', 'launch'], screens: ['jobs', 'chat', 'launch'] }))
+  assert.ok(r.json.done.includes('4 of 4 PC pages have a phone screen'))
+})
 
-  it('project name matches input', () => {
-    assert.strictEqual(cachedParsed.project, 'Botyard');
-  });
+test('pages: a repo without the dock list is not measured, never 0 of 0 met', () => {
+  const y = yard()
+  writeFileSync(join(y.repo, 'studio', 'src', 'ui', 'studio.js'), 'nothing here\n')
+  const r = read(y)
+  assert.equal(partOf(r.json, 'Every page has a phone view').number, 'not measured')
+  assert.equal(r.json.percent, null)
+})
 
-  it('runs consistently (two runs produce same percent)', () => {
-    const result1 = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    const result2 = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    const parsed1 = parseOutput(result1.stdout);
-    const parsed2 = parseOutput(result2.stdout);
-    assert.strictEqual(parsed1.percent, parsed2.percent, 'Percent should be consistent between runs');
-  });
-});
+test('crew suite: a failure of this repo on main is measured and not met; another repo\'s is not counted', () => {
+  const r = read(yard({ crew: { 'crew-watch.json': watch({ evidence: ['botyard: tests.test_a.A.test_x', 'studio-own: tests.test_b'] }) } }))
+  const crew = partOf(r.json, 'crew tests failing')
+  assert.equal(crew.number, 1)
+})
+
+test('crew suite: no failure listed is not proof of a pass, so it is not measured', () => {
+  const r = read(yard({ crew: { 'crew-watch.json': watch() } }))
+  assert.match(partOf(r.json, 'Crew test suite').what, /cannot be told from a skipped run/)
+  assert.ok(!r.json.done.some((d) => /crew test/i.test(d)))
+})
+
+test('crew suite: a report older than two days, or a night the watch skipped the tests, is not measured', () => {
+  const old = read(yard({ crew: { 'crew-watch.json': watch({ at: NOW_S - 3 * 86400, evidence: ['botyard: t'] }) } }))
+  assert.match(partOf(old.json, 'Crew test suite').what, /h old/)
+  const skipped = read(yard({ crew: { 'crew-watch.json': watch({ detail: 'not run this time (--no-tests)' }) } }))
+  assert.match(partOf(skipped.json, 'Crew test suite').what, /did not run the suites/)
+})
+
+test('crew watch: fix records in the last 7 days and the last night\'s faults are counted, older ones are not', () => {
+  const state = { fixes: [
+    { date: today(10), topic: 'blocked' },
+    { date: today(5), topic: 'landings' },
+    { date: today(2), topic: 'blocked' },
+    { date: today(0), topic: 'playbook' },
+    { date: today(0), topic: 'playbook', day: true },
+  ] }
+  const last = watch({ tonight: { fixes: ['playbook'], skipped: [['sandbox', 'over the 2-a-night cap']] } })
+  const r = read(yard({ crew: { 'crew-watch-state.json': state, 'crew-watch.json': last } }))
+  const faults = partOf(r.json, 'critical faults')
+  assert.equal(faults.number, 4, 'landings, blocked, playbook and sandbox; the 10-day-old record and the repeats are not counted')
+  assert.match(faults.what, /on 3 of the last 7 nights/)
+})
+
+test('crew watch: no fault on record is not proof of 7 clean nights, so it is not measured', () => {
+  const r = read(yard({ crew: { 'crew-watch-state.json': { fixes: [{ date: today(9), topic: 'blocked' }] }, 'crew-watch.json': watch() } }))
+  const part = partOf(r.json, 'Crew watch 0 critical faults')
+  assert.equal(part.number, 'not measured')
+  assert.match(part.what, /keeps no record of a clean night/)
+})
+
+test('a broken state file is not measured with the reason, and the read still finishes', () => {
+  const r = read(yard({ crew: { 'crew-watch-state.json': '{not json', 'crew-watch.json': '{"date":' } }))
+  assert.equal(r.code, 0)
+  assert.match(partOf(r.json, 'Crew watch').what, /cannot be read/)
+  assert.match(partOf(r.json, 'Crew test suite').what, /cannot be read/)
+})
+
+test('two reads of the same files print the same figures', () => {
+  const crew = { 'crew-watch-state.json': { fixes: [{ date: today(1), topic: 'blocked' }] }, 'crew-watch.json': watch({ evidence: ['botyard: t'] }) }
+  const strip = (j) => ({ ...j, updated: '' })
+  assert.deepEqual(strip(read(yard({ crew })).json), strip(read(yard({ crew })).json))
+})
+
+test('no --project is a usage error, not a read', () => {
+  const r = read(yard(), ['--done-when', 'x'])
+  assert.notEqual(r.code, 0)
+})
