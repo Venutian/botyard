@@ -39,7 +39,7 @@ function letterTexture(initial, ink) {
   canvas.width = canvas.height = 64
   const g = canvas.getContext('2d')
   g.fillStyle = ink
-  g.font = '800 52px "Big Shoulders Display", "Barlow Semi Condensed", system-ui, sans-serif'
+  g.font = '700 52px "Barlow Semi Condensed", system-ui, sans-serif'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   g.fillText(initial, 32, 35)
