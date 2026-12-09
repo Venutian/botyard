@@ -315,7 +315,7 @@ const TEMPLATE = `
     <button type="button" class="btn primary new-job" data-act="new-job" title="Give the crew a job">${ICONS.plus}<span>New job</span></button>
     <i class="top-sep" aria-hidden="true"></i>
     <button type="button" class="btn icon ghost" data-act="shift" title="Switch between day and night" aria-label="Switch between day and night"><span class="when-day">${ICONS.moon}</span><span class="when-night">${ICONS.sun}</span></button>
-    <button type="button" class="btn icon ghost" data-act="look" title="Yard settings (S)" aria-label="Yard settings">${ICONS.look}</button>
+    <button type="button" class="btn icon ghost" data-act="look" title="Yard settings (S)" aria-label="Yard settings">${ICONS.dials}</button>
     <button type="button" class="btn icon ghost" data-act="help" title="Keys and help (?)" aria-label="Keys and help">${ICONS.help}</button>
   </div>
 </header>
@@ -1665,7 +1665,7 @@ setView(view) {
     const part = (n, word, level) => (n ? `<span class="${level}">${n} ${word}</span>` : '')
     // The same numbers and words as the sign over the project's bay.
     const c = this._bayCounts().get(p.name) || {}
-    return part(c.build, 'building', 'go') + part(c.check, 'checking', 'go') + part(c.wait, 'waiting', '') + part(c.stop, 'stopped', 'bad') + part(c.you, c.you === 1 ? 'needs you' : 'need you', 'bad') + part(p.doneToday, 'done today', 'done')
+    return part(c.build, 'building', 'go') + part(c.check, 'checking', 'go') + part(c.wait, 'waiting', '') + part(c.stop, 'stopped', 'bad') + part(c.you, c.you === 1 ? 'needs you' : 'need you', 'warn') + part(p.doneToday, 'done today', 'done')
       || '<span>Nothing going</span>'
   }
 
