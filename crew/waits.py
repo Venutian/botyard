@@ -12,8 +12,9 @@ sees a free model's calls after they ran, and stops the run):
   refused   a loop of until/while with sleep that no `timeout N` bounds to WAIT_MAX seconds,
             one command that sleeps more than WAIT_MAX seconds in all,
             any further wait once a run has slept BUDGET seconds in all.
-  allowed   a job started detached (setsid/nohup ... &, or in the background), and everything that
-            is not a wait.
+  allowed   a job started detached (botyard-detach, setsid/nohup ... &, or in the background), and everything that
+            is not a wait. Only botyard-detach outlives the run (crew/detach.py); botyard-wait refuses a wait on a
+            job started any other way.
 
 A wait is measured by what the command says, not by its text being the same as the last one, so a wait
 whose number changes each time is counted like any other.
@@ -26,10 +27,11 @@ LOOP = re.compile(r'\b(until|while)\b.*?\bdo\b.*?\bsleep\s+\d', re.S)
 # sleep as a command (after ; && | do then ( or at the start of a -c script), not as a word in a pattern.
 SLEEP = re.compile(r'(?:^|[;&|({]|\bdo\b|\bthen\b|-c\s+[\'"])\s*sleep\s+(\d+(?:\.\d+)?)([smh]?)\b', re.M)
 TIMEOUT = re.compile(r'\btimeout\s+(?:-\S+\s+)*(\d+(?:\.\d+)?)([smh]?)\b')
-DETACHED = re.compile(r'\b(setsid|nohup)\b.*&\s*$', re.S)
+DETACHED = re.compile(r'\b(setsid|nohup)\b.*&\s*$|(^|[;&|(]\s*)botyard-detach\b', re.S)
 UNIT = {'': 1, 's': 1, 'm': 60, 'h': 3600}
-HOW = ('Do not wait inside your run. If the job is not already detached, start it detached with its output in a '
-       'file (setsid nohup bash -c \'CMD > job.log 2>&1; touch job.done\' > /dev/null 2>&1 &). Then run: '
+HOW = ('Do not wait inside your run. If the job is not already detached, start it with botyard-detach, which runs it '
+       'outside your run, with its output in a file (botyard-detach bash -c \'CMD > job.log 2>&1; touch job.done\'); '
+       'setsid, nohup or & alone leave it inside your run, and it ends with your run. Then run: '
        'botyard-wait job.done   (the done file of the last job you wait for). Write its state in one comment on '
        'your job (what runs, which file, what to do when it is done) and end your run. Botyard wakes this same '
        'session when the file appears, and nothing is spent while it waits. Do not look for another way to wait.')

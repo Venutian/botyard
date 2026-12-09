@@ -10,6 +10,11 @@ session when the job's done file appears. No AI while it waits.
     botyard-wait.py --wake                    the pass that wakes sessions; Botyard's timetable runs it every
                                            minute and health.py runs it too. --dry prints the requests.
 
+Inside a run whose keeper starts detached jobs ($BOTYARD_DETACH_DIR, crew/detach.py), a done file that no job started
+with botyard-detach names is refused (exit 2): a job started with setsid, nohup or & stays in the run and ends with
+it, so its done file never comes (9 Dec 2026: all ten waits then registered were for jobs that had died that way).
+--not-mine registers it anyway, for a file something other than this run writes.
+
 Sessions use it as `botyard-wait` (install.sh links it onto ~/.local/bin). A registration is {issueId, agentId,
 doneFiles, doneFile (the first, for older readers), startedAt, note}. It is woken at most once, and dropped when its
 job is closed or a day old, or when the session has already run since the last done file appeared (something else
@@ -163,6 +168,25 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
     return keep
 
 
+def covered(done_file, jobs):
+    """True when one of the run's detached jobs can write this done file: it names its full path, or it works in a folder
+    that holds the file (a script may touch its own done file). A run's own folder is never '/'."""
+    done = os.path.abspath(done_file)
+    for job in jobs:
+        text = ' '.join(str(a) for a in job.get('argv') or [])
+        cwd = os.path.abspath(job.get('cwd') or '/')
+        if done in text or (cwd != '/' and done.startswith(cwd.rstrip('/') + '/')):
+            return True
+    return False
+
+
+NOT_DETACHED = ('botyard-wait: refused. Nothing you started with botyard-detach writes {files}. A job started with '
+                'setsid, nohup or & stays inside your run and ends with it, so this file would never come and your job '
+                'would sit until a scan finds the wait dead. Start the job with botyard-detach, which runs it outside '
+                'your run (botyard-detach bash -c \'CMD > tmp/job.log 2>&1; touch tmp/job.done\'), then run botyard-wait '
+                'again. For a file something other than your run writes, add --not-mine.')
+
+
 def main(argv):
     if '--wake' in argv:
         wake_pass(dry='--dry' in argv)
@@ -172,6 +196,14 @@ def main(argv):
     args = [a for a in args if a != note]
     if not args:
         raise SystemExit(__doc__)
+    import detach
+    folder = detach.keeper_dir()
+    if folder and '--not-mine' not in argv:
+        jobs = detach.started_jobs(folder)
+        missing = [a for a in args if not covered(a, jobs)]
+        if missing:
+            print(NOT_DETACHED.format(files=', '.join(missing)), file=sys.stderr)
+            raise SystemExit(2)
     w = register(args, note)
     shown = w['doneFiles'][0] if len(w['doneFiles']) == 1 else f"all of {', '.join(w['doneFiles'])}"
     print(f"registered: this session is woken once, when {shown} exist{'s' if len(w['doneFiles']) == 1 else ''}. Now write your state in one comment and end your run; do not wait.")

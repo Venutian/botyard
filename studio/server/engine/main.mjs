@@ -33,6 +33,7 @@ import { openStore } from './store.mjs'
 import { convertBookedRuns } from './run-usage.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
 import { unitSweeper } from './boundary.mjs'
+import { listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
 import { resumeTrips } from './journal.mjs'
 import { tracer } from './trace.mjs'
@@ -186,7 +187,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       sendTraces(store, { dataDir: dir })
       // Programs ended runs left running (leftovers.mjs): stopped ten minutes after their run.
       // A run's scope its keeper did not end, and browsers past a run's limit (boundary.mjs).
-      const units = runs ? await sweepUnits(store, { dataDir: dir }) : { ended: [], closed: [] }
+      const units = runs ? await sweepUnits(store, { dataDir: dir, detached: () => listDetachedUnits() }) : { ended: [], closed: [] }
       if (units.ended.length) log(`[engine] ended the scope of ${units.ended.length} run(s) that were over: ${units.ended.join(', ')}`)
       if (units.closed.length) log(`[engine] closed ${units.closed.length} browser(s) past a run's limit`)
       const left = runs ? sweepLeftovers(store) : []

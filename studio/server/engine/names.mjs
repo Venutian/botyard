@@ -24,7 +24,14 @@ export const RUN_VARS = {
   branch: `${RUN_PREFIX}WORKSPACE_BRANCH`,
   scratch: `${RUN_PREFIX}SCRATCH_DIR`,
   command: `${RUN_PREFIX}RESOLVED_COMMAND`,
+  /** Where `botyard-detach` asks the run's keeper to start a job that outlives the run (detached.mjs); set by the keeper. */
+  detachDir: `${RUN_PREFIX}DETACH_DIR`,
 }
+
+/** The folder in a run's temp folder where `botyard-detach` leaves its requests for the run's keeper (detached.mjs). */
+export const DETACH_FOLDER = '.botyard-detach'
+/** What a detached job's processes carry, so the leftover sweep gives them their time cap (leftovers.mjs). */
+export const DETACHED_VAR = `${RUN_PREFIX}DETACHED`
 
 /** The run's variables with their values: `{ apiUrl: 'http://…' }` → `{ <name>: 'http://…' }`. Anything not given is ''. */
 export function runVars(values = {}) {

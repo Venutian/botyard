@@ -1,0 +1,149 @@
+/**
+ * A job a run starts so that it outlives the run: a long test suite, a build, a simulation. The run registers its done
+ * file with botyard-wait and ends, and Botyard wakes the same session when the file appears.
+ *
+ * Why the engine starts it: a run is held in a sandbox with a process namespace of its own (sandbox.mjs), inside a
+ * scope that is stopped when the run ends (boundary.mjs). Whatever the run starts, however it detaches (setsid, nohup,
+ * &), lives in that namespace and that scope, and dies when the run ends; and the run cannot reach systemd to leave
+ * them, because the sandbox shuts the desktop session's bus. On 9 Dec 2026 all ten waits the builders had registered
+ * were for jobs that had died with their runs, and each job then sat until a scan six hours later found the wait dead.
+ *
+ * So the run asks its keeper (run-one.mjs), which is outside the sandbox: `botyard-detach CMD` (crew/detach.py) writes
+ * a request into the run's detach folder (DETACH_FOLDER in its temp folder, which only it and the keeper can write).
+ * The keeper starts CMD in a sandbox built exactly like the run's own, with the run's environment, in a scope of its
+ * own with the run's limits and a time cap, and answers with a `.started` or a `.refused` file beside the request.
+ * The job is held as tightly as the run was; it only outlives it. Its output goes where the caller's own output went,
+ * by a redirection made inside the sandbox, so the job can only write what the run could.
+ *
+ * A request is `<name>.json`: { argv: [program, ...args], cwd, out } (`out` '' when the caller's output went nowhere).
+ */
+import { spawn as realSpawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { bounded } from './boundary.mjs'
+import { DETACHED_VAR, DETACH_FOLDER, RUN_VARS } from './names.mjs'
+
+export { DETACHED_VAR, DETACH_FOLDER }
+/** At most this many detached jobs per run: a suite, a build, a few sim arms. More is a mistake, not a plan. */
+export const MOST_PER_RUN = 6
+/** A detached job is stopped after this long, whatever it is doing (systemd's RuntimeMaxSec on its scope). */
+export const DETACHED_MAX_SEC = 6 * 3600
+export const DETACHED_PREFIX = 'botyard-detached-'
+
+const safe = (text) => String(text).replace(/[^A-Za-z0-9_.-]/g, '')
+export const detachedUnit = (runId, n) => `${DETACHED_PREFIX}${safe(runId)}-${Number(n) || 0}.scope`
+/** The run a detached job's scope belongs to, or '' (also '' for the older `botyard-detached-<pid>.scope` of detach.py). */
+export function runOfDetached(unit) {
+  const m = /^botyard-detached-(.+)-(\d+)\.scope$/.exec(String(unit || ''))
+  return m ? m[1] : ''
+}
+
+/** A request as the run wrote it, checked: { argv, cwd, out } or { why }. Nothing in it is trusted beyond its shape. */
+export function readRequest(text) {
+  let req
+  try { req = JSON.parse(text) } catch { return { why: 'the request is not JSON' } }
+  if (!req || typeof req !== 'object') return { why: 'the request is not an object' }
+  const { argv, cwd = '', out = '' } = req
+  if (!Array.isArray(argv) || !argv.length || argv.length > 500 || argv.some((a) => typeof a !== 'string')) return { why: 'argv must be a list of words, the program first' }
+  if (!argv[0] || argv.join(' ').length > 200_000 || argv.some((a) => a.includes('\0'))) return { why: 'the command is empty or too long' }
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return { why: 'cwd must be a full path' }
+  if (typeof out !== 'string' || (out && !path.isAbsolute(out)) || out.includes('\0')) return { why: 'out must be a full path or empty' }
+  return { argv, cwd: path.resolve(cwd), out: out ? path.resolve(out) : '' }
+}
+
+/** The run's bubblewrap words, starting the job in another folder. */
+export function wordsIn(words, cwd) {
+  const out = [...words]
+  const at = out.lastIndexOf('--chdir')
+  if (at >= 0 && at + 1 < out.length) out[at + 1] = cwd
+  else out.push('--chdir', cwd)
+  return out
+}
+
+/**
+ * How one detached job is started: the run's sandbox (or its hiding, where there is no sandbox) in a scope of its own
+ * with the run's limits and the time cap. `out` is opened by a shell inside the sandbox, never by the keeper.
+ */
+export function detachedStart(req, { runId, n, plan = null, limits = {}, can = { ok: false }, bwrap = '', runsc = '', hide = [] }) {
+  const argv = req.out ? ['/bin/sh', '-c', 'exec "$@" >>"$0" 2>&1', req.out, ...req.argv] : req.argv
+  const sandbox = plan ? { ...plan, words: wordsIn(plan.words, req.cwd) } : null
+  return bounded(argv[0], argv.slice(1), { runId, unit: detachedUnit(runId, n), limits: { ...limits, runtimeMaxSec: DETACHED_MAX_SEC }, can, bwrap, sandbox, runsc, hide })
+}
+
+/** The requests in the folder not yet answered, oldest name first. */
+export function unanswered(dir, { list = (d) => fs.readdirSync(d) } = {}) {
+  let names = []
+  try { names = list(dir) } catch { return [] }
+  const have = new Set(names)
+  return names.filter((f) => f.endsWith('.json') && !f.endsWith('.tmp'))
+    .map((f) => f.slice(0, -'.json'.length))
+    .filter((base) => !have.has(`${base}.started`) && !have.has(`${base}.refused`))
+    .sort()
+}
+
+const answer = (dir, base, kind, body) => {
+  const file = path.join(dir, `${base}.${kind}`)
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(body))
+  fs.renameSync(`${file}.tmp`, file)
+}
+
+/**
+ * The keeper's side: one call answers every request waiting in the folder. Returns what it did, for the run's log.
+ * @param ctx { dir, runId, env (the run's own, as the tool got it), logDir (the keeper's folder for each job's own errors),
+ *   start (req, n) → the bounded() start, spawn, exists, now }
+ */
+export function makeDetacher(ctx) {
+  const { dir, runId, env, logDir, start, spawn = realSpawn, exists = fs.existsSync, isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } } } = ctx
+  let count = 0
+  const units = []
+  const jobEnv = { ...env, [DETACHED_VAR]: '1' }
+  delete jobEnv[RUN_VARS.detachDir]
+  const poll = () => {
+    const did = []
+    for (const base of unanswered(dir)) {
+      let text = ''
+      try { text = fs.readFileSync(path.join(dir, `${base}.json`), 'utf8') } catch { continue }
+      const req = readRequest(text)
+      const refuse = (why) => { try { answer(dir, base, 'refused', { why, at: new Date().toISOString() }) } catch { /* the folder went away */ } did.push({ base, refused: why }) }
+      if (req.why) { refuse(req.why); continue }
+      if (!isDir(req.cwd)) { refuse(`the folder ${req.cwd} is not there`); continue }
+      if (count >= MOST_PER_RUN) { refuse(`this run has already started ${MOST_PER_RUN} detached jobs`); continue }
+      count += 1
+      const n = count
+      try {
+        const how = start(req, n)
+        const log = path.join(logDir, `detached-${n}.log`)
+        const fd = fs.openSync(log, 'a')
+        const child = spawn(how.command, how.args, { cwd: exists(req.cwd) ? req.cwd : '/', env: jobEnv, stdio: ['ignore', fd, fd], detached: true })
+        fs.closeSync(fd)
+        child.on('error', () => { /* said in its log by the spawn; the waiting scan finds the wait dead */ })
+        child.unref()
+        if (how.unit) units.push(how.unit)
+        answer(dir, base, 'started', { unit: how.unit, pid: child.pid, argv: req.argv, cwd: req.cwd, out: req.out, log, at: new Date().toISOString(), maxSec: DETACHED_MAX_SEC })
+        did.push({ base, unit: how.unit, pid: child.pid })
+      } catch (err) {
+        refuse(`it could not be started: ${err.message}`)
+      }
+    }
+    return did
+  }
+  return { poll, units, count: () => count }
+}
+
+/** The detached jobs' scopes on this computer: [{ unit, runId }]. */
+export async function listDetachedUnits({ run } = {}) {
+  const { spawn: sp } = await import('node:child_process')
+  const go = run || ((cmd, words) => new Promise((resolve) => {
+    let out = ''
+    try {
+      const child = sp(cmd, words, { stdio: ['ignore', 'pipe', 'ignore'] })
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', (c) => { out += c })
+      child.on('error', () => resolve({ ok: false, out }))
+      child.on('close', (code) => resolve({ ok: code === 0, out }))
+    } catch { resolve({ ok: false, out }) }
+  }))
+  const got = await go('systemctl', ['--user', 'list-units', '--type=scope', '--all', '--plain', '--no-legend', `${DETACHED_PREFIX}*`])
+  if (!got.ok) return []
+  return got.out.split('\n').map((line) => line.trim().split(/\s+/)[0]).filter((unit) => runOfDetached(unit)).map((unit) => ({ unit, runId: runOfDetached(unit) }))
+}

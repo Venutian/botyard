@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """botyard-detach: start a command so it keeps running after the Botyard run that started it ends. No AI.
 
-    setsid nohup botyard-detach CMD [ARGS...] > tmp/job.log 2>&1 &
+    botyard-detach bash -c 'CMD > tmp/job.log 2>&1; touch tmp/job.done'
+    setsid nohup botyard-detach CMD [ARGS...] > tmp/job.log 2>&1 &      (the older form; the same thing)
 
-Why: the engine starts each run's tool in a systemd scope (botyard-run-<run id>.scope, studio/server/engine/boundary.mjs) and,
+Inside a run (9 Dec 2026): the run is held in a sandbox with a process namespace of its own, and everything in it ends
+with the run, however it was detached; the sandbox also shuts the session bus systemd-run needs. So the command is handed
+to the run's keeper, outside the sandbox (studio/server/engine/detached.mjs): it writes a request into the run's detach
+folder ($BOTYARD_DETACH_DIR), and the keeper starts the command in a sandbox built like the run's own, in a scope of its
+own with the run's limits and a time cap, and answers within seconds. The command's output goes where this one's went (a
+file), or nowhere. The answer is printed: "started outside your run" or why it was refused (exit 1).
+
+Without a keeper (an older engine, a run that is not sandboxed), the earlier way below is used. Why: the engine starts each run's tool in a systemd scope (botyard-run-<run id>.scope, studio/server/engine/boundary.mjs) and,
 when the tool ends, stops everything still in it, however it was detached (setsid, nohup, &). A probe or sim started that
 way is gone with its waiters, its block files and its done file (an earlier run's probes all stopped at a queued
 heavy-job wrapper's "waiting" line and nothing ran). This moves the command into a scope of its own under the user manager
@@ -13,10 +21,12 @@ runs the command.
 
     botyard-detach --check     prints "run scope" or "free" for this process: free means the end of the run leaves it alone
 """
+import json
 import os
 import re
 import shutil
 import sys
+import time
 
 RUN_SCOPE = re.compile(r'/botyard-run-[^/]*\.scope(/|$)')
 GB = 1024 ** 3
@@ -45,11 +55,15 @@ def in_run_scope(cgroup_file='/proc/self/cgroup'):
         return False
 
 
-def scope_command(argv, pid=None, cgroup_file='/proc/self/cgroup', env=None, which=shutil.which, total_mem=None):
+def scope_command(argv, pid=None, cgroup_file='/proc/self/cgroup', env=None, which=shutil.which, total_mem=None, exists=os.path.exists):
     """The command that runs argv in a scope of its own, or None when it is not needed (not in a run scope, already left it)
     or cannot be done (no systemd-run)."""
     env = os.environ if env is None else env
     if env.get('BOTYARD_DETACHED') or not in_run_scope(cgroup_file) or not which('systemd-run'):
+        return None
+    # systemd-run needs the user manager's bus: a sandbox that shuts it would make the command fail without running at all.
+    runtime = env.get('XDG_RUNTIME_DIR') or ''
+    if not runtime or not any(exists(os.path.join(runtime, p)) for p in ('bus', 'systemd/private')):
         return None
     unit = f'botyard-detached-{pid or os.getpid()}.scope'
     return ['systemd-run', '--user', '--scope', '--quiet', '--collect', f'--unit={unit}', '--setenv=BOTYARD_DETACHED=1',
@@ -68,13 +82,82 @@ def leave_run_scope(argv):
             pass
 
 
+ANSWER_WAIT = 30
+
+
+def keeper_dir(env=None):
+    """The run's detach folder when its keeper starts detached jobs, else ''."""
+    env = os.environ if env is None else env
+    d = env.get('BOTYARD_DETACH_DIR') or ''
+    return d if d and not env.get('BOTYARD_DETACHED') and os.path.isdir(d) else ''
+
+
+def output_file(fd=1, readlink=os.readlink, isfile=os.path.isfile):
+    """The file this process's output goes to, or '' (a terminal, a pipe, /dev/null): the detached job writes there too."""
+    try:
+        target = readlink(f'/proc/self/fd/{fd}')
+    except OSError:
+        return ''
+    return target if target.startswith('/') and isfile(target) and not target.startswith('/dev/') else ''
+
+
+def ask_keeper(argv, folder, cwd=None, out=None, wait=ANSWER_WAIT, sleep=time.sleep, now=time.time):
+    """(True, the keeper's answer) once the job is started outside the run, (False, why) when it is not."""
+    base = f'{int(now() * 1000)}-{os.getpid()}'
+    req = {'argv': list(argv), 'cwd': os.path.abspath(cwd or os.getcwd()), 'out': output_file() if out is None else out}
+    tmp = os.path.join(folder, base + '.json.tmp')
+    with open(tmp, 'w') as f:
+        json.dump(req, f)
+    os.replace(tmp, os.path.join(folder, base + '.json'))
+    end = now() + wait
+    while now() < end:
+        for kind, ok in (('started', True), ('refused', False)):
+            path = os.path.join(folder, f'{base}.{kind}')
+            if os.path.exists(path):
+                try:
+                    with open(path) as f:
+                        return ok, json.load(f)
+                except (OSError, ValueError):
+                    pass
+        sleep(0.2)
+    return False, {'why': f'the run\'s keeper did not answer in {wait} seconds'}
+
+
+def started_jobs(folder):
+    """What the keeper started for this run: [{argv, cwd, out, unit, ...}]."""
+    out = []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return out
+    for name in names:
+        if name.endswith('.started'):
+            try:
+                with open(os.path.join(folder, name)) as f:
+                    out.append(json.load(f))
+            except (OSError, ValueError):
+                pass
+    return out
+
+
 def main(argv):
+    folder = keeper_dir()
     if argv == ['--check']:
-        print('run scope' if in_run_scope() else 'free')
+        print('free' if folder or not in_run_scope() else 'run scope')
         return 0
     if not argv or argv[0] in ('-h', '--help'):
         print(__doc__.strip())
         return 0 if argv else 2
+    if folder:
+        out = output_file()
+        ok, said = ask_keeper(argv, folder, out=out)
+        if not ok:
+            print(f"botyard-detach: not started: {said.get('why')}", file=sys.stderr)
+            return 1
+        if not out:
+            print(f"botyard-detach: started outside your run ({said.get('unit') or 'pid ' + str(said.get('pid'))}); "
+                  f"it keeps running after your run ends, for at most {int(said.get('maxSec', 0)) // 3600} hours.")
+        return 0
     leave_run_scope([sys.executable, os.path.realpath(__file__), *argv])
     try:
         os.execvp(argv[0], argv)
