@@ -1,6 +1,6 @@
 {
   "benchmark": "SWE-bench Verified",
-  "checked": "2026-11-21",
+  "checked": "2026-12-09",
   "how": "Each model's SWE-bench Verified score set against Claude's on the same benchmark: -Haiku well below Haiku; Haiku within a few points of it; +Haiku between Haiku and Sonnet; Sonnet within a few points of Sonnet; +Sonnet between Sonnet and Opus; Opus at or above Opus. Independent runs (Vals.ai) are preferred; a maker's own claim is marked. A model with no published score is left out and graded by the crew's own checks instead.",
   "baselines": {
     "haiku": {
@@ -69,6 +69,18 @@
       "note": "maker's claim"
     },
     {
+      "name": "SubQ Savant 1.4",
+      "match": [
+        "subq-savant-1.4"
+      ],
+      "score": 81.8,
+      "benchmark": "SWE-bench Verified",
+      "independent": false,
+      "grade": "Sonnet",
+      "source": "https://cryptobriefing.com/subquadratic-launches-savant-long-context-ai/",
+      "note": "maker's claim, reported as 'SWE-Bench Verified variants' (Crypto Briefing); no independent run found; the 81.8 figure is also on subq.ai for its earlier SubQ 1M-Preview"
+    },
+    {
       "name": "Flint 40B / V1.0",
       "match": [
         "flint"
@@ -127,6 +139,42 @@
       "grade": "-Haiku",
       "source": "https://www.vals.ai/benchmarks/swebench",
       "note": "Vals run"
+    },
+    {
+      "name": "GPT OSS 120B",
+      "match": [
+        "gpt-oss-120b"
+      ],
+      "score": 33.6,
+      "benchmark": "SWE-bench Verified",
+      "independent": true,
+      "grade": "-Haiku",
+      "source": "http://www.vals.ai/models/fireworks_gpt-oss-120b",
+      "note": "Vals run (Mini-SWE-agent, +-2.11)"
+    },
+    {
+      "name": "DeepSeek V4 Flash 0731",
+      "match": [
+        "deepseek-v4-flash-0731"
+      ],
+      "score": 88.8,
+      "benchmark": "SWE-bench Verified",
+      "independent": true,
+      "grade": "+Sonnet",
+      "source": "https://www.vals.ai/models/deepseek_deepseek-v4-flash-0731",
+      "note": "Vals run (bash-only, +-1.41); DeepSeek's own card shows 79.0 at max effort"
+    },
+    {
+      "name": "Gemini 3 Flash Preview",
+      "match": [
+        "gemini-3-flash-preview"
+      ],
+      "score": 75.8,
+      "benchmark": "SWE-bench Verified",
+      "independent": true,
+      "grade": "+Haiku",
+      "source": "https://llmbenchmark.ai/benchmarks/swe-bench-verified",
+      "note": "swebench.com run as read by llmbenchmark.ai (Dec 2026); 3.8 under the Sonnet baseline, graded the same as Flint at 74.2"
     }
   ],
   "no_published_score": [
@@ -140,6 +188,8 @@
     "Beam",
     "Big Pickle",
     "Iceman",
-    "Command A+"
+    "Command A+",
+    "Qwen 3.8 Flash",
+    "Qwen 3.8 Flash Next"
   ]
 }

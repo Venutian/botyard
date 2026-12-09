@@ -5,9 +5,11 @@ import json
 import os
 import tempfile
 import time
+import sys
 import unittest
 
 CREW = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, CREW)
 
 
 def load(name, file):
@@ -196,6 +198,61 @@ def log(path, commands):
             lines.append(json.dumps({'ts': stamp_, 'stream': 'stdout', 'chunk': chunk}))
         t += secs + 1
     open(path, 'w').write('\n'.join(lines) + '\n')
+
+
+class OnlyWhatOutlivesTheRun(unittest.TestCase):
+    """9 Dec 2026: every registered wait was for a job started with setsid inside its run, which ended with the run."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.folder = os.path.join(self.dir, 'detach')
+        os.mkdir(self.folder)
+        wait.FILE = os.path.join(self.dir, 'waits.json')
+        self.env = dict(os.environ)
+        os.environ.update({'BOTYARD_JOB_ID': 'j1', 'BOTYARD_BOT_ID': 'a1', 'BOTYARD_DETACH_DIR': self.folder})
+        os.environ.pop('BOTYARD_DETACHED', None)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.env)))
+
+    def started(self, argv, cwd):
+        json.dump({'argv': argv, 'cwd': cwd, 'unit': 'botyard-detached-r-1.scope'}, open(os.path.join(self.folder, f'{time.time()}.started'), 'w'))
+
+    def test_a_done_file_a_detached_job_names_is_registered(self):
+        self.started(['bash', '-c', 'pytest > tmp/suite.log 2>&1; touch tmp/suite.done'], '/w/tree')
+        self.assertTrue(wait.covered('/w/tree/tmp/suite.done', wait_jobs(self.folder)))
+        self.started(['sh', '-c', 'make; touch /w/other/x.done'], '/')
+        self.assertTrue(wait.covered('/w/other/x.done', wait_jobs(self.folder)))
+        self.assertTrue(wait.covered('/w/tree/tmp/sims.done', wait_jobs(self.folder)), 'a script in that folder may write it')
+        self.assertFalse(wait.covered('/elsewhere/tmp/suite.done', wait_jobs(self.folder)), 'the same name in another folder is not it')
+
+    def test_a_wait_on_a_job_that_ends_with_the_run_is_refused_and_says_how(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            wait.main([os.path.join(self.dir, 'tmp', 'suite.done')])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn('botyard-detach', err.getvalue())
+        self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
+
+    def test_not_mine_registers_a_file_something_else_writes(self):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main([os.path.join(self.dir, 'x.done'), '--not-mine'])
+        self.assertEqual(len(json.load(open(wait.FILE))), 1)
+
+    def test_without_a_keeper_it_registers_as_before(self):
+        import contextlib
+        import io
+        os.environ['BOTYARD_DETACH_DIR'] = ''
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main([os.path.join(self.dir, 'x.done')])
+        self.assertEqual(len(json.load(open(wait.FILE))), 1)
+
+
+def wait_jobs(folder):
+    import detach
+    return detach.started_jobs(folder)
 
 
 if __name__ == '__main__':

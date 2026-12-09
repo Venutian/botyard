@@ -116,5 +116,5 @@ test('the lead is told what a care level means for him', () => {
 })
 
 test('the studio notes carry the script mark, so they never count as the owner speaking (NGE-6698)', () => {
-  assert.match(asScript(careNote('Site', 'watch')), /^Site is now at care level watch[\s\S]*<!-- ngen-script: /) // release-check: allow
+  assert.match(asScript(careNote('Site', 'watch')), /^Site is now at care level watch[\s\S]*<!-- botyard-script: /)
 })

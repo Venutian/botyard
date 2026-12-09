@@ -8,9 +8,9 @@ import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
 import { Note, planProblem, Small, START_PLAN, timezone, useAct, WhenPicker } from '../ui/form';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Chips, Field, GlassButton, Group, Label, Title, Toggle, Txt, useTap } from '../ui/kit';
+import { Button, cardOf, Chips, Field, GlassButton, Group, Label, Sign, Toggle, Txt, useTap } from '../ui/kit';
 import { shortWhen } from '../ui/time';
-import { ago, dayClock, Line, Tag } from '../ui/page';
+import { ago, dayClock, Line, None, PageHead, Tag } from '../ui/page';
 
 const DAYS = 7;
 const NONE = 'none';
@@ -42,10 +42,10 @@ function Week({ routines }: { routines: Routine[] }) {
         {days.map((day) => (
           <View key={day.number} accessible accessibilityLabel={`${day.today ? 'Today, ' : ''}${day.long} ${day.number}: ${day.count ? `${day.count} routine${day.count === 1 ? '' : 's'}` : 'nothing'} due`} style={styles.day}>
             <Txt size={12} color={t.ink3}>{day.name}</Txt>
-            <View style={[styles.date, day.today && { backgroundColor: t.accent }]}>
-              <Txt size={14} weight={600} color={day.today ? t.accentInk : t.ink}>{day.number}</Txt>
+            <View style={[styles.date, day.today && { backgroundColor: t.ink }]}>
+              <Txt size={14} weight={day.today ? 700 : 600} color={day.today ? t.app : t.ink}>{day.number}</Txt>
             </View>
-            <View style={styles.dots}>{Array.from({ length: Math.min(day.count, 3) }, (_, n) => <View key={n} style={[styles.dot, { backgroundColor: t.accent }]} />)}</View>
+            <View style={styles.dots}>{Array.from({ length: Math.min(day.count, 3) }, (_, n) => <View key={n} style={[styles.dot, { backgroundColor: t.infoPaint }]} />)}</View>
           </View>
         ))}
       </View>
@@ -64,16 +64,16 @@ function HelpersPart({ connection, helpers, onChange }: { connection: Connection
     if (off) return void act('on');
     ask('Turn the whole timetable off?', 'No helper runs by itself until you turn it on again: nothing checks on the crew, hands out work or watches the limits. "Run now" still works for each one.', 'Turn it off', () => { act('off'); });
   };
-  const state = (j: Helper) => (!j.ready ? <Tag text="Not ready" color={t.ink3} /> : j.running ? <Tag text="Running" color={t.accentText} /> : !j.on || off ? <Tag text="Off" color={t.ink3} /> : j.lastAt && !j.lastOk ? <Tag text="Failed" color={t.bad} /> : <Tag text="On" color={t.good} />);
+  const state = (j: Helper) => (!j.ready ? <Tag text="Not ready" color={t.ink3} /> : j.running ? <Tag text="Running" color={t.good} /> : !j.on || off ? <Tag text="Off" color={t.ink3} /> : j.lastAt && !j.lastOk ? <Tag text="Failed" color={t.bad} /> : <Tag text="On" color={t.good} />);
   return (
     <>
       <Label>Helpers</Label>
       <Txt size={13} color={t.ink2}>The small scripts the service runs for the crew, each on its own timetable.</Txt>
-      {!helpers.available || !helpers.jobs.length ? <Txt color={t.ink2}>{helpers.why || 'This studio has no helpers yet. They come with a crew: add one from Bots.'}</Txt> : (
+      {!helpers.available || !helpers.jobs.length ? <None>{helpers.why || 'This studio has no helpers yet. They come with a crew: add one from Bots.'}</None> : (
         <>
           {off ? <Note tone="warn">{`The helper timetable is off${helpers.why ? `: ${helpers.why}` : '.'} "Run now" still works.`}</Note> : null}
           {helpers.jobs.map((j) => (
-            <View key={j.name} style={[styles.card, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0, borderRadius: t.r.card, boxShadow: t.shadow }]}>
+            <View key={j.name} style={[cardOf(t), styles.card]}>
               <View style={styles.cardHead}>
                 <View style={styles.fill}>
                   <Txt size={15} weight={600}>{j.name}</Txt>
@@ -170,29 +170,25 @@ export function RoutinesScreen({ connection, crew, nav }: { connection: Connecti
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
-        <View style={styles.head}>
-          <GlassButton icon="back" label="Back" onPress={nav.back} />
-          <GlassButton icon={adding ? 'close' : 'plus'} label={adding ? 'Close the form' : 'New routine'} hint={adding ? DESCRIBE.icon.closeForm : DESCRIBE.icon.newRoutine} onPress={() => setAdding(!adding)} />
-        </View>
-        <Title>Routines and helpers</Title>
-        <Txt color={t.ink2}>Work that starts by itself. Each routine run becomes a job you can open; the helpers are the small scripts that keep the crew moving.</Txt>
+        <PageHead title="Routines and helpers" onBack={nav.back} note="Work that starts by itself. Each routine run becomes a job you can open; the helpers are the small scripts that keep the crew moving."
+          right={<GlassButton icon={adding ? 'close' : 'plus'} label={adding ? 'Close the form' : 'New routine'} hint={adding ? DESCRIBE.icon.closeForm : DESCRIBE.icon.newRoutine} onPress={() => setAdding(!adding)} />} />
 
         {adding ? (
           <View style={styles.form}>
             <Field label="What should happen?" value={title} onChangeText={setTitle} maxLength={200} placeholder="Run the test suite" />
             <Field label="Details" value={details} onChangeText={setDetails} multiline tall maxLength={8000} placeholder="What to check and what to report" />
             <View style={styles.choice}>
-              <Txt size={14} weight={600} color={t.ink2}>When it runs</Txt>
+              <Txt size={13} weight={600} color={t.ink2}>When it runs</Txt>
               <Group><WhenPicker onChange={setPlan} /></Group>
               {planProblem(plan) ? <Txt size={13} color={t.bad}>{planProblem(plan)}</Txt> : null}
             </View>
             <View style={styles.choice}>
-              <Txt size={14} weight={600} color={t.ink2}>Who runs it</Txt>
+              <Txt size={13} weight={600} color={t.ink2}>Who runs it</Txt>
               <Chips value={owner} options={[{ id: NONE, name: lead ? 'The lead decides' : 'Nobody yet' }, ...bots]} onChange={setOwner} />
             </View>
             {projects.length ? (
               <View style={styles.choice}>
-                <Txt size={14} weight={600} color={t.ink2}>Project</Txt>
+                <Txt size={13} weight={600} color={t.ink2}>Project</Txt>
                 <Chips value={game} options={[{ id: NONE, name: 'None' }, ...projects]} onChange={setGame} />
               </View>
             ) : null}
@@ -206,15 +202,15 @@ export function RoutinesScreen({ connection, crew, nav }: { connection: Connecti
         {routines?.length ? <Week routines={routines} /> : null}
         {routines?.length ? <Txt size={13} color={t.ink2}>{DESCRIBE.routine.week}</Txt> : null}
         {routines?.length ? <Label>All routines</Label> : null}
-        {routines?.length ? <Txt size={13} color={t.ink2}>{`${DESCRIBE.routine.switch}. Run now: ${DESCRIBE.act['Run now'].toLowerCase()}. Change: ${DESCRIBE.act['Change routine'].toLowerCase()}. Remove: ${DESCRIBE.act['Remove routine'].toLowerCase()}.`}</Txt> : null}
-        {routines && !routines.length && !adding ? <Txt color={t.ink2} style={styles.empty}>Nothing runs by itself yet. Tap the plus above to add a nightly test run or a weekly check.</Txt> : null}
+        {routines?.length && p.explain ? <Txt size={13} color={t.ink2}>{`${DESCRIBE.routine.switch}. Run now: ${DESCRIBE.act['Run now'].toLowerCase()}. Change: ${DESCRIBE.act['Change routine'].toLowerCase()}. Remove: ${DESCRIBE.act['Remove routine'].toLowerCase()}.`}</Txt> : null}
+        {routines && !routines.length && !adding ? <None>Nothing runs by itself yet. Tap the plus above to add a nightly test run or a weekly check.</None> : null}
         {routines?.map((routine) => {
           const words = routine.when || 'No time set';
           return (
-            <View key={routine.id} style={[styles.card, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0, borderRadius: t.r.card, boxShadow: t.shadow }]}>
+            <View key={routine.id} style={[cardOf(t), styles.card]}>
               <View style={styles.cardHead}>
                 <Pressable accessibilityRole="button" accessibilityLabel={`Open ${routine.title}`} onPress={() => nav.push({ name: 'routine', id: routine.id })} style={({ pressed }) => [styles.fill, pressed && styles.dim]}>
-                  <Txt size={16} weight={600}>{routine.title}</Txt>
+                  <Sign size={17}>{routine.title}</Sign>
                   <Txt size={13} color={t.ink2}>{[words, routine.bot, routine.project].filter(Boolean).join(', ')}</Txt>
                 </Pressable>
                 <Toggle label={`${routine.title}: runs on its timetable`} hint={DESCRIBE.routine.switch} value={!routine.paused} onChange={(on) => act(routine, on ? 'resume' : 'pause')} />
@@ -252,17 +248,15 @@ export function RoutinesScreen({ connection, crew, nav }: { connection: Connecti
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   dim: { opacity: 0.6 },
-  page: { gap: 12, paddingHorizontal: 16 },
-  head: { flexDirection: 'row', justifyContent: 'space-between' },
+  page: { gap: 10, paddingHorizontal: 16 },
   form: { gap: 12 },
   choice: { gap: 8 },
-  empty: { marginTop: 12 },
   week: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 10, paddingVertical: 12 },
   day: { alignItems: 'center', gap: 4, width: 40 },
-  date: { alignItems: 'center', borderRadius: 16, height: 32, justifyContent: 'center', width: 32 },
+  date: { alignItems: 'center', borderRadius: 8, height: 32, justifyContent: 'center', width: 32 },
   dots: { flexDirection: 'row', gap: 3, height: 6 },
   dot: { borderRadius: 3, height: 6, width: 6 },
-  card: { borderRadius: 18, gap: 8, padding: 14 },
+  card: { gap: 8, padding: 14 },
   cardHead: { alignItems: 'center', flexDirection: 'row', gap: 12 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

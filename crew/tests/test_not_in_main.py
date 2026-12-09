@@ -115,6 +115,20 @@ class NotInMain(unittest.TestCase):
         self.assertNotIn('superseded', rows['LH-3'])
         self.assertNotIn('superseded', rows['LH-4'])
 
+    def test_a_branch_left_out_on_purpose_is_listed_apart_with_why(self):
+        now = dt.datetime(2026, 12, 9, 12, tzinfo=dt.timezone.utc)
+        projects = [{'workspaces': [{'cwd': self.repo}]}]
+        jobs = [{'identifier': f'LH-{n}', 'id': str(n), 'status': 'done', 'completedAt': '2026-12-01T01:00:00Z', 'title': f'Lamp {n}'} for n in (1, 2)]
+        scan = lambda repo: [(code, f'{code}-x', 1, ['a.js']) for code in ('LH-1', 'LH-2')]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'dropped.json')
+            nim.drop('LH-1', 'the shade it changes was redone in LH-7', path=path, now=now)
+            with self.assertRaises(ValueError):
+                nim.drop('LH-2', 'old', path=path)
+            rows = {r['job']: r for r in nim.measure(projects, jobs, hours=6, now=now, scan=scan, left_out=nim.dropped(path))}
+        self.assertEqual(rows['LH-1'].get('dropped'), 'the shade it changes was redone in LH-7')
+        self.assertNotIn('dropped', rows['LH-2'])
+
     def test_what_counts_as_code(self):
         for path in ('src/a.ts', 'crew/x.py', 'data/goods.json', 'notes.mdx'):
             self.assertTrue(nim.is_code(path), path)

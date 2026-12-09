@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ActivityItem, Connection, getActivity, getRun, getRuns, RunRow } from '../api';
 import { Nav } from '../crew';
@@ -9,7 +9,8 @@ import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { DESCRIBE } from '../ui/describe';
 import { Chips, Group, Label, Row, Segmented, Txt, Words } from '../ui/kit';
-import { ago, Line, More, Page, seconds, Tag, tokens, useLoad } from '../ui/page';
+import { ago, Banner, Line, More, None, Page, seconds, Tag, tokens, useLoad } from '../ui/page';
+import { RunFeed } from '../ui/RunFeed';
 import { clock } from '../ui/time';
 import { RunLine } from './Crew';
 
@@ -73,7 +74,7 @@ export function RunsScreen({ connection, nav, bot }: { connection: Connection; n
             <Group>
               {shownRuns.map((run, index) => <RunLine key={run.id} run={run} showBot={!bot} who={faces.get(run.bot) ?? null} last={index === shownRuns.length - 1} onOpen={() => nav.push({ name: 'run', id: run.id })} />)}
             </Group>
-          ) : <Txt color={t.ink2}>None.</Txt>}
+          ) : <None>None.</None>}
         </>
       ) : null}
       {view === 'activity' && activity.data ? (
@@ -98,7 +99,7 @@ export function RunsScreen({ connection, nav, bot }: { connection: Connection; n
                 );
               })}
             </Group>
-          ) : <Txt color={t.ink2}>Nothing this week.</Txt>}
+          ) : <None>Nothing this week.</None>}
         </>
       ) : null}
       {current.data && extra.page + 1 < pages ? <More onPress={more} busy={busy} /> : null}
@@ -108,22 +109,30 @@ export function RunsScreen({ connection, nav, bot }: { connection: Connection; n
 
 const LOG_TONE = { said: 'ink', tool: 'ink3', error: 'bad', note: 'ink2' } as const;
 
-/** One run: how it ended and why, what it cost, its job, and the end of its log. */
+/** How often a run that is still going is read again. */
+const LIVE_MS = 3_000;
+
+/**
+ * One run: how it ended and why, what it cost, its job, and every step it took, read again every few seconds
+ * while it is going. An older door sends no steps: then the end of its log is shown, in plain lines.
+ */
 export function RunScreen({ id, connection, nav }: { id: string; connection: Connection; nav: Nav }) {
   const { t } = useLook();
-  const { data: run, error, load } = useLoad(() => getRun(connection, id), [connection, id]);
+  const [live, setLive] = useState(false);
+  const { data: run, error, load } = useLoad(() => getRun(connection, id), [connection, id], live ? LIVE_MS : 0);
+  useEffect(() => setLive(Boolean(run?.feed) && Boolean(run?.live)), [run]);
   return (
     <Page title={run ? `${run.bot}: ${run.state}` : 'Run'} onBack={nav.back} onRefresh={load} error={error} loading={!run}>
       {run ? (
         <>
-          {run.failed ? <Txt size={15} weight={600} color={t.bad}>{run.why}</Txt> : null}
+          {run.failed ? <Banner tone="bad"><Txt size={14} color={t.bad}>{run.why}</Txt></Banner> : null}
           <Group>
             {run.job ? <Row title={`${run.job.ref} ${run.job.title}`} detail="Open the job" onPress={() => nav.push({ name: 'job', id: run.job!.id })} /> : null}
             <Row title={[run.started, run.at ? ago(run.at) : '', seconds(run.seconds)].filter(Boolean).join(', ')} detail={[run.model, run.tokens ? `${tokens(run.tokens)} tokens` : '', run.cached ? `${tokens(run.cached)} cached` : ''].filter(Boolean).join(', ')} />
             <Row title="Trace" detail="Each model call and tool call, with time and cost" onPress={() => nav.push({ name: 'trace', run: id })} last />
           </Group>
-          <Label>{run.trimmed ? 'The end of its log' : 'Its log'}</Label>
-          {run.log.length ? (
+          {run.feed ? <Label>{live ? 'What it is doing now' : 'What it did'}</Label> : <Label>{run.trimmed ? 'The end of its log' : 'Its log'}</Label>}
+          {run.feed ? <RunFeed feed={run.feed} live={live} trimmed={run.feedTrimmed} /> : run.log.length ? (
             <Group>
               <View style={styles.log}>
                 {run.log.map((line, index) => (
@@ -134,7 +143,7 @@ export function RunScreen({ id, connection, nav }: { id: string; connection: Con
                 ))}
               </View>
             </Group>
-          ) : <Txt color={t.ink2}>No log was kept.</Txt>}
+          ) : <None>No log was kept.</None>}
         </>
       ) : null}
     </Page>

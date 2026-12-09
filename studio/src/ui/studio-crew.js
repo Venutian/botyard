@@ -29,9 +29,12 @@ export const when = (ms) => {
 export const duration = (s) => (s == null ? '' : s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`)
 export const jobLink = (job) => (job ? `<button class="link" data-act="open-job" data-id="${esc(job.id)}" title="${esc(job.title)}"><b>${esc(job.ref)}</b> ${esc(job.title)}</button>` : '<span class="dim">No job</span>')
 
+/** A quiet dash for a value that does not exist, with the words for a reader. */
+const none = (words) => `<span class="dim">–<span class="sr-only"> ${esc(words)}</span></span>`
+
 /** A bot's waste in one cell: share of runs, tokens, and the flag past 30 %. */
 function wasteCell(w) {
-  if (!w || !w.runs) return '<span class="dim">No runs</span>'
+  if (!w || !w.runs) return none('No runs')
   if (!w.wasted) return `<span class="dim">None of ${w.runs}</span>`
   return `<span class="${w.flagged ? 'bad' : ''}" title="${esc(w.causes.map((c) => `${c.count}× ${c.text}`).join('\n'))}">${w.wasted} of ${w.runs} runs, ${tokens(w.wastedTokens)}</span>`
 }
@@ -41,12 +44,27 @@ const stateClass = (b) => (b.status === 'running' ? 'go' : b.status === 'error' 
 // ── Bots ────────────────────────────────────────────────────────────────────────
 
 /**
+ * The notes at the top of the crew page as one block, worst first: bots past the waste line, bots whose
+ * work ended NOT MET more often than MET, then who takes most of the Claude week.
+ */
+function crewNotes(bots) {
+  const wasted = bots.filter((b) => b.waste?.flagged).sort((a, b) => b.waste.share - a.waste.share)
+  const missed = bots.filter((b) => b.notMet > b.met).sort((a, b) => b.notMet - b.met - (a.notMet - a.met))
+  const lines = [
+    ...wasted.map((b) => ({ bad: true, html: `<b>${esc(b.name)}</b> wasted ${pct(b.waste.share)} of its runs in the last day (${b.waste.wasted} of ${b.waste.runs}, ${tokens(b.waste.wastedTokens)} tokens). ${esc(b.waste.causes.map((c) => `${c.text} ${c.count}×`).join('; '))}.` })),
+    ...missed.map((b) => ({ bad: true, html: `<b>${esc(b.name)}</b> missed more than it met this week: ${b.notMet} not met, ${b.met} met.` })),
+  ]
+  if (!lines.length) return ''
+  return `<div class="banner bad crew-notes" role="note"><span class="dot bad" aria-hidden="true"></span><div><b>${lines.length} thing${lines.length === 1 ? '' : 's'} to look at</b><ul>${lines.map((l) => `<li>${l.html}</li>`).join('')}</ul></div></div>`
+}
+
+/**
  * "Who is on what, and is anyone stuck or wasting runs?" `live` is the map's own view of each bot,
  * which knows the job it is on this minute.
  */
 export function botsScreen(list, live, face) {
-  const flagged = list.bots.filter((b) => b.waste?.flagged)
-  const flags = flagged.map((b) => `<p class="flag bad opt"><i></i><span><b>${esc(b.name)}</b>: ${pct(b.waste.share)} of its runs in the last day bought nothing (${b.waste.wasted} of ${b.waste.runs}, ${tokens(b.waste.wastedTokens)} tokens). ${esc(b.waste.causes.map((c) => `${c.text} ${c.count}×`).join('; '))}.</span></p>`).join('')
+  if (!list.bots.length) return `<p class="none">This studio has no bots yet. A bot is one AI with a job: it reads its instructions, takes work and reports back.</p>
+    <div class="acts"><button class="btn primary" data-act="bot-new">Add a bot</button></div>`
   const rows = list.bots.map((b) => {
     const now = live.get(b.id)
     const many = busyWords(now?.jobs) || (b.running > 1 ? `${b.running} jobs` : '')
@@ -54,48 +72,43 @@ export function botsScreen(list, live, face) {
     return `<tr class="go-row bot-row" style="${botStyle(b.name)}" data-act="open-bot" data-id="${esc(b.id)}" tabindex="0">
       <td class="who">${face(b)}<span><b>${esc(b.name)}${copyTag(b)}</b><small>${esc(b.title)}</small></span></td>
       <td><span class="state ${stateClass(b)}">${doing}</span></td>
-      <td class="opt"><span>${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}</span><small>${esc(b.why)}</small></td>
-      <td class="n">${b.claudeShare === null || b.claudeShare === undefined ? '<span class="dim">Not on Claude</span>' : `<b>${pct(b.claudeShare)}</b>`}</td>
-      <td class="n">${b.met || b.notMet ? `<span class="${b.notMet > b.met ? 'bad' : ''}">${b.met} met, ${b.notMet} not met</span>` : '<span class="dim">None yet</span>'}${b.firstTry?.merged ? `<small>${b.firstTry.first} of ${b.firstTry.merged} merged without rework</small>` : ''}</td>
-      <td class="n wk opt">${tokens(b.weekTokensAll ?? b.tokensWeek)}</td>
-      <td class="opt">${wasteCell(b.waste)}</td>
+      <td><span>${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}</span><small>${esc(b.why)}</small></td>
+      <td class="n">${b.claudeShare === null || b.claudeShare === undefined ? none('Not on Claude') : pct(b.claudeShare)}</td>
+      <td>${b.met || b.notMet ? `<span class="${b.notMet > b.met ? 'bad' : ''}">${b.met} met, ${b.notMet} not met</span>` : '<span class="dim">None yet</span>'}${b.firstTry?.merged ? `<small>${b.firstTry.first} of ${b.firstTry.merged} merged without rework</small>` : ''}</td>
+      <td class="n">${tokens(b.weekTokensAll ?? b.tokensWeek)}</td>
+      <td>${wasteCell(b.waste)}</td>
     </tr>`
   }).join('')
-  if (!list.bots.length) return `<p class="none">This studio has no bots yet. A bot is one AI with a job: it reads its instructions, takes work and reports back.</p>
-    <div class="acts"><button class="btn primary" data-act="bot-new">Add a bot</button></div>`
-  // The headline is the week's cost and results, not failed runs: the bot that takes most of the Claude
-  // week, and any bot whose work this week ended NOT MET more often than MET.
-  const claude = list.bots.filter((b) => typeof b.claudeShare === 'number').sort((a, b) => b.claudeShare - a.claudeShare)
-  const top = claude[0]
-  const misses = list.bots.filter((b) => b.notMet > b.met)
-  const head = top && top.claudeShare > 0
-    ? `<p class="flag ${top.notMet > top.met ? 'bad' : 'good'}"><i></i><span><b>${esc(top.name)}</b> uses ${pct(top.claudeShare)} of the Claude week (cached reads included)${top.met || top.notMet ? `: ${top.met} met and ${top.notMet} not met this week` : ''}.</span></p>`
-    : ''
-  const missed = misses.filter((b) => b !== top).map((b) => `<p class="flag bad"><i></i><span><b>${esc(b.name)}</b>: ${b.notMet} not met and ${b.met} met this week.</span></p>`).join('')
-  return `${head}${missed}${flags}`
-    + `${head || missed || flags ? '' : '<p class="flag good opt"><i></i><span>No Claude use counted this week yet, and no bot is past 30% wasted runs.</span></p>'}`
-    + `
-    <div class="acts"><button class="btn" data-act="bot-new">Add a bot</button></div>
+  const working = list.bots.filter((b) => b.status === 'running').length
+  const counted = list.wasteStale && list.wasteAt ? 'The count of wasted runs is more than two hours old: the helper that counts them may be off (see Routines).' : list.wasteAt ? `Waste counted ${esc(when(list.wasteAt))}.` : ''
+  const top = list.bots.filter((b) => typeof b.claudeShare === 'number').sort((a, b) => b.claudeShare - a.claudeShare)[0]
+  const share = top && top.claudeShare > 0 ? `. <b>${esc(top.name)}</b> uses ${pct(top.claudeShare)} of the Claude week${top.met || top.notMet ? ` (${top.met} met, ${top.notMet} not met)` : ''}` : ''
+  return `<div class="page-bar"><span>${list.bots.length} bot${list.bots.length === 1 ? '' : 's'}, ${working} working${share}</span>
+      <span class="acts"><button class="btn ghost" data-act="crew-map">Open the crew map</button><button class="btn" data-act="bot-new">Add a bot</button></span></div>
+    ${crewNotes(list.bots)}
     <div class="grid-wrap"><table class="grid bots">
-      <thead><tr><th>Bot</th><th>Now</th><th class="opt">Engine, and why</th><th class="n" title="Its share of all the Claude tokens the crew used this week, cached reads included">Claude week</th><th class="n" title="This week's results: MET and NOT MET">This week</th><th class="n wk opt" title="Tokens in, out and read from cache, 7 days">Tokens, 7 days</th><th class="opt" title="Runs that failed, timed out or were stopped, in the last day">Wasted, last day</th></tr></thead>
+      <thead><tr><th>Bot</th><th>Now</th><th>Engine, and why</th><th class="n" title="Its share of all the Claude tokens the crew used this week, cached reads included">Claude week</th><th title="This week's results: MET and NOT MET">This week</th><th class="n" title="Tokens in, out and read from cache, 7 days">Tokens, 7 days</th><th title="Runs that failed, timed out or were stopped, in the last day">Wasted, last day</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p class="hint">Tokens count what went in, came out and was read from cache.${list.wasteStale && list.wasteAt ? ' The count of wasted runs is more than two hours old: the helper that counts them may be off (see Routines).' : list.wasteAt ? ` Waste counted ${esc(when(list.wasteAt))}.` : ''}</p>
-    <p class="hint">Who reports to whom, and who tells whom what: <button class="btn ghost small" data-act="crew-map">Open the crew map</button>.</p>`
+    <p class="hint">Tokens count what went in, came out and was read from cache. ${counted}</p>`
 }
 
 /** One bot: what it is doing and on what, what it costs, its runs, and what it is told. */
 export function botScreen(b, live) {
   const stage = live?.job ? `<small>${esc(live.job.stage)}${live.job.minutes ? `, ${live.job.minutes} min in` : ''}</small>` : ''
+  const on = b.job ? `${jobLink(b.job)}${stage}` : live?.job ? `${jobLink({ id: live.job.id, ref: live.job.ref, title: live.job.title })}${stage}` : '<span class="dim">No job now</span>'
   const facts = [
-    ['Now', `<span class="state ${stateClass(b)}">${esc(b.state)}</span>${b.restingWhy ? ` <small>${esc(b.restingWhy)}</small>` : ''}`],
-    ['On', b.job ? `${jobLink(b.job)}${stage}` : live?.job ? `${jobLink({ id: live.job.id, ref: live.job.ref, title: live.job.title })}${stage}` : '<span class="dim">No job now</span>'],
+    ['On', on],
     ['Engine', `${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}<small>${esc(b.why)}</small>`],
-    ['Used', `${tokens(b.today.tokens)} today, ${tokens(b.week.tokens)} in 7 days${b.week.cents ? `, $${(b.week.cents / 100).toFixed(2)}` : ''}`],
-    ['Wasted', b.waste?.runs ? `${wasteCell(b.waste)}${b.waste.causes.length ? `<small>${esc(b.waste.causes.map((c) => `${c.text} ${c.count}×`).join('; '))}</small>` : ''}` : '<span class="dim">No runs in the last day</span>'],
-    ['Evals', b.evals ? `${b.evals.worse ? `<span class="state bad">Worse than before</span> ` : ''}${esc(b.evals.text)}${b.evals.worse ? `<small>${esc(b.evals.worse)}</small>` : ''}${b.evals.others?.length ? `<small>Before: ${esc(b.evals.others.join('; '))}</small>` : ''}` : '<span class="dim">Not replayed yet</span>'],
     ['Reports to', esc(b.reportsTo || 'Nobody: it leads the crew') + (b.reports.length ? `<small>${esc(b.reports.join(', '))} report${b.reports.length === 1 ? 's' : ''} to it</small>` : '')],
+    ['Evals', b.evals ? `${b.evals.worse ? '<span class="state bad">Worse than before</span> ' : ''}${esc(b.evals.text)}${b.evals.worse ? `<small>${esc(b.evals.worse)}</small>` : ''}${b.evals.others?.length ? `<small>Before: ${esc(b.evals.others.join('; '))}</small>` : ''}` : '<span class="dim">Not replayed yet</span>'],
   ]
+  const w = b.waste
+  const tiles = `<div class="tiles bot-tiles">
+      <div class="tile"><span>Today</span><b>${tokens(b.today.tokens)}</b><small>tokens</small></div>
+      <div class="tile"><span>7 days</span><b>${tokens(b.week.tokens)}</b><small>tokens${b.week.cents ? `, $${(b.week.cents / 100).toFixed(2)}` : ''}</small></div>
+      <div class="tile" ${w?.causes?.length ? `title="${esc(w.causes.map((c) => `${c.text} ${c.count}×`).join('; '))}"` : ''}><span>Wasted, last day</span><b class="${w?.flagged ? 'bad' : ''}">${w?.runs ? w.wasted : '–'}</b><small>${w?.runs ? `of ${w.runs} runs, ${tokens(w.wastedTokens)} tokens` : 'no runs'}</small></div>
+    </div>`
   const ins = b.instructions
   const paused = b.status === 'paused'
   const runs = b.runs.length ? `<div class="grid-wrap"><table class="grid runs">
@@ -103,16 +116,16 @@ export function botScreen(b, live) {
       <tbody>${b.runs.map((r) => runRowHtml(r, false)).join('')}</tbody></table></div>` : '<p class="none">No runs yet.</p>'
   const instructions = !ins && b.pending ? '<p class="hint">Its instructions are still being read.</p>' : ins ? `<details class="instructions"><summary>What it is told (${ins.content.split('\n').length} lines)</summary>
       <div class="said doc" data-part="instr-text">${markdown(ins.content)}</div></details>` : ''
-  const revisions = b.revisions.length ? `<details><summary>Settings history (${b.revisions.length})</summary><table class="grid slim"><tbody>${b.revisions.map((r, i) => `<tr><td>${esc(when(Date.parse(r.at)))}</td><td>${esc(r.what)}${r.detail ? `<small>${esc(r.detail)}</small>` : ''}<small>${esc(r.by)}</small></td><td class="n">${i ? `<button class="btn ghost" data-act="rollback" data-id="${esc(r.id)}">Roll back to this</button>` : '<span class="dim">Current</span>'}</td></tr>`).join('')}</tbody></table></details>` : ''
-  return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
-    <div class="acts">
-      <button class="btn" data-act="pause" data-bot="${esc(b.id)}">${paused ? 'Resume' : 'Pause'}</button>
-      <button class="btn" data-act="talk" data-id="${esc(b.id)}">Talk to ${esc(b.name.split(' ')[0])}</button>
-      <button class="btn" data-act="bot-edit" data-id="${esc(b.id)}">Change its settings</button>
-      <button class="btn" data-act="bot-rules" data-id="${esc(b.id)}">${ins?.managed === false ? 'Read' : 'Edit'} its instructions</button>
-      <button class="btn" data-act="reset" title="${b.sessions} saved conversation${b.sessions === 1 ? '' : 's'}">Start fresh conversations</button>
-      <button class="btn ghost" data-act="bot-runs" data-id="${esc(b.id)}">All its runs</button>
-      <button class="btn ghost" data-act="bot-evals" data-id="${esc(b.id)}" title="Give it past jobs again and grade them by their tests">Replay past jobs</button>
+  const revisions = b.revisions.length ? `<details><summary>Settings history (${b.revisions.length})</summary><div class="grid-wrap"><table class="grid slim"><tbody>${b.revisions.map((r, i) => `<tr><td class="t">${esc(when(Date.parse(r.at)))}</td><td>${esc(r.what)}${r.detail ? `<small>${esc(r.detail)}</small>` : ''}<small>${esc(r.by)}</small></td><td class="n">${i ? `<button class="btn ghost" data-act="rollback" data-id="${esc(r.id)}">Roll back to this</button>` : '<span class="dim">Current</span>'}</td></tr>`).join('')}</tbody></table></div></details>` : ''
+  return `<section class="bot-head" style="${botStyle(b.name)}">
+      <div class="bot-state"><span class="state ${stateClass(b)}">${esc(b.state)}</span>${b.restingWhy ? `<small>${esc(b.restingWhy)}</small>` : ''}</div>
+      <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    </section>
+    ${tiles}
+    <div class="bot-acts">
+      <span class="acts"><button class="btn primary" data-act="talk" data-id="${esc(b.id)}">Talk to ${esc(b.name.split(' ')[0])}</button><button class="btn" data-act="pause" data-bot="${esc(b.id)}">${paused ? 'Resume' : 'Pause'}</button></span>
+      <span class="acts"><button class="btn" data-act="bot-edit" data-id="${esc(b.id)}">Change its settings</button><button class="btn" data-act="bot-rules" data-id="${esc(b.id)}">${ins?.managed === false ? 'Read' : 'Edit'} its instructions</button></span>
+      <span class="acts"><button class="btn ghost" data-act="bot-runs" data-id="${esc(b.id)}">All its runs</button><button class="btn ghost" data-act="bot-evals" data-id="${esc(b.id)}" title="Give it past jobs again and grade them by their tests">Replay past jobs</button><button class="btn ghost" data-act="reset" title="${b.sessions} saved conversation${b.sessions === 1 ? '' : 's'}">Start fresh conversations</button></span>
     </div>
     <h3>${b.runs.length ? `Last ${b.runs.length} run${b.runs.length === 1 ? '' : 's'}` : 'Runs'}</h3>${runs}
     ${instructions}
@@ -137,13 +150,13 @@ export function editSummary(before, after) {
 // ── Runs and activity ───────────────────────────────────────────────────────────
 
 export function runRowHtml(r, withBot = true, withJob = true) {
-  return `<tr class="go-row bot-row tint" style="${rowPaint(r.bot)}" data-act="open-run" data-id="${esc(r.id)}" tabindex="0">
+  return `<tr class="go-row bot-row" style="${rowPaint(r.bot)}" data-act="open-run" data-id="${esc(r.id)}" tabindex="0">
     <td class="t">${esc(when(r.at))}</td>
     ${withBot ? `<td class="nowrap run-bot">${botFace(r.bot)}${esc(r.bot)}</td>` : ''}
     ${withJob ? `<td class="job">${r.job ? `<b>${esc(r.job.ref)}</b> ${esc(r.job.title)}` : '<span class="dim">No job</span>'}</td>` : ''}
     <td><span class="state ${r.failed ? 'bad' : r.status === 'running' ? 'go' : ''}">${esc(r.state)}</span>${r.why ? `<small>${esc(r.why)}</small>` : ''}</td>
     <td class="n took">${esc(duration(r.seconds))}</td>
-    <td class="n toks">${r.tokens ? `${tokens(r.tokens)}<span class="unit"> tokens</span>` : ''}</td>
+    <td class="n toks">${r.tokens ? tokens(r.tokens) : ''}</td>
   </tr>`
 }
 
@@ -152,24 +165,24 @@ const STATUS_FILTERS = [['', 'All'], ['failed', 'Failed or stopped'], ['running'
 /** "What ran, and what went wrong?" Filters, one table of runs or the timeline, and a pager. */
 export function runsScreen({ view, filter, data }) {
   const bots = data.bots || []
-  const head = `<div class="filters">
-    <div class="seg" role="tablist">${[['runs', 'Runs'], ['activity', 'Activity']].map(([id, name]) => `<button role="tab" aria-selected="${view === id}" class="${view === id ? 'on' : ''}" data-act="runs-view" data-view="${id}">${name}</button>`).join('')}</div>
-    <button class="btn ghost" data-act="open-trace">Where the week went</button>
+  const head = `<div class="filters runs-filters">
+    <div class="seg" role="tablist" aria-label="What to show">${[['runs', 'Runs'], ['activity', 'Activity']].map(([id, name]) => `<button type="button" role="tab" aria-selected="${view === id}" class="${view === id ? 'on' : ''}" data-act="runs-view" data-view="${id}">${name}</button>`).join('')}</div>
     <label>Bot <select data-filter="bot"><option value="">Everyone</option>${bots.map((b) => `<option value="${esc(b.id)}" ${filter.bot === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
     ${view === 'runs' ? `<label>Ended <select data-filter="status">${STATUS_FILTERS.map(([id, name]) => `<option value="${id}" ${filter.status === id ? 'selected' : ''}>${name}</option>`).join('')}</select></label>` : ''}
+    <button type="button" class="btn ghost" data-act="open-trace">Where the week went</button>
   </div>`
-  const pager = data.pages > 1 ? `<div class="pager"><button class="btn ghost" data-act="page" data-by="-1" ${data.page === 0 ? 'disabled' : ''}>Newer</button><span>Page ${data.page + 1} of ${data.pages}</span><button class="btn ghost" data-act="page" data-by="1" ${data.page >= data.pages - 1 ? 'disabled' : ''}>Older</button></div>` : ''
+  const pager = data.pages > 1 ? `<div class="pager"><button type="button" class="btn ghost" data-act="page" data-by="-1" ${data.page === 0 ? 'disabled' : ''}>Newer</button><span>Page ${data.page + 1} of ${data.pages}</span><button type="button" class="btn ghost" data-act="page" data-by="1" ${data.page >= data.pages - 1 ? 'disabled' : ''}>Older</button></div>` : ''
   if (view === 'activity') {
     const items = data.items || []
-    return head + (items.length ? `<table class="grid activity"><tbody>${items.map((i) => `<tr class="go-row bot-row tint" style="${rowPaint(i.who)}">
-      <td class="t">${esc(when(i.at))}</td>
-      <td>${botFace(i.who)}<b>${esc(i.who)}</b> ${esc(i.what)} ${i.job ? `<button class="link" data-act="open-job" data-id="${esc(i.job.id)}">${esc(i.job.ref)}</button> <span class="dim">${esc(i.job.title)}</span>` : ''}${i.to ? ` for ${esc(i.to)}` : ''}${i.times > 1 ? ` <span class="dim">(${i.times} times)</span>` : ''}${i.run ? ` <button class="link" data-act="open-run" data-id="${esc(i.run)}">See the run</button>` : ''}</td>
-    </tr>`).join('')}</tbody></table>` : '<p class="none">Nothing happened in the last week.</p>') + pager
+    return head + (items.length ? `<ol class="timeline activity">${items.map((i) => `<li class="bot-row" style="${rowPaint(i.who)}">
+      <span class="at">${esc(when(i.at))}</span>
+      <span class="what">${botFace(i.who)}<span><b>${esc(i.who)}</b> ${esc(i.what)} ${i.job ? `<button type="button" class="link" data-act="open-job" data-id="${esc(i.job.id)}">${esc(i.job.ref)}</button> <span class="dim">${esc(i.job.title)}</span>` : ''}${i.to ? ` for ${esc(i.to)}` : ''}${i.times > 1 ? ` <span class="dim">(${i.times} times)</span>` : ''}${i.run ? ` <button type="button" class="link" data-act="open-run" data-id="${esc(i.run)}">See the run</button>` : ''}</span></span>
+    </li>`).join('')}</ol>` : '<p class="none">Nothing happened in the last week.</p>') + pager
   }
   const runs = data.runs || []
   return head + (runs.length ? `<div class="grid-wrap"><table class="grid runs">
     <thead><tr><th>When</th><th>Bot</th><th>Job</th><th>How it ended</th><th class="n">Took</th><th class="n">Tokens</th></tr></thead>
-    <tbody>${runs.map((r) => runRowHtml(r)).join('')}</tbody></table></div>` : '<p class="none">No runs match.</p>') + pager
+    <tbody>${runs.map((r) => runRowHtml(r)).join('')}</tbody></table></div>` : (filter.bot || filter.status ? '<p class="none">No runs match. Clear a filter to see more.</p>' : '<p class="none">No runs yet.</p>')) + pager
 }
 
 // ── Improvements ───────────────────────────────────────────────────────────────
@@ -255,13 +268,13 @@ export function improvementsScreen(data, filter = 'open') {
   const lead = data.lead || ''
   const match = (i) => (filter === 'open' ? OPEN_STATES.includes(i.status) : !filter || i.status === filter)
   const items = (data.items || []).filter(match)
-  const head = `<div class="rec-filters" role="tablist" aria-label="Filter findings by status">${IMPROVEMENT_FILTERS.map(([id, name]) => {
+  const head = `<div class="pills" role="group" aria-label="Filter findings by status">${IMPROVEMENT_FILTERS.map(([id, name]) => {
     const n = id === 'open' ? OPEN_STATES.reduce((t, k) => t + (data.counts?.[k] || 0), 0) : id ? data.counts?.[id] || 0 : (data.items || []).length
-    return `<button type="button" role="tab" aria-selected="${filter === id}" class="${filter === id ? 'on' : ''}" data-act="improve-filter" data-status="${id}">${name} <span>${n}</span></button>`
+    return `<button type="button" class="pill" aria-pressed="${filter === id}" data-act="improve-filter" data-status="${id}">${name} <b>${n}</b></button>`
   }).join('')}</div>`
   const button = (act, name, i, cls = '') => `<button type="button" class="btn imp-btn ${cls}" data-act="${act}" data-id="${esc(i.id)}" aria-label="${name} finding ${esc(i.id)}: ${esc(i.title)}">${name}</button>`
   const decide = (i) => `<div class="acts imp-acts" role="group" aria-label="Your decision on ${esc(i.id)}">
-        ${button('improve-accept', 'Accept', i, OPEN_STATES.includes(i.status) ? 'primary' : '')}${button('improve-reject-open', 'Reject', i)}${button('improve-ask', 'Ask me', i)}${button('improve-send', `Send to ${lead || 'the lead'}`, i)}
+        ${button('improve-accept', 'Accept', i, OPEN_STATES.includes(i.status) ? 'primary' : '')}${button('improve-reject-open', 'Reject', i)}${button('improve-ask', 'Ask me', i)}${button('improve-send', `Send to ${lead || 'the lead'}`, i, 'ghost')}
       </div>
       <div class="imp-reject" hidden>
         <label for="why-${esc(i.id)}">Why reject it? One line</label>
@@ -276,14 +289,13 @@ export function improvementsScreen(data, filter = 'open') {
     const notes = [
       i.evidence ? ['Evidence', esc(i.evidence)] : null,
       i.path ? ['Where', `<code>${esc(i.path)}</code>`] : null,
-      decided ? ['Why', i.reason ? esc(i.reason) : '<span class="dim">No reason written.</span>'] : null,
       history ? ['History', esc(history)] : null,
     ].filter(Boolean)
-    return `<li class="rec finding imp-${esc(i.status)}" data-finding="${esc(i.id)}">
+    return `<li class="rec card finding imp-${esc(i.status)}" data-finding="${esc(i.id)}">
       <div class="rec-top">
         <div class="rec-head">
           <div class="rec-name" role="heading" aria-level="3">${esc(i.title)}</div>
-          ${i.fix ? `<p class="rec-line">Smallest fix: ${esc(i.fix)}</p>` : ''}
+          ${i.fix ? `<p class="rec-line"><span>Smallest fix:</span> ${esc(i.fix)}</p>` : ''}
         </div>
         <div class="rec-decide"><span class="chip imp-${esc(i.status)}">${esc(IMPROVEMENT_NAMES[i.status] || i.status)}</span><small class="rec-id">${esc(i.id)}</small></div>
       </div>
@@ -291,24 +303,24 @@ export function improvementsScreen(data, filter = 'open') {
         <dl class="rec-facts">
           ${fact('Found by', i.who ? esc(i.who) : '<span class="dim">Not said</span>')}
           ${fact('Decision', decided ? `<b>${esc(decided)}.</b>` : '<span class="rec-wait">Waiting for you</span>')}
+          ${decided ? fact('Why', i.reason ? esc(i.reason) : '<span class="dim">No reason written.</span>') : ''}
           ${fact('Job', i.job ? `<button type="button" class="link" data-act="open-job" data-id="${esc(i.job)}">${esc(i.job)}</button>` : '<span class="dim">No job yet</span>')}
         </dl>
-        <button type="button" class="rec-toggle" data-act="rec-toggle" aria-expanded="false" aria-controls="imp-more-${esc(i.id)}">Details<span class="chev" aria-hidden="true">&#9662;</span><span class="sr"> on ${esc(i.id)}</span></button>
+        <button type="button" class="rec-toggle" data-act="rec-toggle" aria-expanded="false" aria-controls="imp-more-${esc(i.id)}">Details<span class="chev" aria-hidden="true">&#9662;</span><span class="sr-only"> on ${esc(i.id)}</span></button>
       </div>
-      ${waiting ? `<div class="rec-acts">${decide(i)}</div>` : ''}
+      <div class="rec-acts">${waiting ? '' : '<p class="rec-change">Change your decision</p>'}${decide(i)}</div>
       <div class="rec-detail" id="imp-more-${esc(i.id)}" hidden>
         ${notes.length ? `<dl class="rec-notes">${notes.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
-        ${waiting ? '' : `<p class="rec-change">Change your decision</p>${decide(i)}`}
       </div>
     </li>`
   }
   const open = OPEN_STATES.reduce((t, k) => t + (data.counts?.[k] || 0), 0)
   const answer = (data.items || []).length
-    ? open ? `<b>${open} waiting for you.</b> Accept, reject, ask to be asked again, or hand it to ${esc(lead || 'the lead')}.` : `<b>Nothing waits for you.</b> ${esc(lead || 'The lead')} or you decided every finding; open one to change it.`
+    ? open ? `<b>${open} waiting for you.</b>` : `<b>Nothing waits for you.</b> Every finding is decided; open one to change it.`
     : ''
-  return `<div class="rec-intro">${answer ? `<p class="rec-answer">${answer}</p>` : ''}<p class="hint">What the crew's audits found worth improving. Your decision always wins over ${esc(lead || 'the lead')}'s, and you can change it again.</p></div>
+  return `<div class="rec-intro">${answer ? `<p class="rec-answer">${answer}</p>` : ''}<p class="hint">What the industry offers and what works best now, to adopt or adjust in our setup. Small fixes are decided and built the moment they arrive and sit here as accepted with their reason. Your decision always wins over ${esc(lead || 'the lead')}'s, and you can change it again.</p></div>
     ${head}
-    ${items.length ? `<ol class="recs findings">${items.map(card).join('')}</ol>` : `<p class="none">${(data.items || []).length ? 'Nothing in this state.' : 'No improvements listed yet.'}</p>`}`
+    ${items.length ? `<ol class="recs findings">${items.map(card).join('')}</ol>` : `<p class="none">${(data.items || []).length ? 'Nothing in this state.' : 'No improvements listed yet. The crew\'s audits add them here.'}</p>`}`
 }
 
 /** One run: how it ended and why, what it used, its job, and the end of its log. */
@@ -316,52 +328,55 @@ export function runScreen(r) {
   const facts = [
     [r.status === 'running' ? 'Now' : 'Ended', `<span class="state ${r.failed ? 'bad' : r.status === 'running' ? 'go' : ''}">${esc(r.state)}</span>${r.why ? `<small>${esc(r.why)}</small>` : ''}`],
     ['Job', r.job ? jobLink(r.job) : '<span class="dim">No job</span>'],
+    ['Bot', `<span class="who-line" style="${rowPaint(r.bot)}">${botFace(r.bot)}<button type="button" class="link" data-act="open-bot" data-id="${esc(r.botId)}">${esc(r.bot)}</button></span>`],
     ['Started', `${esc(when(r.at))}${r.started ? `, ${esc(r.started.toLowerCase())}` : ''}${r.seconds != null ? `; took ${esc(duration(r.seconds))}` : ''}`],
     ['Used', `${tokens(r.tokens)} tokens${r.cached ? `, ${tokens(r.cached)} read from cache` : ''}${r.usd ? `; $${r.usd.toFixed(2)} at API prices` : ''}`],
     ...(r.model ? [['Model', esc(r.model)]] : []),
     ...(r.sandbox ? [['Held', `<span class="${/^Not sandboxed/.test(r.sandbox) ? 'warn' : ''}">${esc(r.sandbox)}</span>`]] : []),
   ]
-  return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
-    <div class="acts"><button class="btn" data-act="open-bot" data-id="${esc(r.botId)}">${esc(r.bot)}'s page</button></div>
+  return `<dl class="facts run-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     <h3>${r.live ? 'What it is doing' : 'What it did'}</h3>
     ${feedFrameHtml({ trimmed: r.feedTrimmed })}`
 }
 
 // ── Models, limits and money ────────────────────────────────────────────────────
 
-/** Ten cells filled to a share: the same meter as the top bar's, wherever a part of a whole is shown. */
-export const cellsHtml = (share) => `<i class="cells" role="img" aria-label="${Math.round(Math.min(1, Math.max(0, share)) * 100)}%">${Array.from({ length: 10 }, (_, n) => `<u class="${Math.min(1, Math.max(0, share)) * 10 > n + 0.05 ? 'on' : ''}"></u>`).join('')}</i>`
+const level = (share) => (share >= 0.9 ? 'bad' : share >= 0.75 ? 'warn' : 'good')
 
-/** A table of names and token counts, each with a bar against the biggest: a chart that is also a table. */
-function shareTable(title, rows, limit = 8) {
+/** A bar filled to a share of a whole: the system's one meter, wherever a part of a whole is shown. */
+export const cellsHtml = (share, kind = '') => {
+  const s = Math.min(1, Math.max(0, Number(share) || 0))
+  return `<span class="bar-track" role="img" aria-label="${Math.round(s * 100)}%"><span class="bar-fill ${kind}" style="width:${(s * 100).toFixed(1)}%"></span></span>`
+}
+
+/** Names and token counts, each with a bar against the biggest and its number beside it. */
+function shareList(title, rows, limit = 8) {
   if (!rows.length) return ''
   const top = rows[0].tokens || 1
-  return `<div class="share"><h3>${title}</h3><table class="grid slim"><tbody>${rows.slice(0, limit).map((r) => `<tr><td>${esc(r.name)}</td><td class="bar">${cellsHtml(r.tokens / top)}</td><td class="n">${tokens(r.tokens)}</td></tr>`).join('')}</tbody></table></div>`
+  return `<div class="share"><h4>${title}</h4><ul class="bars">${rows.slice(0, limit).map((r) => `<li><span class="b-name">${esc(r.name)}</span>${cellsHtml(r.tokens / top)}<b class="b-n">${tokens(r.tokens)}</b></li>`).join('')}</ul></div>`
 }
 
 /** "How close is the crew to its limits, and what is using them?" */
 export function moneyScreen(m, plans) {
-  const meter = (name, plan) => {
-    if (!plan) return ''
-    const share = Math.min(1, Math.max(0, plan.week || 0))
-    const level = share >= 0.9 ? 'bad' : share >= 0.75 ? 'warn' : ''
-    return `<div class="limit ${level}"><b>${name}</b>${cellsHtml(share)}<em>${pct(share)} of the week</em></div>`
-  }
+  const limit = (name, share, says) => `<li class="limit ${level(share)}"><span class="b-name">${esc(name)}</span>${cellsHtml(share, level(share))}<span class="b-says">${esc(says)}</span></li>`
+  const plan = (name, p) => (p ? limit(name, Math.min(1, Math.max(0, p.week || 0)), `${pct(p.week)} of the week`) : '')
+  const quotas = m.quotas.map((q) => q.windows.map((w) => limit(`${q.name} ${w.label}`, w.used / 100, `${Math.round(w.used)}%`)).join('')).join('')
+  const limits = `${plans ? plan('Claude', plans.claude) + plan('Codex', plans.codex) : ''}${quotas}`
   const p = m.pace
   const pace = p ? (() => {
     const fast = p.perHourAllowed && p.perHourNow > p.perHourAllowed
-    return `<p class="flag ${fast ? 'warn' : 'good'}"><i></i><span>Claude pace: ${(p.perHourNow * 100).toFixed(1)}% of the week an hour now, ${(p.perHourAllowed * 100).toFixed(1)}% allowed to last until the reset${p.resets ? ` (${esc(when(p.resets))})` : ''}.${fast ? ' The token guard is slowing the crew.' : ''}</span></p>`
+    return `<div class="banner ${fast ? 'warn' : 'good'}"><span class="dot ${fast ? 'warn' : 'good'}" aria-hidden="true"></span><div><b>Claude pace:</b> ${(p.perHourNow * 100).toFixed(1)}% of the week an hour now, ${(p.perHourAllowed * 100).toFixed(1)}% allowed to last until the reset${p.resets ? ` (${esc(when(p.resets))})` : ''}.${fast ? ' The token guard is slowing the crew.' : ''}</div></div>`
   })() : ''
-  const quotas = m.quotas.map((q) => q.windows.map((w) => `<div class="limit"><b>${esc(q.name)} ${esc(w.label)}</b>${cellsHtml(w.used / 100)}<em>${Math.round(w.used)}%</em></div>`).join('')).join('')
-  const windows = m.windows.rows.length ? `<h3>Tokens in each window the providers count</h3><table class="grid slim"><thead><tr><th>Provider</th><th class="n">5 hours</th><th class="n">24 hours</th><th class="n">7 days</th></tr></thead><tbody>${m.windows.rows.map((r) => `<tr><td>${esc(r.name)}</td><td class="n">${tokens(r['5h'])}</td><td class="n">${tokens(r['24h'])}</td><td class="n">${tokens(r['7d'])}</td></tr>`).join('')}</tbody></table>` : ''
-  return `<div class="limits">${plans ? meter('Claude', plans.claude) + meter('Codex', plans.codex) : ''}${quotas}</div>
+  const windows = m.windows.rows.length ? `<h3>Tokens in each provider window</h3><div class="grid-wrap"><table class="grid"><thead><tr><th>Provider</th><th class="n">5 hours</th><th class="n">24 hours</th><th class="n">7 days</th></tr></thead><tbody>${m.windows.rows.map((r) => `<tr><td><b>${esc(r.name)}</b></td><td class="n">${tokens(r['5h'])}</td><td class="n">${tokens(r['24h'])}</td><td class="n">${tokens(r['7d'])}</td></tr>`).join('')}</tbody></table></div>` : ''
+  const shares = [shareList('By model', m.models), shareList('By provider', m.providers), shareList('By project', m.projects)].join('')
+  return `${limits ? `<h3>Limits</h3><ul class="limits">${limits}</ul>` : ''}
     ${pace}
     <h3>Each bot, last 7 days</h3>
     <div class="grid-wrap"><table class="grid">
       <thead><tr><th>Bot</th><th>Engine now</th><th class="n">Today</th><th class="n">7 days</th><th class="n">Runs</th><th class="n" title="Tokens of runs that bought nothing">Wasted, last day</th></tr></thead>
-      <tbody>${m.bots.map((b) => `<tr class="go-row" data-act="open-bot" data-id="${esc(b.id)}" tabindex="0"><td><b>${esc(b.name)}</b></td><td>${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}</td><td class="n">${tokens(b.today)}</td><td class="n">${tokens(b.tokens)}</td><td class="n">${b.runs}</td><td class="n ${b.waste ? 'warnish' : 'dim'}">${b.waste ? tokens(b.waste) : '0'}</td></tr>`).join('')}</tbody>
+      <tbody>${m.bots.map((b) => `<tr class="go-row" data-act="open-bot" data-id="${esc(b.id)}" tabindex="0"><td><b>${esc(b.name)}</b></td><td>${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}</td><td class="n">${tokens(b.today)}</td><td class="n">${tokens(b.tokens)}</td><td class="n">${b.runs}</td><td class="n ${b.waste ? 'warn' : 'dim'}">${b.waste ? tokens(b.waste) : '0'}</td></tr>`).join('')}</tbody>
     </table></div>
-    <div class="shares">${shareTable('By model', m.models)}${shareTable('By provider', m.providers)}${shareTable('By project', m.projects)}</div>
+    ${shares ? `<h3>Where the tokens went</h3><div class="shares">${shares}</div>` : ''}
     ${windows}
     <p class="hint">The crew runs on subscriptions and free models, so it is counted in new tokens (in and out), not money${m.priced ? '; dollars show where a run was priced' : ''}.</p>
     <h3>Models</h3>

@@ -11,7 +11,7 @@ import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
 import { MONO, Note, Small, useAct } from '../ui/form';
 import { Button, Field, Group, Label, styles as kit, Txt } from '../ui/kit';
-import { ago, Line, Page, Tag, useLoad } from '../ui/page';
+import { ago, Line, None, Page, Tag, useLoad } from '../ui/page';
 
 const GROUPS: [SetupRow['kind'], string, string][] = [
   ['free', 'Free models', 'Work with no account and cost nothing. Enough to run a whole crew; a key raises the daily limits.'],
@@ -46,7 +46,7 @@ function OneRow({ row, connection, onData, last }: { row: SetupRow; connection: 
   });
 
   return (
-    <View style={[styles.row, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+    <View style={[styles.row, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
       <View style={styles.rowHead}>
         <Txt size={15} weight={600} style={kit.flex}>{row.name}</Txt>
         <Tag text={row.stateWords} color={tone} />
@@ -56,7 +56,7 @@ function OneRow({ row, connection, onData, last }: { row: SetupRow; connection: 
       {a?.kind === 'start' && a.command ? (
         <View style={styles.byHand}>
           <Txt size={12} color={t.ink2}>On the computer Botyard runs on, run</Txt>
-          <View style={[styles.command, { backgroundColor: t.control, borderRadius: t.r.chip }]}>
+          <View style={[styles.command, { backgroundColor: t.control, borderRadius: t.r.field }]}>
             <Txt size={13} selectable style={MONO}>{a.command}</Txt>
           </View>
         </View>
@@ -87,7 +87,7 @@ function OneRow({ row, connection, onData, last }: { row: SetupRow; connection: 
 /** The rows in their three groups. Also the first run's "Sign in an AI" step. */
 export function SetupRows({ data, connection, onData }: { data: Setup; connection: Connection; onData: (next: Setup) => void }) {
   const { t } = useLook();
-  if (!data.available) return <Txt color={t.ink2}>{data.summary || 'Setup cannot be read from here right now. Open it on the PC.'}</Txt>;
+  if (!data.available) return <None>{data.summary || 'Setup cannot be read from here right now. Open it on the PC.'}</None>;
   return (
     <>
       {GROUPS.map(([kind, title, about]) => {
@@ -131,7 +131,7 @@ export function SetupScreen({ connection, nav }: { connection: Connection; nav: 
               <Label>Still to do from the first run</Label>
               <Group>
                 {left.map((step, index) => (
-                  <View key={step} style={[styles.todo, index < left.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                  <View key={step} style={[styles.todo, index < left.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
                     <Txt size={15} weight={600} style={kit.flex}>{FIRST_STEP_NAMES[step] ?? step}</Txt>
                     <Small label="Do it now" onPress={() => nav.push({ name: 'firstRun', step })} />
                   </View>
@@ -144,7 +144,7 @@ export function SetupScreen({ connection, nav }: { connection: Connection; nav: 
           {data.available ? (
             <View style={styles.check}>
               <Button label="Check everything again" kind="quiet" busy={busy === 'check'} disabled={Boolean(busy)} onPress={check} />
-              {data.checkedAt ? <Txt size={12} color={t.ink3} style={{ textAlign: "center" }}>{`Checked ${ago(data.checkedAt)}`}</Txt> : null}
+              {data.checkedAt ? <Txt size={12} color={t.ink3} style={styles.checked}>{`Checked ${ago(data.checkedAt)}`}</Txt> : null}
             </View>
           ) : null}
 
@@ -159,7 +159,7 @@ export function SetupScreen({ connection, nav }: { connection: Connection; nav: 
           {archived.length ? (
             <Group>
               {archived.map((project, index) => (
-                <View key={project.id} style={[styles.todo, index < archived.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                <View key={project.id} style={[styles.todo, index < archived.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
                   <View style={kit.flex}>
                     <Txt size={15} weight={600}>{project.name}</Txt>
                     <Txt size={12} color={t.ink3}>Off the map and out of every list. Its jobs and folder are as you left them.</Txt>
@@ -168,7 +168,7 @@ export function SetupScreen({ connection, nav }: { connection: Connection; nav: 
                 </View>
               ))}
             </Group>
-          ) : <Txt color={t.ink2}>None. A project you archive from its own page waits here until you bring it back.</Txt>}
+          ) : <None>None. A project you archive from its own page waits here until you bring it back.</None>}
         </>
       ) : null}
     </Page>
@@ -177,6 +177,7 @@ export function SetupScreen({ connection, nav }: { connection: Connection; nav: 
 
 const styles = StyleSheet.create({
   group: { gap: 8 },
+  checked: { textAlign: 'center' },
   row: { gap: 6, paddingHorizontal: 14, paddingVertical: 12 },
   rowHead: { alignItems: 'center', flexDirection: 'row', gap: 10 },
   byHand: { gap: 4, marginTop: 2 },

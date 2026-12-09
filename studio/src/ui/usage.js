@@ -28,12 +28,11 @@ export function at(stamp, now = Date.now()) {
   return d.toLocaleString([], today ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
-/** Ten cells filled to a share, and its level: the same meter as the top bar's. */
+/** A bar filled to a share, its level, and the words beside it: the same meter as the top bar's. */
 function meter(label, share, says) {
   const s = Math.min(1, Math.max(0, share))
   const level = s >= 0.9 ? 'bad' : s >= 0.75 ? 'warn' : ''
-  const cells = Array.from({ length: 10 }, (_, n) => `<u class="${s * 10 > n + 0.05 ? 'on' : ''}"></u>`).join('')
-  return `<div class="u-meter ${level}"><span class="u-what">${esc(label)}</span><i class="cells" role="img" aria-label="${Math.round(s * 100)}% used">${cells}</i><em>${esc(says)}</em></div>`
+  return `<div class="u-meter ${level}"><span class="u-what">${esc(label)}</span><span class="bar-track" role="img" aria-label="${Math.round(s * 100)}% used"><span class="bar-fill ${level || 'good'}" style="width:${(s * 100).toFixed(1)}%"></span></span><em>${esc(says)}</em></div>`
 }
 
 const STATE = { answering: 'Answering', aside: 'Set aside', unchecked: 'Not tried yet' }
@@ -58,7 +57,7 @@ function rowHtml(p, now) {
   const models = p.models || []
   const answering = models.filter((m) => m.state === 'answering').length
   const list = models.length ? `<details class="u-models" ${p.kind === 'free' && models.length <= 4 ? 'open' : ''}><summary>${p.kind === 'free' ? `${answering} of ${models.length} model${models.length === 1 ? '' : 's'} answering` : `${models.length} model${models.length === 1 ? '' : 's'} used up`}</summary><ul>${models.map((m) => modelLine(m, now)).join('')}</ul></details>` : ''
-  const badge = p.kind === 'free' ? '<span class="u-tag">Free</span>' : p.kind === 'plan' ? '<span class="u-tag plan">Subscription</span>' : ''
+  const badge = p.kind === 'free' ? '<span class="chip go plain u-tag">Free</span>' : p.kind === 'plan' ? '<span class="chip plain u-tag plan">Subscription</span>' : ''
   return `<section class="u-row ${esc(p.kind)}" data-provider="${esc(p.id)}">
     <header><b>${esc(p.name)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}${badge}</header>
     ${head.join('')}${used}${list}

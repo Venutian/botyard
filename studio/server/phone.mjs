@@ -29,7 +29,7 @@ import { companySettings } from './lib/company.mjs'
 import { crewFaces, readFace } from './lib/studio.mjs'
 import { ConnectorError, connectorList, loadTools, setAccess, settleHeld } from './lib/connectors.mjs'
 import { settleFound } from './lib/find-projects.mjs'
-import { decideImprovement, leadOf } from './lib/improvement-actions.mjs'
+import { acceptSmallFixes, decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { activityPage, botList, botPage, improvementsView, instructionsOf, moneyView, todaySpend, restoreInstructions, runDetail, runList, saveInstructions } from './lib/crew.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { heldFile } from './engine/hold-runs.mjs'
@@ -37,7 +37,7 @@ import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
 import { traceView } from './lib/trace-view.mjs'
 import { reviewAct, reviewBlocks, reviewOf } from './lib/diff-review.mjs'
 import { projectIssues, switchIssues } from './lib/github-issues.mjs'
-import { launchView, startRelease, tellState } from './lib/launch.mjs'
+import { channelAct, launchView, setReleaseTo, startRelease, tellState } from './lib/launch.mjs'
 import { botBehind } from './engine/caller.mjs'
 import { addBot, addProject, addStarterCrew, archiveProject, botSettings, firstRun, firstRunMark, helperAct, helperTimetable, moveProject, nameStudio, newBotChoices, removeBot, removeVariable, renameProject, saveBot, setVariable, setupAct, setupState } from './lib/shape.mjs'
 import { readTimers } from './lib/library.mjs'
@@ -63,6 +63,7 @@ import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { workList } from './lib/work-list.mjs'
 import { liveHub, serveLive } from './lib/live.mjs'
 import { crewNow } from './lib/now.mjs'
 import { ntfyFile, ntfyView, ntfyWatch, publish, readNtfy, testPush, writeNtfy } from './lib/ntfy.mjs'
@@ -204,6 +205,8 @@ const phoneBot = ({ instructions, revisions, ...page }) => ({
 
 /** What a job's page adds on a phone: what it hangs off and waits on, its documents (cut short), files, runs and cost. */
 const phoneJobMore = (page) => ({
+  // What was done and where it stands, for the top of the phone's job screen (lib/job-summary.mjs).
+  summary: page.summary,
   parent: page.parent, children: page.children, blockedBy: page.blockedBy, blocks: page.blocks,
   documents: page.documents.map(({ key, title, body, trimmed, revision, by, at }) => {
     const cut = clip(body, PHONE_DOC_CHARS)
@@ -665,6 +668,9 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         const b = await readBody(req)
         if (b.action === 'release') await startRelease(String(b.product || ''), options)
         if (b.action === 'tell') tellState({ product: String(b.product || ''), channel: String(b.channel || ''), state: String(b.state || ''), tone: String(b.tone || ''), next: String(b.next || '') })
+        // Where a release goes, and the product's channel list, are the plan's own data (docs/launch.md).
+        if (b.action === 'release-to') setReleaseTo({ product: String(b.product || ''), releaseTo: b.releaseTo })
+        if (b.action === 'channel') channelAct({ op: String(b.op || ''), product: String(b.product || ''), channel: String(b.channel || ''), ids: b.ids })
         return send(res, 200, await launchView({ force: b.action === 'check' }))
       }
       if (trip && req.method === 'GET') return send(res, 200, await tripPage(decodeURIComponent(trip[1]), options))
@@ -788,6 +794,11 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
       }
       // The map's sections, read the same way the map reads them and cut down for a phone.
+      // The Work list, the same one the map shows: pieces of work by tab, with project, bot and search (lib/work-list.mjs).
+      // `/v1/jobs` below stays for an app that still asks for piles.
+      if (pathname === '/v1/work' && req.method === 'GET') {
+        return send(res, 200, await workList({ tab: q('tab') || undefined, project: q('project'), bot: q('bot'), q: q('q'), period: q('period') || undefined, limit: Number(q('limit')) || undefined, ...options }))
+      }
       if (pathname === '/v1/jobs' && req.method === 'GET') {
         // 'all' is every pile; a phone that names none gets the older Active pile, as it always did.
         return send(res, 200, await jobList({ pile: q('pile') === 'all' ? '' : q('pile') || 'active', project: q('project'), bot: q('bot'), q: q('q'), page: page(), ...options }))
@@ -803,7 +814,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       // The owner's notes, read-only (lib/brain.mjs); the door's key is already checked, a bot's run is refused.
       if (await brainRoute(req, res, { pathname, query: searchParams, base: '/v1/brain', send, readBody, local: false, botBehind })) return
       if (pathname === '/v1/spend' && req.method === 'GET') return send(res, 200, await moneyView({ folder: crew, ...options }))
-      if (pathname === '/v1/improvements' && req.method === 'GET') return send(res, 200, improvementsView({ folder: crew, lead: (await leadOf(options).catch(() => null))?.name || '' }))
+      if (pathname === '/v1/improvements' && req.method === 'GET') {
+        await acceptSmallFixes({ folder: crew, engine: options }).catch(() => [])
+        return send(res, 200, improvementsView({ folder: crew, lead: (await leadOf(options).catch(() => null))?.name || '' }))
+      }
       const finding = pathname.match(/^\/v1\/improvements\/(IMP-\d{1,6})$/)
       if (finding && req.method === 'POST') {
         const body = await readBody(req)

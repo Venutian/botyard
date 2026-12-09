@@ -1,0 +1,104 @@
+/*
+ * Talking to a bot: the list of conversations, and the drawer on the right of the window.
+ * A message is the bot's or the owner's own; a card between messages is a question the bot asked,
+ * answered in place. The same card is used on a job's page (the lead's `_card` in studio.js).
+ */
+
+/* ── every conversation, newest first ────────────────────────────────────────────── */
+.sheet-body .chat-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'face name time' 'face said said';
+  column-gap: var(--s-3); row-gap: 2px; align-items: center;
+  width: 100%; padding: var(--s-3); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.sheet-body .chat-row:first-child { border-top: 0; }
+.sheet-body .chat-row:hover { background: var(--sunk); }
+.sheet-body .chat-row .face { grid-area: face; width: 36px; height: 36px; font-size: var(--t-lead); }
+.sheet-body .chat-row .name { grid-area: name; font-weight: 600; }
+.sheet-body .chat-row time { grid-area: time; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body .chat-row .said { grid-area: said; color: var(--muted); font-size: var(--t-small); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sheet-body .chat-row.quiet .said { color: var(--dim); }
+
+/* ── the drawer ──────────────────────────────────────────────────────────────────── */
+.studio-chat {
+  position: absolute;
+  top: calc(var(--top-h) + var(--gap)); right: var(--gap); bottom: var(--gap);
+  width: var(--chat-w);
+  z-index: 7;
+  display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-4); box-shadow: var(--shadow-3);
+  overflow: clip; pointer-events: auto;
+}
+.studio-chat.dropping { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.studio-chat > header { display: flex; align-items: center; gap: var(--s-2); flex: none; padding: var(--s-3) var(--s-2) var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); position: relative; }
+.studio-chat > header .portrait { position: relative; flex: none; }
+.studio-chat > header .portrait .face { width: 38px; height: 38px; border-radius: var(--r-2); font-size: var(--t-h3); display: block; }
+.studio-chat > header .portrait i.face { display: grid; }
+.studio-chat > header .light { position: absolute; left: 44px; top: 40px; right: auto; bottom: auto; }
+.studio-chat > header.running .light { background: var(--green-paint); }
+.studio-chat > header.paused .light { background: var(--yellow-paint); }
+.studio-chat > header.error .light { background: var(--red-paint); }
+.studio-chat > header .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; margin-left: 4px; }
+.studio-chat > header .who strong { font: 600 var(--t-h3)/1.15 var(--font-head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-chat > header .who span { color: var(--muted); font-size: var(--t-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-chat > header .btn.small { padding: 0 var(--s-2); }
+.studio-chat .doing { flex: none; padding: var(--s-2) var(--s-4); border-bottom: 1px solid var(--line); background: var(--sunk); color: var(--muted); font-size: var(--t-caption); line-height: 1.4; }
+.studio-chat .doing:empty { display: none; }
+.studio-chat .talk { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
+.studio-chat .talk:focus-visible { outline-offset: -2px; }
+.studio-chat .talk > * { flex: none; }
+.studio-chat .talk > .none { margin: auto 0; text-align: center; border: 0; }
+
+/* A message: the bot's on the left on a raised ground, the owner's on the right in the accent's soft ground. */
+.studio-chat .msg { display: flex; flex-direction: column; gap: 4px; max-width: 92%; align-self: flex-start; }
+.studio-chat .msg .from { color: var(--dim); font-size: var(--t-caption); }
+.studio-chat .msg .from time { margin-left: 4px; }
+.studio-chat .msg .said { padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: 4px var(--r-3) var(--r-3) var(--r-3); background: var(--raise); }
+.studio-chat .msg.mine { align-self: flex-end; align-items: flex-end; }
+.studio-chat .msg.mine .said { border-color: transparent; border-radius: var(--r-3) 4px var(--r-3) var(--r-3); background: var(--accent-soft); }
+.studio-chat .typing { color: var(--dim); font-size: var(--t-small); }
+.studio-chat .chat-stopped { padding: var(--s-3); border: 1px solid color-mix(in srgb, var(--red) 40%, var(--line)); border-radius: var(--r-3); background: var(--red-soft); font-size: var(--t-small); }
+.studio-chat .asked-here { align-self: stretch; padding: var(--s-2) var(--s-3); border: 1px dashed var(--line-strong); border-radius: var(--r-2); background: none; color: var(--muted); font: 400 var(--t-caption)/1.4 var(--font-body); text-align: left; cursor: pointer; }
+.studio-chat .asked-here:hover { color: var(--text); border-color: var(--dim); }
+
+/* What waits for the owner's answer stays at the top of the conversation. */
+.hud .waiting-cards { position: sticky; top: calc(var(--s-4) * -1); z-index: 1; margin: calc(var(--s-4) * -1) calc(var(--s-4) * -1) 0; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--yours-line); background: var(--yours); display: flex; flex-direction: column; gap: var(--s-2); max-height: 62%; overflow-y: auto; }
+.hud .waiting-head { color: var(--yours-ink); font-size: var(--t-caption); font-weight: 600; }
+
+/* ── a card a bot put in the conversation or on a job ────────────────────────────── */
+:is(.studio-chat, .studio-sheet .asked) .card { display: flex; flex-direction: column; gap: var(--s-2); align-self: stretch; margin: 0; padding: var(--s-3) var(--s-4); font-size: var(--t-small); }
+:is(.studio-chat, .studio-sheet .asked) .card .from { color: var(--dim); font-size: var(--t-caption); font-weight: 500; }
+:is(.studio-chat, .studio-sheet .asked) .card > p > b:first-child { font: 600 var(--t-lead)/1.3 var(--font-head); }
+:is(.studio-chat, .studio-sheet .asked) .card .prompt { color: var(--muted); line-height: 1.5; }
+:is(.studio-chat, .studio-sheet .asked) .card .row { justify-content: flex-start; flex-wrap: wrap; gap: var(--s-2); min-height: 0; }
+:is(.studio-chat, .studio-sheet .asked) .card.settled { background: transparent; box-shadow: none; border-style: dashed; color: var(--muted); }
+:is(.studio-chat, .studio-sheet .asked) .card.settled > p > b:first-child { font: 600 var(--t-small)/1.4 var(--font-body); }
+:is(.studio-chat, .studio-sheet .asked) .card.flash { animation: card-flash 1.2s ease-out 1; }
+@keyframes card-flash { from { box-shadow: 0 0 0 4px color-mix(in srgb, var(--go) 60%, transparent); } to { box-shadow: var(--shadow-1); } }
+@media (prefers-reduced-motion: reduce) { :is(.studio-chat, .studio-sheet .asked) .card.flash { animation: none; outline: 2px solid var(--go); } }
+.hud .card fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 6px; }
+.hud .card legend { padding: 0; margin-bottom: 4px; color: var(--muted); font-weight: 500; }
+.hud .card fieldset > label { display: flex; align-items: flex-start; gap: var(--s-2); padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface); cursor: pointer; }
+.hud .card fieldset > label:hover { border-color: var(--line-strong); }
+.hud .card fieldset > label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.hud .card fieldset > label input { margin-top: 3px; }
+.hud .card fieldset > label span { display: flex; flex-direction: column; min-width: 0; }
+.hud .card fieldset > label small { color: var(--muted); font-size: var(--t-caption); line-height: 1.4; }
+.hud .card fieldset > label.other { flex-direction: column; border-style: dashed; cursor: default; }
+.hud .card fieldset > label.other textarea { width: 100%; min-height: 56px; }
+.hud .card > .btn.primary { align-self: flex-start; }
+
+/* ── writing a message ───────────────────────────────────────────────────────────── */
+.studio-chat > form { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'tray tray tray' 'attach text send'; align-items: end; gap: var(--s-2); flex: none; padding: var(--s-3); border-top: 1px solid var(--line); }
+.studio-chat > form .tray { grid-area: tray; display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.studio-chat > form .attach { grid-area: attach; }
+.studio-chat > form textarea { grid-area: text; min-height: var(--h-lg); max-height: 180px; resize: none; }
+.studio-chat > form [type='submit'] { grid-area: send; min-height: var(--h-lg); }
+.studio-chat .tray .pic { position: relative; width: 56px; height: 56px; border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; background: var(--sunk); }
+.studio-chat .tray .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.studio-chat .tray .pic button { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: var(--text); color: var(--surface); font-size: 11px; line-height: 1; cursor: pointer; }
+.studio-chat .tray .pic.plain { display: grid; place-items: center; padding: 4px; font-size: 10px; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .studio-chat { top: var(--top-h); right: 0; bottom: var(--tabs-h); left: 0; width: auto; border-radius: 0; border: 0; z-index: 8; }
+}

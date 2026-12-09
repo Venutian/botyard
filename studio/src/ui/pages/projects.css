@@ -1,0 +1,103 @@
+/*
+ * Projects: the ranked list beside the yard, and one project's page: its goal, how much care it
+ * gets, what is going on in it now, who is there, the lead's plan, and its place.
+ */
+
+/* ── the ranked list ─────────────────────────────────────────────────────────────── */
+.sheet-body .find + .find { margin-top: var(--s-2); }
+.sheet-body .find + :is(.proj-row, .sync, .none) { margin-top: var(--s-4); }
+.sheet-body .proj-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; border-top: 1px solid var(--line); border-radius: var(--r-2); }
+.sheet-body .proj-row:first-of-type { border-top: 0; }
+.sheet-body .proj-row:hover { background: var(--sunk); }
+.sheet-body .proj-row:has(.picked) { background: var(--accent-soft); }
+.sheet-body .proj-row .proj.picked { background: none !important; }
+.sheet-body .proj-row .rank { text-align: center; color: var(--dim); font: 600 var(--t-body)/1 var(--font-head); font-variant-numeric: tabular-nums; }
+.sheet-body .proj { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--s-2); min-width: 0; padding: var(--s-3) var(--s-2); border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sheet-body .proj b { font-weight: 600; font-size: var(--t-body); }
+.sheet-body .proj em { font-style: normal; color: var(--amber); font-size: var(--t-caption); }
+.sheet-body .proj.shelved b { color: var(--muted); font-weight: 500; }
+.sheet-body .counts { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px var(--s-3); color: var(--muted); font-size: var(--t-small); }
+.sheet-body .counts .done { color: var(--dim); }
+.sheet-body .rank-moves { display: flex; gap: 0; padding-right: 4px; opacity: 0; transition: opacity 0.12s; }
+.sheet-body .proj-row:is(:hover, :focus-within) .rank-moves { opacity: 1; }
+.sheet-body .rank-moves .btn { width: 28px; min-width: 28px; min-height: 28px; }
+.sheet-body .rank-moves .btn svg { width: 15px; height: 15px; }
+@media (hover: none) { .sheet-body .rank-moves { opacity: 1; } }
+/* How much care a quiet project gets, in a word. */
+.hud .care-chip { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border-radius: var(--r-full); background: var(--sunk); color: var(--muted); font: 500 var(--t-micro)/1 var(--font-body); white-space: nowrap; }
+.hud .care-chip.watch { background: var(--blue-soft); color: var(--blue); }
+.hud .care-chip.red { background: var(--red-soft); color: var(--red); }
+.sheet-body .proj-quiet { margin-top: var(--s-4); }
+.sheet-body .proj-quiet > summary { min-height: var(--h-md); display: flex; align-items: center; color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body .proj-quiet > summary small { margin-left: var(--s-2); color: var(--dim); font-weight: 400; }
+
+/* What "Find projects" found. */
+.sheet-body .sync { margin: var(--s-3) 0 var(--s-4); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .sync ul { margin: 0 0 var(--s-3); padding: 0; list-style: none; font-size: var(--t-small); }
+.sheet-body .sync li { padding: var(--s-2) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.sheet-body .sync li.found { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); }
+.sheet-body .sync li small { color: var(--dim); }
+.sheet-body .sync details > summary { min-height: 32px; display: flex; align-items: center; color: var(--muted); font-size: var(--t-small); }
+/* One line that flags something about a list: good news, or a warning. */
+.hud .flag { display: flex; align-items: baseline; gap: var(--s-2); margin: 0 0 var(--s-2); font-size: var(--t-small); line-height: 1.45; }
+.hud .flag > i { width: 8px; height: 8px; border-radius: 50%; background: var(--grey-paint); flex: none; transform: translateY(-1px); }
+.hud .flag.good > i { background: var(--green-paint); }
+.hud .flag.warn > i { background: var(--yellow-paint); }
+.hud .flag.bad > i { background: var(--red-paint); }
+
+/* ── a project's page ────────────────────────────────────────────────────────────── */
+.sheet-body .goal-card { margin: 0 0 var(--s-5); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); box-shadow: var(--shadow-1); }
+.sheet-body .goal-card > header { display: flex; align-items: center; gap: var(--s-3); margin-bottom: var(--s-2); }
+.sheet-body .goal-card .kicker, .sheet-body .care-row .kicker { color: var(--muted); font: 500 var(--t-caption)/1 var(--font-body); }
+.sheet-body .goal-card > header small { flex: 1; min-width: 0; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body .goal-card > header .btn { margin-left: auto; }
+.sheet-body .goal-card .goal-line { margin-bottom: var(--s-2); font: 600 var(--t-h2)/1.25 var(--font-head); letter-spacing: 0.005em; text-wrap: balance; }
+.sheet-body .goal-card.empty .goal-line { color: var(--muted); font-size: var(--t-h3); }
+.sheet-body .goal-card :is(.goal-more, .goal-instead) { margin-bottom: var(--s-3); color: var(--muted); line-height: 1.55; max-width: var(--read); }
+.sheet-body .goal-card .goal-more.clip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sheet-body .goal-card dl { margin: var(--s-3) 0 0; }
+.sheet-body .care-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-top: var(--s-4); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.sheet-body .care-row :is(.care-said, .care-tip) { flex: 1 1 100%; color: var(--muted); font-size: var(--t-small); line-height: 1.5; }
+.sheet-body form.goal-edit { margin: 0 0 var(--s-5); padding: var(--s-4); border: 1px solid var(--accent); border-radius: var(--r-3); background: var(--raise); }
+.hud label.check { display: flex; align-items: center; gap: var(--s-2); color: var(--text); font-size: var(--t-small); cursor: pointer; }
+
+/* A line of news inside a page (budget, merged but not pushed). */
+.sheet-body > .trouble { border: 1px solid var(--line); border-radius: var(--r-2); margin-bottom: var(--s-3); background: var(--raise); }
+.sheet-body > .trouble > i { width: 8px; height: 8px; border-radius: 50%; background: var(--blue-paint); flex: none; transform: translateY(-1px); }
+.sheet-body > .trouble.warn > i { background: var(--yellow-paint); }
+.sheet-body > .trouble.bad > i { background: var(--red-paint); }
+
+/* Who is in the project now. */
+.sheet-body button.bot { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'who name model' 'who doing doing'; column-gap: var(--s-3); row-gap: 1px; align-items: center; width: 100%; padding: var(--s-2) var(--s-3); border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sheet-body h3 + button.bot { border-top: 0; }
+.sheet-body button.bot:hover { background: var(--sunk); }
+.sheet-body button.bot .who { grid-area: who; position: relative; }
+.sheet-body button.bot .who .face { width: 34px; height: 34px; display: block; font-size: var(--t-body); }
+.sheet-body button.bot .who i.face { display: grid; }
+.sheet-body button.bot .light { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--grey-paint); border: 2px solid var(--surface); }
+.sheet-body button.bot.running .light { background: var(--green-paint); }
+.sheet-body button.bot.paused .light { background: var(--yellow-paint); }
+.sheet-body button.bot.error .light { background: var(--red-paint); }
+.sheet-body button.bot .name { grid-area: name; font-weight: 600; }
+.sheet-body button.bot .model { grid-area: model; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body button.bot .doing { grid-area: doing; color: var(--muted); font-size: var(--t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The lead's plan, and the folded details. */
+.sheet-body .plan-card { border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); overflow: hidden; }
+.sheet-body .plan-card .plan-goal { margin: 0; padding: 0 var(--s-4) var(--s-3); color: var(--muted); font-size: var(--t-small); line-height: 1.5; }
+.sheet-body .plan-card .plan-goal b { color: var(--text); }
+.sheet-body .plan-card .plan-steps { border-top: 1px solid var(--line); }
+.sheet-body .plan-card .plan-steps > summary { min-height: 40px; display: flex; align-items: center; padding: 0 var(--s-4); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body .plan-card .plan-steps .said { padding: 0 var(--s-4) var(--s-4); max-width: var(--read); }
+.sheet-body .plan-card > .none { margin: 0 var(--s-4) var(--s-3); padding: 0; border: 0; }
+.sheet-body :is(.details-fold, .fold) { margin: var(--s-4) 0; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body :is(.details-fold, .fold) > summary { min-height: 44px; display: flex; align-items: center; padding: 0 var(--s-4); font-size: var(--t-small); font-weight: 500; }
+.sheet-body :is(.details-fold, .fold) > summary small { margin-left: var(--s-2); color: var(--dim); font-weight: 400; }
+.sheet-body :is(.details-fold, .fold)[open] > summary { border-bottom: 1px solid var(--line); }
+.sheet-body :is(.details-fold, .fold) > :not(summary) { margin-left: var(--s-4); margin-right: var(--s-4); }
+.sheet-body :is(.details-fold, .fold) > :last-child { margin-bottom: var(--s-4); }
+.sheet-body :is(.details-fold, .fold) > h3 { margin-top: var(--s-4); font-size: var(--t-body); font-family: var(--font-body); }
+.sheet-body .fact { margin: 0 0 var(--s-2); font-size: var(--t-small); overflow-wrap: anywhere; }
+
+/* GitHub issues of a project. */
+.sheet-body .gh-row, .sheet-body .github { font-size: var(--t-small); }

@@ -26,7 +26,8 @@ RETRY_WAITS = (20, 60, 180)
 
 # A provider message that is the network or the provider's burst limit, gone in a minute or two.
 TRANSIENT = ('too many requests', '429', 'tls handshake', 'eproto', 'econnreset', 'etimedout', 'econnrefused',
-             'socket hang up', 'network error', 'fetch failed', 'overloaded', 'temporarily unavailable', 'rate limit')
+             'socket hang up', 'network error', 'fetch failed', 'overloaded', 'temporarily unavailable', 'rate limit',
+             'sse read timed out', 'stream read timed out', 'read timed out')
 # ...unless it is a daily cap or a model that is gone: those never clear by waiting.
 NOT_TRANSIENT = ('per-day', 'per day', 'daily limit', 'not available in your region', 'model is unavailable',
                  'model not found', 'unknown model', 'no endpoints found', 'not a valid model', 'model does not exist')
@@ -42,13 +43,14 @@ WHOLE_FILE = {'cat', 'less', 'more', 'base64', 'xxd', 'od', 'hexdump', 'strings'
 READ_TOLD = ('Refused: {path} is {why}. Reading it whole would put it into your session, and a request past 26 MB '
              'can never be sent again. Check it by name and size (ls -l, file, du -sh), or run a script that '
              'prints only what you need. Never open binaries.')
-SLOW_TOLD = ('Refused: {why}. A command expected to run over 2 minutes is not run inside your run. Start it'
-             '{via} in the background with its output in a file, register botyard-wait on its done file, write its state in one '
-             'comment and end your run; a script wakes this same session when it is done. A foreground command past '
-             '5 minutes is killed.')
+SLOW_TOLD = ('Refused: {why}. A command expected to run over 2 minutes is not run inside your run. Start it{via} '
+             'with botyard-detach and its output in a file (botyard-detach {heavy}bash -c \'CMD > tmp/job.log 2>&1; touch '
+             'tmp/job.done\'), register botyard-wait on its done file, write its state in one comment and end your run; '
+             'a script wakes this same session when it is done. setsid, nohup or & alone leave it inside your run, and it '
+             'ends with your run. A foreground command past 5 minutes is killed.')
 KILLED = ('A command you ran in the foreground, `{call}`, was still running after {seconds} seconds, so it was '
-          'killed. Do not run anything that long inside your run. Start it{via} in the background '
-          '(setsid nohup {heavy}bash -c \'CMD > tmp/job.log 2>&1; touch tmp/job.done\' > /dev/null 2>&1 &), run '
+          'killed. Do not run anything that long inside your run. Start it{via} with botyard-detach, which runs it '
+          'outside your run (botyard-detach {heavy}bash -c \'CMD > tmp/job.log 2>&1; touch tmp/job.done\'), run '
           'botyard-wait tmp/job.done, write what runs and what to do when it is done in one comment, and end your run.')
 RETRY = ('The call before this one failed with a temporary error from the provider ({why}). It was not your fault and '
          'nothing was lost. Carry on from exactly where you stopped: repeat the call that failed.')
@@ -186,7 +188,7 @@ def too_slow(given):
     command = str(given.get('command') or '')
     if given.get('run_in_background'):
         return None
-    if re.search(r'\b(setsid|nohup)\b.*&\s*$', command.strip(), re.S):
+    if re.search(r'\b(setsid|nohup)\b.*&\s*$', command.strip(), re.S) or re.search(r'(^|[;&|(]\s*)botyard-detach\b', command):
         return None
     asked = given.get('timeout')
     if isinstance(asked, (int, float)) and asked / 1000 > FOREGROUND_MAX:

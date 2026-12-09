@@ -9,7 +9,7 @@ import { ask } from '../ui/ask';
 import { planProblem, timezone, useAct, useLeaveGuard, WhenPicker } from '../ui/form';
 import { DESCRIBE } from '../ui/describe';
 import { Button, Chips, Field, Group, Label, Row, Toggle, Txt, Words } from '../ui/kit';
-import { ago, Line, Page, Tag, useLoad } from '../ui/page';
+import { Line, None, Page, Tag, ago, useLoad } from '../ui/page';
 import { shortWhen } from '../ui/time';
 
 const samePlan = (a: Plan, b: Plan | null) => {
@@ -117,7 +117,7 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
                   right={<Tag text={one.state} color={one.failed ? t.bad : t.ink3} />} onPress={one.job ? () => nav.push({ name: 'job', id: one.job!.id }) : undefined} last={index === r.runs.length - 1} />
               ))}
             </Group>
-          ) : <Txt color={t.ink2}>It has not run yet. Run it now to see the job it makes.</Txt>}
+          ) : <None>It has not run yet. Run it now to see the job it makes.</None>}
 
           <Label>Remove</Label>
           <Button label="Remove this routine" kind="danger" hint={DESCRIBE.act['Remove routine']} busy={busy === 'remove'} disabled={Boolean(busy)} onPress={remove} />

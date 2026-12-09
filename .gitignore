@@ -17,7 +17,9 @@ edge/worker-configuration.d.ts
 __pycache__/
 
 # The folders the engine makes for jobs, one per job
-.botyard/
+.botyard/*
+!.botyard/status.mjs
+!.botyard/status.test.mjs
 .gstack/
 /build/
 .expo-build-id

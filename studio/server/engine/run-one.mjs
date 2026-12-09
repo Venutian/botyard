@@ -24,6 +24,8 @@ import { heldMs, heldState } from './hold-runs.mjs'
 import { canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
+import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
+import { RUN_VARS } from './names.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
 const BOTYARD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -57,6 +59,9 @@ let held = ''
 let heldBy = null
 let exitedAt = 0
 let sweeping = null
+/** The run's broker for jobs that outlive it (detached.mjs): null where there is no temp folder to hold its requests. */
+let detacher = null
+let detachTimer = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
@@ -70,6 +75,13 @@ try { gitConfig = sharedConfigOf(spec.cwd); if (gitConfig && fs.existsSync(gitCo
 function finish(exitCode, signal, error = '') {
   if (ended) return
   ended = true
+  if (detacher) {
+    clearInterval(detachTimer)
+    // A request written just before the tool ended is still answered; after this, no process of the run is left to ask.
+    try { for (const d of detacher.poll()) write('stderr', detachLine(d)) } catch { /* the folder went away */ }
+    // A run the owner cancelled takes its detached jobs with it; one that ran out of time leaves them to finish.
+    if (cancelled) for (const u of detacher.units) endUnit(u).catch(() => 0)
+  }
   if (gitIdentity) {
     try {
       const back = putBack(gitConfig, gitIdentity)
@@ -90,6 +102,9 @@ function finish(exitCode, signal, error = '') {
     }), wait)
   })
 }
+
+/** One line in the run's log for each detached job started or refused. */
+const detachLine = (d) => d.refused ? `botyard-detach: refused (${d.refused}).\n` : `botyard-detach: started outside the run${d.unit ? ` in ${d.unit}` : ''} (pid ${d.pid}); it keeps running after the run ends.\n`
 
 let child
 try {
@@ -135,7 +150,20 @@ try {
   unit = inside.unit
   hidden = inside.hidden
   const start = { ...found, command: inside.command, args: inside.args }
+  // The broker for jobs the run starts to outlive it (detached.mjs): a folder in the run's own temp folder, which the
+  // sandbox lets the run write, read by this keeper, which is outside the sandbox.
+  const scratch = spec.env?.TMPDIR
+  if (scratch && process.platform === 'linux' && path.isAbsolute(scratch)) {
+    const dir = path.join(scratch, DETACH_FOLDER)
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+      env = { ...env, [RUN_VARS.detachDir]: dir }
+      const box = { plan, limits: spec.limits || {}, can, bwrap: refused ? '' : bwrap, runsc: plan?.runsc || '', hide: spec.hide || [] }
+      detacher = makeDetacher({ dir, runId: spec.runId, env, logDir: path.dirname(spec.resultFile), start: (req, n) => detachedStart(req, { runId: spec.runId, n, ...box }) })
+    } catch { detacher = null }
+  }
   child = spawn(start.command, start.args, { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true, ...start.options })
+  if (detacher) detachTimer = setInterval(() => { try { for (const d of detacher.poll()) write('stderr', detachLine(d)) } catch { /* the folder went away */ } }, 1000)
 } catch (err) {
   const why = notStarted(spec.command, err)
   write('stderr', `${why}\n`)

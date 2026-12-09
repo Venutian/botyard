@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChatBot, Connection, getChats, JobPile, NeedsYou } from './api';
+import { ChatBot, Connection, getChats, JobPile, NeedsYou, WorkTab } from './api';
 
 const REFRESH_MS = 20_000;
 
@@ -62,7 +62,8 @@ export type Route =
   | { name: 'bots' }
   | { name: 'runs'; bot?: string }
   | { name: 'run'; id: string }
-  | { name: 'jobs'; project?: string; bot?: string; pile?: JobPile }
+  /** `tab` opens the Work list on that tab; `pile` is the older name for one, kept for links made before. */
+  | { name: 'jobs'; project?: string; bot?: string; pile?: JobPile; tab?: WorkTab }
   | { name: 'projects' }
   | { name: 'project'; id: string }
   | { name: 'library' }

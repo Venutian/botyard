@@ -10,6 +10,8 @@ nobody merged, a hold that was never ruled on. This lists every one, so none sta
     python3 not-in-main.py --hours 6    only jobs done at least this long ago (default 6: a landing in progress is not
                                         a fault)
     python3 not-in-main.py --check      exit 1 when any job is listed (for health.py)
+    python3 not-in-main.py --drop LH-12 --why "what made it not worth landing"
+                                        a lander's word that a job's branch is not landed on purpose: it is listed apart
 
 The page reads crew/not-in-main.json: a listed job shows "Done, not in main" and the list says how many there are.
 Branches of jobs that are not done (open, cancelled) are not listed: a cancelled job's branch is the owner's to keep
@@ -129,7 +131,33 @@ def goal_of(title):
     return text.lower()
 
 
-def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None):
+DROPPED = 'not-in-main-dropped.json'
+
+
+def dropped(path=None):
+    """{job code: {why, at}}: done jobs whose branch a lander looked at and left out of main on purpose."""
+    try:
+        with open(path or botyard_home.state(DROPPED), encoding='utf8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def drop(code, why, path=None, now=None):
+    """Record that a job's branch is not landed on purpose, with why (at least a few words)."""
+    if not re.match(r'^[A-Z][A-Z0-9]{1,9}-\d+$', code or '') or len((why or '').strip()) < 10:
+        raise ValueError('give the job code and why in a few words')
+    path = path or botyard_home.state(DROPPED)
+    data = dropped(path)
+    data[code] = {'why': why.strip()[:300], 'at': (now or dt.datetime.now(dt.timezone.utc)).isoformat()}
+    with open(path + '.tmp', 'w', encoding='utf8') as f:
+        json.dump(data, f, indent=1)
+    os.replace(path + '.tmp', path)
+    return data[code]
+
+
+def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left_out=None):
     """The rows to list: done jobs, done at least `hours` ago, with a branch whose code is not in main. A row is
     `superseded` when its goal has a later done job whose work is in main (another round or fix of the same goal
     landed): its branch is an older try, not lost work, and it is listed apart."""
@@ -162,6 +190,8 @@ def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None):
         when = done_at(by_code[r['job']])
         if later and when and later[1] > when:
             r['superseded'] = later[0]
+        elif r['job'] in (left_out or {}):
+            r['dropped'] = (left_out[r['job']] or {}).get('why') or 'left out on purpose'
     return rows
 
 
@@ -174,25 +204,35 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Jobs marked done whose code is still not in main.')
     parser.add_argument('--hours', type=float, default=6)
     parser.add_argument('--check', action='store_true', help='exit 1 when any job is listed')
+    parser.add_argument('--drop', metavar='CODE', help="a job whose branch is left out of main on purpose")
+    parser.add_argument('--why', default='', help='why it is left out (with --drop)')
     args = parser.parse_args(argv)
+    if args.drop:
+        print(f"{args.drop} left out of main: {drop(args.drop, args.why)['why']}")
+        return 0
     studio = botyard_home.studio_id()
     if not studio:
         print('Botyard is not running: nothing measured')
         return 0
     bots = {a['id']: a.get('name', '') for a in call(f'/companies/{studio}/agents')}
-    rows = measure(call(f'/companies/{studio}/projects'), call(f'/companies/{studio}/issues?limit=100000'), hours=args.hours, bots=bots)
+    rows = measure(call(f'/companies/{studio}/projects'), call(f'/companies/{studio}/issues?limit=100000'), hours=args.hours, bots=bots,
+                   left_out=dropped())
     out = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'hours': args.hours, 'jobs': rows}
     path = botyard_home.state(OUT)
     with open(path + '.tmp', 'w', encoding='utf8') as f:
         json.dump(out, f, indent=1)
     os.replace(path + '.tmp', path)
-    missing = [r for r in rows if not r.get('superseded')]
+    missing = [r for r in rows if not r.get('superseded') and not r.get('dropped')]
     for r in missing:
         print(f"{r['job']} done {(r['doneAt'] or '?')[:16]}: {r['commits']} commit(s), {r['files']} code file(s) not in main "
               f"on {r['branch']} in {botyard_home.short(r['repo'])}")
     print(f'not in main: {len(missing)} done job(s)' if missing else 'not in main: none')
-    if len(rows) > len(missing):
-        print(f'superseded: {len(rows) - len(missing)} older tries whose goal landed later (their branches are kept)')
+    older = sum(1 for r in rows if r.get('superseded'))
+    if older:
+        print(f'superseded: {older} older tries whose goal landed later (their branches are kept)')
+    left = sum(1 for r in rows if r.get('dropped'))
+    if left:
+        print(f'left out on purpose: {left} (not-in-main-dropped.json says why)')
     return 1 if args.check and missing else 0
 
 
@@ -213,7 +253,7 @@ def faults():
                 data = json.load(f)
         except (OSError, ValueError, urllib.error.URLError):
             return []
-    return [f"{r['job']} is done but {r['commits']} commit(s) on {r['branch']} are not in main" for r in data.get('jobs', []) if not r.get('superseded')]
+    return [f"{r['job']} is done but {r['commits']} commit(s) on {r['branch']} are not in main" for r in data.get('jobs', []) if not r.get('superseded') and not r.get('dropped')]
 
 
 if __name__ == '__main__':

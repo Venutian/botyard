@@ -10,21 +10,22 @@ import { BUILDS, STATES, shade } from './look.js'
  *
  *   building  bent over a bench, both clamps on the work, lamp green
  *   checking  holding a board up to its screen, one eye narrowed, lamp blue
- *   waiting   arms down, head a little to one side, lamp grey
+ *   waiting   arms down, head a little to one side, lamp amber
  *   stopped   arms hanging out, head down, mast folded flat behind it, lamp red, eyes crossed out
- *   free      arms down, a cable from its foot to the ground, lamp white
- *   paused    sunk down onto its foot, arms tucked, screen dark, lamp off
+ *   free      arms down, on its charging lead, lamp white
+ *   paused    sunk down onto its foot, arms tucked, eyes shut, lamp a low amber
  *
- * The suit colour, build, hat and what it carries come from its look (see look.js).
+ * The lamp's colour is shown a second time as a small light on its chest, for when it is seen from the
+ * front. The suit colour, build, hat and what it carries come from its look (see look.js).
  */
 
 const FOOT = 0.22
-const INK = '#15181d'
-const STEEL = '#4a515c'
-const STEEL_DARK = '#23272e'
-const STEEL_LIGHT = '#9aa2ad'
-const GOLD = '#e3b23c'
-const HARD_HAT = '#f5c518'
+const INK = '#191c22'
+const STEEL = '#59616c'
+const STEEL_DARK = '#2b3038'
+const STEEL_LIGHT = '#a3abb6'
+const GOLD = '#e0b34a'
+const HARD_HAT = '#f0c22e'
 
 /** How tall a robot stands, foot to lamp, in yard units: what the tags above it are placed by. */
 export const ROBOT_HEIGHT = 2.3
@@ -38,7 +39,7 @@ function letterTexture(initial, ink) {
   canvas.width = canvas.height = 64
   const g = canvas.getContext('2d')
   g.fillStyle = ink
-  g.font = '800 52px "Big Shoulders Display", "Barlow Semi Condensed", system-ui, sans-serif'
+  g.font = '700 52px "Barlow Semi Condensed", system-ui, sans-serif'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   g.fillText(initial, 32, 35)
@@ -47,29 +48,6 @@ function letterTexture(initial, ink) {
   texture.anisotropy = 4
   letters.set(key, texture)
   return texture
-}
-
-let shadowParts = null
-/** A soft dark spot under every robot, so it stands on the ground even with shadows off. */
-function groundSpot() {
-  if (!shadowParts && typeof document !== 'undefined') {
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 64
-    const g = canvas.getContext('2d')
-    const fade = g.createRadialGradient(32, 32, 4, 32, 32, 32)
-    fade.addColorStop(0, 'rgba(0,0,0,0.42)')
-    fade.addColorStop(1, 'rgba(0,0,0,0)')
-    g.fillStyle = fade
-    g.fillRect(0, 0, 64, 64)
-    const geometry = new THREE.PlaneGeometry(1.7, 1.3)
-    geometry.rotateX(-Math.PI / 2)
-    shadowParts = { geometry, material: new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }) }
-  }
-  if (!shadowParts) return null
-  const spot = new THREE.Mesh(shadowParts.geometry, shadowParts.material)
-  spot.position.y = 0.012
-  spot.renderOrder = -1
-  return spot
 }
 
 /** Where the arms are held in each state: [right arm, left arm], each [forward, outward] in radians, then the clamp's own bend. */
@@ -86,9 +64,12 @@ const ARMS = {
  * Build a robot.
  * @param {ReturnType<import('./look.js').specOf>} spec what it looks like
  * @param {keyof STATES} state what it is doing
- * @returns {THREE.Group} with `userData.top` (its head's top, robot-local) and `userData.dispose`
+ * @param {{ copy?: boolean }} [how] `copy` for the small copy of a bot that works in a second bay: a thin ring on the
+ *   ground round it says it is a copy, and its back plate carries no letter
+ * @returns {THREE.Group} with `userData.top` (its head's top, robot-local), `userData.lamp` (where its lamp is,
+ *   robot-local), `userData.lampColour` and `userData.dispose`. The soft spot under it is laid by the ground.
  */
-export function buildRobot(spec, state = 'free') {
+export function buildRobot(spec, state = 'free', { copy = false } = {}) {
   const body = new Kit()
   const glow = new Kit()
   // The lit parts hang from the same joints as the painted ones.
@@ -126,35 +107,37 @@ export function buildRobot(spec, state = 'free') {
   body.from([0, headBase, 0], tilt, () => {
     body.box(hw, hh - 0.08, hd, spec.suit, [0, (hh - 0.08) / 2, 0])
     body.box(hw - 0.14, 0.08, hd - 0.14, spec.suit, [0, hh - 0.04, 0])
-    body.box(hw - 0.16, hh - 0.24, 0.05, spec.screen, [0, hh / 2 - 0.03, hd / 2 + 0.015])
-    body.box(hw - 0.16, 0.04, 0.2, spec.screen, [0, hh - 0.05, hd / 2 - 0.08])
+    // The screen fills the face and runs up over the brow, so the face shows from in front and from above.
+    body.box(hw - 0.12, hh - 0.18, 0.05, spec.screen, [0, hh / 2 - 0.015, hd / 2 + 0.015])
+    body.box(hw - 0.16, 0.04, 0.27, spec.screen, [0, hh - 0.05, hd / 2 - 0.115])
     // Ears: square bolts on each side.
     body.box(0.06, 0.18, 0.18, spec.trim, [hw / 2 + 0.03, hh / 2, 0])
     body.box(0.06, 0.18, 0.18, spec.trim, [-hw / 2 - 0.03, hh / 2, 0])
     // Eyes, lit, on the screen and over the brow so they show from above.
-    const ex = Math.min(0.2, hw * 0.2)
+    const ex = Math.min(0.21, hw * 0.21)
     const ez = hd / 2 + 0.045
     const eye = (x, h, lower = 0) => {
-      glow.box(0.13, h, 0.02, spec.eyes, [x, hh / 2 - 0.02 - lower, ez])
-      glow.box(0.13, 0.015, 0.09, spec.eyes, [x, hh - 0.025, hd / 2 - 0.05])
+      glow.box(0.16, h, 0.02, spec.eyes, [x, hh / 2 - 0.01 - lower, ez])
+      glow.box(0.16, 0.02, 0.15, spec.eyes, [x, hh - 0.022, hd / 2 - 0.085])
     }
     if (pose === 'stopped') {
       for (const x of [-ex, ex]) {
-        glow.box(0.17, 0.035, 0.02, STATES.stopped.lamp, [x, hh / 2 - 0.02, ez], [0, 0, 0.78])
-        glow.box(0.17, 0.035, 0.02, STATES.stopped.lamp, [x, hh / 2 - 0.02, ez], [0, 0, -0.78])
+        glow.box(0.2, 0.045, 0.02, STATES.stopped.lamp, [x, hh / 2 - 0.01, ez], [0, 0, 0.78])
+        glow.box(0.2, 0.045, 0.02, STATES.stopped.lamp, [x, hh / 2 - 0.01, ez], [0, 0, -0.78])
+        glow.box(0.16, 0.02, 0.05, STATES.stopped.lamp, [x, hh - 0.022, hd / 2 - 0.085])
       }
     } else if (pose === 'paused') {
-      body.box(0.13, 0.025, 0.02, STEEL, [-ex, hh / 2 - 0.06, ez])
-      body.box(0.13, 0.025, 0.02, STEEL, [ex, hh / 2 - 0.06, ez])
+      body.box(0.16, 0.03, 0.02, STEEL_LIGHT, [-ex, hh / 2 - 0.05, ez])
+      body.box(0.16, 0.03, 0.02, STEEL_LIGHT, [ex, hh / 2 - 0.05, ez])
     } else if (pose === 'checking') {
-      eye(-ex, 0.06, -0.03)
-      eye(ex, 0.17)
+      eye(-ex, 0.07, -0.03)
+      eye(ex, 0.21)
     } else if (pose === 'waiting') {
-      eye(-ex, 0.1, 0.05)
-      eye(ex, 0.1, 0.05)
+      eye(-ex, 0.12, 0.05)
+      eye(ex, 0.12, 0.05)
     } else {
-      eye(-ex, 0.17)
-      eye(ex, 0.17)
+      eye(-ex, 0.21)
+      eye(ex, 0.21)
     }
     headTop = hh
     hat(body, glow, spec, hw, hh, hd)
@@ -185,6 +168,10 @@ export function buildRobot(spec, state = 'free') {
   // ── what it wears on the body ───────────────────────────────────────────────────
   worn(body, spec, { top, deep, shoulders, base: FOOT })
 
+  const lamp = STATES[pose].lamp
+  // ── a small light on its chest in the lamp's colour, seen when it faces the viewer ──
+  if (!sunk) glow.box(Math.min(0.26, top * 0.42), 0.05, 0.02, lamp, [0, shoulders - 0.36, deep / 2 + 0.024])
+
   // ── the back plate with its initial, tilted up so it reads from above ───────────
   let plateAt = null
   body.from([0, shoulders - 0.08, -deep / 2 - 0.02], [0.95, 0, 0], () => {
@@ -195,20 +182,27 @@ export function buildRobot(spec, state = 'free') {
 
   // ── the mast: its lamp is the state, from across the yard ───────────────────────
   const fold = pose === 'stopped' ? [-1.45, 0, 0] : [0, 0, 0]
-  const lamp = STATES[pose].lamp
+  let lampAt = null
   body.from([-(top / 2) + 0.06, FOOT + 0.25, -deep / 2 - 0.06], fold, () => {
-    const tall = sunk ? 1.25 : ROBOT_HEIGHT - FOOT - 0.42
-    body.rod(0.035, 0.035, tall, STEEL, [0, tall / 2, 0], null, 6)
-    body.box(0.22, 0.17, 0.22, INK, [0, tall + 0.06, 0])
-    if (pose === 'paused') body.box(0.15, 0.08, 0.15, STEEL, [0, tall + 0.18, 0])
-    else glow.box(0.15, 0.1, 0.15, lamp, [0, tall + 0.19, 0])
+    const tall = sunk ? 1.2 : ROBOT_HEIGHT - FOOT - 0.5
+    body.rod(0.04, 0.04, tall, STEEL, [0, tall / 2, 0], null, 6)
+    // A dark collar under the lamp, so its colour stands against any ground; its top is left clear, to be seen from above.
+    body.box(0.3, 0.12, 0.3, INK, [0, tall + 0.05, 0])
+    glow.box(0.25, 0.2, 0.25, lamp, [0, tall + 0.21, 0])
+    lampAt = body.point(0, tall + 0.21, 0)
   })
 
-  // ── what stands with it: the bench it works at, or the cable it charges on ──────
+  // ── what stands with it: the bench it works at, or the lead it charges on ───────
   if (pose === 'building') bench(body, spec)
   if (pose === 'free') {
-    for (let k = 0; k < 5; k++) body.box(0.06, 0.06, 0.22, INK, [0.3 + k * 0.06, 0.03, -0.42 - k * 0.2], [0, 0.3 - k * 0.12, 0])
+    // A short lead from its foot to a charging puck on the deck behind it.
+    body.box(0.05, 0.05, 0.34, INK, [0.3, 0.03, -0.46], [0, 0.25, 0])
+    body.box(0.05, 0.05, 0.3, INK, [0.37, 0.03, -0.74], [0, 0.1, 0])
+    body.rod(0.13, 0.15, 0.07, STEEL_DARK, [0.39, 0.035, -0.98], null, 8)
+    glow.box(0.07, 0.02, 0.07, STATES.building.lamp, [0.39, 0.08, -0.98])
   }
+  // A copy's ring, on the ground round it.
+  if (copy) glow.ring(0.84, 0.04, '#f2f4f6', [0, 0.04, 0])
 
   const group = new THREE.Group()
   group.name = 'robot'
@@ -222,7 +216,7 @@ export function buildRobot(spec, state = 'free') {
     group.add(bright)
     own.push(bright.geometry)
   }
-  if (typeof document !== 'undefined' && plateAt) {
+  if (typeof document !== 'undefined' && plateAt && !copy) {
     const letter = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), new THREE.MeshBasicMaterial({ map: letterTexture(spec.initial, spec.ink), transparent: true, depthWrite: false }))
     letter.geometry.rotateY(Math.PI)
     letter.geometry.translate(0, 0.24, -0.083)
@@ -231,8 +225,8 @@ export function buildRobot(spec, state = 'free') {
     own.push(letter.geometry)
     group.userData.letter = letter.material
   }
-  const spot = groundSpot()
-  if (spot) group.add(spot)
+  group.userData.lamp = lampAt
+  group.userData.lampColour = new THREE.Color(lamp)
   group.userData.top = new THREE.Vector3(0, Math.max(headTop + 0.25, sunk ? 1.4 : ROBOT_HEIGHT), 0)
   group.userData.dispose = () => {
     for (const g of own) g.dispose()
@@ -307,8 +301,8 @@ function held(body, glow, spec, pose, side) {
   if (pose === 'checking' && !right) {
     // The board it checks against: a plate with a lit list on it.
     body.box(0.42, 0.04, 0.32, INK, [0, -0.22, 0.12])
-    glow.box(0.32, 0.01, 0.06, '#6ea8ff', [0, -0.19, 0.04])
-    glow.box(0.26, 0.01, 0.04, '#6ea8ff', [0, -0.19, 0.14])
+    glow.box(0.32, 0.01, 0.06, STATES.checking.lamp, [0, -0.19, 0.04])
+    glow.box(0.26, 0.01, 0.04, STATES.checking.lamp, [0, -0.19, 0.14])
     return
   }
   if (spec.gear.includes('wrench') && right && pose !== 'paused') {

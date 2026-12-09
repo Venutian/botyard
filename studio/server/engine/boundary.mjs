@@ -138,9 +138,10 @@ export function hideWords(places, { isDir = (p) => { try { return fs.statSync(p)
  * @param can what canBound said; @param limits from limitsOf; @param hide full paths from hiddenFor
  * @param sandbox a plan from sandbox.mjs sandboxPlan: the run is started inside it when bubblewrap is here, scope or not
  * @param runsc gVisor's program when the owner switched it on and it is installed
+ * @param unit the scope's name when it is not the run's own (a detached job's, detached.mjs); limits.runtimeMaxSec caps its time
  * @returns {{ command, args, unit, hidden }} `unit` is '' when no scope is made, `hidden` the places really hidden
  */
-export function bounded(command, args, { runId, limits = {}, hide = [], can = { ok: false }, bwrap = onPath('bwrap'), isDir, sandbox = null, runsc = '' } = {}) {
+export function bounded(command, args, { runId, unit: unitName = '', limits = {}, hide = [], can = { ok: false }, bwrap = onPath('bwrap'), isDir, sandbox = null, runsc = '' } = {}) {
   let cmd = command
   let words = [...args]
   let hidden = []
@@ -157,12 +158,15 @@ export function bounded(command, args, { runId, limits = {}, hide = [], can = { 
     hidden = [...hide]
   }
   if (!can.ok) return { command: cmd, args: words, unit: '', hidden }
-  const unit = unitOf(runId)
+  const unit = unitName || unitOf(runId)
   const props = []
   if (limits.memoryMax > 0) props.push('-p', `MemoryMax=${limits.memoryMax}`)
   if (limits.swapMax > 0 || limits.swapMax === 0) props.push('-p', `MemorySwapMax=${limits.swapMax > 0 ? limits.swapMax : 'infinity'}`)
   if (limits.tasksMax > 0) props.push('-p', `TasksMax=${limits.tasksMax}`)
-  return { command: 'systemd-run', args: ['--user', '--scope', '--quiet', '--collect', `--unit=${unit}`, '--description=A Botyard run and everything it started', ...props, '--', cmd, ...words], unit, hidden }
+  // A detached job (detached.mjs) is stopped by systemd after its time cap, whatever it is doing.
+  if (limits.runtimeMaxSec > 0) props.push('-p', `RuntimeMaxSec=${limits.runtimeMaxSec}`)
+  const description = unitName ? 'A job a Botyard run started to outlive it' : 'A Botyard run and everything it started'
+  return { command: 'systemd-run', args: ['--user', '--scope', '--quiet', '--collect', `--unit=${unit}`, `--description=${description}`, ...props, '--', cmd, ...words], unit, hidden }
 }
 
 const quiet = (cmd, words, { env = process.env, timeout = 15_000 } = {}) => new Promise((resolve) => {
@@ -230,15 +234,21 @@ export const SWEEP_EVERY_MS = 60_000
 /**
  * The engine's turn calls this (at most once a minute): scopes of runs that ended and whose keeper did not end them
  * (it was killed, or the computer restarted the service mid-run) are ended, and a live run with more browsers open
- * than its limit has its oldest closed. A scope whose run the store does not know is left alone.
+ * than its limit has its oldest closed. A scope whose run the store does not know is left alone. A detached job's scope
+ * (`detached` lists them) is ended once its job is closed.
  * @returns {{ ended: string[], closed: { runId, pid }[] }}
  */
 export function unitSweeper({ every = SWEEP_EVERY_MS, platform = process.platform } = {}) {
   let last = 0
-  return async (store, { now = Date.now(), dataDir, list = listUnits, end = endUnit, pidsOf = unitPids, processes, kill = process.kill.bind(process), settings } = {}) => {
+  return async (store, { now = Date.now(), dataDir, list = listUnits, detached = async () => [], end = endUnit, pidsOf = unitPids, processes, kill = process.kill.bind(process), settings } = {}) => {
     const report = { ended: [], closed: [] }
     if (platform !== 'linux' || now - last < every) return report
     last = now
+    // A job a run started to outlive it (detached.mjs) ends with its job: once the job is closed nobody waits for it.
+    for (const { unit, runId } of await detached()) {
+      const job = store.row('SELECT j.status AS status FROM runs r JOIN jobs j ON j.id = r.job_id WHERE r.id = ?', runId)
+      if (job && ['done', 'cancelled'].includes(job.status)) { await end(unit); report.ended.push(unit) }
+    }
     const units = await list()
     if (!units.length) return report
     const most = limitsOf(settings || runSettings(dataDir)).browsers

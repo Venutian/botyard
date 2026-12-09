@@ -1,128 +1,98 @@
 /*
- * Engram, the Brain view: an instrument on the workshop wall. The board around it is the crew map's own board
- * (dotted, light by day, dark by night); the brain sits in a recessed scope window framed like every other
- * plate, with a dark edge and visible thickness. Light only reads as light on black, so the window is always
- * dark; everything outside it (names, timeline, key) is plates and ink from the rest of the page.
+ * Engram: the owner's notes, as a page that stands where the yard stands.
+ *
+ *   ┌───────────────────────────────────────────────────────────────┐
+ *   │ Engram                           search   Brain|List  New note │  what it is, and its tools
+ *   │ 18 notes  2 Sep to 18 Nov  3 to review                         │
+ *   │ ┌ the notes ───────────────────────┐ ┌ one note ─────────────┐ │
+ *   │ │ the brain, or the list           │ │ read it, edit it      │ │  two sheets side by side:
+ *   │ │                                  │ │                       │ │  the view gives way, nothing
+ *   │ ├──────────────────────────────────┤ │                       │ │  lies over anything
+ *   │ │ the timeline                     │ │                       │ │
+ *   │ └──────────────────────────────────┘ └───────────────────────┘ │
+ *   └───────────────────────────────────────────────────────────────┘
+ *
+ * Both panels are the system's sheet (patterns.css): a head, a body that scrolls, a bar that asks before an
+ * edit is lost. What is written here is only Engram's own: the brain's ground and its labels, a note's row,
+ * the timeline, and the editor's fields. An area's colour (--ink, set by the page) is worn small: a dot.
+ * In a narrow window the note takes the whole page, with a way back.
  */
 
 .hud.studio .brainmap {
-  --bm-void: #b9c2ce;
-  --bm-board: #e4e7eb;
-  --bm-dot: #c3c9d1;
-  --bm-quiet: #93a0b5;
   position: absolute;
-  top: 70px;
-  left: 90px;
-  right: 14px;
-  bottom: 14px;
-  z-index: 1;
-  display: grid;
-  grid-template-rows: auto 1fr auto auto;
-  border: 2px solid var(--edge);
-  border-radius: 10px;
-  background-color: var(--bm-board);
-  background-image: radial-gradient(var(--bm-dot) 1px, transparent 1.2px);
-  background-size: 22px 22px;
-  box-shadow: var(--thick);
-  font-family: var(--body);
+  top: var(--top-h);
+  left: var(--nav-w);
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
   color: var(--text);
-  overflow: hidden;
+  font-family: var(--font-body);
+  pointer-events: auto;
+  container: engram / inline-size;
 }
-.hud.studio[data-plates='night'] .brainmap { --bm-void: #020309; --bm-board: #121519; --bm-dot: #262c35; border-color: #3a414c; }
 .hud.studio .brainmap[hidden] { display: none; }
-/* The map's overlay lets the mouse through to the yard below; Engram is a view of its own and takes it. */
-.hud.studio .brainmap { pointer-events: auto; }
-.brainmap .bm-hint, .brainmap .bm-tip, .brainmap .bf-labels { pointer-events: none; }
-.brainmap .bf-label { pointer-events: auto; }
-.hud.studio-chatting .brainmap { right: 388px; }
+@media (max-width: 760px) { .hud.studio .brainmap { bottom: var(--tabs-h); } }
+/* A chat beside the page takes its width from the page, not from over it. */
+@media (min-width: 761px) { .hud.studio-chatting .brainmap { right: calc(var(--chat-w) + var(--gap)); } }
 
-/* ── the bar ─────────────────────────────────────────────────────────────────── */
-
-.brainmap .bm-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px 9px 16px; border-bottom: 2px solid var(--edge); background: var(--panel); position: relative; z-index: 3; }
-.brainmap .bm-title { margin: 0; font: 800 26px/1 var(--sign); letter-spacing: 0.05em; }
-.brainmap .bm-sub { margin: 0; font-size: 13px; color: var(--muted); }
-.brainmap .bm-find { display: flex; align-items: center; gap: 7px; min-width: 200px; flex: 0 1 300px; height: 32px; padding: 0 10px; border: 2px solid var(--field-edge); border-radius: 7px; background: var(--raise); }
-.brainmap .bm-find svg { width: 15px; height: 15px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; flex: none; }
-.brainmap .bm-find input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: 500 14px/1 var(--body); outline: none; }
-.brainmap .bm-find:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-.brainmap .bm-seg { display: inline-flex; border: 2px solid var(--field-edge); border-radius: 7px; overflow: hidden; }
-.brainmap .bm-seg button { min-height: 28px; padding: 0 12px; border: 0; background: var(--raise); color: var(--text); font: 600 13px/1 var(--body); cursor: pointer; }
-.brainmap .bm-seg button + button { border-left: 2px solid var(--field-edge); }
-.brainmap .bm-seg button[aria-pressed='true'] { background: var(--text); color: var(--panel); }
-.brainmap .bm-said { margin: 0 0 0 auto; font-size: 13px; color: var(--muted); }
-
-/* ── the field ───────────────────────────────────────────────────────────────── */
-
-.brainmap .bm-stage {
-  position: relative;
-  min-height: 0;
-  margin: 14px 14px 0;
-  overflow: hidden;
-  border: 2px solid var(--edge);
-  border-radius: 10px;
-  background: var(--bm-void);
-  /* The window is set into the plate: its rim catches light at the top, its depth shades the inside edge. */
-  /* The window is set into the plate: the inside edge is shaded where the plate's thickness falls. */
-  box-shadow: inset 0 14px 30px -18px rgba(20, 30, 50, 0.55), var(--thick);
+/* ── the page's head: what it is, one line on what it holds, and its tools ─────────
+ * SYSTEM CANDIDATE: the head of a page that is a home (no sheet round it): title, one muted line, tools on the right. */
+.brainmap .bm-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-5);
+  /* The title stands where a sheet's title stands (the well's gap, the sheet's edge, its padding); the tools end at the sheets' right edge. */
+  padding: var(--s-5) var(--gap) var(--s-3) calc(var(--gap) + var(--s-5) + 1px);
 }
-.hud.studio[data-plates='night'] .brainmap .bm-stage {
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.06), inset 0 0 0 1px #0c1222, inset 0 18px 40px -18px rgba(0, 0, 0, 0.9), var(--thick);
+.brainmap .bm-head { flex: 1 1 280px; min-width: 0; }
+.brainmap .bm-title { font: 600 var(--t-h2)/1.15 var(--font-head); letter-spacing: 0.005em; }
+.brainmap .bm-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-3); min-height: 18px; margin-top: 3px; color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
+.brainmap .bm-sub .link[aria-pressed='true'] { color: var(--text); font-weight: 600; text-decoration-thickness: 2px; }
+.brainmap .bm-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2); min-width: 0; }
+/* SYSTEM CANDIDATE: a search field with its icon inside it. */
+.brainmap .bm-find { position: relative; display: block; flex: 1 1 200px; width: 280px; max-width: 320px; }
+.brainmap .bm-find svg { position: absolute; left: 10px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--dim); pointer-events: none; }
+.hud .brainmap .bm-find input { width: 100%; padding-left: 34px; }
+.brainmap.bare .bm-tools { display: none; }
+
+/* ── the two sheets ──────────────────────────────────────────────────────────────── */
+.brainmap .bm-main { flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap) var(--gap); }
+.brainmap.bare .bm-main { display: none; }
+/* Part of the page, not something that floats over it: a sheet's shape with a card's shadow. */
+.brainmap .studio-sheet { box-shadow: var(--shadow-1); }
+.brainmap .bm-view { --bm-ground: var(--surface); position: relative; flex: 1 1 0; }
+.hud[data-plates='night'] .brainmap .bm-view { --bm-ground: var(--sunk); }
+.brainmap .bm-note { flex: 0 0 clamp(400px, 40%, 560px); }
+.brainmap.writing .bm-note { flex-basis: clamp(440px, 52%, 760px); }
+.brainmap .bm-wait { position: absolute; inset: 0; z-index: 2; background: var(--surface); }
+
+/* What narrows the view, said in a line, with the one way back to everything. */
+.brainmap .bm-filter {
+  position: absolute; top: var(--s-3); left: var(--s-3); z-index: 3;
+  display: flex; align-items: center; gap: var(--s-2);
+  max-width: calc(100% - var(--s-6)); padding: 3px 3px 3px var(--s-3);
+  border: 1px solid var(--line); border-radius: var(--r-full);
+  background: var(--raise); box-shadow: var(--shadow-1);
 }
-.brainmap .bm-stage[hidden] { display: none; }
+.brainmap .bm-said { color: var(--text); font-size: var(--t-small); font-weight: 500; line-height: 1.3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brainmap .bm-filter .btn { border-radius: var(--r-full); }
+.brainmap .bm-view[data-view='list'] .bm-filter { position: static; align-self: flex-start; margin: var(--s-4) var(--s-5) 0; max-width: calc(100% - var(--s-10)); box-shadow: none; }
+
+/* ── the brain ───────────────────────────────────────────────────────────────────── */
+.brainmap .bm-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bm-ground); }
 .brainmap .bf-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .brainmap .bf-canvas:active { cursor: grabbing; }
-.brainmap .bf-labels { position: absolute; inset: 0; pointer-events: none; }
-.brainmap .bf-overlays { position: absolute; inset: 0; pointer-events: none; }
-.brainmap .bf-node-label {
-  position: absolute;
-  left: 0;
-  top: 0;
-  display: inline-flex;
-  box-sizing: border-box;
-  height: 23px;
-  max-width: calc(100% - 12px);
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px 3px 6px;
-  border: 2px solid var(--edge);
-  border-radius: 5px;
-  background: var(--panel);
-  color: var(--text);
-  font: 700 11px/1.1 var(--sign);
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  pointer-events: none;
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
-}
-.brainmap .bf-node-label::before { content: ''; flex: none; width: 3px; height: 11px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 6px var(--ink); }
-/* The field sets each plate's width and keeps it inside the stage; a long title ends in an ellipsis. */
-.brainmap .bf-node-label span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* A neuron off the stage: its plate waits on the edge, an arrow pointing the way it lies. */
-.brainmap .bf-node-label.edge { border-style: dashed; }
-.brainmap .bf-node-label.edge::after { content: ''; flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 6px solid var(--ink); transform: rotate(var(--turn, 0deg)); }
-/* `hidden` must win over the plates' own display, or an unused pooled plate stays painted. */
-.brainmap .bf-node-label[hidden], .brainmap .bf-excerpt[hidden] { display: none; }
-/* The plates move every frame: no transition, not even the page's tiny reduced-motion one, which leaves them a frame behind. */
-.brainmap .bf-node-label, .brainmap .bf-excerpt { transition: none; }
-.brainmap .bf-excerpt {
-  position: absolute;
-  left: 0;
-  top: 0;
-  padding: 7px 10px;
-  border: 2px solid var(--edge);
-  border-radius: 7px;
-  border-left: 4px solid var(--ink, var(--accent));
-  background: var(--panel);
-  color: var(--text);
-  font: 600 12px/1.45 var(--body);
-  box-sizing: border-box;
-  max-width: min(250px, calc(100% - 12px));
-  max-height: 45%;
-  overflow: hidden;
-  white-space: pre-wrap;
-  pointer-events: none;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-}
+.brainmap .bf-labels, .brainmap .bf-overlays { position: absolute; inset: 0; pointer-events: none; }
+.brainmap .bm-tip, .brainmap .bm-foot { pointer-events: none; }
+
+/* An area's name, standing over its own neurons. A press shows that area alone. */
 .brainmap .bf-label {
   position: absolute;
   left: 0;
@@ -130,163 +100,274 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 9px 4px 7px;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
-  background: var(--panel);
+  min-height: 26px;
+  padding: 0 10px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--raise) 92%, transparent);
   color: var(--text);
-  font: 700 13px/1.1 var(--sign);
-  letter-spacing: 0.02em;
+  font: 600 var(--t-body)/1 var(--font-head);
+  letter-spacing: 0.01em;
   white-space: nowrap;
   pointer-events: auto;
   cursor: pointer;
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.55);
-  transition: opacity 160ms;
+  box-shadow: var(--shadow-1);
+  transition: opacity 0.16s, border-color 0.12s;
 }
-.brainmap .bf-label::before { content: ''; width: 4px; height: 14px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 8px var(--ink); }
-.brainmap .bf-label span { font: 600 11px/1 var(--body); color: var(--muted); font-variant-numeric: tabular-nums; }
-.brainmap .bf-label.dim { opacity: 0.25 !important; }
-.brainmap .bf-label:hover { background: var(--raise); }
+.brainmap .bf-label::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); }
+.brainmap .bf-label span { color: var(--muted); font: 500 var(--t-caption)/1 var(--font-body); font-variant-numeric: tabular-nums; }
+.brainmap .bf-label:hover { border-color: var(--line-strong); }
+.brainmap .bf-label[aria-pressed='true'] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink), var(--shadow-1); }
+.brainmap .bf-label.dim { opacity: 0.4 !important; }
+.brainmap .bf-label[hidden] { display: none; }
+/* A stage too small for names to stand among the neurons: they line up along its top, each with its area's dot. */
+.brainmap .bf-labels.lined { inset: var(--s-2) var(--s-2) auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.brainmap .bf-labels.lined .bf-label { position: static; min-height: 24px; padding: 0 9px 0 8px; font-size: var(--t-small); box-shadow: none; }
+/* They stand under the line that says what narrows the view, when there is one. */
+.brainmap .bm-view:has(.bm-filter:not([hidden])) .bf-labels.lined { top: calc(var(--s-3) + 44px); }
+
+/* A neuron's title, when the camera is close enough to tell them apart, and for the note that is open. */
+.brainmap .bf-node-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  box-sizing: border-box;
+  height: 24px;
+  max-width: calc(100% - 12px);
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--raise);
+  color: var(--text);
+  font: 500 var(--t-caption)/1 var(--font-body);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-1);
+}
+.brainmap .bf-node-label::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+/* The field sets each plate's width and keeps it inside the stage; a long title ends in an ellipsis. */
+.brainmap .bf-node-label span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.brainmap .bf-node-label.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-1); font-weight: 600; }
+/* A neuron off the stage: its plate waits on the edge, an arrow pointing the way it lies. */
+.brainmap .bf-node-label.edge { border-style: dashed; border-color: var(--line-strong); color: var(--muted); }
+.brainmap .bf-node-label.edge::after { content: ''; flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 6px solid var(--ink); transform: rotate(var(--turn, 0deg)); }
+/* `hidden` must win over the plates' own display, or an unused pooled plate stays painted. */
+.brainmap .bf-node-label[hidden], .brainmap .bf-excerpt[hidden] { display: none; }
+/* The plates move every frame: no transition, not even the page's tiny reduced-motion one, which leaves them a frame behind. */
+.brainmap .bf-node-label, .brainmap .bf-excerpt { transition: none; }
+/* The nearest note's first line, beside it. */
+.brainmap .bf-excerpt {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  max-width: min(260px, calc(100% - 12px));
+  max-height: 45%;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--raise);
+  color: var(--text);
+  font: 400 var(--t-small)/1.45 var(--font-body);
+  overflow: hidden;
+  white-space: pre-wrap;
+  pointer-events: none;
+  box-shadow: inset 3px 0 0 var(--ink, var(--accent)), var(--shadow-2);
+}
+/* The note under the pointer: its title, and what it is. */
 .brainmap .bm-tip {
   position: absolute;
   left: 0;
   top: 0;
   z-index: 2;
-  max-width: 300px;
-  padding: 7px 11px 8px;
-  border: 2px solid var(--edge);
-  border-radius: 7px;
-  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(300px, calc(100% - 16px));
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--raise);
   color: var(--text);
-  font: 600 13px/1.35 var(--body);
-  pointer-events: none;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  font: 400 var(--t-small)/1.35 var(--font-body);
+  box-shadow: inset 3px 0 0 var(--ink, var(--accent)), var(--shadow-2);
 }
-.brainmap .bm-tip span { display: block; font-weight: 500; font-size: 11.5px; color: var(--muted); }
-.brainmap .bm-hint { position: absolute; left: 14px; bottom: 10px; margin: 0; font-size: 12px; color: #1c232c; pointer-events: none; opacity: 0.8; }
+.brainmap .bm-tip b { font-weight: 600; }
+.brainmap .bm-tip span { color: var(--muted); font-size: var(--t-caption); }
+.brainmap .bm-nohit { position: absolute; left: 50%; top: 50%; z-index: 2; width: max-content; max-width: min(380px, calc(100% - 32px)); margin: 0; transform: translate(-50%, -50%); background: var(--raise); }
 
-/* ── the list ────────────────────────────────────────────────────────────────── */
-
-.brainmap .bm-list { overflow: auto; margin: 14px 14px 0; padding: 14px 18px 24px; border: 2px solid var(--edge); border-radius: 10px; background: var(--panel); box-shadow: var(--thick); columns: 300px auto; column-gap: 26px; }
-.brainmap .bm-list[hidden] { display: none; }
-.brainmap .bm-list section { break-inside: avoid; margin-bottom: 18px; }
-.brainmap .bm-list h2 { margin: 0 0 6px; padding-left: 10px; border-left: 4px solid var(--ink); font: 700 16px/1.2 var(--sign); }
-.brainmap .bm-list h2 span { font: 500 12px var(--body); color: var(--muted); }
-.brainmap .bm-list ul { list-style: none; margin: 0; padding: 0; }
-.brainmap .bm-list button { display: grid; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); text-align: left; cursor: pointer; font: 600 14px/1.3 var(--body); }
-.brainmap .bm-list button span { font-weight: 400; font-size: 12px; color: var(--muted); }
-.brainmap .bm-list button.old strong { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
-.brainmap .bm-list button:hover { background: var(--raise); }
-.brainmap .bm-none { color: var(--muted); }
-
-/* ── the timeline, on the dark ───────────────────────────────────────────────── */
-
-.brainmap .bm-time { position: relative; height: 54px; margin: 6px 26px 0; }
-.brainmap .bm-hist { position: absolute; left: 0; right: 0; top: 4px; height: 20px; display: flex; align-items: flex-end; gap: 1px; pointer-events: none; }
-.brainmap .bm-hist i { flex: 1; display: flex; justify-content: center; }
-.brainmap .bm-hist i::after { content: ''; width: 3px; height: 100%; border-radius: 1px; background: var(--text); opacity: 0.55; }
-.brainmap .bm-scrub { position: absolute; left: -9px; right: -9px; top: 20px; width: calc(100% + 18px); height: 18px; margin: 0; background: none; cursor: ew-resize; -webkit-appearance: none; appearance: none; }
-.brainmap .bm-scrub::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--field-edge); }
-.brainmap .bm-scrub::-moz-range-track { height: 4px; border-radius: 2px; background: var(--field-edge); }
-.brainmap .bm-scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 22px; margin-top: -9px; border: 2px solid var(--edge); border-radius: 4px; background: var(--accent); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45); }
-.brainmap .bm-scrub::-moz-range-thumb { width: 10px; height: 18px; border: 2px solid var(--edge); border-radius: 4px; background: var(--accent); }
-.brainmap .bm-ticks { position: absolute; left: 0; right: 0; bottom: 3px; height: 14px; font: 600 11px/1 var(--body); color: var(--muted); }
-.brainmap .bm-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
-
-.brainmap .bm-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 8px 16px 10px; border-top: 2px solid var(--edge); background: var(--panel); font-size: 12px; color: var(--muted); }
-/* The key's marks are lit samples of the window: each sits on a small dark lens. */
-.brainmap .bm-legend span::before { content: none; }
-.brainmap .bm-legend span { display: inline-flex; align-items: center; gap: 7px; }
-.brainmap .bm-legend .lg { outline: 4px solid var(--bm-void); outline-offset: 0; margin: 0 4px; width: 10px; height: 10px; border-radius: 50%; background: #6ea8ff; box-shadow: 0 0 8px #6ea8ff; }
-.brainmap .bm-legend .lg.dec { width: 12px; height: 12px; background: radial-gradient(#fff 0 25%, #6ea8ff 60%); box-shadow: 0 0 10px #6ea8ff; }
-.brainmap .bm-legend .lg.pref { width: 9px; height: 9px; }
-.brainmap .bm-legend .lg.fact { width: 6px; height: 6px; opacity: 0.8; }
-.brainmap .bm-legend .lg.hot { width: 13px; height: 13px; background: radial-gradient(#fff 0 40%, #ffe8b0 70%); box-shadow: 0 0 14px #fff, 0 0 4px #ffd166; }
-.brainmap .bm-legend .lg.ash { background: #5d6676; box-shadow: none; }
-.brainmap .bm-legend .lg.ring { width: 6px; height: 6px; outline: 1px dashed #6ea8ff; outline-offset: 3px; }
-.brainmap .bm-legend .lg.fib { width: 18px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, #6ea8ff, #ff6fcf); box-shadow: 0 0 6px #b98cff; }
-
-/* ── the note on the side ────────────────────────────────────────────────────── */
-
-.brainmap .bm-note {
-  position: absolute;
-  top: 58px;
-  right: 10px;
-  bottom: 10px;
-  width: min(420px, 36%);
-  z-index: 2;
-  overflow: auto;
-  padding: 0 0 16px;
-  border: 2px solid var(--edge);
-  border-radius: 9px;
-  background: var(--panel);
-  box-shadow: var(--thick);
-}
-.brainmap .bm-note[hidden] { display: none; }
-.brainmap .bm-note-head { position: relative; padding: 16px 48px 12px 18px; border-bottom: 2px solid var(--line); border-left: 6px solid var(--ink, var(--accent)); }
-.brainmap .bm-note-kind { margin: 0 0 6px; font: 600 12px/1.2 var(--body); color: var(--muted); }
-.brainmap .bm-note-head h2 { margin: 0; font: 700 20px/1.25 var(--sign); letter-spacing: 0.01em; text-wrap: balance; }
-.brainmap .bm-note-meta { margin: 7px 0 0; font-size: 13px; color: var(--muted); }
-.brainmap .bm-close { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; display: grid; place-items: center; border: 2px solid var(--field-edge); border-radius: 7px; background: var(--raise); cursor: pointer; }
-.brainmap .bm-close svg { width: 12px; height: 12px; stroke: var(--text); stroke-width: 1.8; stroke-linecap: round; }
-.brainmap .bm-replaced-by, .brainmap .bm-replaces { margin: 12px 18px 0; font-size: 13px; color: var(--muted); }
-.brainmap .bm-replaced-by { padding: 8px 10px; border-radius: 7px; background: var(--raise); color: var(--text); }
-.brainmap .bm-text { padding: 4px 18px 0; font-size: 14.5px; line-height: 1.6; max-width: 62ch; }
-.brainmap .bm-text h2 { margin: 18px 0 6px; font: 700 15px/1.3 var(--sign); letter-spacing: 0.02em; }
-.brainmap .bm-text h3 { margin: 14px 0 4px; font: 700 14px/1.3 var(--sign); }
-.brainmap .bm-text p, .brainmap .bm-text ul, .brainmap .bm-text ol { margin: 8px 0; }
-.brainmap .bm-text ul, .brainmap .bm-text ol { padding-left: 20px; }
-.brainmap .bm-text code { font-size: 13px; padding: 1px 4px; border-radius: 4px; background: var(--raise); }
-.brainmap .bm-wl, .brainmap .bm-chip { display: inline; padding: 0 3px; border: 0; border-bottom: 2px solid var(--accent); border-radius: 3px 3px 0 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
-.brainmap .bm-wl.missing { border-bottom-style: dotted; border-bottom-color: var(--muted); color: var(--muted); cursor: default; }
-.brainmap .bm-chip { display: inline-block; margin: 4px 6px 0 0; padding: 4px 8px; border: 2px solid var(--ink, var(--accent)); border-radius: 6px; font-size: 13px; line-height: 1.25; }
-.brainmap .bm-wl:hover, .brainmap .bm-chip:hover { background: var(--raise); }
-.brainmap .bm-backs { margin: 16px 18px 0; }
-.brainmap .bm-backs h3 { margin: 0 0 4px; font: 600 13px/1 var(--body); color: var(--muted); }
-.brainmap .bm-path { margin: 18px 18px 0; font-size: 12px; color: var(--muted); }
-.brainmap .bm-loading { margin: 18px; color: var(--muted); }
-
-.brainmap .bm-empty { position: absolute; inset: 70px 20% auto 20%; padding: 26px 28px; border: 2px solid var(--edge); border-radius: 10px; background: var(--panel); box-shadow: var(--thick); }
-.brainmap .bm-empty[hidden] { display: none; }
-.brainmap .bm-empty h2 { margin: 0 0 8px; font: 700 22px/1.2 var(--sign); }
-.brainmap .bm-empty p { margin: 6px 0; color: var(--muted); line-height: 1.5; max-width: 60ch; }
-.brainmap .bm-set { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 14px; }
-.brainmap .bm-set label { display: grid; gap: 5px; font: 600 13px/1 var(--body); flex: 1 1 260px; }
-.brainmap .bm-set input { height: 36px; padding: 0 10px; border: 2px solid var(--field-edge); border-radius: 7px; background: var(--raise); color: var(--text); font: 500 14px var(--body); }
-.brainmap .bm-set button { height: 36px; padding: 0 14px; border: 2px solid var(--edge); border-radius: 7px; background: var(--text); color: var(--panel); font: 700 14px var(--body); cursor: pointer; }
-.brainmap .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.brainmap .bm-note-head { border-left-color: var(--ink, var(--accent)); }
-.brainmap .bm-chip { border-color: var(--ink, var(--accent)); }
+/* Along the foot of the brain: the key to the marks that are on screen, and how to move it. */
+.brainmap .bm-foot { position: absolute; left: var(--s-4); right: var(--s-4); bottom: var(--s-3); z-index: 1; display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-2) var(--s-5); }
+.brainmap .bm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--s-3); color: var(--muted); font-size: var(--t-caption); line-height: 1.3; }
+.brainmap .bm-legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.brainmap .bm-legend .lg { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.brainmap .bm-legend .lg.pref { width: 8px; height: 8px; }
+.brainmap .bm-legend .lg.fact { width: 6px; height: 6px; }
+.brainmap .bm-legend .lg.hot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 28%, transparent); margin: 0 3px; }
+/* Superseded: the grey of its neuron, and the dashed fibre that runs to what replaced it. */
+.brainmap .bm-legend .lg.ash { width: 24px; border-radius: 0; background: radial-gradient(circle at 5px 50%, var(--dim) 0 4.5px, transparent 5px), repeating-linear-gradient(to right, var(--dim) 0 4px, transparent 4px 7px) 12px 50% / 12px 2px no-repeat; }
+.brainmap .bm-legend .lg.ring { width: 6px; height: 6px; margin: 0 3px; outline: 1px solid var(--muted); outline-offset: 2px; }
+.brainmap .bm-legend .lg.fib { width: 16px; height: 2px; border-radius: 1px; }
+.brainmap .bm-hint { flex: none; color: var(--dim); font-size: var(--t-caption); line-height: 1.3; text-align: right; }
 .brainmap.reading .bm-hint { display: none; }
-.brainmap :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-@media (max-width: 760px) {
-  .brainmap .bm-note { left: 8px; right: 8px; width: auto; top: auto; max-height: 62%; }
-  .brainmap .bm-legend { display: none; }
+/* ── the list: an area, and its notes as rows ────────────────────────────────────── */
+.brainmap .bm-list > * { max-width: 980px; }
+.brainmap .bm-area + .bm-area { margin-top: var(--s-6); }
+.brainmap .bm-area h3 { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); }
+.brainmap .bm-dot { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ink, var(--grey-paint)); }
+/* SYSTEM CANDIDATE: a card of rows that each open something (a title, two facts, a state); two lines in a narrow column. */
+.brainmap .bm-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); overflow: clip; }
+.brainmap .bm-rows li + li { border-top: 1px solid var(--line); }
+.brainmap .bm-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px 92px 96px;
+  align-items: center;
+  column-gap: var(--s-4);
+  width: 100%;
+  min-height: 42px;
+  padding: var(--s-2) var(--s-4);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 400 var(--t-body)/1.4 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.brainmap .bm-row:hover { background: var(--sunk); }
+.hud .brainmap .bm-row:focus-visible { outline-offset: -2px; border-radius: var(--r-2); }
+.brainmap .bm-row .title { font-weight: 500; overflow-wrap: anywhere; }
+.brainmap .bm-row .kind { color: var(--muted); font-size: var(--t-small); }
+.brainmap .bm-row .date { color: var(--muted); font-size: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.brainmap .bm-row .marks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+/* Superseded: retired, and still read. */
+.brainmap .bm-row.old .title { color: var(--muted); font-weight: 400; }
+.brainmap .bm-row.picked .title { font-weight: 600; }
+@container sheet (max-width: 600px) {
+  .brainmap .bm-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'title title marks' 'kind date date'; row-gap: 2px; column-gap: var(--s-3); padding: 10px var(--s-3); }
+  .brainmap .bm-row .title { grid-area: title; }
+  .brainmap .bm-row .marks { grid-area: marks; }
+  .brainmap .bm-row .kind { grid-area: kind; font-size: var(--t-caption); }
+  .brainmap .bm-row .date { grid-area: date; font-size: var(--t-caption); }
+}
+
+/* ── the timeline: the notes as they stood on a day ──────────────────────────────── */
+.brainmap .bm-time { flex: none; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-4) var(--s-3) var(--s-5); border-top: 1px solid var(--line); background: var(--surface); }
+.brainmap.none-yet .bm-time { display: none; }
+.brainmap .bm-when { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 104px; }
+.brainmap .bm-when b { font: 600 var(--t-lead)/1.15 var(--font-head); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.brainmap .bm-when span { color: var(--muted); font-size: var(--t-caption); line-height: 1.3; white-space: nowrap; }
+.brainmap .bm-track { position: relative; flex: 1; min-width: 0; height: 50px; margin: 0 8px; }
+.brainmap .bm-hist { position: absolute; left: 0; right: 0; top: 0; height: 16px; pointer-events: none; }
+.brainmap .bm-hist i { position: absolute; bottom: 0; width: 3px; margin-left: -1.5px; border-radius: 1.5px 1.5px 0 0; background: var(--dim); }
+.brainmap .bm-hist i.later { background: var(--line-strong); }
+/* SYSTEM CANDIDATE: a range slider in the system's look (a 4px track filled to the knob, a round knob in the accent).
+ * The knob's middle runs from the first day to the last: the input is half a knob wider than the track on each side. */
+.brainmap .bm-scrub { position: absolute; left: -8px; top: 14px; width: calc(100% + 16px); height: 20px; margin: 0; padding: 0; background: none; cursor: ew-resize; -webkit-appearance: none; appearance: none; }
+.brainmap .bm-scrub::-webkit-slider-runnable-track { height: 4px; border-radius: var(--r-full); background: linear-gradient(to right, var(--accent) var(--at, 100%), var(--line-strong) var(--at, 100%)); }
+.brainmap .bm-scrub::-moz-range-track { height: 4px; border-radius: var(--r-full); background: var(--line-strong); }
+.brainmap .bm-scrub::-moz-range-progress { height: 4px; border-radius: var(--r-full); background: var(--accent); }
+.brainmap .bm-scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 2px solid var(--raise); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-1); }
+.brainmap .bm-scrub::-moz-range-thumb { width: 12px; height: 12px; border: 2px solid var(--raise); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-1); }
+.brainmap .bm-ticks { position: absolute; left: 0; right: 0; top: 36px; height: 14px; color: var(--dim); font: 500 var(--t-micro)/14px var(--font-body); }
+.brainmap .bm-ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.brainmap .bm-ticks span.first { transform: none; }
+.brainmap .bm-ticks span.last { transform: translateX(-100%); }
+.brainmap .bm-latest { flex: none; }
+/* Its room is kept when it is not needed, so the track does not jump as the knob leaves the end. */
+.brainmap .bm-latest[hidden] { display: inline-flex !important; visibility: hidden; }
+
+/* ── one note, read ──────────────────────────────────────────────────────────────── */
+.brainmap .bm-note-head .back { display: none; }
+.brainmap .bm-note-head h2 { font: 600 var(--t-h2)/1.15 var(--font-head); letter-spacing: 0.005em; overflow-wrap: anywhere; text-wrap: balance; }
+.brainmap .bm-note-head p code { font-size: var(--t-caption); overflow-wrap: anywhere; }
+.brainmap .bm-note-head .bm-in { display: inline-flex; align-items: center; gap: 6px; }
+.brainmap .bm-note-head .bm-in .bm-dot { width: 8px; height: 8px; }
+/* The head's buttons are squares, except Edit, which says its name. */
+.brainmap .bm-note-head .btn.bm-edit-btn { width: auto; min-width: 0; padding: 0 var(--s-3) 0 10px; gap: 6px; }
+.brainmap .bm-read { padding-top: var(--s-4); }
+.brainmap .bm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 var(--s-4); }
+.brainmap .bm-replaced { margin-bottom: var(--s-4); }
+.brainmap .bm-text { max-width: var(--read); }
+.brainmap .bm-text > * { margin-bottom: var(--s-3); }
+.brainmap .bm-text h4 { margin-top: var(--s-5); }
+.brainmap .bm-text h4:first-child { margin-top: 0; }
+.brainmap .bm-text h4.big { font-size: var(--t-h3); }
+.brainmap .bm-wl.missing { color: var(--muted); text-decoration: underline dotted; text-underline-offset: 2px; }
+.brainmap .bm-ties { margin-top: var(--s-8); }
+.brainmap .bm-ties h4 { margin: var(--s-3) 0 6px; color: var(--muted); font: 500 var(--t-caption)/1.3 var(--font-body); }
+.brainmap .bm-file { margin-top: var(--s-6); padding-top: var(--s-3); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--t-caption); }
+.brainmap .bm-file code { overflow-wrap: anywhere; }
+
+/* ── one note, edited ────────────────────────────────────────────────────────────── */
+.brainmap .bm-editor { display: flex; flex-direction: column; gap: var(--s-4); padding-top: var(--s-4); }
+.brainmap .bm-editor > * { margin: 0; flex: none; }
+/* The text takes what room the panel has left, and more when it holds more. */
+.brainmap .bm-editor > .bm-body { flex: 1 0 auto; }
+.brainmap .bm-body textarea { flex: 1 0 auto; }
+.brainmap .bm-fields { display: grid; gap: var(--s-3); align-items: start; }
+.brainmap .bm-fields.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.brainmap .bm-fields.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.brainmap .bm-more { padding: 0 var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.brainmap .bm-more > summary { display: flex; align-items: center; min-height: 40px; color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.brainmap .bm-more > summary:hover { color: var(--text); }
+.brainmap .bm-more > summary small { margin-left: var(--s-3); color: var(--dim); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brainmap .bm-more[open] > summary small { display: none; }
+.brainmap .bm-more[open] { padding-bottom: var(--s-4); }
+.brainmap .bm-more > :not(summary) + :not(summary, datalist) { margin-top: var(--s-3); }
+.brainmap .bm-fields > .hint { grid-column: 1 / -1; margin-top: calc(var(--s-1) * -1); }
+.brainmap .bm-private label { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-md); cursor: pointer; }
+/* The switch keeps its own size: a plain checkbox's 16px rule is the stronger one in the system. */
+.hud .brainmap input.toggle { width: 36px; height: 20px; }
+/* SYSTEM CANDIDATE: a text box for markdown (the mono face, a roomy line), as tall as what it holds. */
+.hud .brainmap textarea:is(.bm-md, .bm-raw) { font-family: var(--font-mono); font-size: var(--t-small); line-height: 1.7; tab-size: 2; resize: none; overflow: hidden; }
+.hud .brainmap textarea.bm-md { min-height: 280px; padding: var(--s-3) var(--s-4); }
+.hud .brainmap textarea.bm-raw { min-height: 62px; }
+.brainmap .bm-failed { margin: 0; color: var(--red); font-weight: 500; }
+/* SYSTEM CANDIDATE: the bar at the foot of an editor in a sheet: where the edit stands, Cancel, Save. */
+.brainmap .bm-edit-foot { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-5); border-top: 1px solid var(--line); background: var(--surface); }
+.brainmap .bm-edit-said { flex: 1; min-width: 0; font-size: var(--t-small); }
+.brainmap .bm-keys { white-space: nowrap; margin-right: var(--s-2); }
+.brainmap .bm-note.asking .bm-edit-foot { display: none; }
+
+/* ── in place of the notes: no folder yet, or the notes could not be read ────────── */
+.brainmap .bm-empty { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--gap) var(--s-6); }
+.brainmap .bm-empty-card { max-width: 600px; padding: var(--s-5); }
+.brainmap .bm-empty-card h2 { margin-bottom: var(--s-2); }
+.brainmap .bm-empty-card p { max-width: var(--read); }
+.brainmap .bm-empty-why { margin-bottom: var(--s-2); overflow-wrap: anywhere; }
+.brainmap .bm-empty-card .sub { color: var(--muted); font-size: var(--t-small); }
+.brainmap .bm-set { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); margin-top: var(--s-5); }
+.brainmap .bm-set label { flex: 1 1 260px; }
+.brainmap .bm-set-said { min-height: 18px; margin-top: var(--s-2); }
+
+/* ── a narrow page: the note takes it whole, with a way back ─────────────────────── */
+@container engram (max-width: 900px) {
+  .brainmap.reading .bm-bar, .brainmap.reading .bm-view { display: none; }
+  .brainmap.reading .bm-main { padding-top: var(--gap); }
+  .brainmap.reading .bm-note { flex: 1 1 auto; }
+  .brainmap .bm-note-head .back { display: inline-flex; }
+  .brainmap .bm-note-head .bm-close { display: none; }
   .brainmap .bm-hint { display: none; }
 }
-/* At a phone's width the top bar keeps the three home buttons, smaller, so Engram can be reached. */
-@media (max-width: 600px) {
-  .hud.studio .home-seg { display: inline-flex; }
-  .hud.studio .home-seg button { min-height: 28px; padding: 0 7px; font-size: 12px; }
-  .brainmap .bm-title { font-size: 22px; }
-  .brainmap .bm-sub { display: none; }
-  .brainmap .bm-said { margin: 0; font-size: 12px; }
-  .brainmap .bm-find { flex: 1 1 100%; min-width: 0; }
+@container engram (max-width: 620px) {
+  .brainmap .studio-sheet { box-shadow: none; }
+  .brainmap .bm-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'head new' 'find seg'; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); }
+  .brainmap .bm-tools { display: contents; }
+  .brainmap .bm-head { grid-area: head; }
+  .brainmap .bm-new { grid-area: new; align-self: start; }
+  .brainmap .bm-find { grid-area: find; width: auto; max-width: none; }
+  .brainmap .bm-seg { grid-area: seg; }
+  .brainmap .bm-time { gap: var(--s-2); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4); }
+  .brainmap .bm-when { min-width: 88px; }
+  .brainmap .bm-when b { font-size: var(--t-body); }
+  .brainmap .bm-foot { left: var(--s-3); right: var(--s-3); bottom: var(--s-2); }
+  .brainmap .bm-fields.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .brainmap .bm-fields.three > :first-child { grid-column: 1 / -1; }
+  .brainmap .bm-fields.two { grid-template-columns: minmax(0, 1fr); }
+  .brainmap .bm-keys { display: none; }
+  .brainmap .bm-edit-foot { padding: var(--s-2) var(--s-4); }
 }
-
-/* Editing a note, and starting one: the same plates and fields as the rest of the page. */
-.brainmap .bm-new { height: 32px; padding: 0 12px; border: 2px solid var(--edge); border-radius: 7px; background: var(--accent); color: var(--accent-ink); font: 700 13px/1 var(--body); cursor: pointer; }
-.brainmap .bm-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 18px 18px 0; }
-.brainmap .bm-acts span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.brainmap .bm-btn { height: 34px; padding: 0 14px; border: 2px solid var(--field-edge); border-radius: 7px; background: var(--raise); color: var(--text); font: 700 13px/1 var(--body); cursor: pointer; }
-.brainmap .bm-btn.primary { border-color: var(--edge); background: var(--accent); color: var(--accent-ink); }
-.brainmap .bm-edit { display: block; margin: 14px 18px 0; }
-.brainmap .bm-edit textarea, .brainmap .bm-newform textarea, .brainmap .bm-newform input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 2px solid var(--field-edge); border-radius: 8px; background: var(--raise); color: var(--text); font: 400 13.5px/1.55 var(--body); }
-.brainmap .bm-edit textarea { min-height: 52vh; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-.brainmap .bm-newform { display: grid; gap: 12px; margin: 14px 18px 0; }
-.brainmap .bm-newform label { display: grid; gap: 6px; font: 600 13px/1 var(--body); }
-.brainmap .bm-newform .bm-acts { margin: 0; }
-.brainmap .bm-edit-said { margin: 8px 18px 0; min-height: 1em; font-size: 13px; color: var(--muted); }
-
-.hud.studio[data-plates='night'] .brainmap .bm-hint { color: var(--muted); }

@@ -6,7 +6,8 @@ import { Nav } from '../crew';
 import { alpha } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { Icon } from '../ui/Icon';
-import { GlassButton, Group, Label, Title, Txt } from '../ui/kit';
+import { Group, Label, Txt } from '../ui/kit';
+import { None, PageHead } from '../ui/page';
 
 const SHOWN_LINES = 500;
 
@@ -48,7 +49,7 @@ function FileRow({ file, last }: { file: ChangeFile; last: boolean }) {
   const name = file.path.split('/').pop();
   const folder = file.path.slice(0, -(name?.length ?? 0));
   return (
-    <View style={!last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+    <View style={!last && { borderBottomColor: t.line, borderBottomWidth: 1 }}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open, disabled: file.binary }} disabled={file.binary}
         accessibilityLabel={file.binary ? `${file.path}, a binary file` : `${file.path}, ${file.added} lines added, ${file.removed} taken out`}
         onPress={() => setOpen(!open)} style={styles.file}>
@@ -61,7 +62,7 @@ function FileRow({ file, last }: { file: ChangeFile; last: boolean }) {
             <Txt size={13} color={t.good}>+{file.added}</Txt> <Txt size={13} color={t.bad}>-{file.removed}</Txt>
           </Txt>
         )}
-        {file.binary ? null : <Icon name={open ? 'close' : 'chevron'} size={16} color={t.ink3} />}
+        {file.binary ? null : <Icon name={open ? 'up' : 'down'} size={16} color={t.ink3} />}
       </Pressable>
       {open ? <Patch patch={file.patch} /> : null}
     </View>
@@ -81,16 +82,15 @@ export function ChangesScreen({ id, connection, nav }: { id: string; connection:
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
-      <GlassButton icon="back" label="Back" onPress={nav.back} />
-      <Title>Code changes</Title>
+      <PageHead title="Code changes" onBack={nav.back} />
       {!changes ? (error ? <Txt color={t.bad} accessibilityLiveRegion="polite">{error}</Txt> : <ActivityIndicator color={t.accent} accessibilityLabel="Loading" />) : (
         <>
-          <Txt size={14} color={t.ink2} selectable>{changes.branch}, compared with {changes.base}</Txt>
+          <Txt size={13} color={t.ink2} selectable>{changes.branch}, compared with {changes.base}</Txt>
           {changes.commits.length ? <Label>Commits</Label> : null}
           {changes.commits.length ? (
             <Group>
-              {changes.commits.map((commit) => (
-                <View key={commit.sha} style={styles.commit}>
+              {changes.commits.map((commit, index) => (
+                <View key={commit.sha} style={[styles.commit, index < changes.commits.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
                   <Text selectable style={[styles.code, { color: t.ink3 }]}>{commit.sha}</Text>
                   <Txt size={14} style={styles.flex}>{commit.subject}</Txt>
                 </View>
@@ -100,7 +100,7 @@ export function ChangesScreen({ id, connection, nav }: { id: string; connection:
           <Label>Files</Label>
           {changes.files.length ? (
             <Group>{changes.files.map((file, index) => <FileRow key={file.path} file={file} last={index === changes.files.length - 1} />)}</Group>
-          ) : <Txt color={t.ink2}>This branch changed nothing.</Txt>}
+          ) : <None>This branch changed nothing.</None>}
           {changes.cut ? <Txt size={13} color={t.warn}>Some of this was too long for the phone. Open the branch on the PC to read it all.</Txt> : null}
         </>
       )}

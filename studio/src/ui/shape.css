@@ -1,232 +1,301 @@
 /*
- * The screens that shape a studio (the crew editor, a bot's instructions, Setup, the first run,
- * a project's settings, when a routine runs), in the Plates look. Comes after plates.css and uses
- * its paint; nothing here names a colour of its own but the hole punched in a step that is done.
+ * The screens that shape a studio, on the system's parts: a bot's editor and its instructions,
+ * adding a bot or a project, Setup, the first run, when a routine runs, the helpers table, and the
+ * ntfy settings. Forms are sections under headings with fields in two columns that become one in a
+ * narrow sheet; choices of one are cards with a picked edge and a tick; the button that saves sits
+ * on a bar at the foot of the sheet. Nothing here names a colour: it is all tokens.
  *
- * One thing carries these pages: the first run's steps are a workshop job card, the kind that
- * travels with a piece of work and is punched at each station. Everything else is plain plates.
+ * The connectors' own pieces are in pages/connect.css.
  */
 
-/* What is hidden is hidden, whatever its row would otherwise be laid out as. */
-.hud.studio .studio-sheet :is(.fields, .plate-sec, .save-bar, .first-run) [hidden] { display: none !important; }
+/* ── forms: sections under headings ──────────────────────────────────────────────── */
 
-/* ── a form cut into plates ──────────────────────────────────────────────────────── */
+/* The bot's form is its sections and its save bar in one stack: the bar then stays in sight down the whole editor. */
+.sheet-body form.bot-form { display: contents; }
+/* ...and the bar is drawn last, so it stays at the foot of the sheet from the top of the editor to the end of it. */
+.sheet-body .bot-edit { display: flex; flex-direction: column; }
+.sheet-body .bot-edit .save-bar { order: 10; }
+.sheet-body .form-sec { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-5) 0; border-top: 1px solid var(--line); }
+.sheet-body .form-sec > h3 { margin: 0; }
+.sheet-body > :first-child > .form-sec:first-child, .sheet-body .bot-form > .form-sec:first-child { padding-top: 0; border-top: 0; }
+.sheet-body .form-sec > :is(.hint, .none, .grid-wrap, .acts) { margin: 0; }
+.sheet-body .form-sec .hint { max-width: var(--read); }
+.sheet-body .form-sec .acts { margin-top: var(--s-1); }
+.sheet-body .form-sec form.fields { margin: 0; }
 
-.hud.studio .plate-sec { margin: 0 8px 12px; padding: 12px 12px 6px; border: 2px solid var(--edge); border-radius: 8px; background: var(--raise); }
-.hud.studio .plate-sec > h3 { margin: 0 0 10px; padding: 0; border: 0; font: 800 17px/1 var(--sign); letter-spacing: 0.03em; color: var(--text); }
-.hud.studio .plate-sec :is(.hint, .none, .acts, .grid-wrap, .seg, .flag) { margin-left: 0; margin-right: 0; }
-.hud.studio .plate-sec .fields, .hud.studio .plate-sec.fields { padding: 0; }
-.hud.studio .bot-edit > form.fields,
-.hud.studio .studio-sheet form.fields:has(> .plate-sec) { display: block; padding: 0; margin: 0; }
-.hud.studio .bot-edit .plate-sec:first-child,
-.hud.studio .bot-form > .plate-sec:first-child { border-top: 8px solid var(--bot, var(--edge)); }
-.hud.studio .plate-sec .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
-.hud.studio .plate-sec label.stack { display: flex; margin-bottom: 10px; }
-.hud.studio .plate-sec .two label.stack { margin-bottom: 0; }
-.hud.studio .plate-sec :is(input:not([type='radio']):not([type='checkbox']), select, textarea) { width: 100%; min-width: 0; box-sizing: border-box; }
-.hud.studio .studio-sheet .fields :is(input[type='number'], input[type='time'], input[type='password'], input[type='url']) {
-  padding: 8px 10px; border: 2px solid var(--field-edge); border-radius: 8px; background: var(--raise); color: var(--text); font: 14px/1.4 var(--body);
+/* Two columns of fields; one in a narrow sheet. */
+.sheet-body .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3) var(--s-4); }
+.sheet-body .two:empty { display: none; }
+.sheet-body .unit { display: flex; align-items: center; gap: var(--s-2); color: var(--muted); font-weight: 400; white-space: nowrap; }
+.sheet-body .unit input { width: 96px; flex: none; }
+.sheet-body label.stack > .hint { margin-top: -2px; }
+@container sheet (max-width: 560px) {
+  .sheet-body .two { grid-template-columns: minmax(0, 1fr); }
 }
-.hud.studio .plate-sec .fields :is(input, select, textarea),
-.hud.studio .plate-sec.fields :is(input, select, textarea),
-.hud.studio form.fields .plate-sec :is(input:not([type='radio']):not([type='checkbox']), select, textarea),
-.hud.studio .plate-sec form.fields :is(input:not([type='radio']):not([type='checkbox']), select, textarea) { background: var(--panel-solid); border: 2px solid var(--field-edge); border-radius: 8px; padding: 8px 10px; font: 14px/1.4 var(--body); color: var(--text); }
-.hud.studio form.fields .plate-sec :is(input, select, textarea):focus-visible { border-color: var(--edge); }
-.hud.studio .unit { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
-.hud.studio .unit input { width: 96px; flex: none; }
 
-/* Nothing in the editor is wider than its column, whatever a hidden control measures. */
-.hud.studio .bot-edit { overflow-x: clip; }
+/* The bar that saves: at the foot of the sheet while the form scrolls, one main action, and a tag when something is unsaved. */
+.sheet-body :is(.save-bar, .form-bar) {
+  position: sticky; bottom: calc(var(--s-6) * -1); z-index: 3;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2);
+  margin: var(--s-4) calc(var(--s-5) * -1) calc(var(--s-6) * -1); padding: var(--s-3) var(--s-5);
+  border-top: 1px solid var(--line); background: var(--surface);
+}
+.sheet-body .form-bar { border-top: 0; }
+.sheet-body .save-bar .count { margin-right: auto; background: none; padding: 0; color: var(--muted); font: 400 var(--t-caption)/1.3 var(--font-body); }
+.sheet-body .save-bar .changed { font-weight: 600; }
+@container sheet (max-width: 560px) {
+  .sheet-body :is(.save-bar, .form-bar) { margin-inline: calc(var(--s-4) * -1); padding-inline: var(--s-4); }
+  .sheet-body .save-bar .btn.primary { flex: 1; }
+}
 
-/* Which AI runs it: four plates to choose from, each saying whether it can run a bot now. */
-.hud.studio .ai-plates { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-bottom: 12px; }
-.hud.studio .ai-plate { position: relative; display: block; cursor: pointer; }
-.hud.studio .ai-plate input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.hud.studio .ai-plate > span { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; height: 100%; box-sizing: border-box; padding: 10px 11px; border: 2px solid var(--line-strong); border-radius: 8px; background: var(--panel-solid); }
-.hud.studio .ai-plate b { font: 800 19px/1 var(--sign); letter-spacing: 0.02em; }
-.hud.studio .ai-plate small { grid-column: 1 / -1; font-size: 12px; line-height: 1.4; color: var(--muted); }
-.hud.studio .ai-plate input:checked + span { border-color: var(--edge); box-shadow: 0 3px 0 var(--edge); background: var(--raise); }
-.hud.studio .ai-plate input:checked + span b::after { content: ' ✓'; }
-.hud.studio .ai-plate input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
-.hud.studio .ai-plate:hover > span { border-color: var(--edge); }
+/* ── a choice of one, as cards: the picked one has an accent edge and a tick ─────── */
+/* SYSTEM CANDIDATE: a choice card, a label with a radio inside it (which AI runs a bot, whose account a service is). */
+.hud :is(.ai-plates, .choice-cards) { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-2); }
+.hud .choice-card { position: relative; display: block; cursor: pointer; }
+.hud .choice-card > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.hud .choice-card > span {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px var(--s-2);
+  height: 100%; padding: var(--s-3) 44px var(--s-3) var(--s-4);
+  border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--raise);
+  transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
+}
+.hud .choice-card > span > b { font: 600 var(--t-lead)/1.25 var(--font-head); letter-spacing: 0.005em; }
+.hud .choice-card > span > small { grid-column: 1 / -1; color: var(--muted); font-size: var(--t-caption); line-height: 1.45; }
+.hud .choice-card > span > .state { justify-self: start; }
+/* The ring that becomes a tick. */
+.hud .choice-card > span::after { content: ''; position: absolute; top: var(--s-3); right: var(--s-3); width: 20px; height: 20px; border: 1.5px solid var(--line-strong); border-radius: 50%; background: var(--raise); }
+.hud .choice-card:hover > span { border-color: var(--dim); }
+.hud .choice-card > input:checked + span { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.hud .choice-card > input:checked + span::after { border-color: var(--accent); background: var(--accent); }
+.hud .choice-card > input:checked + span::before {
+  content: ''; position: absolute; z-index: 1; top: calc(var(--s-3) + 4px); right: calc(var(--s-3) + 7px);
+  width: 5px; height: 9px; border: solid var(--accent-ink); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.hud .choice-card > input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hud fieldset.owner-choice { margin: 0 0 var(--s-4); padding: 0; border: 0; min-width: 0; }
+.hud fieldset.owner-choice > legend { padding: 0; margin-bottom: var(--s-2); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
 
-/* What it may not do: the first line is always on, and says so by being unchangeable. */
-.hud.studio .may-rows { display: grid; gap: 2px; margin-bottom: 8px; }
-.hud.studio .may-row { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
-.hud.studio .may-row:hover { background: var(--sunk); }
-.hud.studio .may-row input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--edge); }
-.hud.studio .may-row b { display: block; font: 600 14px/1.3 var(--body); }
-.hud.studio .may-row small { display: block; font-size: 12px; line-height: 1.4; color: var(--muted); }
-.hud.studio .may-row:has(input:disabled) { cursor: default; background: var(--sunk); }
+/* A choice between a few short words: a segmented control made of radios. */
+/* SYSTEM CANDIDATE: .seg made of labels with radios inside, beside the system's .seg of buttons. */
+.hud .seg:has(> label) { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; }
+.hud .seg > label { position: relative; display: inline-flex; cursor: pointer; }
+.hud .seg > label > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.hud .seg > label > span {
+  display: inline-flex; align-items: center; min-height: calc(var(--h-sm) + 1px); padding: 0 var(--s-3);
+  border-radius: calc(var(--r-2) - 2px); color: var(--muted); font: 500 var(--t-small)/1.2 var(--font-body); white-space: nowrap;
+  transition: background-color 0.12s, color 0.12s;
+}
+.hud .seg > label:hover > span { color: var(--text); }
+.hud .seg > label > input:checked + span { background: var(--raise); color: var(--text); font-weight: 600; box-shadow: var(--shadow-1); }
+.hud .seg > label > input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.hud.studio .skill-ticks { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow: auto; margin: 10px 0; padding: 8px; border: 2px solid var(--line-strong); border-radius: 8px; background: var(--panel-solid); }
-.hud.studio .skill-ticks label { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 6px; border: 1px solid var(--line-strong); border-radius: 5px; font-size: 13px; cursor: pointer; }
-.hud.studio .skill-ticks label:has(input:checked) { background: var(--edge); color: var(--panel-solid); border-color: var(--edge); }
-.hud.studio .skill-ticks input { width: 14px; height: 14px; margin: 0; accent-color: var(--go); }
+/* What it may not do: one line each, the picked one marked, the first always on. */
+.sheet-body .may-rows { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .may-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--s-3); align-items: start; padding: var(--s-3) var(--s-4); cursor: pointer; }
+.sheet-body .may-row + .may-row { border-top: 1px solid var(--line); }
+.sheet-body .may-row:hover { background: var(--sunk); }
+.sheet-body .may-row:has(input:checked:not(:disabled)) { background: var(--accent-soft); }
+.sheet-body .may-row:has(input:disabled) { cursor: default; background: var(--sunk); color: var(--muted); }
+.sheet-body .may-row > input { margin-top: 2px; }
+.sheet-body .may-row b { display: block; font-weight: 600; line-height: 1.35; }
+.sheet-body .may-row small { display: block; color: var(--muted); font-size: var(--t-caption); line-height: 1.45; }
 
-/* The bar that saves: it stays in sight while the form scrolls, and says when there is something to save. */
-.hud.studio .save-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px; border-top: 2px solid var(--edge); background: var(--panel-solid); box-shadow: 0 28px 0 var(--panel-solid); }
-.hud.studio .save-bar .btn { width: auto; flex: none; padding: 9px 16px; }
-.hud.studio .save-bar .changed { order: 9; margin-left: auto; padding: 4px 8px; border: 2px solid var(--edge); border-radius: 5px; background: var(--yellow-paint); color: #15181d; font: 800 13px/1 var(--sign); letter-spacing: 0.04em; }
-.hud.studio .save-bar .count { order: 8; margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.hud.studio .save-bar .count + .changed:not([hidden]) { margin-left: 0; }
+/* Skills: each one a small tick-chip. */
+.sheet-body .skill-ticks { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow: auto; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .skill-ticks label { display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-sm); padding: 0 10px 0 8px; border: 1px solid var(--line); border-radius: var(--r-full); color: var(--muted); font-size: var(--t-caption); font-weight: 500; cursor: pointer; }
+.sheet-body .skill-ticks label:hover { border-color: var(--line-strong); color: var(--text); }
+.sheet-body .skill-ticks label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.sheet-body .skill-ticks input { width: 14px; height: 14px; }
 
-.hud.studio .var-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; margin: 10px 0 6px; padding: 0; }
-.hud.studio .var-add label.stack { margin: 0; }
-.hud.studio .var-add .btn { width: auto; height: 39px; padding: 0 14px; }
-.hud.studio table.vars code { font: 600 13px/1.4 ui-monospace, 'SF Mono', Menlo, monospace; }
-.hud.studio .danger-sec { border-color: var(--red); }
-.hud.studio .danger-sec > h3 { color: var(--red); }
+/* Variables: a value is set in a row of its own. */
+.sheet-body .var-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--s-3); align-items: end; }
+@container sheet (max-width: 560px) {
+  .sheet-body .var-add { grid-template-columns: minmax(0, 1fr); }
+  .sheet-body .var-add .btn { justify-self: start; }
+}
+.sheet-body table.vars code { font-size: var(--t-small); }
+
+/* ── a pick: a list of things to start from, as rows that open something ─────────── */
+.sheet-body .pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s-2); margin: 0 0 var(--s-4); }
+.sheet-body .pick-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px var(--s-3); min-width: 0;
+  padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise);
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+.sheet-body .pick-row:hover { border-color: var(--line-strong); background: var(--sunk); }
+.sheet-body .pick-row b { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.sheet-body .pick-row span { grid-column: 1 / -1; grid-row: 2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
+.sheet-body .pick-row i { grid-column: 2; grid-row: 1; color: var(--dim); font-size: var(--t-caption); font-style: normal; white-space: nowrap; }
+.sheet-body .pick-row.other { border-style: dashed; background: transparent; }
+.sheet-body .pick-list:has(> .other:only-child) { grid-template-columns: minmax(0, 1fr); }
+.sheet-body .lead { max-width: var(--read); margin-bottom: var(--s-3); color: var(--muted); font-size: var(--t-lead); line-height: 1.5; }
+
+/* A bot with copies on other AIs: the AI its running copy is on, beside its name. */
+.hud .copy-tag { display: inline-block; margin-left: var(--s-2); padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--r-full); background: var(--sunk); color: var(--muted); font: 500 var(--t-micro)/16px var(--font-body); font-style: normal; vertical-align: 1px; }
+
+/* A state word that has no colour of its own reads as plain text, and must still be read. */
+.hud .state.dim { color: var(--muted); }
 
 /* ── a bot's instructions: the page is the editor ────────────────────────────────── */
-
-.hud.studio .sheet-body.tall { display: flex; flex-direction: column; }
-.hud.studio .rules { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 12px; margin: 0 8px; }
-.hud.studio .rules-edit { display: flex; flex-direction: column; min-height: 0; border: 2px solid var(--field-edge); border-top: 8px solid var(--bot, var(--edge)); border-radius: 8px; background: var(--raise); overflow: hidden; }
-.hud.studio .studio-sheet .rules .rules-edit textarea[data-part] {
-  flex: 1; min-height: 46vh; width: 100%; box-sizing: border-box; padding: 14px 16px; border: 0; border-radius: 0; resize: none;
-  background: var(--raise); color: var(--text); font: 13.5px/1.6 ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; tab-size: 2; white-space: pre-wrap;
+.studio-sheet .sheet-body.tall { display: flex; flex-direction: column; }
+.sheet-body .rules { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--s-5); margin: 0; }
+.sheet-body .rules-edit { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line-strong); border-left: 3px solid var(--bot, var(--line-strong)); border-radius: var(--r-3); background: var(--raise); overflow: hidden; }
+.sheet-body .rules-edit:focus-within { border-color: var(--accent); border-left-color: var(--bot, var(--accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.sheet-body .rules-edit textarea[data-part] {
+  flex: 1; min-height: 50vh; width: 100%; padding: var(--s-4) var(--s-5); border: 0; border-radius: 0; resize: none; background: transparent;
+  color: var(--text); font: 400 var(--t-small)/1.7 var(--font-mono); tab-size: 2; white-space: pre-wrap; box-shadow: none;
 }
-.hud.studio .studio-sheet .rules .rules-edit textarea[data-part]:focus-visible { outline: 0; box-shadow: inset 0 0 0 3px var(--accent); }
-.hud.studio .rules-edit .save-bar { margin: 0; position: static; box-shadow: none; background: var(--raise); }
-.hud.studio .rules-side { min-height: 0; overflow: auto; }
-.hud.studio .rules-side h3 { margin: 0 0 6px; padding: 0; border: 0; font: 800 17px/1 var(--sign); letter-spacing: 0.03em; }
-.hud.studio .rules-side .hint { margin: 0 0 10px; }
-.hud.studio .versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.hud.studio .versions li { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; padding: 8px 9px; border: 2px solid var(--line-strong); border-radius: 7px; background: var(--raise); }
-.hud.studio .versions li:first-child { border-color: var(--edge); }
-.hud.studio .versions b { display: block; font: 600 13px/1.3 var(--body); }
-.hud.studio .versions small { display: block; font-size: 12px; color: var(--muted); }
-.hud.studio .versions .btn { width: auto; padding: 6px 9px; font-size: 12px; }
-.hud.studio .studio-sheet .versions .btn.ghost { grid-column: 1 / -1; justify-self: start; padding: 2px 0; border: 0; box-shadow: none; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-.hud.studio .rules-side .diff { margin-top: 8px; }
-.hud.studio .rules-read { margin: 0 8px 12px; padding: 14px 16px; border: 2px solid var(--line-strong); border-radius: 8px; background: var(--raise); font: 13px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-@container (max-width: 760px) {
-  .hud.studio .rules { grid-template-columns: 1fr; overflow: auto; }
-  .hud.studio .rules-edit textarea { min-height: 52vh; }
-  .hud.studio .rules-side { overflow: visible; padding-bottom: 12px; }
-}
-
-/* ── Setup: one row per thing a studio needs ─────────────────────────────────────── */
-
-.hud.studio .setup-group { margin: 0 8px 14px; }
-.hud.studio .setup-group > h3 { margin: 0 0 4px; padding: 0; font: 800 19px/1.1 var(--sign); letter-spacing: 0.03em; }
-.hud.studio .setup-group > .hint { margin: 0 0 8px; }
-.hud.studio .setup-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px auto; gap: 6px 12px; align-items: center; padding: 10px 12px; border: 2px solid var(--edge); border-radius: 8px; background: var(--raise); }
-.hud.studio .setup-row + .setup-row { margin-top: 6px; }
-.hud.studio .setup-row .what b { display: block; font: 800 18px/1.15 var(--sign); letter-spacing: 0.02em; }
-.hud.studio .setup-row .what span { display: block; font-size: 13px; line-height: 1.4; color: var(--text); }
-.hud.studio .setup-row .what small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--muted); }
-.hud.studio .setup-row .what code { padding: 1px 5px; border-radius: 4px; background: var(--sunk); font: 12px/1.4 ui-monospace, Menlo, monospace; user-select: all; }
-.hud.studio .setup-row > .state { justify-self: start; text-align: center; }
-.hud.studio .setup-row .do { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; min-width: 150px; }
-.hud.studio .setup-row .do .btn { padding: 8px 12px; text-decoration: none; white-space: nowrap; }
-.hud.studio .setup-row .key-form { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; margin: 4px 0 0; padding: 10px 0 0; border-top: 2px solid var(--line); }
-.hud.studio .setup-row .key-form label.stack { margin: 0; }
-.hud.studio .setup-row .key-form .btn { width: auto; height: 39px; padding: 0 14px; }
-.hud.studio .setup-row .key-form .hint { grid-column: 1 / -1; margin: 0; }
-.hud.studio .acts .checked { align-self: center; font-size: 12px; }
-/* What works now: a fix to make is said in full under its row, in the colour of its state. */
-.hud.studio .health-row.needs_setup { border-color: color-mix(in srgb, var(--amber) 55%, var(--edge)); }
-.hud.studio .health-row .what small.fix { color: var(--text); }
-.hud.studio .health-row .what small.fix::before { content: 'To do: '; font-weight: 700; color: var(--amber); }
-@container (max-width: 560px) {
-  .hud.studio .setup-row { grid-template-columns: 1fr auto; }
-  .hud.studio .setup-row .do { grid-column: 1 / -1; justify-content: flex-start; min-width: 0; }
-  .hud.studio .var-add { grid-template-columns: 1fr; }
+.sheet-body .rules-edit textarea[data-part]:focus-visible { outline: 0; box-shadow: none; }
+.sheet-body .rules-edit .save-bar { position: static; margin: 0; background: var(--surface); }
+.sheet-body .rules-side { min-height: 0; overflow: auto; }
+.sheet-body .rules-side > h3 { margin: 0 0 var(--s-1); }
+.sheet-body .rules-side > .hint { margin-bottom: var(--s-3); }
+.sheet-body .versions { display: grid; margin: 0; padding: 0; list-style: none; }
+.sheet-body .versions li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-2); align-items: center; padding: var(--s-2) 0; border-top: 1px solid var(--line); }
+.sheet-body .versions li:first-child { border-top: 0; }
+.sheet-body .versions .v-what { display: flex; flex-direction: column; min-width: 0; }
+.sheet-body .versions .v-what b { font-size: var(--t-small); font-weight: 500; }
+.sheet-body .versions .v-what small { color: var(--dim); }
+.sheet-body .versions .btn.ghost { grid-column: 1 / -1; justify-self: start; min-height: 24px; margin-left: calc(var(--s-2) * -1); }
+.sheet-body .rules-read { margin-top: var(--s-3); font-size: var(--t-small); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What a version changed: what was taken out on red, what was put in on green. */
+.sheet-body .diff { margin-top: var(--s-4); }
+.sheet-body .diff pre { max-height: 46vh; overflow: auto; font-size: var(--t-caption); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet-body .diff del { background: var(--red-soft); color: var(--red); text-decoration: line-through; text-decoration-thickness: 1px; }
+.sheet-body .diff ins { background: var(--green-soft); color: var(--green); text-decoration: none; }
+@container sheet (max-width: 760px) {
+  .sheet-body .rules { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .sheet-body .rules-edit textarea[data-part] { min-height: 56vh; }
+  .sheet-body .rules-side { overflow: visible; padding-bottom: var(--s-4); }
 }
 
-/* ── the first run: a job card, punched at each station ──────────────────────────── */
+/* ── Setup: every part as a calm list ────────────────────────────────────────────── */
+.sheet-body .part-group { margin-bottom: var(--s-6); }
+.sheet-body .part-group > h3 { margin: 0 0 var(--s-2); }
+.sheet-body ul.parts { margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+/* SYSTEM CANDIDATE: a status list: a name and one line on the left, a state chip at the right, the way to fix it under. */
+.sheet-body .part { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-3) var(--s-4); }
+.sheet-body .part + .part { border-top: 1px solid var(--line); }
+.sheet-body .part .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sheet-body .part .what b { font-weight: 600; line-height: 1.35; }
+.sheet-body .part .what span { color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
+.sheet-body :is(.part, .fixes) .what small { color: var(--dim); font-size: var(--t-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.sheet-body :is(.part, .fixes) .what small.fix { color: var(--text); }
+.sheet-body :is(.part, .fixes) .what small.fix::before { content: 'To do: '; font-weight: 600; }
+.sheet-body .part .what code { font-size: var(--t-caption); user-select: all; }
+.sheet-body .part > span:empty { display: none; }
+.sheet-body .part .do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); }
+.sheet-body .part .do:empty { display: none; }
+.sheet-body .part .do .btn { text-decoration: none; }
+.sheet-body .part .key-form { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--s-2) var(--s-3); padding-top: var(--s-3); border-top: 1px dashed var(--line-strong); }
+.sheet-body .part .key-form .hint { grid-column: 1 / -1; }
+.sheet-body details.keys { margin-top: var(--s-3); }
+.sheet-body details.keys > summary { display: flex; align-items: center; min-height: var(--h-md); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body details.keys > summary:hover { color: var(--text); }
+.sheet-body details.keys > summary small { margin-left: var(--s-2); color: var(--dim); font-weight: 400; }
+.sheet-body details.keys > .hint { margin: 0 0 var(--s-2); }
+@container sheet (max-width: 560px) {
+  .sheet-body .part { grid-template-columns: minmax(0, 1fr) auto; }
+  .sheet-body .part .do { grid-column: 1 / -1; justify-content: flex-start; }
+  .sheet-body .part .key-form { grid-template-columns: minmax(0, 1fr); }
+  .sheet-body .part .key-form .btn { justify-self: start; }
+}
+/* What needs a fix leads the page, each with what to do and the way to do it. */
+.sheet-body .banner.fixes > div { flex: 1; min-width: 0; }
+.sheet-body .banner.fixes > div > b { font: 600 var(--t-lead)/1.3 var(--font-head); }
+.sheet-body .banner.fixes ul { display: grid; gap: var(--s-3); margin: var(--s-2) 0 0; padding: 0; list-style: none; }
+.sheet-body .banner.fixes li { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s-2) var(--s-4); padding-top: var(--s-3); border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+.sheet-body .banner.fixes .what { display: flex; flex-direction: column; gap: 2px; flex: 1 1 260px; min-width: 0; }
+.sheet-body .banner.fixes .what > span { font-size: var(--t-small); }
+.sheet-body .banner.fixes .what small { color: inherit; opacity: 0.85; }
+.sheet-body .banner.fixes .do { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.sheet-body .banner.fixes .what code { background: var(--raise); color: var(--text); }
+.sheet-body .banner.fixes { color: var(--text); }
+.sheet-body .banner.fixes.yours { color: var(--yours-ink); }
+.sheet-body .banner > .btn { flex: none; }
 
-.hud.studio .first-run { margin: 0 8px; }
-.hud.studio .step-card { list-style: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; margin: 0 0 16px; padding: 0; border: 2px solid var(--edge); border-radius: 8px; background: var(--raise); overflow: hidden; }
-.hud.studio .step-card li + li { border-left: 2px dashed var(--line-strong); }
-.hud.studio .step-card button { display: grid; grid-template-columns: auto 1fr; gap: 2px 9px; align-items: center; width: 100%; height: 100%; padding: 11px 10px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.hud.studio .step-card button:hover { background: var(--sunk); }
-.hud.studio .step-card i { grid-row: 1 / 3; display: grid; place-items: center; width: 30px; height: 30px; border: 2px solid var(--edge); border-radius: 50%; background: var(--panel-solid); font: 800 16px/1 var(--sign); font-style: normal; }
-.hud.studio .step-card span { font: 800 16px/1.1 var(--sign); letter-spacing: 0.02em; }
-.hud.studio .step-card small { font-size: 12px; color: var(--muted); min-height: 14px; }
-/* Done is a hole punched through the card: the dark of the bench shows through it. */
-.hud.studio .step-card .done i { background: var(--edge); color: var(--green-paint); box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.6); }
-.hud.studio .step-card .skipped i { border-style: dashed; color: var(--dim); }
-.hud.studio .step-card .skipped span { color: var(--muted); }
-.hud.studio .step-card .now { background: var(--yellow-paint); }
-.hud.studio .step-card .now :is(span, small) { color: #15181d; }
-.hud.studio .step-card .now button:hover { background: none; }
-.hud.studio .step-card .now:not(.done) i { background: #15181d; color: var(--yellow-paint); border-color: #15181d; }
-.hud.studio .step-card button:focus-visible { outline-offset: -4px; }
-
-.hud.studio .first-step > h2 { margin: 0 0 6px; font: 800 34px/1.02 var(--sign); letter-spacing: 0.01em; color: var(--text); }
-.hud.studio .first-step > .lead { max-width: 62ch; margin: 0 0 14px; font-size: 15px; line-height: 1.5; color: var(--text); }
-.hud.studio .first-step :is(.fields, .acts, .flag, .setup-group, .hint) { margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
-.hud.studio .first-step > .fields, .hud.studio .first-step form.fields { max-width: 620px; }
-.hud.studio .first-step .fields .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; }
-.hud.studio .first-step .acts { flex-wrap: wrap; margin-top: 12px; }
-.hud.studio .first-step .acts .btn { width: auto; flex: none; padding: 9px 16px; }
-.hud.studio .plate-sec .acts .btn { width: auto; flex: none; }
-.hud.studio .choice-plates { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
-.hud.studio .choice-plate { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 2px solid var(--edge); border-radius: 8px; background: var(--raise); box-shadow: 0 3px 0 var(--edge); }
-.hud.studio .choice-plate h3 { margin: 0; padding: 0; border: 0; font: 800 21px/1 var(--sign); letter-spacing: 0.02em; }
-.hud.studio .choice-plate ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
-.hud.studio .choice-plate li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; font-size: 13px; line-height: 1.4; }
-.hud.studio .choice-plate li b { font-weight: 600; }
-.hud.studio .choice-plate li span { grid-column: 1; color: var(--muted); }
-.hud.studio .choice-plate li i { grid-row: 1 / 3; grid-column: 2; align-self: start; font-style: normal; font-size: 12px; color: var(--muted); text-align: right; }
-.hud.studio .choice-plate .btn { width: auto; align-self: flex-start; margin-top: auto; padding: 9px 16px; }
-.hud.studio .choice-plate .hint { margin: 0; }
-.hud.studio .watch h3 { margin: 0 0 6px; padding: 0; border: 0; }
-.hud.studio .watch .line { width: 100%; }
+/* ── the first run: steps in a row, the open one marked, then its page ───────────── */
+.sheet-body .first-run { max-width: 760px; }
+.sheet-body .step-card { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; margin: 0 0 var(--s-6); padding: 0; list-style: none; }
+.sheet-body .step-card li { position: relative; }
+/* The line that joins one step to the next, green as far as the steps done. */
+.sheet-body .step-card li + li::before { content: ''; position: absolute; top: 21px; right: 50%; width: 100%; height: 2px; background: var(--line); }
+.sheet-body .step-card li.done + li::before, .sheet-body .step-card li.done + li.now::before { background: var(--green-paint); }
+.sheet-body .step-card button { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; padding: var(--s-2) 2px; border: 0; border-radius: var(--r-2); background: none; color: var(--muted); font: 500 var(--t-caption)/1.25 var(--font-body); text-align: center; cursor: pointer; }
+.sheet-body .step-card button:hover { color: var(--text); }
+.sheet-body .step-card i { display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--muted); font: 600 var(--t-small)/1 var(--font-head); font-style: normal; }
+.sheet-body .step-card .done i { border-color: var(--green-paint); background: var(--green-soft); color: var(--green); }
+.sheet-body .step-card .skipped i { border-style: dashed; color: var(--dim); }
+.sheet-body .step-card .now button { color: var(--text); font-weight: 600; }
+.sheet-body .step-card .now i { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.sheet-body .step-card small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@container sheet (max-width: 560px) {
+  .sheet-body .step-card button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.sheet-body .first-step > h2 { margin: 0 0 var(--s-2); font: 600 var(--t-h2)/1.2 var(--font-head); }
+.sheet-body .first-step > .lead { margin-bottom: var(--s-4); }
+.sheet-body .first-step > :is(.fields, form.fields) { max-width: 620px; }
+.sheet-body .first-step .acts { margin: var(--s-4) 0; }
+.sheet-body .first-step .banner { max-width: var(--read); }
+.sheet-body .first-step > h3 { margin-top: var(--s-8); }
+.sheet-body .choice-plates { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s-3); align-items: start; margin-bottom: var(--s-2); }
+.sheet-body .choice-plate { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); box-shadow: var(--shadow-1); }
+.sheet-body .choice-plate h3 { margin: 0; }
+.sheet-body .choice-plate ul { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.sheet-body .choice-plate li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s-3); font-size: var(--t-small); line-height: 1.4; }
+.sheet-body .choice-plate li b { font-weight: 600; }
+.sheet-body .choice-plate li span { grid-column: 1 / -1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); }
+.sheet-body .choice-plate li i { grid-row: 1; grid-column: 2; color: var(--dim); font-size: var(--t-caption); font-style: normal; text-align: right; }
+.sheet-body .choice-plate .btn { align-self: flex-start; margin-top: auto; }
+.sheet-body .choice-plate .hint, .sheet-body .choice-plate .none { margin: 0; }
+.sheet-body .watch { margin-bottom: var(--s-4); }
+.sheet-body .watch h3 { margin: 0 0 var(--s-2); }
+.sheet-body .watch .line { border: 1px solid var(--line); background: var(--raise); }
+.sheet-body .watch .hint { margin: var(--s-2) 0; }
 /* What to try when a step does not go as it says: folded away until it is wanted. */
-.hud.studio .first-stuck { max-width: 66ch; margin: 18px 0 0; border-top: 2px dashed var(--line-strong); padding-top: 10px; }
-.hud.studio .first-stuck summary { cursor: pointer; font: 800 16px/1.2 var(--sign); letter-spacing: 0.02em; color: var(--muted); }
-.hud.studio .first-stuck summary:hover { color: var(--text); }
-.hud.studio .first-stuck ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; line-height: 1.45; color: var(--text); }
-.hud.studio .pair-code { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 8px 20px; align-items: start; max-width: 720px; }
-.hud.studio .pair-code .qr { grid-row: 1 / 4; width: 240px; height: 240px; padding: 6px; border: 2px solid var(--edge); border-radius: 8px; background: #fff; box-shadow: 0 3px 0 var(--edge); }
-.hud.studio .pair-code .qr svg { display: block; width: 100%; height: 100%; }
-.hud.studio .pair-how { margin: 0; padding-left: 20px; display: grid; gap: 8px; font-size: 14px; line-height: 1.45; }
-.hud.studio .pair-how a { color: var(--accent); }
-.hud.studio .pair-link { margin: 0; }
-.hud.studio .pair-link input { width: 100%; font-family: var(--mono, monospace); font-size: 12px; }
-@container (max-width: 700px) {
-  .hud.studio .step-card { grid-template-columns: 1fr; }
-  .hud.studio .step-card li + li { border-left: 0; border-top: 2px dashed var(--line-strong); }
-  .hud.studio .step-card button { padding: 8px 10px; }
-  .hud.studio .choice-plates { grid-template-columns: 1fr; }
-  .hud.studio .pair-code { grid-template-columns: 1fr; }
-  .hud.studio .pair-code .qr { grid-row: auto; justify-self: center; }
-  .hud.studio .first-step > h2 { font-size: 28px; }
+.sheet-body .first-stuck { max-width: var(--read); margin-top: var(--s-6); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.sheet-body .first-stuck > summary { min-height: var(--h-md); display: flex; align-items: center; color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body .first-stuck > summary:hover { color: var(--text); }
+.sheet-body .first-stuck ul { display: grid; gap: var(--s-2); margin: var(--s-2) 0 0; padding-left: 20px; font-size: var(--t-small); line-height: 1.5; }
+/* The code a phone reads: it must be dark on light whatever the theme, so its ground is white. */
+.sheet-body .pair-code { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-3) var(--s-5); align-items: start; max-width: 720px; margin-bottom: var(--s-4); }
+.sheet-body .pair-code .qr { grid-row: 1 / 4; width: 220px; height: 220px; padding: var(--s-2); border: 1px solid var(--line-strong); border-radius: var(--r-3); background: white; }
+.sheet-body .pair-code .qr svg { display: block; width: 100%; height: 100%; }
+.sheet-body .pair-how { display: grid; gap: var(--s-2); margin: 0; padding-left: 20px; font-size: var(--t-small); line-height: 1.5; }
+.sheet-body .pair-link { margin: 0; }
+.sheet-body .pair-link input { font-family: var(--font-mono); font-size: var(--t-caption); }
+@container sheet (max-width: 560px) {
+  .sheet-body .choice-plates { grid-template-columns: minmax(0, 1fr); }
+  .sheet-body .pair-code { grid-template-columns: minmax(0, 1fr); }
+  .sheet-body .pair-code .qr { grid-row: auto; justify-self: center; }
 }
+
+/* ── pushes to the phone ─────────────────────────────────────────────────────────── */
+.sheet-body .ntfy > .hint { max-width: var(--read); margin-bottom: var(--s-3); }
+.sheet-body .rows-list { display: grid; margin: var(--s-4) 0; padding: 0 var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .rows-list .row + .row { border-top: 1px solid var(--line); box-shadow: none; }
+.sheet-body .rows-list .row { cursor: pointer; }
 
 /* ── when a routine runs ─────────────────────────────────────────────────────────── */
-
-.hud.studio .when { margin: 0 0 10px; padding: 8px 10px 4px; border: 2px solid var(--line-strong); border-radius: 8px; min-width: 0; }
-.hud.studio .when legend { padding: 0 6px; font: 800 15px/1 var(--sign); letter-spacing: 0.03em; color: var(--text); }
-.hud.studio .when-row { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: center; padding: 4px 0; font-size: 14px; color: var(--text); cursor: pointer; }
-.hud.studio .when-row > input[type='radio'] { width: 18px; height: 18px; margin: 0; accent-color: var(--edge); }
-.hud.studio .when-row > span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.hud.studio .studio-sheet .fields .when-row :is(input[type='number'], input[type='time'], select) { width: auto; min-width: 0; padding: 5px 8px; }
-.hud.studio .when-row input[type='number'] { width: 68px; }
-.hud.studio .when-row input[name='cron'] { width: 190px; font: 13px/1.4 ui-monospace, Menlo, monospace; }
-.hud.studio .when-row:has(> input:checked) { font-weight: 600; }
-.hud.studio .when .advanced { margin: 4px 0 6px; }
-.hud.studio .when .advanced .hint { margin: 4px 0 0 30px; }
-.hud.studio .change-when .fields { padding: 8px 0 0; }
+.sheet-body fieldset.when { min-width: 0; margin: 0 0 var(--s-3); padding: var(--s-2) var(--s-4) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .when legend { padding: 0 var(--s-2); color: var(--muted); font-size: var(--t-small); font-weight: 600; }
+.sheet-body .when-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--s-3); align-items: center; padding: 6px 0; font-size: var(--t-body); cursor: pointer; }
+.sheet-body .when-row > span { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.sheet-body .when-row :is(input[type='number'], input[type='time'], select) { width: auto; min-height: var(--h-sm); padding-block: 0; }
+.sheet-body .when-row input[type='number'] { width: 72px; }
+.sheet-body .when-row input[name='cron'] { width: 190px; font-family: var(--font-mono); font-size: var(--t-small); }
+.sheet-body .when-row:has(> input:checked) { font-weight: 600; }
+.sheet-body .when-row:has(> input:checked) :is(input, select) { font-weight: 400; }
+.sheet-body .when .advanced { margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--line); font-size: var(--t-small); }
+.sheet-body .when .advanced > summary { min-height: var(--h-sm); display: flex; align-items: center; color: var(--muted); font-weight: 500; }
+.sheet-body .when .advanced .hint { margin: var(--s-1) 0 0 32px; }
 
 /* ── a project: where it is ──────────────────────────────────────────────────────── */
+.sheet-body .project-add .seg { margin: 0; }
+.sheet-body .banner .link { font-weight: 600; }
 
-.hud.studio .project-add .seg { margin: 0 0 10px; }
-.hud.studio .project-add .flag .link, .hud.studio .plate-sec .flag .link { text-decoration: underline; font-weight: 600; }
-.hud.studio .studio-body .find.add { margin-bottom: 8px; }
-.hud.studio table.helpers td small { display: block; }
-
-@media (prefers-reduced-motion: reduce) {
-  .hud.studio .ai-plate > span, .hud.studio .step-card button { transition: none; }
-}
-
-/* A question on a job's page: each choice reads from the left, its mark beside its words, however wide the page. */
-.hud.studio .studio-sheet .card label { justify-content: flex-start; text-align: left; }
-.hud.studio .studio-sheet .card label > input:is([type='radio'], [type='checkbox']) { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--edge); }
-.hud.studio .studio-sheet .card label > span { flex: 1; min-width: 0; align-items: flex-start; }
-.hud.studio .studio-sheet .card fieldset label.other { grid-template-columns: 1fr; }
-.hud.studio .studio-sheet .card fieldset label.other textarea { width: 100%; }
+/* ── the helpers table ───────────────────────────────────────────────────────────── */
+.sheet-body .banner.warn > .btn { align-self: center; }
+.sheet-body table.helpers td small { display: block; }
+.sheet-body table.helpers td .state + small { margin-top: 4px; }
