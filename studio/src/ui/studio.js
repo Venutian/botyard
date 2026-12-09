@@ -403,7 +403,7 @@ export class Studio {
   /** Switch between the two, or set one. */
   _shift(to = this.root.dataset.plates === 'night' ? 'day' : 'night', { asked = true } = {}) {
     this.root.dataset.plates = to
-    // The yard follows: night plates over a sunlit yard would read as two products.
+    // The yard follows: night pages over a sunlit yard would read as two products.
     if (asked) this.actions.platesShift?.(to)
   }
 

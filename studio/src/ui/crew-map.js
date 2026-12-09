@@ -830,7 +830,7 @@ export class CrewMap {
         <div class="cm-tools">
           <label class="cm-all" title="Draws every line of messages. Off: only for the bot you point at"><input type="checkbox" role="switch" class="toggle" data-all><span>Show all messages</span></label>
           <div class="seg" role="group" aria-label="Messages from">${[['now', 'Now'], ['24h', '24 h'], ['7d', '7 days']].map(([w, t]) => `<button type="button" data-window="${w}" title="${esc(DESCRIBE.map[w])}" aria-pressed="false">${t}</button>`).join('')}</div>
-          <div class="seg cm-modes" role="group" aria-label="Show as">${[['picture', 'Map', DESCRIBE.map.picture], ['list', 'List', 'Shows the same crew as a list']].map(([m, t, says]) => `<button type="button" data-mode="${m}" title="${esc(says)}" aria-pressed="false">${t}</button>`).join('')}</div>
+          <div class="seg cm-modes" role="group" aria-label="Show as">${[['picture', 'Map', DESCRIBE.map.picture], ['list', 'List', DESCRIBE.map.list]].map(([m, t, says]) => `<button type="button" data-mode="${m}" title="${esc(says)}" aria-pressed="false">${t}</button>`).join('')}</div>
         </div>
       </header>
       <div class="cm-scroll">

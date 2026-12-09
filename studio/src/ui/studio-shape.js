@@ -548,7 +548,7 @@ export function firstScreen(first, at, x = {}) {
       </form>`}
       ${stuck('If the job does not move', [
         'Nobody takes it after a few minutes: check in <b>Setup</b> that the AI the lead runs on is ready, and in <b>Crew</b> that the lead is switched on.',
-        'A job waits in <b>Needs you</b> when a bot asks you something: answer the card with stripes and it carries on.',
+        'A job waits in <b>Needs you</b> when a bot asks you something: answer the yellow card and it carries on.',
         'Open the job and its runs to read what the bot did and said. A run that ended badly says why.',
         'The work is on a branch of its own in your project, under <code>.botyard/worktrees/</code>; your own checkout is never touched.',
       ])}</section>`
