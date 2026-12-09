@@ -48,3 +48,6 @@
   .sheet-body table.made td.look { width: auto; }
   .sheet-body table.made td:nth-child(2)::before { content: none; }
 }
+@container sheet (max-width: 560px) {
+  .hud .sheet-body table.grid.made td:nth-child(2)::before { content: none; }
+}

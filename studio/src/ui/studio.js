@@ -1213,6 +1213,8 @@ export class Studio {
       this._putPanel()
       this._putDock()
       this._putTop()
+      // The manager's home says the same number as the bar, as soon as it is known.
+      this._putManager()
       this.actions.redraw?.()
     } catch { /* the trouble list still shows; this is tried again on the next poll */ }
   }

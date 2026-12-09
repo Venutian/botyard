@@ -152,7 +152,8 @@
 .sheet-body .row > .clear svg { width: 14px; height: 14px; }
 .sheet-body .row:hover > .clear, .sheet-body .row > .clear:focus-visible { opacity: 1; }
 .sheet-body .row > .clear:hover { background: var(--red-soft); color: var(--red); }
-@media (hover: none) { .sheet-body .row > .clear { opacity: 1; } }
+/* Where nothing hovers (a touch screen) the cross is left out: a job is cancelled from its own page. */
+@media (hover: none) { .sheet-body .row > .clear { display: none; } }
 
 /* The row whose page is open beside the list. */
 .studio-sheet .picked, .studio-sheet tr.picked > td, .studio-sheet .row:has(> .picked) { background: var(--accent-soft) !important; }
