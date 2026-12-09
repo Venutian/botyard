@@ -221,14 +221,19 @@
 .studio-scrim { position: absolute; top: var(--top-h); left: var(--nav-w); right: 0; bottom: 0; z-index: 4; background: var(--scrim); pointer-events: auto; opacity: 0; visibility: hidden; transition: opacity 0.18s; }
 .hud.sheet-full .studio-scrim, .hud.sheet-open.map-home .studio-scrim { opacity: 1; visibility: visible; }
 
-/* ── the crew along the bottom of the yard ───────────────────────────────────────── */
+/* ── the crew along the bottom of the yard ─────────────────────────────────────────
+ * Centred in what the sheets and a chat leave of the yard (--cover-l and --cover-r, set by the page
+ * each time a sheet opens or closes). With a sheet open it keeps to faces; with no yard to see it goes. */
+.hud { --cover-l: 0px; --cover-r: 0px; }
 .studio-crew {
   position: absolute;
-  left: 50%;
+  left: calc(var(--nav-w) + var(--cover-l) + var(--gap));
+  right: calc(var(--cover-r) + 64px);
   bottom: var(--gap);
   z-index: 3;
-  transform: translateX(calc(-50% + var(--nav-w) / 2));
-  max-width: calc(100% - var(--nav-w) - 120px);
+  width: fit-content;
+  max-width: calc(100% - var(--nav-w) - var(--cover-l) - var(--cover-r) - 88px);
+  margin-inline: auto;
   display: flex;
   align-items: stretch;
   gap: 2px;
@@ -241,7 +246,9 @@
   box-shadow: var(--shadow-2);
 }
 .studio-crew::-webkit-scrollbar { display: none; }
-.hud.map-home .studio-crew, .hud.sheet-open .studio-crew, .hud.studio-chatting .studio-crew { display: none; }
+.hud.map-home .studio-crew, .hud.sheet-full .studio-crew { display: none; }
+.hud:is(.sheet-open, .studio-chatting) .studio-crew .mate { padding: 4px; }
+.hud:is(.sheet-open, .studio-chatting) .studio-crew .mate .text { display: none; }
 .studio-crew .tier-gap { flex: none; width: 1px; margin: 6px 5px; background: var(--line); }
 .studio-crew .mate {
   display: flex; align-items: center; gap: 9px; flex: none;
@@ -272,13 +279,13 @@
 
 /* ── the yard's own controls: closer, back, the whole yard, the next bot that waits ── */
 .hud .rail {
-  position: absolute; right: var(--gap); bottom: var(--gap); top: auto; transform: none; z-index: 3;
+  position: absolute; right: calc(var(--gap) + var(--cover-r)); bottom: var(--gap); top: auto; transform: none; z-index: 3;
   display: flex; flex-direction: column; gap: 1px; padding: 3px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-3); box-shadow: var(--shadow-2);
 }
 .hud .rail .btn { width: 32px; min-width: 32px; min-height: 32px; }
 .hud .rail .rail-gap { height: 1px; margin: 2px 5px; background: var(--line); }
-.hud.map-home .rail, .hud.sheet-full .rail, .hud.studio-chatting .rail { display: none; }
+.hud.map-home .rail, .hud.sheet-full .rail { display: none; }
 
 /* ── yard settings: a small sheet under the bar ──────────────────────────────────── */
 .hud .settings.panel {
@@ -342,10 +349,25 @@
   .studio-top .studio-state .long { display: none; }
   .studio-top .studio-state .short { display: inline; }
   .studio-top .studio-state { font-size: var(--t-caption); }
-  .studio-top .top-chip, .studio-top .top-sep, .studio-top .btn.icon.ghost, .studio-top .ld { display: none; }
-  .studio-top .new-job { width: 40px; min-width: 40px; min-height: 40px; padding: 0; }
+  /* The bar keeps the mark, how many are working and New job. Pace, PC load and AI usage are on the list of pages
+     (More), as a strip across its top: the same controls, one tap further away. */
+  .studio-top { padding-right: 56px; }
+  .studio-top .top-tools { display: none; }
+  .studio-top .top-sep, .studio-top .btn.icon.ghost { display: none; }
+  .studio-top .new-job { position: fixed; top: 5px; right: var(--s-2); z-index: 14; display: inline-flex; width: 40px; min-width: 40px; min-height: 40px; padding: 0; }
   .studio-top .new-job span { display: none; }
   .studio-top .new-job svg { width: 20px; height: 20px; }
+  .hud .studio-top .top-tools:has(.new-job) { display: block; }
+  .hud:not(.nav-open) .studio-top .top-tools > :not(.new-job) { display: none; }
+  .hud.nav-open .studio-top .top-tools {
+    position: absolute; top: var(--top-h); left: 0; right: 0; z-index: 13;
+    display: flex; align-items: center; gap: var(--s-2); height: 54px; padding: 0 var(--s-3);
+    overflow-x: auto; scrollbar-width: none; background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  .hud.nav-open .studio-top .top-tools::-webkit-scrollbar { display: none; }
+  .hud.nav-open .studio-top .top-tools > * { flex: none; }
+  .hud.nav-open .studio-dock { top: calc(var(--top-h) + 54px); }
+  .hud .ld-label { display: none; }
 
   /* The bar of five. */
   .studio-tabs {

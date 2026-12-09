@@ -955,6 +955,9 @@ export class Studio {
       const free = this.deck.clientWidth - used
       const full = open.length > 0 && (this.narrow || free < 220)
       this.root.classList.toggle('sheet-full', full)
+      // What is left of the yard is where its roster and its controls stand: beside the sheets, clear of a chat.
+      this.root.style.setProperty('--cover-l', `${Math.round(used)}px`)
+      this.root.style.setProperty('--cover-r', this.chatBot && !this.narrow ? `${Math.round(this.chat.getBoundingClientRect().width + 12)}px` : '0px')
       this._yardShown()
     })
   }
