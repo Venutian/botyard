@@ -78,7 +78,7 @@
 .sheet-body > .acts { margin: var(--s-3) 0 var(--s-4); }
 
 /* Nothing here: one plain line that says so, and what to do if there is something to do. */
-.hud .none, .hud .mk-none {
+.hud .none {
   margin: var(--s-2) 0;
   padding: var(--s-4);
   border: 1px dashed var(--line-strong);
@@ -92,13 +92,13 @@
 .hud td > .none, .hud li > .none, .hud .none.bare { padding: 0; border: 0; }
 
 /* Still reading: the page's shape in grey. */
-.studio-sheet .skeleton { display: grid; gap: 10px; padding: var(--s-2) 0; }
-.studio-sheet .skeleton :is(i, b) { display: block; height: 14px; border-radius: var(--r-1); background: linear-gradient(90deg, var(--sunk) 25%, var(--line) 37%, var(--sunk) 63%); background-size: 400% 100%; animation: skeleton 1.4s ease infinite; }
-.studio-sheet .skeleton i:nth-child(3n) { width: 72%; }
-.studio-sheet .skeleton i:nth-child(4n + 1) { width: 92%; }
-.studio-sheet .skeleton b { width: 40%; height: 18px; margin-top: var(--s-4); }
+.hud .skeleton { display: grid; gap: 10px; padding: var(--s-2) 0; }
+.hud .skeleton :is(i, b) { display: block; height: 14px; border-radius: var(--r-1); background: linear-gradient(90deg, var(--sunk) 25%, var(--line) 37%, var(--sunk) 63%); background-size: 400% 100%; animation: skeleton 1.4s ease infinite; }
+.hud .skeleton i:nth-child(3n) { width: 72%; }
+.hud .skeleton i:nth-child(4n + 1) { width: 92%; }
+.hud .skeleton b { width: 40%; height: 18px; margin-top: var(--s-4); }
 @keyframes skeleton { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
-@media (prefers-reduced-motion: reduce) { .studio-sheet .skeleton :is(i, b) { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hud .skeleton :is(i, b) { animation: none; } }
 
 /* ── a card: one thing with a few facts and its own actions ───────────────────────── */
 .hud .card, .hud .plate {

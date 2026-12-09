@@ -287,9 +287,3 @@
 }
 
 /* The Trace view (trace-view.js): the same blocks, with rows that open a run or a trip. */
-.studio-sheet .trace-spot { margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--line); }
-.studio-sheet .trace-seg { margin: 0 0 var(--s-3); }
-.studio-sheet .trace-back { margin: 0 0 var(--s-3); }
-.studio-sheet button.vb-line.trace-open { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.studio-sheet .vb-box > button.vb-line.trace-open:first-of-type { border-top: 0; }
-.studio-sheet button.vb-line.trace-open:hover { background: var(--sunk); box-shadow: calc(var(--s-2) * -1) 0 0 var(--sunk), var(--s-2) 0 0 var(--sunk); }
