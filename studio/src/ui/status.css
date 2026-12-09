@@ -1,186 +1,295 @@
-/* Status (studio-status.js): one row per project. Cards stack on a phone, so nothing scrolls sideways. */
-.studio-sheet .status-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin: 0 4px 4px; }
-.studio-sheet .status-head .read { margin: 0; flex: 1 1 260px; font-size: 14px; color: var(--muted); }
-.studio-sheet .status-head .read b { font-weight: 600; color: var(--text); }
-.studio-sheet .status-head .read code { overflow-wrap: anywhere; }
-.studio-sheet .status-head .read code { font-size: 12px; }
-.studio-sheet .status-head .btn { min-height: 40px; width: auto; flex: none; padding: 0 16px; }
-.studio-sheet .st-note { margin: 6px 4px 12px; font-size: 13px; color: var(--muted); }
+/*
+ * Status (studio-status.js): whether everything works, the numbers now, the projects (how they stand together,
+ * the week's work mix, a card each), then the crew's sections as view blocks (view-blocks.js), which the owner's
+ * own pages and the Trace view draw too. Everything stands on the system's parts; what is here is only what
+ * those parts do not have.
+ */
 
-.studio-sheet ul.status-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.studio-sheet .st-row { border: 2px solid var(--edge); border-radius: 10px; background: var(--panel); box-shadow: 0 3px 0 var(--edge); padding: 12px 14px; }
-.studio-sheet .st-row.unread { border-style: dashed; }
-.studio-sheet .st-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.studio-sheet .st-top b { font: 800 21px/1.1 var(--sign, inherit); letter-spacing: 0.01em; min-width: 0; overflow-wrap: anywhere; }
-.studio-sheet .st-pct { font: 800 21px/1 var(--sign, inherit); color: var(--text); }
-.studio-sheet .st-pct.none { font-size: 14px; font-weight: 600; color: var(--muted); }
-.studio-sheet .st-bar { height: 12px; margin: 8px 0 6px; border: 2px solid var(--edge); border-radius: 999px; background: color-mix(in srgb, var(--raise) 70%, transparent); overflow: hidden; }
-.studio-sheet .st-bar i { display: block; height: 100%; background: var(--go); }
-.studio-sheet .st-row.unread .st-bar i { background: var(--dim); }
-.studio-sheet .st-how { margin: 0; font-size: 13px; color: var(--muted); }
-.studio-sheet .st-how.none { font-weight: 600; }
-.studio-sheet .st-head { margin: 6px 0 0; font-size: 15px; line-height: 1.4; }
-.studio-sheet .st-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 18px; margin: 10px 0 0; }
-.studio-sheet .st-cols h4 { margin: 0 0 4px; font: 600 12px/1 var(--body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.studio-sheet .st-cols ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
-.studio-sheet .st-cols li { font-size: 14px; line-height: 1.35; }
-.studio-sheet .st-cols li b { font-weight: 700; }
-.studio-sheet .st-cols li.more { color: var(--muted); }
-.studio-sheet .st-cols .st-left li b { color: var(--red); }
-.studio-sheet .st-next { margin: 10px 0 0; font-size: 15px; line-height: 1.4; }
-.studio-sheet .st-next b { font-weight: 700; }
-.studio-sheet .st-next.none { color: var(--muted); }
-.studio-sheet .st-when { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
-/* The crew's sections and what own pages add (view-blocks.js): the phone's view blocks, in the map's plates. */
-.studio-sheet .vb-view { container-type: inline-size; }
-.studio-sheet .vb-heading { margin: 22px 4px 8px; font: 600 12px/1.2 var(--body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.studio-sheet .vb-view > .vb-heading:first-child { margin-top: 4px; }
-.studio-sheet .vb-hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.studio-sheet .vb-good { color: var(--green); }
-.studio-sheet .vb-bad { color: var(--red); }
-.studio-sheet .vb-warn { color: var(--amber); }
-.studio-sheet .vb-hero { display: flex; flex-direction: column; gap: 2px; margin: 4px 4px 12px; }
-.studio-sheet .vb-label { font-size: 12px; font-weight: 600; color: var(--muted); }
-.studio-sheet .vb-big { font: 800 34px/1.1 var(--sign, inherit); letter-spacing: 0.01em; }
-.studio-sheet .vb-hero small { font-size: 13px; color: var(--muted); }
-.studio-sheet .vb-over { margin: 4px 4px 6px; font-size: 14px; }
-.studio-sheet .vb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, calc(50% - 4px)), 1fr)); gap: 8px; margin: 0 0 12px; }
-.studio-sheet .vb-tile { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 2px solid var(--edge); border-radius: 10px; background: var(--raise); min-width: 0; }
-.studio-sheet .vb-value { font: 800 22px/1.1 var(--sign, inherit); font-variant-numeric: tabular-nums; }
-.studio-sheet .vb-tile small { font-size: 12px; color: var(--muted); }
-.studio-sheet .vb-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 0 0 12px; align-items: start; }
-@container (min-width: 760px) { .studio-sheet .vb-grid { grid-template-columns: 1fr 1fr; } }
-@container (max-width: 420px) { .studio-sheet .vb-big { font-size: 26px; } .studio-sheet .vb-value { font-size: 19px; } }
-.studio-sheet .vb-cell { min-width: 0; }
-.studio-sheet .vb-box { padding: 10px 14px; border: 2px solid var(--edge); border-radius: 10px; background: var(--raise); min-width: 0; margin: 0 0 12px; }
-.studio-sheet .vb-cell .vb-box, .studio-sheet .vb-cell .vb-chart { margin: 0; }
-.studio-sheet .vb-box h4, .studio-sheet .vb-chart figcaption { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
-.studio-sheet .vb-text { margin: 0 4px 12px; font-size: 14px; line-height: 1.45; }
-.studio-sheet .vb-text.vb-good, .studio-sheet .vb-text.vb-warn, .studio-sheet .vb-text.vb-bad { color: var(--text); padding: 8px 12px; border-left: 4px solid var(--amber); background: var(--raise); border-radius: 4px; }
-.studio-sheet .vb-text.vb-good { border-left-color: var(--green); }
-.studio-sheet .vb-text.vb-bad { border-left-color: var(--red); }
-.studio-sheet .vb-text.vb-quiet { color: var(--muted); font-size: 13px; }
-.studio-sheet .vb-line { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
-.studio-sheet .vb-line:last-child { border-bottom: 0; }
-.studio-sheet .vb-line > div { flex: 1; min-width: 0; }
-.studio-sheet .vb-line b { font-size: 14px; }
-.studio-sheet .vb-line small { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
-.studio-sheet .vb-line small.vb-good, .studio-sheet .vb-line small.vb-bad, .studio-sheet .vb-line small.vb-warn { color: var(--text); }
-.studio-sheet .vb-right { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 13px; }
-.studio-sheet .vb-alert { padding: 7px 0; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }
-.studio-sheet .vb-alert:last-child { border-bottom: 0; }
-.studio-sheet .vb-alert summary { cursor: pointer; }
-.studio-sheet .vb-alert p { margin: 6px 0 2px 20px; font-weight: 400; color: var(--muted); line-height: 1.45; }
-.studio-sheet .vb-dot { display: inline-block; width: 10px; height: 10px; border-radius: 5px; background: var(--dim); margin-right: 10px; }
-.studio-sheet .vb-dot.vb-bad { background: var(--red); }
-.studio-sheet .vb-dot.vb-warn { background: var(--amber); }
-.studio-sheet .vb-dot.vb-good { background: var(--green); }
-.studio-sheet .vb-chart { margin: 0 0 12px; min-width: 0; padding: 10px 14px; border: 2px solid var(--edge); border-radius: 10px; background: var(--raise); }
-.studio-sheet .vb-cols { display: flex; align-items: stretch; gap: 6px; height: 150px; }
-.studio-sheet .vb-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; min-width: 0; }
-.studio-sheet .vb-col em { font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.studio-sheet .vb-col .vb-bar { width: 70%; min-height: 2px; background: var(--line-strong); border-radius: 3px 3px 0 0; }
-.studio-sheet .vb-col.vb-on .vb-bar { background: var(--accent); }
-.studio-sheet .vb-col.vb-bad .vb-bar { background: var(--red); }
-.studio-sheet .vb-col small { font-size: 11px; color: var(--muted); white-space: nowrap; }
-.studio-sheet .vb-col.vb-on small, .studio-sheet .vb-col.vb-on em { color: var(--text); font-weight: 700; }
-.studio-sheet .vb-note { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin: 6px 0 0; font-size: 12px; color: var(--muted); }
-.studio-sheet .vb-note b { color: var(--text); }
-.studio-sheet .vb-hbar { padding: 7px 0; border-bottom: 1px solid var(--line); }
-.studio-sheet .vb-hbar:last-child { border-bottom: 0; }
-.studio-sheet .vb-row { display: flex; gap: 8px; align-items: baseline; }
-.studio-sheet .vb-row span { flex: 1; font-weight: 600; }
-.studio-sheet .vb-track { height: 8px; border-radius: 4px; background: var(--sunk); margin: 6px 0 4px; overflow: hidden; }
-.studio-sheet .vb-fill { display: block; height: 100%; background: var(--accent); }
-.studio-sheet .vb-fill.vb-good { background: var(--green); }
-.studio-sheet .vb-fill.vb-bad { background: var(--red); }
-.studio-sheet .vb-fill.vb-warn { background: var(--amber); }
-.studio-sheet .vb-hbar small { font-size: 12px; color: var(--muted); }
-.studio-sheet .vb-scroll { overflow-x: auto; }
-.studio-sheet .vb-table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
-.studio-sheet .vb-table th, .studio-sheet .vb-table td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
-.studio-sheet .vb-table th[scope="row"] { text-align: left; position: sticky; left: 0; background: var(--raise); }
-.studio-sheet .vb-table thead th { color: var(--muted); font-weight: 600; }
-.studio-sheet .vb-table td.vb-bad, .studio-sheet .vb-table td.vb-good, .studio-sheet .vb-table td.vb-warn { font-weight: 700; }
-.studio-sheet .vb-list { margin: 0; padding-left: 18px; line-height: 1.5; font-size: 14px; }
-.studio-sheet .vb-fold { margin: 0 4px 12px; }
-.studio-sheet .vb-fold > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
-.studio-sheet .vb-fold > :not(summary) { margin-top: 6px; }
+/* ── the top: what needs a fix, and the numbers now ──────────────────────────────── */
+.sheet-body .st-health { align-items: flex-start; }
+.sheet-body .st-health > :is(p, .st-what) { flex: 1; min-width: 0; color: var(--text); }
+.sheet-body .st-health b { font-weight: 600; }
+.sheet-body .st-health > p > b, .sheet-body .st-what > b { font: 600 var(--t-lead)/1.3 var(--font-head); letter-spacing: 0.005em; }
+.sheet-body .st-health.bad .st-what > b { color: var(--red); }
+.sheet-body .st-health.warn > p > b { color: var(--amber); }
+.sheet-body .st-health.good > p > b { color: var(--green); }
+.sheet-body .st-health > p > span { margin-left: var(--s-2); color: var(--muted); }
+.sheet-body .st-what p { margin-top: 2px; max-width: var(--read); }
+.sheet-body .st-what ul { margin: var(--s-1) 0 0; padding: 0; list-style: none; }
+.sheet-body .st-what li + li { margin-top: 2px; }
+.sheet-body .st-health .btn { flex: none; align-self: center; }
+
+.sheet-body .st-now { margin-bottom: 0; }
+/* A figure and its note stand on one line, so every tile is the same height. */
+.sheet-body .st-now .st-fig { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2); min-width: 0; }
+.sheet-body .st-now .tile b.bad { color: var(--red); }
+.sheet-body .st-now button.tile { font: inherit; text-align: left; cursor: pointer; transition: border-color 0.12s, box-shadow 0.12s; }
+.sheet-body .st-now .tile.yours { border-color: var(--yours-line); background: var(--yours); color: var(--yours-ink); }
+.sheet-body .st-now .tile.yours :is(span:first-child, small) { color: color-mix(in srgb, var(--yours-ink) 78%, var(--yours)); }
+.sheet-body .st-now .tile.yours b { color: var(--yours-ink); }
+.sheet-body .st-now button.tile:hover { box-shadow: 0 0 0 1px var(--yours-line); }
+
+/* The projects' heading, with when they were read under it and the way to read again beside it. */
+.sheet-body .st-bar-top { flex-wrap: nowrap; align-items: flex-end; margin: var(--s-6) 0 var(--s-3); }
+.sheet-body .st-bar-top > :first-child { flex: 1 1 0; }
+.sheet-body .st-bar-top .btn { flex: none; }
+.sheet-body .st-bar-top h3 { margin: 0 0 2px; }
+.sheet-body .st-bar-top .st-reading { color: var(--text); font-weight: 500; }
+
+/* ── the projects together: how many move, and the week's work mix ───────────────── */
+.sheet-body .st-over { margin-bottom: var(--s-3); padding: var(--s-4) var(--s-5); }
+.sheet-body .st-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-6); color: var(--muted); font-size: var(--t-small); }
+.sheet-body .st-sum > span { white-space: nowrap; }
+.sheet-body .st-sum b { margin-right: 3px; font: 600 var(--t-h2)/1 var(--font-head); font-variant-numeric: tabular-nums; color: var(--text); }
+.sheet-body .st-sum .good b { color: var(--green); }
+.sheet-body .st-sum .bad b { color: var(--red); }
+.sheet-body .st-sum .zero b { color: var(--dim); }
+.sheet-body .st-sum .st-soon { margin-left: auto; white-space: normal; }
+.sheet-body .st-sum .st-soon b { margin: 0; font: 600 var(--t-small)/1.4 var(--font-body); }
+
+.sheet-body .st-mix { margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.sheet-body .st-mix-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px var(--s-4); margin-bottom: var(--s-2); }
+.sheet-body .st-mix-head b { font-weight: 600; }
+.sheet-body .st-mix-head span { color: var(--muted); font-size: var(--t-small); }
+/* One bar cut in its shares; the mark on it is the yard's limit on upkeep. */
+.sheet-body .st-stack { position: relative; display: flex; gap: 2px; height: 14px; }
+.sheet-body .st-stack > i { flex: 1 1 0; min-width: 4px; border-radius: 3px; background: var(--grey-paint); }
+.sheet-body .st-stack > i.work { background: var(--green-paint); }
+.sheet-body .st-stack > i.hunt { background: var(--blue-paint); }
+.sheet-body .st-stack > i.over { background: var(--red-paint); }
+.sheet-body .st-stack > u { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-right: -1px; border-radius: 1px; background: var(--text); }
+.sheet-body .st-key { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-6); margin: var(--s-3) 0 0; padding: 0; list-style: none; font-size: var(--t-small); }
+.sheet-body .st-key li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.sheet-body .st-key i { align-self: center; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--grey-paint); }
+.sheet-body .st-key .work i { background: var(--green-paint); }
+.sheet-body .st-key .hunt i { background: var(--blue-paint); }
+.sheet-body .st-key .over i { background: var(--red-paint); }
+.sheet-body .st-key b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sheet-body .st-key small { color: var(--dim); }
+.sheet-body .st-key .over small { color: var(--red); }
+.sheet-body .st-mix-top { margin-top: var(--s-2); color: var(--muted); font-size: var(--t-small); }
+.sheet-body .st-note { margin: 0 0 var(--s-3); max-width: var(--read); }
+
+/* ── one project ─────────────────────────────────────────────────────────────────── */
+.sheet-body ul.status-list { display: grid; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
+.sheet-body .st-row { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; padding: var(--s-4) var(--s-5); }
+/* A project that needs a look: a rule down its side, red when nothing moves it, amber when a job is stuck. */
+.sheet-body .st-row[data-look='bad'] { box-shadow: inset 3px 0 0 var(--red-paint), var(--shadow-1); }
+.sheet-body .st-row[data-look='warn'] { box-shadow: inset 3px 0 0 var(--yellow-paint), var(--shadow-1); }
+.sheet-body .st-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+.sheet-body .st-top h4 { margin: 0; font: 600 var(--t-h3)/1.2 var(--font-head); letter-spacing: 0.005em; min-width: 0; overflow-wrap: anywhere; }
+.sheet-body .st-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sheet-body :is(.st-goal, .st-open, .st-next) > span:first-child { margin-right: var(--s-1); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body .st-goal { max-width: 84ch; }
+.sheet-body .st-goal.unset, .sheet-body .st-how.unset { color: var(--muted); font-size: var(--t-small); }
+.sheet-body .st-measure { display: flex; align-items: center; gap: var(--s-4); }
+.sheet-body .st-measure .st-bar { flex: 1; height: 8px; }
+.sheet-body .st-pct { min-width: 58px; font: 600 var(--t-h1)/1 var(--font-head); font-variant-numeric: tabular-nums; letter-spacing: 0.005em; text-align: right; }
+.sheet-body .st-how { margin-top: -4px; color: var(--muted); font-size: var(--t-small); }
+.sheet-body .st-how.unset { margin-top: 0; }
+.sheet-body .st-open { font-size: var(--t-small); }
+.sheet-body .st-next { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: var(--t-small); }
+.sheet-body .st-next > span:first-child { margin-right: 0; }
+.sheet-body :is(.st-pace, .st-watch) { display: flex; align-items: baseline; gap: var(--s-2); color: var(--muted); font-size: var(--t-small); }
+.sheet-body :is(.st-pace, .st-watch) .dot { flex: none; transform: translateY(-1px); }
+.sheet-body .st-pace.bad, .sheet-body .st-watch.red { color: var(--red); font-weight: 500; }
+.sheet-body .st-counts b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sheet-body .st-counts .bad b { color: var(--red); }
+
+/* Its jobs under their counts, and the rest of its goal, on request. The jobs are open on the card that needs a look. */
+.sheet-body .st-folds { margin-top: var(--s-1); padding-top: var(--s-1); border-top: 1px solid var(--line); }
+.sheet-body .st-folds > p { min-height: var(--h-sm); }
+.sheet-body .st-more > summary { display: flex; flex-wrap: wrap; align-items: center; min-height: var(--h-sm); padding: 2px 0; color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body .st-more > summary.st-counts { column-gap: 0; row-gap: 0; font-weight: 400; }
+.sheet-body .st-more > summary.st-counts > span:not(.sr-only) { margin-right: var(--s-4); }
+.sheet-body .st-more > summary::before { flex: none; margin-right: var(--s-2); }
+.sheet-body .st-more > summary:hover { color: var(--text); }
+.sheet-body .st-more[open] > summary { margin-bottom: var(--s-1); }
+.sheet-body .st-more[open] { padding-bottom: var(--s-2); }
+.sheet-body .st-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--s-3) var(--s-8); }
+.sheet-body .st-lists:empty { display: none; }
+.sheet-body .st-lists h5 { margin: 0 0 2px; font: 500 var(--t-caption)/1.4 var(--font-body); letter-spacing: 0; color: var(--muted); }
+.sheet-body .st-jobs.stuck h5 { color: var(--red); }
+.sheet-body .st-lists ul { margin: 0; padding: 0; list-style: none; font-size: var(--t-small); line-height: 1.45; }
+.sheet-body .st-lists li.more, .sheet-body .st-empty { color: var(--dim); font-size: var(--t-small); }
+/* A job in a list: its code, its title on one line, and who has it. The whole line opens the job. */
+.sheet-body .st-jobs ul { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: var(--s-3); margin: 0 calc(var(--s-2) * -1); }
+.sheet-body .st-jobs li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.sheet-body .st-job {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline;
+  min-height: var(--h-sm); padding: 3px var(--s-2); border: 0; border-radius: var(--r-1); background: none;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.sheet-body .st-job:hover { background: var(--sunk); }
+.sheet-body .st-job b { font: 600 var(--t-small)/1.45 var(--font-head); letter-spacing: 0.02em; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sheet-body .st-job span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body .st-job:hover span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.sheet-body .st-job small { color: var(--dim); font-size: var(--t-caption); text-align: right; white-space: nowrap; }
+.sheet-body .st-head { margin-bottom: var(--s-2); font-weight: 500; }
+.sheet-body .st-left li b { margin-left: 2px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sheet-body dl.st-facts { margin: var(--s-4) 0 0; }
+.sheet-body .st-more > summary + dl.st-facts { margin-top: var(--s-1); }
+.sheet-body dl.st-facts :is(.st-next, .st-plan) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: inherit; }
+.sheet-body .st-mini { display: inline-block; width: 88px; }
+
+/* ── the quiet fold: kept, watched, frozen, parked and finished projects, a small card each ── */
+.sheet-body .st-rest { margin: var(--s-4) 0 0; }
+.sheet-body .st-rest > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-2); padding: var(--s-2) 0; font: 600 var(--t-lead)/1.3 var(--font-head); }
+.sheet-body .st-rest > summary small { color: var(--muted); font: 400 var(--t-small)/1.3 var(--font-body); }
+.sheet-body .st-rest > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--s-3); margin: var(--s-1) 0 0; padding: 0; list-style: none; }
+.sheet-body .st-quiet { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: var(--s-3) var(--s-4); box-shadow: none; }
+.sheet-body .st-quiet .st-top { justify-content: space-between; }
+.sheet-body .st-quiet .st-top h4 { font-size: var(--t-lead); }
+.sheet-body .st-quiet > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
+
+@container sheet (max-width: 560px) {
+  /* The banner's action goes under its words. */
+  .sheet-body .st-health { flex-wrap: wrap; }
+  .sheet-body .st-health .st-what { flex-basis: calc(100% - 8px - var(--s-3)); }
+  .sheet-body .st-health .btn { margin-left: calc(8px + var(--s-3)); }
+  /* Five figures: two to a row, the odd one across. */
+  .sheet-body .st-now { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); }
+  .sheet-body .st-now > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .sheet-body .st-now .tile { padding: var(--s-2) var(--s-3); }
+  .sheet-body .st-now .tile b { font-size: var(--t-h2); }
+  .sheet-body .st-over, .sheet-body .st-row { padding: var(--s-4); }
+  .sheet-body .st-sum { gap: var(--s-2) var(--s-5); }
+  .sheet-body .st-sum .st-soon { flex-basis: 100%; margin-left: 0; }
+  .sheet-body .st-measure { gap: var(--s-3); }
+  .sheet-body .st-pct { min-width: 0; font-size: var(--t-h2); }
+  /* A job's title may take two lines, with who has it under it. */
+  .sheet-body .st-jobs ul { grid-template-columns: max-content minmax(0, 1fr); }
+  .sheet-body .st-job span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+  .sheet-body .st-job small { grid-column: 2; text-align: left; }
+}
+
+/* ── view blocks (view-blocks.js): the crew's sections, the owner's own pages, the Trace view ── */
+.hud .vb-good:not(.vb-fill, .vb-col, .vb-dot, .banner) { color: var(--green); }
+.hud .vb-warn:not(.vb-fill, .vb-col, .vb-dot, .banner) { color: var(--amber); }
+.hud .vb-bad:not(.vb-fill, .vb-col, .vb-dot, .banner) { color: var(--red); }
+.hud .vb-over { margin: var(--s-4) 0 var(--s-2); }
+.hud .vb-heading + .vb-over, .hud .vb-over:first-child { margin-top: 0; }
+
+/* A line of text; with a tone it is a banner, so it is seen before what follows it. */
+.hud .vb-text { margin: 0 0 var(--s-4); max-width: var(--read); }
+.hud .vb-text.vb-quiet { color: var(--muted); font-size: var(--t-small); }
+.hud .vb-text.banner { max-width: none; }
+.hud :is(.vb-text.banner, .vb-alert) > :is(span:last-child, div, details) { flex: 1; min-width: 0; color: var(--text); }
+
+/* One figure that stands for the page. */
+.hud .vb-hero { display: flex; flex-direction: column; gap: 2px; margin: 0 0 var(--s-4); }
+.hud .vb-hero .vb-label { color: var(--muted); font-size: var(--t-caption); font-weight: 500; }
+.hud .vb-big { font: 600 var(--t-figure)/1.1 var(--font-head); letter-spacing: 0.005em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hud .vb-hero small { color: var(--muted); font-size: var(--t-small); }
+
+/* Alerts: a banner each, the long words folded under the title. */
+.hud .vb-alerts { margin: 0 0 var(--s-4); }
+.hud .vb-alerts > h4 { margin: 0 0 var(--s-2); }
+.hud .vb-alert { margin-bottom: var(--s-2); font-weight: 500; }
+.hud .vb-alert:last-child { margin-bottom: 0; }
+.hud .vb-alert details p { margin-top: var(--s-1); color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+
+/* A box of rows, bars or a list is a card. (The Trace view draws the same box without the card's class.) */
+/* SYSTEM CANDIDATE: add `.vb-box` and `.vb-chart` to the `.card` rule in patterns.css, then drop these five lines. */
+.hud .vb-box:not(.card) { padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); box-shadow: var(--shadow-1); }
+.hud :is(.vb-box, .vb-chart) { margin: 0 0 var(--s-4); min-width: 0; }
+.hud :is(.vb-box, .vb-chart) > :is(h4, figcaption) { margin: 0 0 var(--s-2); font: 600 var(--t-body)/1.3 var(--font-body); letter-spacing: 0; }
+
+/* Rows: a title, what is so, and a figure or a time on the right. */
+.hud .vb-line { display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-2) 0; border-top: 1px solid var(--line); }
+.hud .vb-box > .vb-line:first-of-type { border-top: 0; padding-top: 0; }
+.hud .vb-box > :is(.vb-line, .vb-hbar):last-child { padding-bottom: 0; }
+.hud .vb-line > div { flex: 1; min-width: 0; }
+.hud .vb-line > .dot { margin-top: 7px; }
+.hud .vb-line b { font-weight: 600; }
+.hud .vb-line small { display: block; color: var(--muted); font-size: var(--t-small); line-height: 1.45; overflow-wrap: anywhere; }
+.hud .vb-line small:is(.vb-good, .vb-warn, .vb-bad) { color: var(--text); }
+.hud .vb-line small.vb-quiet { color: var(--dim); }
+.hud .vb-right { flex: none; padding-top: 1px; font: 500 var(--t-small)/1.5 var(--font-body); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hud .vb-right:not(.vb-good, .vb-warn, .vb-bad), .hud .vb-line > .dot ~ .vb-right { color: var(--muted); }
+.hud .vb-list { margin: 0; padding-left: 18px; line-height: 1.5; }
+.hud .vb-none { color: var(--dim); font-size: var(--t-small); }
+.hud .vb-list li + li { margin-top: 2px; }
+
+/* Bars: a name and its figure over a track; a mark on the track is what it is held against. */
+.hud .vb-hbar { padding: var(--s-2) 0; border-top: 1px solid var(--line); }
+.hud .vb-box > .vb-hbar:first-of-type { border-top: 0; padding-top: 0; }
+.hud .vb-row { display: flex; align-items: baseline; gap: var(--s-3); }
+.hud .vb-row span { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.hud .vb-row b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hud .vb-hbar .vb-track { position: relative; margin: 6px 0 4px; }
+.hud .vb-at { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
+.hud .vb-hbar small { display: block; color: var(--muted); font-size: var(--t-caption); line-height: 1.4; }
+
+/* A chart of bars standing on a line: a scale on the left, each bar's name under it, its figure over it. */
+.hud .vb-chart { --plot: 132px; --head: 20px; }
+.hud .vb-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-2); }
+.hud .vb-axis { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; height: var(--plot); margin-top: var(--head); color: var(--dim); font-size: var(--t-micro); font-variant-numeric: tabular-nums; }
+.hud .vb-axis span { height: 0; line-height: 0; white-space: nowrap; }
+.hud .vb-cols {
+  position: relative; display: flex; align-items: flex-end; height: calc(var(--plot) + var(--head));
+  border-bottom: 1px solid var(--line-strong);
+  background:
+    linear-gradient(var(--line), var(--line)) 0 var(--head) / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 calc(var(--head) + var(--plot) / 2) / 100% 1px no-repeat;
+}
+.hud .vb-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; }
+.hud .vb-col em { position: relative; z-index: 1; padding: 1px 2px; border-radius: 2px; background: var(--raise); color: var(--muted); font-size: var(--t-micro); font-style: normal; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.hud .vb-bar { width: 64%; max-width: 44px; min-width: 2px; height: calc(var(--v) * var(--plot)); border-radius: 3px 3px 0 0; background: var(--grey-paint); }
+.hud .vb-col.vb-on .vb-bar { background: var(--accent); }
+.hud .vb-col.vb-good .vb-bar { background: var(--green-paint); }
+.hud .vb-col.vb-warn .vb-bar { background: var(--yellow-paint); }
+.hud .vb-col.vb-bad .vb-bar { background: var(--red-paint); }
+.hud .vb-col.vb-on em { color: var(--text); font-weight: 600; }
+.hud .vb-mark { position: absolute; left: 0; right: 0; bottom: calc(var(--v) * var(--plot)); border-top: 1px dashed var(--amber); }
+.hud .vb-x { grid-column: 2; display: flex; margin-top: 6px; color: var(--muted); font-size: var(--t-micro); line-height: 1.2; }
+.hud .vb-x span { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; white-space: nowrap; }
+.hud .vb-x .vb-on { color: var(--text); font-weight: 600; }
+.hud .vb-note { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px var(--s-3); margin-top: var(--s-3); color: var(--muted); font-size: var(--t-caption); }
+.hud .vb-note b { color: var(--text); font-weight: 600; }
+
+/* A table: the system's table, a row's name in its first cell, numbers lined up on the right. */
+.hud .vb-wide > .vb-scroll { margin-bottom: var(--s-4); }
+.hud table.vb-table :is(th, td).n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hud table.vb-table td:is(.vb-good, .vb-warn, .vb-bad) { font-weight: 600; }
+
+/* More, on request: a box that opens. What is in it loses its own box. */
+.hud .vb-fold { margin: 0 0 var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); box-shadow: var(--shadow-1); }
+.hud .vb-fold > summary { display: flex; align-items: center; min-height: 44px; padding: 0 var(--s-4); font-weight: 600; }
+.hud .vb-fold[open] > summary { border-bottom: 1px solid var(--line); }
+.hud .vb-folded { padding: var(--s-3) var(--s-4) var(--s-4); }
+.hud .vb-folded > :last-child { margin-bottom: 0; }
+.hud .vb-folded .vb-box { padding: 0; border: 0; background: none; box-shadow: none; }
+
+/* Two to a row on a wide sheet, one on a narrow one; an odd one out takes the whole row. */
+.hud .vb-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); margin: 0 0 var(--s-4); }
+.hud .vb-cell { min-width: 0; }
+.hud .vb-cell > * { height: 100%; margin-bottom: 0; }
+@container sheet (min-width: 760px) {
+  .hud .vb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hud .vb-grid > .vb-cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@container sheet (max-width: 560px) {
+  .hud .vb-big { font-size: var(--t-h1); }
+  /* Figures two to a row, an odd one across. */
+  .hud .vb-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hud .vb-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .hud .vb-chart { --plot: 112px; }
+  /* A table's row becomes a small card: its name, then each cell under its column's name. */
+  .hud table.vb-table, .hud table.vb-table tbody { display: block; }
+  .hud table.vb-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hud table.vb-table tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px var(--s-3); padding: var(--s-3); border-bottom: 1px solid var(--line); }
+  .hud table.vb-table tbody tr:last-child { border-bottom: 0; }
+  .hud table.vb-table tbody :is(th, td) { display: block; padding: 0; border: 0; min-width: 0; }
+  .hud table.vb-table tbody th { grid-column: 1 / -1; font-weight: 600; }
+  .hud table.vb-table td.n { text-align: left; white-space: normal; }
+  .hud table.vb-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 1px; color: var(--dim); font: 500 var(--t-caption)/1.3 var(--font-body); }
+}
 
 /* The Trace view (trace-view.js): the same blocks, with rows that open a run or a trip. */
-.studio-sheet .trace-spot { margin-top: 18px; padding-top: 12px; border-top: 2px solid var(--edge); }
-.studio-sheet .trace-seg { margin: 0 0 12px; }
-.studio-sheet .trace-back { margin: 0 0 10px; }
-.studio-sheet button.vb-line.trace-open { width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; cursor: pointer; padding-inline: 4px; }
-.studio-sheet button.vb-line.trace-open:hover, .studio-sheet button.vb-line.trace-open:focus-visible { background: var(--edge); }
-
-/* The project cards (studio-status.js): where each project is, where it is heading, and how fast. */
-.studio-sheet .st-sum { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 4px 12px; font-size: 14px; color: var(--muted); }
-.studio-sheet .st-sum b { font: 800 19px/1 var(--sign, inherit); color: var(--text); font-variant-numeric: tabular-nums; }
-.studio-sheet .st-sum .bad b { color: var(--red); }
-.studio-sheet .st-sum .good b { color: var(--green); }
-.studio-sheet .st-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.studio-sheet .st-chip { display: inline-block; padding: 3px 9px; border: 2px solid var(--edge); border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--raise); color: var(--text); white-space: nowrap; }
-.studio-sheet .st-chip.good { border-color: var(--green); color: var(--green); }
-.studio-sheet .st-chip.warn { border-color: var(--amber); color: var(--amber); }
-.studio-sheet .st-chip.bad { border-color: var(--red); color: var(--red); }
-.studio-sheet .st-row.idle, .studio-sheet .st-row.blocked, .studio-sheet .st-row.stalled { border-left: 6px solid var(--red); }
-.studio-sheet .st-goal { margin: 8px 0 4px; font-size: 15px; line-height: 1.4; }
-.studio-sheet .st-goal span, .studio-sheet .st-open span { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
-.studio-sheet .st-measure { display: flex; align-items: center; gap: 10px; }
-.studio-sheet .st-measure .st-bar { flex: 1; }
-.studio-sheet .st-pace { margin: 6px 0 0; font-size: 14px; padding-left: 10px; border-left: 4px solid var(--dim); }
-.studio-sheet .st-pace.good { border-left-color: var(--green); }
-.studio-sheet .st-pace.warn { border-left-color: var(--amber); }
-.studio-sheet .st-pace.bad { border-left-color: var(--red); font-weight: 600; }
-.studio-sheet .st-plan { margin: 6px 0 0; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.studio-sheet .st-mini { display: inline-block; width: 90px; height: 8px; border: 2px solid var(--edge); border-radius: 999px; overflow: hidden; background: var(--raise); }
-.studio-sheet .st-mini u { display: block; height: 100%; background: var(--go); text-decoration: none; }
-.studio-sheet .st-open { margin: 6px 0 0; font-size: 14px; line-height: 1.4; padding: 6px 10px; background: var(--raise); border-radius: 6px; }
-.studio-sheet .st-counts { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
-.studio-sheet .st-counts b { color: var(--text); font-variant-numeric: tabular-nums; }
-.studio-sheet .st-counts b.bad { color: var(--red); }
-.studio-sheet .st-jobs h4 { margin: 0 0 4px; font: 600 12px/1 var(--body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.studio-sheet .st-jobs.bad h4 { color: var(--red); }
-.studio-sheet .st-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
-.studio-sheet .st-jobs li { font-size: 13px; line-height: 1.35; min-width: 0; }
-.studio-sheet .st-jobs .link { text-align: left; font-size: 13px; overflow-wrap: anywhere; }
-.studio-sheet .st-jobs small { color: var(--muted); }
-.studio-sheet .st-jobs p.none { margin: 0; font-size: 13px; color: var(--muted); }
-.studio-sheet .st-reader { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-.studio-sheet .st-fold { margin: 8px 0 0; font-size: 13px; }
-.studio-sheet .st-fold summary { cursor: pointer; color: var(--muted); font-weight: 600; }
-.studio-sheet .st-fold p { margin: 6px 0 0; line-height: 1.45; }
-/* The care level: a filled chip, so it reads apart from the outlined phase and ship chips. */
-.studio-sheet .st-chip.care { border-color: transparent; letter-spacing: 0.04em; }
-.studio-sheet .st-chip.c-build { background: var(--sunk); color: var(--text); border-color: var(--line-strong); }
-.studio-sheet .st-chip.c-keep { background: #3d4a5c; color: #fff; }
-.studio-sheet .st-chip.c-watch { background: #0f6b58; color: #fff; }
-.studio-sheet .st-chip.c-frozen { background: #dcebf5; color: #17384f; }
-.studio-sheet .st-chip.care.red { background: #b3261e; color: #fff; }
-/* A watch project whose check fails: back at the top, edged red. */
-.studio-sheet .st-row.red { border-left: 6px solid var(--red); }
-.studio-sheet .st-watch { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
-.studio-sheet .st-watch.good { color: var(--green); }
-.studio-sheet .st-watch.warn { color: var(--amber); }
-.studio-sheet .st-watch.bad { color: var(--red); }
-.studio-sheet .st-watch::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
-
-/* The quiet fold: kept, watched, frozen, parked and finished projects, one compact card each. */
-.studio-sheet .st-rest { margin: 16px 0 0; border: 2px dashed var(--line-strong); border-radius: 10px; padding: 10px 12px; }
-.studio-sheet .st-rest summary { cursor: pointer; font: 800 17px/1.2 var(--sign, inherit); color: var(--text); display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.studio-sheet .st-rest summary small { font: 500 13px/1.2 var(--body); color: var(--muted); }
-.studio-sheet .st-rest summary { list-style: none; }
-.studio-sheet .st-rest summary::-webkit-details-marker { display: none; }
-.studio-sheet .st-rest summary::before { content: '▸'; font-size: 13px; color: var(--muted); transition: transform 0.15s; }
-.studio-sheet .st-rest[open] summary::before { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .studio-sheet .st-rest summary::before { transition: none; } }
-.studio-sheet .st-rest ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 8px; }
-.studio-sheet .st-quiet { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 14px; }
-.studio-sheet .st-quiet-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
-.studio-sheet .st-quiet-top b { font: 800 16px/1.2 var(--sign, inherit); min-width: 0; overflow-wrap: anywhere; }
-.studio-sheet .st-quiet .st-watch { margin: 0; }
-.studio-sheet .st-quiet small { color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.studio-sheet .st-mix { margin-top: -6px; align-items: baseline; }
-.studio-sheet .st-mix > span:first-child { font-weight: 700; color: var(--text); }
-.studio-sheet .st-mix small { flex-basis: 100%; font-size: 12.5px; }
+.studio-sheet .trace-spot { margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.studio-sheet .trace-seg { margin: 0 0 var(--s-3); }
+.studio-sheet .trace-back { margin: 0 0 var(--s-3); }
+.studio-sheet button.vb-line.trace-open { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.studio-sheet .vb-box > button.vb-line.trace-open:first-of-type { border-top: 0; }
+.studio-sheet button.vb-line.trace-open:hover { background: var(--sunk); box-shadow: calc(var(--s-2) * -1) 0 0 var(--sunk), var(--s-2) 0 0 var(--sunk); }
