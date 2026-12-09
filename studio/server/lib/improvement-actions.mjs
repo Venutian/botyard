@@ -81,6 +81,63 @@ export async function leadOf(options) {
   return bots.find((b) => b.role === 'ceo') || bots.find((b) => !b.reportsTo) || null
 }
 
+/** The backlog job a finding becomes, the same for the owner's Accept, Send and the automatic path for small fixes. */
+async function makeJob(item, action, engine, add) {
+  const projectName = line(item.project)
+  const project = projectName ? await projectNamed(projectName, engine) : null
+  const plan = `${recheckFirst(item)}\n\nFinding ${item.id}: ${item.title}\n\nWhere: ${item.path || 'not named'}\nEvidence: ${item.evidence || 'none given'}\nSmallest fix: ${item.fix || 'none given'}`
+  const lead = action === 'send' ? await leadOf(engine) : null
+  if (action === 'send' && !lead) throw new EngineError(409, 'This yard has no lead bot to send it to')
+  const made = await add({
+    title: `Improve: ${line(item.title).slice(0, 150)}`,
+    description: action === 'send' ? `${plan}\n\nPlan this and start it.` : `${plan}\n\nBrief outline: ${item.fix || item.title}`,
+    ...(project ? { projectId: project.id } : {}),
+    ...(project && line(item.workspace) ? { workspace: line(item.workspace) } : {}),
+    ...(lead ? { botId: lead.id } : {}),
+    priority: 'medium',
+  }, engine)
+  return { ref: made.ref, lead }
+}
+
+/**
+ * A small fix is a finding about one named place in a repo: "[project] ..." (or "Improve: [project] ...") with a
+ * path. It is decided and built on arrival and never waits for the owner (8 Dec 2026). A finding about a tool,
+ * protocol, model or practice from outside has no repo tag and stays on the page for the owner.
+ */
+export const isSmallFix = (item = {}) => /^\s*(improve:\s*)?\[[^\]]+\]/i.test(String(item.title || '')) && Boolean(line(item.path))
+
+export const SMALL_FIX_REASON = 'Small fix with a named place in the repo: decided and built on arrival, no owner step.'
+
+/**
+ * Runs every small fix still New or Ask me through the owner's Accept path once: a job is made, the finding
+ * becomes accepted by the lead ('lead') with a one-line reason. A finding the owner decided is left alone.
+ * Returns the ids it accepted. A job that cannot be made (the engine is down) leaves the finding as it was.
+ */
+export async function acceptSmallFixes({ folder = crewFolder(), now = Math.floor(Date.now() / 1000), engine, add = addJob } = {}) {
+  const file = path.join(folder, 'improvements.json')
+  const first = readFile(file, null)
+  if (!Array.isArray(first)) return []
+  const todo = first.filter((i) => i && ['new', 'ask'].includes(i.status) && i.decidedBy !== 'owner' && !i.job && isSmallFix(i)).map((i) => i.id)
+  const done = []
+  for (const id of todo) {
+    try {
+      const items = readFile(file, null)
+      const item = Array.isArray(items) ? items.find((i) => i && i.id === id) : null
+      if (!item || !['new', 'ask'].includes(item.status) || item.decidedBy === 'owner' || item.job) continue
+      const made = await makeJob(item, 'accept', engine, add)
+      item.history = pastOf(item)
+      item.job = made.ref
+      item.status = 'accepted'
+      item.decidedBy = 'lead'
+      item.decidedAt = now
+      item.reason = SMALL_FIX_REASON
+      writeFile(file, items)
+      done.push(id)
+    } catch { /* the engine is not there yet: the next read tries again */ }
+  }
+  return done
+}
+
 /**
  * Applies one owner decision. `engine` is the engine's options (a fake fetcher in tests); `now` is seconds.
  * Returns the finding as it now stands, plus the job made (`jobRef`), when one was.
@@ -97,19 +154,8 @@ export async function decideImprovement(id, { action, reason = '' } = {}, { fold
   let jobRef = ''
   let lead = null
   if (action === 'accept' || action === 'send') {
-    const projectName = line(item.project)
-    const project = projectName ? await projectNamed(projectName, engine) : null
-    const plan = `${recheckFirst(item)}\n\nFinding ${item.id}: ${item.title}\n\nWhere: ${item.path || 'not named'}\nEvidence: ${item.evidence || 'none given'}\nSmallest fix: ${item.fix || 'none given'}`
-    lead = action === 'send' ? await leadOf(engine) : null
-    if (action === 'send' && !lead) throw new EngineError(409, 'This yard has no lead bot to send it to')
-    const made = await add({
-      title: `Improve: ${line(item.title).slice(0, 150)}`,
-      description: action === 'send' ? `${plan}\n\nPlan this and start it.` : `${plan}\n\nBrief outline: ${item.fix || item.title}`,
-      ...(project ? { projectId: project.id } : {}),
-      ...(project && line(item.workspace) ? { workspace: line(item.workspace) } : {}),
-      ...(lead ? { botId: lead.id } : {}),
-      priority: 'medium',
-    }, engine)
+    const made = await makeJob(item, action, engine, add)
+    lead = made.lead
     jobRef = made.ref
     item.job = made.ref
   }
