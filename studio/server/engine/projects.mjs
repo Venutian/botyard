@@ -9,7 +9,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { NO_PROJECT_CODE, PROJECT_CODE } from './codes.mjs'
 import { Refused, note } from './write.mjs'
-import { keepCare } from './guard.mjs'
+import { creatorOf, keepCare } from './guard.mjs'
+import { nameProblem } from './project-names.mjs'
 
 const iso = (now) => new Date(now).toISOString()
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -109,7 +110,7 @@ export function createProject(store, companyId, body = {}, { now = Date.now(), a
   const company = store.object('SELECT raw FROM company WHERE id = ?', companyId)
   if (!company) throw new Refused(404, 'Company not found')
   const name = text(body.name, 200).trim()
-  if (!name) throw new Refused(400, 'A project needs a name')
+  if (nameProblem(name)) throw new Refused(400, nameProblem(name))
   if (store.objects('SELECT raw FROM projects WHERE name = ?', name).some((p) => !p.archivedAt)) throw new Refused(409, 'Another project already has that name')
   if (body.status !== undefined && !STATUSES.has(body.status)) throw new Refused(400, `A project is ${[...STATUSES].join(', ')}`)
   if (body.color !== undefined && body.color !== null && !COLOR.test(body.color)) throw new Refused(400, 'A colour is written like #3366ff')
@@ -118,6 +119,8 @@ export function createProject(store, companyId, body = {}, { now = Date.now(), a
       id: randomUUID(), companyId, goalId: null, name, description: text(body.description, 200_000) || null, status: body.status || 'in_progress', leadAgentId: null,
       targetDate: null, color: body.color || null, icon: null, archivedAt: null, urlKey: urlKeyFor(store, name), code: body.code === undefined ? codeFor(store, name) : codeFrom(store, body.code, null), goalIds: [], goals: [],
       workspaces: [], primaryWorkspace: null, codebase: null, createdAt: iso(now), updatedAt: iso(now),
+      // A bot or script that makes a project may set its care level later (guard.mjs keepCare); the owner's need no mark.
+      careBy: creatorOf({ agent: actor?.agent, user: actor?.user }) || null,
     }
     store.put('projects', project, { position: store.row('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM projects').n })
     if (body.workspace) addFolder(store, project, body.workspace, now)
@@ -135,13 +138,20 @@ export function patchProject(store, id, body = {}, { now = Date.now(), actor } =
     const name = text(body.name, 200).trim()
     if (!name) throw new Refused(400, 'A project needs a name')
     if (name !== project.name) {
+      if (nameProblem(name)) throw new Refused(400, nameProblem(name))
       if (store.objects('SELECT raw FROM projects WHERE name = ?', name).some((p) => p.id !== id && !p.archivedAt)) throw new Refused(409, 'Another project already has that name')
       next.name = name
       next.urlKey = urlKeyFor(store, name, id)
     }
   }
   if (body.code !== undefined) next.code = codeFrom(store, body.code, id)
-  if (body.description !== undefined) next.description = keepCare(project.description, text(body.description, 200_000), actor)
+  // Who besides the owner may set the care level: only the owner hands it on ('script:<name>' or 'bot:<id>'), or takes it back (null).
+  if (body.careBy !== undefined) {
+    if (creatorOf({ agent: actor?.agent, user: actor?.user })) throw new Refused(403, 'Only the owner hands a project\'s care to a bot or script')
+    if (body.careBy !== null && !/^(script:[\w.-]{1,64}|bot:[0-9a-f-]{36})$/i.test(String(body.careBy))) throw new Refused(400, 'careBy is script:<name> or bot:<id>, or null')
+    next.careBy = body.careBy
+  }
+  if (body.description !== undefined) next.description = keepCare(project.description, text(body.description, 200_000), actor, next.careBy || null)
   if (body.status !== undefined) next.status = text(body.status, 40)
   if (body.color !== undefined) { if (body.color !== null && !COLOR.test(body.color)) throw new Refused(400, 'A colour is written like #3366ff'); next.color = body.color }
   const archive = body.archived !== undefined ? Boolean(body.archived) : body.archivedAt !== undefined ? Boolean(body.archivedAt) : null
@@ -205,4 +215,36 @@ export function removeWorkspace(store, projectId, folderId, { now = Date.now(), 
     note(store, 'project.workspace_removed', { type: 'project', id: projectId }, actor, { workspaceId: folderId }, now)
     return { ok: true }
   })
+}
+
+/**
+ * Which of a project's folders a job is worked in. A project with two folders (a product and its private
+ * crew layer) has its jobs cut from the primary one unless a job names the other: `projectWorkspaceId`, or
+ * `workspace` as that folder's name or path. A job made under a parent in the same project works where its
+ * parent does. Returns the folder's id, or null for the primary.
+ */
+export function workspaceOfJob(store, projectId, body = {}, parent = null) {
+  const asked = body.projectWorkspaceId ?? body.workspace
+  if (asked === undefined || asked === null || asked === '') {
+    return parent && parent.projectId === projectId && parent.projectWorkspaceId ? parent.projectWorkspaceId : null
+  }
+  if (!projectId) throw new Refused(400, 'A job needs a project before it can name one of its folders')
+  const want = String(asked).trim()
+  const folders = foldersOf(store, projectId)
+  const found = folders.find((f) => f.id === want) || folders.find((f) => f.name === want)
+    || folders.find((f) => path.isAbsolute(want) && path.resolve(f.cwd) === path.resolve(want))
+  if (!found) throw new Refused(400, `That project has no folder ${want}: it has ${folders.map((f) => f.name).join(', ') || 'none'}`)
+  return found.isPrimary ? null : found.id
+}
+
+/** The folder a job's worktree is cut from: the folder it names, else its project's primary one. '' when it has none. */
+export function rootOfJob(store, job) {
+  if (!job?.projectId) return ''
+  if (job.projectWorkspaceId) {
+    const named = store.object('SELECT raw FROM project_workspaces WHERE id = ? AND project_id = ?', job.projectWorkspaceId, job.projectId)
+    if (named?.cwd) return named.cwd
+  }
+  const project = projectOf(store, job.projectId)
+  return (project?.primaryWorkspace || project?.workspaces?.[0])?.cwd
+    || store.row('SELECT cwd FROM project_workspaces WHERE project_id = ? ORDER BY is_primary DESC LIMIT 1', job.projectId)?.cwd || ''
 }

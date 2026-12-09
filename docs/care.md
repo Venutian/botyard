@@ -22,7 +22,7 @@ CARE: watch
 CARE: watch every 3 days
 ```
 
-Only you set it. When a bot or a script rewrites the description, the engine keeps the mark as it was.
+Only you set it. When a bot or a script rewrites the description, the engine keeps the mark as it was. One exception: the bot or script that made a project (a script that opens a project for a test, say) may set its level too, so it can wind the project down when its work ends; you can hand a project's care to another one with `PATCH /projects/:id { "careBy": "script:<name>" }`, or take it back with `null`.
 
 ## How it is held
 
@@ -56,6 +56,23 @@ A check passes when its command exits 0. When one fails:
 - never a second job for the same failing check: if its job is closed while the check is still red, that is reported
   on the health report instead;
 - when the check passes again, the script closes its job and says so.
+
+## Where it shows
+
+Every view reads the same standing (`studio/server/lib/standing.mjs`): a project is **quiet** when its level is Keep,
+Watch or Frozen, or when it is shelved, paused, parked or finished. A Watch project whose check is red is not quiet: it
+comes back up, flagged red, until the check passes.
+
+- **The yard.** The rings round the Depot hold Build projects only, in the work order: the first six on the first ring,
+  the next twelve on the second. A project keeps its place while its rank keeps it on its ring. The quiet ones stand in
+  the **Quiet lot**, a dashed pad past a lane to the west, each keeping its own place there. A project whose level changes
+  glides to its new place once. Each look is told apart: Watch has a beacon and a slow light sweeping its pad (red when
+  its check fails), Keep has its lights low, Frozen is frosted under a pale tarpaulin, Parked is greyed and shuttered.
+  The lot's sign carries the key. Bots walk to a quiet bay only to run a job there. The sweep is the yard's only motion:
+  a step about ten times a second while a Watch bay stands and the yard is on screen, none under reduced motion.
+- **The crew map.** Quiet lanes fold into a closed **Quiet** group under the worked ones, each with its level as a badge.
+- **Status, on the PC and the phone.** Each card shows its level as a chip. Quiet projects fold into **Quiet: N**, a Watch
+  project with its checks' last result; a red one is the first card.
 
 ## Health
 

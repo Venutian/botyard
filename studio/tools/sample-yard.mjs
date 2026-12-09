@@ -31,7 +31,7 @@ export const STUDIO = { name: 'Lighthouse Labs', prefix: 'LH' }
 export const PROJECTS = [
   { key: 'shop', name: 'Harbour Shop', about: 'A web shop for a small chandlery. GOAL: checkout on one page, and an order history people can search. DONE WHEN: a first-time buyer pays in under a minute on a phone.' },
   { key: 'tides', name: 'Tide Tables', about: 'A phone app that shows today\'s tides for a saved harbour. GOAL: works with no signal. DONE WHEN: a week of tides opens in airplane mode.' },
-  { key: 'site', name: 'Lighthouse Site', about: 'The studio\'s own website. GOAL: every page says what it is for in its first line.' },
+  { key: 'site', name: 'Studio Site', about: 'The studio\'s own website. GOAL: every page says what it is for in its first line.' },
   { key: 'kit', name: 'Signal Kit', about: 'Buttons, forms and colours shared by the shop and the site.' },
 ]
 

@@ -1,3 +1,4 @@
+import { LOT_KEYS, quietTag } from '../yard/looks.js'
 import './studio.css'
 import './plates.css'
 import './crew-map.css'
@@ -606,9 +607,10 @@ export class Studio {
       if (el.dataset.act === 'all-jobs') return this.openJobs({ pile: '' }, true)
       if (el.dataset.act === 'pile') return this.openJobs({ pile: el.dataset.pile })
       if (el.dataset.act === 'project-new') return this.openProjectNew()
-      if (el.dataset.act === 'github-sync') return this.githubSync(false)
-      if (el.dataset.act === 'github-add') return this.githubSync(true)
-      if (el.dataset.act === 'github-close') { this._sync = null; this._last.panel = null; return this._putPanel() }
+      if (el.dataset.act === 'find-projects') return this.findProjects('dry')
+      if (el.dataset.act === 'found-add') return this.findProjects('add', el.dataset.key ? [el.dataset.key] : undefined)
+      if (el.dataset.act === 'found-ignore') return this.findProjects('ignore', [el.dataset.key])
+      if (el.dataset.act === 'found-close') { this._sync = null; this._last.panel = null; return this._putPanel() }
       if (el.dataset.act === 'project-jobs') return this.openJobs({ project: el.dataset.id, pile: '' })
       if (el.dataset.clear) return this._askClear(el.dataset.clear, el.dataset.answer)
       if (el.dataset.act === 'approve' || el.dataset.act === 'reject') return this._decide(el.dataset.id, el.dataset.act)
@@ -1300,22 +1302,10 @@ setView(view) {
       const order = this._rankedProjects()
       html = head('Projects', 'Ranked: a free bot takes the next job from the highest project with work for it')
         + `<button class="find add" data-act="project-new">${ICONS.plus}<span>Add a project</span></button>`
-        + `<button class="find add" data-act="github-sync" ${this._sync?.busy ? 'disabled' : ''}>${ICONS.search}<span>${this._sync?.busy ? 'Reading GitHub…' : 'Sync from GitHub'}</span></button>`
+        + `<button class="find add" data-act="find-projects" ${this._sync?.busy ? 'disabled' : ''}>${ICONS.search}<span>${this._sync?.busy ? 'Looking in your folders and GitHub…' : 'Find projects'}</span></button>`
         + this._syncHtml()
         + (order.length ? '' : '<p class="none">No projects yet. A project is a folder of code the crew works in.</p>')
-        + order.map((p, i) => {
-          const shelved = this._shelved.has(p.name)
-          const live = order.filter((x) => !this._shelved.has(x.name))
-          const at = live.indexOf(p)
-          return `<div class="proj-row ${shelved ? 'shelved' : ''}">
-          <span class="rank" title="${shelved ? 'On the shelf: not ranked' : `Rank ${at + 1}`}">${shelved ? '–' : at + 1}</span>
-          <button class="proj ${shelved ? 'shelved' : ''}" data-project="${esc(p.name)}">
-            <b>${esc(p.name)}</b>${shelved ? '<em>On the shelf</em>' : ''}
-            <span class="counts">${this._counts(p)}</span>
-          </button>
-          <span class="rank-moves">${shelved ? '' : `<button class="btn icon ghost" data-act="rank" data-by="-1" data-project="${esc(p.name)}" title="Rank higher" aria-label="Rank ${esc(p.name)} higher" ${at === 0 ? 'disabled' : ''}>▲</button><button class="btn icon ghost" data-act="rank" data-by="1" data-project="${esc(p.name)}" title="Rank lower" aria-label="Rank ${esc(p.name)} lower" ${at === live.length - 1 ? 'disabled' : ''}>▼</button>`}</span>
-        </div>`
-        }).join('')
+        + this._projectRows(order)
     }
     this._put('panel', this.panel.querySelector('.sheet-body'), html)
     this._applyPick()
@@ -2217,37 +2207,72 @@ setView(view) {
    * The projects in the owner's order: the ranked ones first, as ranked, then any the ranking does
    * not name yet, in the order the crew lists them. Shelved ones stay where they are but hold no rank.
    */
+  /**
+   * The Projects list: the build projects ranked first, then the quiet ones (keep, watch, frozen, shelved, parked,
+   * finished) in their own group with their care chip, as the yard puts them in the quiet lot. A watch project whose
+   * check fails stays with the build ones, flagged red.
+   */
+  _projectRows(order) {
+    const stand = new Map((this.view?.standing || []).map((s) => [s.name, s]))
+    const quietOf = (p) => { const s = stand.get(p.name); return s ? Boolean(s.quiet) && !s.red : this._shelved.has(p.name) }
+    const live = order.filter((p) => !quietOf(p))
+    const quiet = order.filter(quietOf)
+    const chip = (p) => {
+      const s = stand.get(p.name)
+      if (!s) return this._shelved.has(p.name) ? '<em>On the shelf</em>' : ''
+      if (!s.quiet && !s.red) return ''
+      const [cls, word, what] = quietTag(s)
+      return `<span class="care-chip ${esc(cls)}" title="${esc(what)}">${esc(word)}</span>`
+    }
+    const row = (p, at, isQuiet) => `<div class="proj-row ${isQuiet ? 'shelved' : ''}">
+          <span class="rank" title="${isQuiet ? 'Quiet: not ranked' : `Rank ${at + 1}`}">${isQuiet ? '–' : at + 1}</span>
+          <button class="proj ${isQuiet ? 'shelved' : ''}" data-project="${esc(p.name)}">
+            <b>${esc(p.name)}</b>${chip(p)}
+            <span class="counts">${this._counts(p)}</span>
+          </button>
+          <span class="rank-moves">${isQuiet ? '' : `<button class="btn icon ghost" data-act="rank" data-by="-1" data-project="${esc(p.name)}" title="Rank higher" aria-label="Rank ${esc(p.name)} higher" ${at === 0 ? 'disabled' : ''}>▲</button><button class="btn icon ghost" data-act="rank" data-by="1" data-project="${esc(p.name)}" title="Rank lower" aria-label="Rank ${esc(p.name)} lower" ${at === live.length - 1 ? 'disabled' : ''}>▼</button>`}</span>
+        </div>`
+    return live.map((p, i) => row(p, i, false)).join('')
+      + (quiet.length ? `<details class="proj-quiet"><summary>Quiet: ${quiet.length} <small>keep, watch, frozen or shelved, in the yard's quiet lot</small></summary>${quiet.map((p) => row(p, -1, true)).join('')}</details>` : '')
+  }
+
   _rankedProjects() {
     const all = this.view?.manager?.projects || []
     return rankProjects(all, this._ranked || [])
   }
 
-  /** What a GitHub sync found: what it would add first, then why the rest was left out. */
+  /** What "Find projects" found: the new ones first, each with Add and Not a project, then why the rest was left out. */
   _syncHtml() {
     const s = this._sync
     if (!s || s.busy) return ''
     if (s.error) return `<p class="flag warn"><i></i><span>${esc(s.error)}</span></p>`
-    const row = (i) => `<li><b>${esc(i.name || i.repo)}</b>${i.private ? ' (private)' : ''}${i.description ? ` – ${esc(i.description)}` : ''}<br><small>${esc(i.folder ? 'in ' + i.folder : i.note || '')}</small></li>`
+    const home = (f) => String(f || '').replace(/^\/home\/[^/]+|^\/Users\/[^/]+/, '~')
+    const row = (i) => `<li class="found"><span><b>${esc(i.name || i.repo)}</b>${i.private ? ' (private)' : ''}${i.description ? ` – ${esc(i.description)}` : ''}<br><small>${esc(i.folder ? home(i.folder) : i.note || '')}</small></span>
+      <span class="acts"><button class="btn small" data-act="found-add" data-key="${esc(i.key)}">Add</button><button class="btn small ghost" data-act="found-ignore" data-key="${esc(i.key)}" title="Never offer it again">Not a project</button></span></li>`
     const left = (i) => `<li>${esc(i.repo)}${i.private ? ' (private)' : ''}: ${esc(i.reason)}</li>`
+    const have = (i) => `<li>${esc(i.repo)} → ${esc(i.project)}</li>`
     const hint = (s.suggest || []).map((x) => `<p class="flag good"><i></i><span>${esc(x.text)}</span></p>`).join('')
-    return `<div class="sync">${hint}
-      <h3>${s.added ? 'Added' : 'Would add'} (${s.add.length})</h3>
-      ${s.add.length ? `<ul>${s.add.map(row).join('')}</ul>` : '<p class="none">Nothing new.</p>'}
-      ${s.added || !s.add.length ? '' : `<div class="acts"><button class="btn" data-act="github-add">Add ${s.add.length} project${s.add.length === 1 ? '' : 's'}</button></div>`}
+    const done = (s.did || []).length ? `<p class="flag good"><i></i><span>${esc(s.did.join('; '))}</span></p>` : ''
+    return `<div class="sync">${done}${hint}
+      <h3>New (${s.add.length})</h3>
+      ${s.add.length ? `<ul>${s.add.map(row).join('')}</ul>` : '<p class="none">Nothing new: every repo that looks like a project is one.</p>'}
+      ${s.add.length > 1 ? `<div class="acts"><button class="btn" data-act="found-add">Add all ${s.add.length}</button></div>` : ''}
       <details><summary>Left out (${s.drop.length})</summary><ul>${s.drop.map(left).join('')}</ul></details>
-      <div class="acts"><button class="btn ghost" data-act="github-close">Close</button></div></div>`
+      <details><summary>Already projects (${(s.have || []).length})</summary><ul>${(s.have || []).map(have).join('')}</ul></details>
+      <div class="acts"><button class="btn ghost" data-act="found-close">Close</button></div></div>`
   }
 
-  async githubSync(add) {
+  async findProjects(action, keys) {
     if (this._sync?.busy) return
     this._sync = { busy: true }
     this._last.panel = null
     this._putPanel()
     try {
-      this._sync = await call('/api/studio/github-sync', { action: add ? 'add' : 'dry' })
-      if (add) { this.actions.toast(`${this._sync.add.length} project${this._sync.add.length === 1 ? '' : 's'} added from GitHub`); this._refreshSoon() }
+      this._sync = await call('/api/studio/find-projects', { action, ...(keys ? { keys } : {}) })
+      if (action === 'add') { const n = this._sync.added.length; this.actions.toast(n ? `${this._sync.added.join(', ')} ${n === 1 ? 'is' : 'are'} added` : 'Nothing was added'); this._refreshSoon() }
+      if (action === 'ignore') this.actions.toast('Kept out: it is not offered again')
     } catch (err) {
-      this._sync = { error: err.message || 'GitHub could not be read' }
+      this._sync = { error: err.message || 'The projects could not be read' }
     }
     this._last.panel = null
     this._putPanel()
@@ -2549,7 +2574,7 @@ setView(view) {
    * @param project world point to page pixels, or null when it is behind the camera
    * @param gate where the yard's own name plate hangs
    */
-  placeBoards(plots, project, gate) {
+  placeBoards(plots, project, gate, lot = null) {
     if (!this.on) return
     const counts = this._bayCounts()
     const depot = this.view?.depot
@@ -2594,9 +2619,11 @@ setView(view) {
         const free = this.view.manager.bots.filter((b) => !b.job && b.status !== 'paused').length
         tags = `<b class="t none">${free ? `${free} free ${free === 1 ? 'bot waits' : 'bots wait'} here` : 'Free bots wait here'}</b>`
           + (c?.you ? `<button type="button" class="t you" data-bay-you="${esc(plot.name)}" title="Open what waits for you">${c.you} ${c.you === 1 ? 'needs' : 'need'} you</button>` : '')
-      } else if (this._shelved?.has(plot.name)) {
-        // A shelved bay says so in small type; the lead gives nobody work there, so no work tags.
-        tags = `<b class="t shelved" title="On the shelf: nothing is given out here until you take it off">\u{1F512} SHELVED</b>`
+      } else if (plot.quiet) {
+        // A quiet bay says what it is in small type, then only what runs there now and what waits for the owner.
+        const [cls, word, why] = quietTag(plot)
+        tags = `<b class="t q ${cls}" title="${esc(why)}">${word}</b>`
+          + (c ? tag('build', c.build, 'building') + tag('check', c.check, 'checking') : '')
           + (c?.you ? `<button type="button" class="t you" data-bay-you="${esc(plot.name)}" title="Open what waits for you in ${esc(plot.name)}">${c.you} ${c.you === 1 ? 'needs' : 'need'} you</button>` : '')
       } else if (!c) tags = ''
       else {
@@ -2607,7 +2634,7 @@ setView(view) {
       }
       const html = `<button type="button" class="name" data-bay="${esc(plot.name)}" title="${isDepot ? 'Open the crew' : `Open ${esc(plot.name)}`}"><i></i>${esc(plot.name)}</button><span class="tags">${tags}</span>`
       const accent = '#' + plot.accent.toString(16).padStart(6, '0')
-      put(plot.name, html, `bay${c?.you ? ' you' : ''}${isDepot || !this._shelved?.has(plot.name) ? '' : ' shelved'}${width < 150 ? ' far' : ''}`, Math.round((left + right) / 2), Math.round(top) - 4, accent, width)
+      put(plot.name, html, `bay${c?.you ? ' you' : ''}${!isDepot && plot.quiet ? ` quiet look-${plot.look}${plot.red ? ' red' : ''}` : ''}${width < 150 ? ' far' : ''}`, Math.round((left + right) / 2), Math.round(top) - 4, accent, width)
     }
     // Two signs never lie across each other: where they would, the one with nothing for the owner
     // keeps its name and drops its tags until there is room again.
@@ -2623,11 +2650,35 @@ setView(view) {
       }
       kept.push(board.box)
     }
+    // The yard's own signs (the gate's, the quiet lot's) rise above a bay's sign they would lie across.
+    const lift = (id) => {
+      const board = this._boards.get(id)
+      for (let tries = 0; tries < 4; tries++) {
+        const under = kept.find((o) => hits(board.box, o))
+        if (!under) break
+        const y = Math.round(under.t - 6 - board.size.h + 34)
+        board.y = y
+        board.el.style.transform = `translate(${board.x}px, ${y}px) translate(-50%, -34px)`
+        board.box = { l: board.x - board.size.w / 2, r: board.x + board.size.w / 2, t: y - 34, b: y - 34 + board.size.h }
+      }
+      kept.push(board.box)
+    }
     const at = gate && this.view?.yard ? project(gate) : null
     // An empty yard says so at its gate, with the one thing to do next.
     const nextStep = this._first?.left?.[0]
     const empty = !plots.length ? `<span class="tags"><b class="t none">Nothing in the yard yet</b><button type="button" class="t add" data-yard-next="${esc(nextStep || 'project')}">${nextStep ? 'Set up your yard' : 'Add a project'}</button></span>` : ''
-    if (at) put('\u0000gate', `<span class="name gate">${esc(this.view.yard)}</span>${empty}`, 'bay yard', Math.round(at.x), Math.round(at.y) + 17)
+    // The quiet lot's sign: its name, and a key to the looks of the bays in it.
+    const lotAt = lot ? project(lot) : null
+    if (lotAt) {
+      const quiet = plots.filter((p) => p.quiet)
+      const keys = LOT_KEYS.filter(([look]) => quiet.some((p) => p.look === look))
+      put('\u0000lot', `<span class="name lot" title="Projects that are not being built: kept, watched, frozen, parked or finished. Bots come here only to run a job.">Quiet lot<small>${quiet.length}</small></span><span class="tags legend">${keys.map(([look, word, why]) => `<b class="t key k-${look}" title="${esc(why)}"><i aria-hidden="true"></i>${word}</b>`).join('')}</span>`, 'bay lot', Math.round(lotAt.x), Math.round(lotAt.y) + 17)
+      lift('\u0000lot')
+    }
+    if (at) {
+      put('\u0000gate', `<span class="name gate">${esc(this.view.yard)}</span>${empty}`, 'bay yard', Math.round(at.x), Math.round(at.y) + 17)
+      lift('\u0000gate')
+    }
     for (const [id, board] of this._boards) {
       if (seen.has(id)) continue
       board.el.remove()

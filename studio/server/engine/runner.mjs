@@ -21,6 +21,7 @@ import { envForRun } from './bots.mjs'
 import { FREE_REFUSED, FREE_REFUSED_WHY, autoFreeModel, pathOf, stopTree, windowsEnv } from './start-tool.mjs'
 import { lastPrinted, ownShare } from './run-usage.mjs'
 import { addComment, patchJob } from './write.mjs'
+import { rootOfJob } from './projects.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
@@ -119,9 +120,7 @@ export function retryOf(store, jobId, now) {
 export async function workspaceFor(store, job, { io = realIo, now = Date.now() } = {}) {
   const known = job.executionWorkspaceId ? store.object('SELECT raw FROM workspaces WHERE id = ?', job.executionWorkspaceId) : null
   if (known && fs.existsSync(known.cwd)) return known
-  const project = job.projectId ? store.object('SELECT raw FROM projects WHERE id = ?', job.projectId) : null
-  const root = (project?.primaryWorkspace || project?.workspaces?.[0])?.cwd
-    || store.row('SELECT cwd FROM project_workspaces WHERE project_id = ? ORDER BY is_primary DESC LIMIT 1', job.projectId || '')?.cwd
+  const root = rootOfJob(store, job)
   if (!root || !fs.existsSync(root)) return null
   const name = `${job.identifier}-${slugOf(job.title)}`
   let cwd = root
@@ -328,10 +327,7 @@ export class FolderGone extends Error {}
 
 /** The folder a job's project names when it is not on disk (so the job would be worked in another folder), else ''. */
 function projectFolderMissing(store, job) {
-  if (!job.projectId) return ''
-  const project = store.object('SELECT raw FROM projects WHERE id = ?', job.projectId)
-  const root = (project?.primaryWorkspace || project?.workspaces?.[0])?.cwd
-    || store.row('SELECT cwd FROM project_workspaces WHERE project_id = ? ORDER BY is_primary DESC LIMIT 1', job.projectId)?.cwd
+  const root = rootOfJob(store, job)
   return root && !fs.existsSync(root) ? root : ''
 }
 

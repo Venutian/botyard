@@ -69,7 +69,18 @@ const answer = (body, status = 200) => async () => ({ ok: status === 200, status
 assert.equal((await newerApk('1.16.0', answer(release)))?.version, '1.17.0')
 assert.equal(await newerApk('1.17.0', answer(release)), null)
 assert.equal(await newerApk('1.18.0', answer(release)), null)
-await assert.rejects(newerApk('1.16.0', answer({}, 403)), /403/)
+// The API refuses (its 60 an hour per address is shared on a phone network): the release pages are read instead.
+const pages = (tag, html, api = 403) => async (url) => url.includes('api.github.com') ? { ok: false, status: api, json: async () => ({}) } // release-check: allow
+  : url.endsWith('/latest') ? { ok: true, status: 200, url: `https://github.com/Venutian/botyard/releases/tag/${tag}` } // release-check: allow
+  : { ok: true, status: 200, text: async () => html }
+const list = '<a href="/Venutian/botyard/releases/download/v2.14.0/Botyard-2.14.0-win-x64.exe">x</a><a href="/Venutian/botyard/releases/download/v2.14.0/Botyard-phone-1.19.0-android-arm64.apk">y</a>' // release-check: allow
+assert.deepEqual(await newerApk('1.18.0', pages('v2.14.0', list)), { version: '1.19.0', name: 'Botyard-phone-1.19.0-android-arm64.apk', url: 'https://github.com/Venutian/botyard/releases/download/v2.14.0/Botyard-phone-1.19.0-android-arm64.apk', size: 0 }) // release-check: allow
+assert.equal(await newerApk('1.19.0', pages('v2.14.0', list)), null)
+assert.equal(await newerApk('1.18.0', pages('v2.14.0', 'no files here')), null)
+// A file list of another release is not taken for this one.
+assert.equal(await newerApk('1.18.0', pages('v2.15.0', list)), null)
+// Both refuse: an error, so the app can say it could not look.
+await assert.rejects(newerApk('1.16.0', async () => ({ ok: false, status: 403, url: '' })), /latest/)
 assert.equal(typeof APP_VERSION, 'string')
 
 console.log('update: ok')

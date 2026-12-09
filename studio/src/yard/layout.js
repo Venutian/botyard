@@ -79,6 +79,113 @@ export function assign(names, kept = {}) {
   return out
 }
 
+/** The ring a project of this work-order rank (0 for the first) belongs on: ring 1 holds the first six, ring 2 the next twelve. */
+export function ringForRank(index) {
+  let ring = 1
+  while (index >= 3 * ring * (ring + 1) && ring < MAX_RING) ring++
+  return ring
+}
+
+/**
+ * The build projects round the Depot, by the work order: the top six on the first ring, the next twelve on the
+ * second, and so on. Within its ring a project keeps the place it was given; it moves only when its rank takes it to
+ * another ring. A new one takes the first free place of its ring.
+ * @param {string[]} keys the build projects' keys (ids), in the work order
+ * @param {Record<string, number>} [kept] the places given before
+ * @returns {Record<string, number>} key to place number (never 0, the Depot's)
+ */
+export function assignRanked(keys, kept = {}) {
+  const out = {}
+  const taken = new Set([0])
+  const ringOf = (at) => ALL[at]?.ring
+  const wanted = keys.map((_, i) => ringForRank(i))
+  keys.forEach((key, i) => {
+    const at = kept[key]
+    if (Number.isInteger(at) && at > 0 && at < ALL.length && !taken.has(at) && ringOf(at) === wanted[i]) {
+      out[key] = at
+      taken.add(at)
+    }
+  })
+  keys.forEach((key, i) => {
+    if (key in out) return
+    const free = ALL.findIndex((p, at) => at > 0 && p.ring === wanted[i] && !taken.has(at))
+    // A yard with more build projects than places stacks the rest on the last place rather than losing them.
+    const at = free < 0 ? ALL.length - 1 : free
+    out[key] = at
+    taken.add(at)
+  })
+  return out
+}
+
+/** The quiet lot's own honeycomb: up to three rings round its own middle, which is a place too. */
+export const LOT_RINGS = 3
+const LOT = places(LOT_RINGS)
+
+/** How many rings the quiet lot needs for this many projects (0 for none). */
+export function lotRings(count) {
+  if (count <= 0) return 0
+  let ring = 0
+  while (1 + 3 * ring * (ring + 1) < count && ring < LOT_RINGS) ring++
+  return ring
+}
+
+/**
+ * The quiet projects' places in the lot: each keeps the one it was given, a new one takes the first free place,
+ * and the lot's middle is a place like any other.
+ * @returns {Record<string, number>} key to lot place number
+ */
+export function assignLot(keys, kept = {}) {
+  const out = {}
+  const taken = new Set()
+  const room = LOT.length
+  for (const key of keys) {
+    const at = kept[key]
+    if (Number.isInteger(at) && at >= 0 && at < room && !taken.has(at)) {
+      out[key] = at
+      taken.add(at)
+    }
+  }
+  let next = 0
+  for (const key of keys) {
+    if (key in out) continue
+    while (taken.has(next) && next < room) next++
+    out[key] = Math.min(next, room - 1)
+    taken.add(next)
+  }
+  return out
+}
+
+/**
+ * The quiet lot's middle, as a place on the yard's honeycomb: to the west of the build rings (up and to the left as
+ * the yard is first seen), one empty row of places between its edge and the outer build ring, so a lane runs between.
+ */
+export function lotMiddle(buildRings, rings) {
+  return { a: -(buildRings + rings + 2), b: 0 }
+}
+
+/** A lot place's middle on the ground. */
+export function lotCentreOf(at, buildRings, rings) {
+  const mid = lotMiddle(buildRings, rings)
+  const p = LOT[at] || LOT[0]
+  return centreOf({ a: mid.a + p.a, b: mid.b + p.b })
+}
+
+/**
+ * The whole yard's plan: build projects on the rings by the work order, quiet ones in the lot.
+ * @param {{ build: string[], quiet: string[] }} keys the build projects in work order, and the quiet ones
+ * @param {{ build?: Record<string, number>, quiet?: Record<string, number> }} [kept] what was given before, per zone
+ * @returns {{ build: Record<string, number>, quiet: Record<string, number>, rings: number, lot: { rings: number, centre: {x:number,z:number}|null, reach: number }, kept: object }}
+ */
+export function planYard({ build = [], quiet = [] }, kept = {}) {
+  const b = assignRanked(build, kept.build || {})
+  const q = assignLot(quiet, kept.quiet || {})
+  const rings = ringsUsed(b)
+  const lr = lotRings(quiet.length)
+  const lot = { rings: lr, centre: quiet.length ? centreOf(lotMiddle(rings, lr)) : null, reach: lr * BAY_STEP + BAY_RADIUS }
+  // A zone's places are remembered by key; a project that moved zones forgets its place in the old one.
+  return { build: b, quiet: q, rings, lot, kept: { build: { ...b }, quiet: { ...q } } }
+}
+
 /**
  * What to remember after a placing. An empty project list is a failed read, not a yard with
  * nothing in it, so it must not wipe the places: every project would be re-placed by order.

@@ -11,6 +11,7 @@ import { openStore } from '../server/engine/store.mjs'
 import { createJob, patchProject } from '../server/engine/write.mjs'
 import { tick } from '../server/engine/runner.mjs'
 import { careRefusal, keepCare } from '../server/engine/guard.mjs'
+import { createProject } from '../server/engine/projects.mjs'
 
 const NOW = Date.parse('2026-12-08T12:00:00Z')
 const SIGN = (name) => `A check.\n\n<!-- crew-script: ${name} -->`
@@ -79,6 +80,18 @@ test('a bot that rewrites the description keeps the care mark; the owner can cha
   const owner = patchProject(store, 'p1', { description: 'The site.\nCARE: frozen' }, { now: NOW, actor: { user: 'local-board' } })
   assert.equal(owner.description, 'The site.\nCARE: frozen')
   assert.equal(keepCare('x', 'y', { user: 'local-board' }), 'y')
+})
+
+test('the care is handed to one script: the one that made the project, or the one the owner names', () => {
+  const store = yard('build')
+  const made = createProject(store, store.object('SELECT raw FROM company LIMIT 1').id, { name: 'Test One', description: 'GOAL: a test.\nCARE: build' }, { now: NOW, actor: { user: 'script:tests' } })
+  assert.equal(made.careBy, 'script:tests')
+  assert.match(patchProject(store, made.id, { description: 'GOAL: a test.\nCARE: frozen' }, { now: NOW, actor: { user: 'script:tests' } }).description, /CARE: frozen$/, 'its maker winds it down')
+  assert.match(patchProject(store, made.id, { description: 'GOAL: a test.\nCARE: build' }, { now: NOW, actor: { user: 'script:other' } }).description, /CARE: frozen$/, 'another script cannot')
+  assert.throws(() => patchProject(store, 'p1', { careBy: 'script:tests' }, { now: NOW, actor: { user: 'script:tests' } }), /Only the owner/)
+  patchProject(store, 'p1', { careBy: 'script:tests' }, { now: NOW, actor: { user: 'local-board' } })
+  assert.match(patchProject(store, 'p1', { description: 'The site.\nCARE: keep' }, { now: NOW, actor: { user: 'script:tests' } }).description, /CARE: keep$/)
+  assert.throws(() => patchProject(store, 'p1', { careBy: 'anyone' }, { now: NOW, actor: { user: 'local-board' } }), /careBy is/)
 })
 
 test('the refusal says how to get past it the right way', () => {
