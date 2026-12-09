@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { createJob } from '../server/engine/write.mjs'
-import { setMixSettings } from '../server/engine/guard.mjs'
+import { refusalsSince, setMixSettings } from '../server/engine/guard.mjs'
 import { kindOf, mixOf, mixSettings, refusable, workKey } from '../server/lib/work-mix.mjs'
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
@@ -131,5 +131,22 @@ test('looking for new work is held to the yard\'s number a day', () => {
     open(1, 0); open(2, 1)
     assert.throws(() => open(3, 2), (err) => err.status === 429 && /2 jobs looking for new work/.test(err.message))
     open(4, 26)
+  } finally { setMixSettings(null) }
+})
+
+test('every refusal is counted by opener and work, so a refusal asked for again and again is seen', () => {
+  setMixSettings(settings({ repeatLimit: 1 }))
+  try {
+    const store = yard()
+    const open = (m) => createJob(store, 'co', { title: 'Scout: 01 Dec 01:35, write the test: lamp-idea', projectId: 'p1' }, { now: NOW + m * MIN, actor: { agent: 'b1' } })
+    open(0)
+    for (const m of [1, 2, 3]) assert.throws(() => open(m), (err) => err.status === 429)
+    const [row, ...rest] = refusalsSince(store, NOW + 4 * MIN)
+    assert.equal(rest.length, 0, 'one row for the one piece of work')
+    assert.equal(row.count, 3)
+    assert.equal(row.who, 'bot:b1')
+    assert.match(row.title, /write the test: lamp-idea/)
+    assert.match(row.why, /^Repeat guard:/)
+    assert.deepEqual(refusalsSince(store, NOW + 30 * 3_600_000), [], 'a day later the window holds none')
   } finally { setMixSettings(null) }
 })

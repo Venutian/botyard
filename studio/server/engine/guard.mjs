@@ -193,12 +193,36 @@ export function mixRefusal(store, body, who, now, settings = settingsNow(now)) {
   return ''
 }
 
-/** Refuse a new job the mix keeps out (429, like the runaway guard), noted once a day per opener. */
+/**
+ * Each refusal is counted, by opener and piece of work, per day (`guard.refused`, details { who, title, why, count }):
+ * a refusal is meant to stop a loop once, and one asked for again and again is a stall someone must see. On 9 Dec 2026
+ * 2,500 refusals in six hours, most of them checks of finished work, went unseen until the owner asked why little moved.
+ */
+export function countRefusal(store, who, body, why, now) {
+  const key = `refused:${who}:${workKey(body.title).slice(0, 120)}@${iso(now).slice(0, 10)}`
+  const row = store.object("SELECT raw FROM activity WHERE entity_type = 'guard' AND entity_id = ?", key)
+  if (row) {
+    store.put('activity', { ...row, details: { ...row.details, count: (Number(row.details?.count) || 1) + 1, lastAt: iso(now), why: String(why).slice(0, 300) } })
+    return
+  }
+  note(store, 'guard.refused', { type: 'guard', id: key }, ENGINE, { who, title: String(body.title || '').slice(0, 200), why: String(why).slice(0, 300), count: 1, lastAt: iso(now) }, now)
+}
+
+/** The refusals of the last `hours`, most asked for first: [{ who, title, why, count, lastAt }]. */
+export function refusalsSince(store, now, hours = 24) {
+  const since = iso(now - hours * HOUR)
+  return store.objects("SELECT raw FROM activity WHERE action = 'guard.refused' AND created_at >= ?", iso(now - (hours + 24) * HOUR))
+    .map((r) => r.details || {}).filter((d) => (d.lastAt || '') >= since)
+    .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+}
+
+/** Refuse a new job the mix keeps out (429, like the runaway guard), noted once a day per opener and counted per work. */
 export function guardMix(store, body, actor, now) {
   const who = creatorOf({ agent: actor?.agent, user: actor?.user, description: body.description })
   const why = mixRefusal(store, body, who, now)
   if (!why) return
   const key = `mix:${who}@${iso(now).slice(0, 10)}`
   if (!store.row("SELECT id FROM activity WHERE entity_type = 'guard' AND entity_id = ?", key)) note(store, 'guard.mix', { type: 'guard', id: key }, ENGINE, { why }, now)
+  countRefusal(store, who, body, why, now)
   throw new Refused(429, why)
 }
