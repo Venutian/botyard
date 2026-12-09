@@ -9,7 +9,7 @@ import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { DESCRIBE } from '../ui/describe';
 import { Chips, Group, Label, Row, Segmented, Txt, Words } from '../ui/kit';
-import { ago, Line, More, Page, seconds, Tag, tokens, useLoad } from '../ui/page';
+import { ago, Banner, Line, More, None, Page, seconds, Tag, tokens, useLoad } from '../ui/page';
 import { clock } from '../ui/time';
 import { RunLine } from './Crew';
 
@@ -73,7 +73,7 @@ export function RunsScreen({ connection, nav, bot }: { connection: Connection; n
             <Group>
               {shownRuns.map((run, index) => <RunLine key={run.id} run={run} showBot={!bot} who={faces.get(run.bot) ?? null} last={index === shownRuns.length - 1} onOpen={() => nav.push({ name: 'run', id: run.id })} />)}
             </Group>
-          ) : <Txt color={t.ink2}>None.</Txt>}
+          ) : <None>None.</None>}
         </>
       ) : null}
       {view === 'activity' && activity.data ? (
@@ -98,7 +98,7 @@ export function RunsScreen({ connection, nav, bot }: { connection: Connection; n
                 );
               })}
             </Group>
-          ) : <Txt color={t.ink2}>Nothing this week.</Txt>}
+          ) : <None>Nothing this week.</None>}
         </>
       ) : null}
       {current.data && extra.page + 1 < pages ? <More onPress={more} busy={busy} /> : null}
@@ -116,7 +116,7 @@ export function RunScreen({ id, connection, nav }: { id: string; connection: Con
     <Page title={run ? `${run.bot}: ${run.state}` : 'Run'} onBack={nav.back} onRefresh={load} error={error} loading={!run}>
       {run ? (
         <>
-          {run.failed ? <Txt size={15} weight={600} color={t.bad}>{run.why}</Txt> : null}
+          {run.failed ? <Banner tone="bad"><Txt size={14} color={t.bad}>{run.why}</Txt></Banner> : null}
           <Group>
             {run.job ? <Row title={`${run.job.ref} ${run.job.title}`} detail="Open the job" onPress={() => nav.push({ name: 'job', id: run.job!.id })} /> : null}
             <Row title={[run.started, run.at ? ago(run.at) : '', seconds(run.seconds)].filter(Boolean).join(', ')} detail={[run.model, run.tokens ? `${tokens(run.tokens)} tokens` : '', run.cached ? `${tokens(run.cached)} cached` : ''].filter(Boolean).join(', ')} />
@@ -134,7 +134,7 @@ export function RunScreen({ id, connection, nav }: { id: string; connection: Con
                 ))}
               </View>
             </Group>
-          ) : <Txt color={t.ink2}>No log was kept.</Txt>}
+          ) : <None>No log was kept.</None>}
         </>
       ) : null}
     </Page>

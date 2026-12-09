@@ -12,42 +12,37 @@ import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { Icon } from '../ui/Icon';
 import { Note, Small, useAct } from '../ui/form';
-import { Button, Chips, Field, Group, Sign, styles as kit, Txt, useTap } from '../ui/kit';
-import { Line, Page, useLoad } from '../ui/page';
+import { Button, cardOf, Chips, Field, Group, Sign, styles as kit, Txt, useTap } from '../ui/kit';
+import { Line, Page, Tag, useLoad } from '../ui/page';
 import { ProjectAddForm } from './ProjectEdit';
 import { SetupRows } from './Setup';
 
 const REFRESH_MS = 10_000;
-const YELLOW = '#ffc61a';
-const INK = '#15181d';
 const NONE = '';
 
-/** The steps as a job card: a punched hole for each one done, the open one painted yellow. */
+/** The steps as one card: a tick for each one done, and the open one on the owner's yellow, because it waits for you. */
 function StepCard({ first, at, onOpen }: { first: FirstRun; at: string; onOpen: (step: FirstStep) => void }) {
   const { t } = useLook();
   const tap = useTap();
-  const edge = t.plates && t.dark ? '#05070a' : t.ink;
   return (
-    <View accessibilityRole="list" accessibilityLabel="Steps" style={[styles.card, { backgroundColor: t.card, borderColor: t.outline ? edge : t.line, borderRadius: t.r.card, boxShadow: t.shadow }]}>
-      <View style={[styles.cardHead, { borderBottomColor: edge }]}>
-        <Sign size={15} color={t.ink2}>JOB CARD</Sign>
-        <Sign size={15} color={t.ink2} numberOfLines={1} style={styles.cardName}>{first.studio.name}</Sign>
+    <View accessibilityRole="list" accessibilityLabel="Steps" style={[cardOf(t), styles.card]}>
+      <View style={[styles.cardHead, { borderBottomColor: t.line }]}>
+        <Txt size={13} weight={600} color={t.ink2}>Steps</Txt>
+        <Txt size={13} color={t.ink2} numberOfLines={1} style={styles.cardName}>{first.studio.name}</Txt>
       </View>
       {first.steps.map((step, n) => {
         const now = step.id === at;
         const done = step.state === 'done';
-        const ink = now ? INK : t.ink;
         const word = done ? 'Done' : step.state === 'skipped' ? 'Skipped' : now ? 'Now' : '';
         return (
           <Pressable key={step.id} accessibilityRole="button" accessibilityState={{ selected: now }} accessibilityLabel={`Step ${n + 1}, ${FIRST_STEP_NAMES[step.id]}${word ? `, ${word.toLowerCase()}` : ''}`}
             onPress={() => { tap(); onOpen(step.id); }}
-            style={({ pressed }) => [styles.step, now && { backgroundColor: YELLOW }, n < first.steps.length - 1 && { borderBottomColor: now ? edge : t.line, borderBottomWidth: now ? 2 : StyleSheet.hairlineWidth }, now && n > 0 && { borderTopColor: edge, borderTopWidth: 2, marginTop: -1 }, pressed && kit.dim]}>
-            {/* A done step is punched through: the hole shows the page behind the card. */}
-            <View style={[styles.hole, { borderColor: now ? INK : done ? edge : t.ink3 }, done ? { backgroundColor: t.app } : { borderStyle: step.state === 'skipped' ? 'dashed' : 'solid' }]}>
-              {done ? <Icon name="check" size={14} color={t.good} weight={3} /> : <Txt size={13} weight={700} color={now ? INK : t.ink2}>{n + 1}</Txt>}
+            style={({ pressed }) => [styles.step, now && { backgroundColor: t.yours }, n < first.steps.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && kit.dim]}>
+            <View style={[styles.hole, now ? { backgroundColor: t.go, borderColor: t.go } : done ? { backgroundColor: t.goodSoft, borderColor: t.goodSoft } : { borderColor: t.edge, borderStyle: step.state === 'skipped' ? 'dashed' : 'solid' }]}>
+              {done ? <Icon name="check" size={14} color={t.good} weight={3} /> : <Txt size={13} weight={700} color={now ? t.goInk : t.ink2}>{n + 1}</Txt>}
             </View>
-            <Sign size={21} color={done && !now ? t.ink2 : ink} style={kit.flex}>{FIRST_STEP_NAMES[step.id]}</Sign>
-            {word ? <Txt size={12} weight={700} color={now ? INK : done ? t.good : t.ink3}>{word}</Txt> : null}
+            <Sign size={18} color={now ? t.yoursInk : done ? t.ink2 : t.ink} style={kit.flex}>{FIRST_STEP_NAMES[step.id]}</Sign>
+            {word ? <Tag text={word} color={now ? t.go : done ? t.good : t.ink3} /> : null}
           </Pressable>
         );
       })}
@@ -102,8 +97,8 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
   if (first && shown === '') {
     body = (
       <>
-        <Sign size={26}>The studio is set up</Sign>
-        <Txt color={t.ink2}>Everything here stays in Setup. From now on the Now tab shows the crew at work, and the Studio tab holds every section.</Txt>
+        <Sign size={22}>The studio is set up</Sign>
+        <Txt size={14} color={t.ink2}>Everything here stays in Setup. From now on the Now tab shows the crew at work, and the Studio tab holds every section.</Txt>
         <Button label="Go to the studio" busy={busy === 'close'} disabled={Boolean(busy)} onPress={close} />
         <Button label="Open Setup" kind="quiet" disabled={Boolean(busy)} onPress={() => nav.replace({ name: 'setup' })} />
       </>
@@ -111,8 +106,8 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
   } else if (first && shown === 'name') {
     body = (
       <>
-        <Sign size={26}>What is this studio called?</Sign>
-        <Txt color={t.ink2}>A studio is your crew of AI bots and the projects they work on. Its name is on every page and in what the bots are told.</Txt>
+        <Sign size={22}>What is this studio called?</Sign>
+        <Txt size={14} color={t.ink2}>A studio is your crew of AI bots and the projects they work on. Its name is on every page and in what the bots are told.</Txt>
         <Field label="Studio name" value={studioName} onChangeText={setName} maxLength={80} placeholder="Like “Tea Shop Studio”" />
         <Button label={done ? 'Change the name' : 'Name the studio'} busy={busy === 'name'} disabled={!studioName.trim() || (done && studioName.trim() === first.studio.name) || Boolean(busy)}
           onPress={() => run('name', async () => { took(await nameStudio(connection, studioName.trim())); setName(null); }, 'The studio was not named')} />
@@ -123,10 +118,10 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
     const s = setup.data;
     body = (
       <>
-        <Sign size={26}>Sign in an AI, or start on free models</Sign>
-        <Txt color={t.ink2}>Bots need an AI to run on. Free models need no account, so a crew can start today; sign in your own subscriptions when you want stronger ones.</Txt>
+        <Sign size={22}>Sign in an AI, or start on free models</Sign>
+        <Txt size={14} color={t.ink2}>Bots need an AI to run on. Free models need no account, so a crew can start today; sign in your own subscriptions when you want stronger ones.</Txt>
         {s?.available ? <Note tone={s.ready ? 'good' : 'warn'}>{s.summary}</Note> : null}
-        {s ? <SetupRows data={s} connection={connection} onData={setup.setData} /> : <Txt color={t.ink2}>{setup.error || 'Reading what is installed and signed in.'}</Txt>}
+        {s ? <SetupRows data={s} connection={connection} onData={setup.setData} /> : <Txt size={14} color={t.ink2}>{setup.error || 'Reading what is installed and signed in.'}</Txt>}
         <View style={styles.acts}>
           <Button label={s?.ready ? 'Next step' : 'Carry on anyway'} busy={busy === 'seen:setup'} disabled={Boolean(busy)} onPress={() => mark('setup', 'seen')} />
           {s?.available ? <Button label="Check again" kind="quiet" busy={busy === 'check'} disabled={Boolean(busy)} onPress={() => run('check', async () => setup.setData(await checkSetup(connection)), 'It could not be checked')} /> : null}
@@ -137,10 +132,10 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
   } else if (first && shown === 'crew') {
     body = (
       <>
-        <Sign size={26}>Pick a crew</Sign>
-        <Txt color={t.ink2}>A crew is a few bots with different jobs: one hands out the work, one builds, one checks. Start with ours or with nothing; every bot can be changed later.</Txt>
+        <Sign size={22}>Pick a crew</Sign>
+        <Txt size={14} color={t.ink2}>A crew is a few bots with different jobs: one hands out the work, one builds, one checks. Start with ours or with nothing; every bot can be changed later.</Txt>
         {crew.length ? <Note tone="good">{`The crew so far: ${crew.map((b) => `${b.name}${b.paused ? ' (off)' : ''}`).join(', ')}.`}</Note> : null}
-        <Sign size={19} style={styles.part}>The default crew</Sign>
+        <Sign size={17} style={styles.part}>The default crew</Sign>
         {starter.length ? (
           <>
             <Group>
@@ -149,8 +144,8 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
             <Button label="Add the default crew" busy={busy === 'starter'} disabled={Boolean(busy)}
               onPress={() => run('starter', async () => { await addStarterCrew(connection); took(await getFirstRun(connection)); }, 'The crew was not added')} />
           </>
-        ) : <Txt color={t.ink2}>{fresh.data ? 'This copy of Botyard has no default crew. Start blank instead.' : 'Reading the default crew.'}</Txt>}
-        <Sign size={19} style={styles.part}>Start blank</Sign>
+        ) : <Txt size={14} color={t.ink2}>{fresh.data ? 'This copy of Botyard has no default crew. Start blank instead.' : 'Reading the default crew.'}</Txt>}
+        <Sign size={17} style={styles.part}>Start blank</Sign>
         <Txt size={13} color={t.ink2}>Make your own bots one at a time: you name each, pick its AI and write what it does.</Txt>
         <Button label="Add a bot" kind="quiet" disabled={Boolean(busy)} onPress={() => nav.push({ name: 'botNew', from: '' })} />
         {done ? nextButton : skip('crew')}
@@ -162,8 +157,8 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
     const talkTo = chat?.botId || greet?.id || '';
     body = (
       <>
-        <Sign size={26}>{chat?.answered ? 'A bot answered you' : 'Say hello to a bot'}</Sign>
-        <Txt color={t.ink2}>The quickest proof that everything works: the bot's AI starts on the PC, reads what you wrote and answers in the chat. Ask it what it can do.</Txt>
+        <Sign size={22}>{chat?.answered ? 'A bot answered you' : 'Say hello to a bot'}</Sign>
+        <Txt size={14} color={t.ink2}>The quickest proof that everything works: the bot's AI starts on the PC, reads what you wrote and answers in the chat. Ask it what it can do.</Txt>
         {chat?.answered ? <Note tone="good">{`${chat.bot} answered: “${chat.text.length > 200 ? `${chat.text.slice(0, 200)}…` : chat.text}”`}</Note>
           : chat ? <Note tone="warn">{`${chat.bot} has your message. A first answer can take a minute or two while its AI starts.`}</Note> : null}
         {talkTo ? <Button label={chat ? `Open the chat with ${chat.bot}` : `Say hello to ${greet?.name ?? 'the lead'}`} kind={chat?.answered ? 'quiet' : undefined} disabled={Boolean(busy)} onPress={() => nav.push({ name: 'chat', botId: talkTo })} />
@@ -175,16 +170,16 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
   } else if (first && shown === 'phone') {
     body = (
       <>
-        <Sign size={26}>This phone is paired</Sign>
-        <Txt color={t.ink2}>{`You are reading this on a phone with its own key${first.phones && first.phones > 1 ? `, one of ${first.phones}` : ''}. To pair another, use Pair a phone on the PC's map. Keys can be taken back on the map, under Phones.`}</Txt>
+        <Sign size={22}>This phone is paired</Sign>
+        <Txt size={14} color={t.ink2}>{`You are reading this on a phone with its own key${first.phones && first.phones > 1 ? `, one of ${first.phones}` : ''}. To pair another, use Pair a phone on the PC's map. Keys can be taken back on the map, under Phones.`}</Txt>
         {nextButton}
       </>
     );
   } else if (first && shown === 'project') {
     body = (
       <>
-        <Sign size={26}>Add a project</Sign>
-        <Txt color={t.ink2}>A project is a folder of code the crew works in. Each job gets its own branch there, so nothing touches your work until you take it.</Txt>
+        <Sign size={22}>Add a project</Sign>
+        <Txt size={14} color={t.ink2}>A project is a folder of code the crew works in. Each job gets its own branch there, so nothing touches your work until you take it.</Txt>
         {first.projects.length ? <Note tone="good">{`Projects so far: ${first.projects.map((p) => p.name).join(', ')}.`}</Note> : null}
         <ProjectAddForm connection={connection} onAdded={() => { getFirstRun(connection).then(took).catch(() => load()); }} />
         {done ? nextButton : skip('project')}
@@ -194,7 +189,7 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
     const job = first.firstJob;
     body = job ? (
       <>
-        <Sign size={26}>Your first job</Sign>
+        <Sign size={22}>Your first job</Sign>
         <Group>
           <Line title={job.title} note={job.ref || undefined} onPress={() => nav.push({ name: 'job', id: job.id })} last />
         </Group>
@@ -204,16 +199,16 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
       </>
     ) : (
       <>
-        <Sign size={26}>Give a first job</Sign>
-        <Txt color={t.ink2}>Say what you want done, as you would to a person. The bot that leads the crew takes it and hands it on, unless you pick who does it.</Txt>
+        <Sign size={22}>Give a first job</Sign>
+        <Txt size={14} color={t.ink2}>Say what you want done, as you would to a person. The bot that leads the crew takes it and hands it on, unless you pick who does it.</Txt>
         <Field label="What should be done" value={title} onChangeText={setTitle} maxLength={180} placeholder="Like “Add a README that says what this project is”" />
         <Field label="Details" value={details} onChangeText={setDetails} multiline tall maxLength={8000} placeholder="What done looks like, where to look, what not to touch" />
         <View style={styles.pick}>
-          <Txt size={14} weight={600} color={t.ink2}>Project</Txt>
+          <Txt size={13} weight={600} color={t.ink2}>Project</Txt>
           <Chips value={projectId} options={[{ id: NONE, name: 'None' }, ...first.projects]} onChange={setProject} />
         </View>
         <View style={styles.pick}>
-          <Txt size={14} weight={600} color={t.ink2}>Who</Txt>
+          <Txt size={13} weight={600} color={t.ink2}>Who</Txt>
           <Chips value={who} options={[{ id: NONE, name: crew.length ? 'The lead decides' : 'Nobody yet' }, ...crew.map((b) => ({ id: b.id, name: `${b.name}${b.paused ? ' (off)' : ''}` }))]} onChange={setWho} />
         </View>
         {crew.length ? null : <Note tone="warn">There is no bot to take a job yet. Go back a step and pick a crew first.</Note>}
@@ -245,11 +240,11 @@ export function FirstRunScreen({ step, connection, nav }: { step?: string; conne
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 2, marginTop: 6, overflow: 'hidden' },
-  cardHead: { alignItems: 'center', borderBottomWidth: 2, flexDirection: 'row', gap: 10, justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 7 },
+  card: { marginTop: 6, overflow: 'hidden' },
+  cardHead: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', gap: 10, justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 9 },
   cardName: { flexShrink: 1 },
   step: { alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: 52, paddingHorizontal: 14, paddingVertical: 9 },
-  hole: { alignItems: 'center', borderRadius: 14, borderWidth: 2, height: 28, justifyContent: 'center', width: 28 },
+  hole: { alignItems: 'center', borderRadius: 13, borderWidth: 1, height: 26, justifyContent: 'center', width: 26 },
   body: { gap: 12, marginTop: 14 },
   acts: { gap: 10 },
   part: { marginTop: 10 },

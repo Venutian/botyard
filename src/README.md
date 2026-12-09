@@ -15,7 +15,7 @@ The code is in the folder above this one (`App.tsx`, `app.json`) and in this fol
 - `pairLink.ts`, `sign.ts`, `door.ts`: reading a pairing link, signing a request on a way that is not HTTPS, and what every request carries
 - `read.ts`, `ownView.ts`: reading the door's answers so that a newer door cannot break the app
 - `screens/`: one file per screen
-- `ui/`, `theme/`, `mascot/`: the shared parts, the Plates look by day and night, and each bot's badge, drawn from its role and look
+- `ui/`, `theme/`, `mascot/`: the shared parts, the look by day and night (the web page's design tokens, see `studio/docs/design.md`), and each bot's badge, drawn from its role and look
 - `preview.ts`: made-up sample data, used only by the web preview
 
 ## Run it

@@ -7,18 +7,17 @@ import {
 import { Crew, handsOf, leadOf, Nav } from '../crew';
 import { BotBadge } from '../mascot/BotBadge';
 import { Portrait, portraitOf } from '../mascot/look';
-import { readable } from '../theme/color';
-import { useLook } from '../theme/prefs';
+import { Theme, useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 import { ProofRow } from '../ui/Proof';
 import { clock } from '../ui/time';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Chips, Field, GlassButton, Group, Label, Segmented, plainField, Title, Txt, useTap, Words } from '../ui/kit';
+import { Button, cardOf, Chips, Dot, Field, Group, Label, Segmented, plainField, Sign, Txt, useTap, Words } from '../ui/kit';
 import { Small, useAct } from '../ui/form';
 import { AlwaysFor } from '../ui/Always';
-import { ago, Line, plural, seconds, Tag, tokens } from '../ui/page';
+import { ago, Banner, Line, PageHead, plural, seconds, Tag, tokens } from '../ui/page';
 import { RunLine } from './Crew';
 
 const REFRESH_MS = 20_000;
@@ -63,24 +62,22 @@ export function NewJobScreen({ connection, crew, nav }: { connection: Connection
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
-        <GlassButton icon="back" label="Back" onPress={nav.back} />
-        <Title>New job</Title>
-        <Txt color={t.ink2}>{lead ? 'The lead reads this, writes the brief and starts the right sessions. Name a bot to skip the lead.' : 'This studio has no lead to hand work out, so name the bot that should do it.'}</Txt>
+        <PageHead title="New job" onBack={nav.back} note={lead ? 'The lead reads this, writes the brief and starts the right sessions. Name a bot to skip the lead.' : 'This studio has no lead to hand work out, so name the bot that should do it.'} />
         <Field label="What needs doing?" value={title} onChangeText={setTitle} maxLength={200} placeholder="Fix the map loading crash" />
         <Field label="Details" value={details} onChangeText={setDetails} multiline tall maxLength={8000} placeholder="Anything the bots should know" />
         {projects.length ? (
           <View style={styles.choice}>
-            <Txt size={14} weight={600} color={t.ink2}>Game</Txt>
+            <Txt size={13} weight={600} color={t.ink2}>Project</Txt>
             <Chips value={game} options={[{ id: NONE, name: 'None' }, ...projects]} onChange={setGame} />
           </View>
         ) : null}
         <View style={styles.choice}>
-          <Txt size={14} weight={600} color={t.ink2}>Who starts it</Txt>
+          <Txt size={13} weight={600} color={t.ink2}>Who starts it</Txt>
           <Chips value={owner} options={lead ? [{ id: NONE, name: 'The lead decides' }, ...bots] : [{ id: NONE, name: 'Nobody yet' }, ...bots]} onChange={setOwner}
             hints={{ [NONE]: lead ? 'The lead reads the job and picks who does it' : 'The job waits until you give it to a bot' }} />
         </View>
         <View style={styles.choice}>
-          <Txt size={14} weight={600} color={t.ink2}>Priority</Txt>
+          <Txt size={13} weight={600} color={t.ink2}>Priority</Txt>
           <Segmented value={priority} options={PRIORITIES} onChange={setPriority} />
         </View>
         <Button label={owner === NONE && lead ? 'Send to the lead' : 'Send'} onPress={submit} busy={busy} disabled={!title.trim()} />
@@ -90,9 +87,14 @@ export function NewJobScreen({ connection, crew, nav }: { connection: Connection
 }
 
 const STATUS_WORDS: Record<string, string> = { backlog: 'Backlog', todo: 'Queued', in_progress: 'Running', in_review: 'In review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' };
+/** The colour a job's state is named by: green working or done, blue being checked, red blocked, grey waiting its turn. */
+export const statusColor = (status: string, t: Theme) => (status === 'in_progress' || status === 'done' ? t.good : status === 'in_review' ? t.info : status === 'blocked' ? t.bad : t.ink3);
+
+/** A card that waits for the owner's own answer: a card with the owner's yellow on its edge. */
+const yoursCard = (t: Theme) => [cardOf(t), styles.question, { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 }];
 
 export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Question, { kind: 'choice' }>; onAnswer: (answers: Answer[]) => void; busy: boolean }) {
-  const { t } = useLook();
+  const { t, font } = useLook();
   const tap = useTap();
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   // The owner's own answer, typed in Other; it replaces a one-choice pick.
@@ -111,27 +113,29 @@ export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Que
     return { questionId: item.id, optionIds: text && !item.multiple ? [] : picked[item.id] ?? [], ...(text ? { otherText: text } : {}) };
   });
   return (
-    <View style={[styles.question, { backgroundColor: t.card, borderColor: t.accent, borderWidth: t.hair }]}>
-      <Txt size={12} weight={700} color={t.accentText}>Question for you</Txt>
-      <Txt size={16} weight={600}>{question.title}</Txt>
+    <View style={yoursCard(t)}>
+      <View style={styles.kicker}><Tag text="Question for you" color={t.go} /></View>
+      <Sign size={18}>{question.title}</Sign>
       {question.items.map((item) => (
         <View key={item.id} style={styles.choice}>
           {item.prompt !== question.title ? <Txt size={14} color={t.ink2}>{item.prompt}</Txt> : null}
           {item.options.map((option) => {
-            const active = picked[item.id]?.includes(option.id);
+            const active = Boolean(picked[item.id]?.includes(option.id));
             return (
               <Pressable
                 key={option.id}
                 accessibilityRole={item.multiple ? 'checkbox' : 'radio'}
-                accessibilityState={{ checked: Boolean(active) }}
+                accessibilityState={{ checked: active }}
                 onPress={() => toggle(item, option.id)}
-                style={[styles.option, { backgroundColor: active ? t.accent : t.control }]}
+                style={[styles.option, { backgroundColor: active ? t.accentSoft : t.app, borderColor: active ? t.accent : t.line, borderRadius: t.r.button }]}
               >
-                <View style={styles.flex}>
-                  <Txt size={15} weight={600} color={active ? t.accentInk : t.ink}>{option.label}</Txt>
-                  {option.hint ? <Txt size={13} color={active ? t.accentInk : t.ink2}>{option.hint}</Txt> : null}
+                <View style={[styles.mark, item.multiple ? styles.square : styles.round, { borderColor: active ? t.accent : t.edge, backgroundColor: active ? t.accent : 'transparent' }]}>
+                  {active ? <Icon name="check" size={12} color={t.accentInk} weight={3.4} /> : null}
                 </View>
-                {active ? <Icon name="check" size={18} color={t.accentInk} weight={3} /> : null}
+                <View style={styles.flex}>
+                  <Txt size={15} weight={600}>{option.label}</Txt>
+                  {option.hint ? <Txt size={13} color={t.ink2}>{option.hint}</Txt> : null}
+                </View>
               </Pressable>
             );
           })}
@@ -143,7 +147,7 @@ export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Que
             accessibilityLabel={item.options.length ? 'Other answer' : 'Your answer'}
             placeholder={item.options.length ? 'Other: none of these? Write your own answer' : 'Write your answer'}
             placeholderTextColor={t.ink3}
-            style={[styles.other, plainField, { backgroundColor: t.control, color: t.ink, borderColor: other[item.id]?.trim() ? t.accent : t.edge }]}
+            style={[styles.other, plainField, font(400), { backgroundColor: t.card, borderRadius: t.r.field, color: t.ink, borderColor: other[item.id]?.trim() ? t.accent : t.edge }]}
           />
         </View>
       ))}
@@ -155,9 +159,9 @@ export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Que
 export function ConfirmCard({ question, onAccept, onReject, busy, onReview }: { question: Extract<Question, { kind: 'confirm' }>; onAccept: () => void; onReject: () => void; busy: boolean; onReview?: () => void }) {
   const { t } = useLook();
   return (
-    <View style={[styles.question, { backgroundColor: t.card, borderColor: t.accent, borderWidth: t.hair }]}>
-      <Txt size={12} weight={700} color={t.accentText}>Needs your yes or no</Txt>
-      <Txt size={16} weight={600}>{question.title}</Txt>
+    <View style={yoursCard(t)}>
+      <View style={styles.kicker}><Tag text="Needs your yes or no" color={t.go} /></View>
+      <Sign size={18}>{question.title}</Sign>
       {question.prompt ? <Txt size={14} color={t.ink2}>{question.prompt}</Txt> : null}
       {question.reviewTrip && onReview ? <Button label="Look at the change first" kind="quiet" onPress={onReview} /> : null}
       <View style={styles.pair}>
@@ -175,7 +179,7 @@ function Linked({ jobs, nav }: { jobs: LinkedJob[]; nav: Nav }) {
     <Group>
       {jobs.map((job, index) => (
         <Line key={job.id} title={job.title} note={job.ref} last={index === jobs.length - 1} onPress={() => nav.push({ name: 'job', id: job.id })}
-          right={<Tag text={job.state} color={job.status === 'done' ? t.good : job.status === 'blocked' ? t.bad : t.ink3} />} />
+          right={<Tag text={job.state} color={statusColor(job.status, t)} />} />
       ))}
     </Group>
   );
@@ -212,7 +216,7 @@ function Doc({ doc, job, connection, onRestored }: { doc: JobMore['documents'][n
   const earlier = versions?.filter((v) => v.number !== doc.revision) ?? [];
 
   return (
-    <View style={[styles.doc, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }]}>
+    <View style={[cardOf(t), styles.doc]}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles.docHead}>
         <View style={styles.flex}>
           <Txt size={15} weight={600}>{doc.title}</Txt>
@@ -349,28 +353,38 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
-        <GlassButton icon="back" label="Back" onPress={nav.back} />
-        {!job ? (error ? <Txt color={t.bad}>{error}</Txt> : <ActivityIndicator color={t.accent} />) : (
+        {!job ? (
           <>
-            <Txt size={26} weight={700}>{job.title}</Txt>
-            {jobBot ? (
+            <PageHead title="Job" onBack={nav.back} />
+            {error ? <Txt color={t.bad}>{error}</Txt> : <ActivityIndicator color={t.accent} />}
+          </>
+        ) : (
+          <>
+            {/* What it is: its code and title, where it stands in a word, and whose it is. */}
+            <PageHead title={job.title} onBack={nav.back}>
               <View style={styles.head}>
-                <BotBadge who={jobBot} size={30} tag={false} />
-                <Txt size={13} weight={700} color={readable(jobBot.colour, [t.app, t.card], 4.5, t.dark ? '#ffffff' : '#000000')} numberOfLines={1} style={styles.flex}>{jobBot.name}</Txt>
+                <Tag text={STATUS_WORDS[job.status] ?? job.status} color={statusColor(job.status, t)} />
+                <Txt size={13} color={t.ink2} style={styles.shrink} numberOfLines={1}>{[job.ref, job.project].filter(Boolean).join(', ')}</Txt>
               </View>
-            ) : null}
-            <Txt size={14} color={t.ink2}>{[job.ref, STATUS_WORDS[job.status] ?? job.status, job.project].filter(Boolean).join(', ')}</Txt>
+              {jobBot ? (
+                <View style={styles.head}>
+                  <BotBadge who={jobBot} size={22} tag={false} />
+                  <Txt size={13} weight={600} color={t.ink2} numberOfLines={1} style={styles.flex}>{jobBot.name}</Txt>
+                </View>
+              ) : null}
+            </PageHead>
             <Words words={[STATUS_WORDS[job.status] ?? job.status]} />
 
             {more?.blockedBy.length ? (
               <>
-                <Txt size={12} weight={700} color={t.bad}>Waiting on</Txt>
+                <Txt size={13} weight={600} color={t.bad}>Waiting on</Txt>
                 <Linked jobs={more.blockedBy} nav={nav} />
               </>
             ) : null}
 
             {job.run?.live ? (
-              <View style={[styles.banner, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }]}>
+              <View style={[cardOf(t), styles.banner]}>
+                <Dot color={t.goodPaint} />
                 <View style={styles.flex}>
                   <Txt size={15} weight={600}>{job.run.bot || 'A bot'} is working on this</Txt>
                 </View>
@@ -378,10 +392,10 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
               </View>
             ) : null}
             {job.run?.why ? (
-              <View style={[styles.failure, { borderColor: t.bad, borderWidth: t.hair }]}>
-                <Txt size={12} weight={700} color={t.bad}>The last run failed</Txt>
+              <Banner tone="bad">
+                <Txt size={13} weight={700} color={t.bad}>The last run failed</Txt>
                 <Txt size={14} selectable>{job.run.why}</Txt>
-              </View>
+              </Banner>
             ) : null}
             {job.run && !job.run.live && job.run.status === 'cancelled' && !closed ? <Txt size={14} color={t.ink2}>Stopped. Comment below to start it again.</Txt> : null}
 
@@ -398,20 +412,20 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
             ))}
 
             {job.previews.map((preview) => (preview.ok ? (
-              <View key={preview.name} style={[styles.play, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }]}>
+              <View key={preview.name} style={[cardOf(t), styles.play]}>
                 <View style={styles.flex}>
                   <Txt size={15} weight={600}>{preview.name} is ready</Txt>
                   <Txt size={13} color={preview.errors ? t.warn : t.ink2}>
                     {preview.errors ? `Loaded with ${preview.errors} script error${preview.errors === 1 ? '' : 's'}` : `Built ${clock(preview.builtAt)} from ${preview.commit}`}
                   </Txt>
                 </View>
-                <Button label="Play" onPress={() => Linking.openURL(preview.url)} />
+                <Button label="Play" kind="quiet" onPress={() => Linking.openURL(preview.url)} />
               </View>
             ) : (
-              <View key={preview.name} style={[styles.failure, { borderColor: t.bad, borderWidth: t.hair }]}>
-                <Txt size={12} weight={700} color={t.bad}>The {preview.name} build failed</Txt>
+              <Banner key={preview.name} tone="bad">
+                <Txt size={13} weight={700} color={t.bad}>The {preview.name} build failed</Txt>
                 {preview.note ? <Txt size={13} selectable numberOfLines={8} color={t.ink2}>{preview.note}</Txt> : null}
-              </View>
+              </Banner>
             )))}
 
             {job.proof.length ? (
@@ -422,7 +436,7 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
             ) : null}
 
             {job.changes?.files ? (
-              <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'changes', id })} style={({ pressed }) => [styles.play, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }, pressed && styles.pressed]}>
+              <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'changes', id })} style={({ pressed }) => [cardOf(t), styles.play, pressed && { backgroundColor: t.control }]}>
                 <View style={styles.flex}>
                   <Txt size={15} weight={600}>Code changes</Txt>
                   <Txt size={13} color={t.ink2}>{job.changes.files} file{job.changes.files === 1 ? '' : 's'}, <Txt size={13} color={t.good}>+{job.changes.added}</Txt> <Txt size={13} color={t.bad}>-{job.changes.removed}</Txt></Txt>
@@ -431,27 +445,35 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
               </Pressable>
             ) : null}
 
-            {job.description ? <Markdown text={job.description} ink={t.ink} size={15} /> : null}
+            {job.description ? (
+              <>
+                <Label>The brief</Label>
+                <View style={[cardOf(t), styles.brief]}><Markdown text={job.description} ink={t.ink} size={15} /></View>
+              </>
+            ) : null}
             {more ? <JobExtras more={more} nav={nav} job={id} connection={connection} onChange={loadMore} face={faceOf} /> : null}
             <Label>Updates</Label>
-            {job.comments.length === 0 ? <Txt color={t.ink2}>No updates yet.</Txt> : null}
+            {job.comments.length === 0 ? <Txt size={14} color={t.ink2}>No updates yet.</Txt> : null}
             {job.comments.map((comment) => {
               const bot = crew.bots?.find((b) => b.name === comment.from);
               const who = portraitOf(bot ?? { name: comment.from }, bot ? p.bots[bot.id] : undefined);
               return (
                 <View key={comment.id} style={styles.update}>
-                  <BotBadge who={who} size={34} />
-                  <View style={[styles.updateBody, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }]}>
-                    <Txt size={13} weight={700} color={readable(who.colour, [t.card], 4.5, t.dark ? '#ffffff' : '#000000')}>{who.name}</Txt>
-                    <Markdown text={comment.text} ink={t.ink} size={15} />
+                  <BotBadge who={who} size={28} tag={false} />
+                  <View style={styles.updateText}>
+                    <Txt size={13} weight={600}>{who.name}</Txt>
+                    <View style={[cardOf(t), styles.updateBody]}>
+                      <Markdown text={comment.text} ink={t.ink} size={15} />
+                    </View>
                   </View>
                 </View>
               );
             })}
-            <Button label="Review: mark what to change" kind="quiet" icon="pin" hint={DESCRIBE.act['Mark exact places']} onPress={() => nav.push({ name: 'review', job: id })} />
-            <Button label="Reviews kept" kind="quiet" icon="clock" hint={DESCRIBE.act['Reviews kept']} onPress={() => nav.push({ name: 'reviews', job: id, title: job.ref })} />
             <Field label="Reply to the bots" value={text} onChangeText={setText} multiline tall maxLength={8000} placeholder="Answer a question or change the plan" />
             <Button label="Send" onPress={send} busy={busy} disabled={!text.trim()} />
+            <View style={styles.rule} />
+            <Button label="Review: mark what to change" kind="quiet" icon="pin" hint={DESCRIBE.act['Mark exact places']} onPress={() => nav.push({ name: 'review', job: id })} />
+            <Button label="Reviews kept" kind="quiet" icon="clock" hint={DESCRIBE.act['Reviews kept']} onPress={() => nav.push({ name: 'reviews', job: id, title: job.ref })} />
             {closed ? (
               <Button label="Reopen this job" kind="quiet" icon="reset" hint={DESCRIBE.act.Reopen} busy={acting} onPress={() => act(() => jobAction(connection, id, 'reopen'))} />
             ) : (
@@ -465,23 +487,30 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
 }
 
 const styles = StyleSheet.create({
-  other: { borderRadius: 12, borderWidth: 1.5, fontSize: 15, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, textAlignVertical: 'top' },
+  other: { borderWidth: 1, fontSize: 15, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, textAlignVertical: 'top' },
   fill: { flex: 1 },
-  page: { gap: 12, paddingHorizontal: 18 },
-  update: { alignItems: 'flex-start', flexDirection: 'row', gap: 8 },
-  head: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  updateBody: { borderRadius: 16, flex: 1, gap: 4, padding: 12 },
+  page: { gap: 10, paddingHorizontal: 16 },
+  update: { alignItems: 'flex-start', flexDirection: 'row', gap: 10 },
+  updateText: { flex: 1, gap: 4, minWidth: 0 },
+  head: { alignItems: 'center', flexDirection: 'row', gap: 8, marginTop: 3 },
+  shrink: { flexShrink: 1 },
+  updateBody: { borderTopLeftRadius: 4, paddingHorizontal: 12, paddingVertical: 10 },
+  brief: { paddingHorizontal: 14, paddingVertical: 12 },
   flex: { flex: 1 },
-  play: { alignItems: 'center', borderRadius: 18, flexDirection: 'row', gap: 12, minHeight: 64, paddingHorizontal: 14, paddingVertical: 10 },
+  play: { alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: 60, paddingHorizontal: 14, paddingVertical: 10 },
   pressed: { opacity: 0.7 },
   choice: { gap: 8 },
   pair: { flexDirection: 'row', gap: 10 },
-  banner: { alignItems: 'center', borderRadius: 18, flexDirection: 'row', gap: 12, padding: 12 },
-  failure: { borderRadius: 18, gap: 4, padding: 14 },
-  question: { borderRadius: 18, gap: 10, padding: 14 },
-  doc: { borderRadius: 18, gap: 8, padding: 14 },
+  banner: { alignItems: 'center', flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  question: { gap: 10, padding: 14 },
+  kicker: { alignItems: 'flex-start' },
+  doc: { gap: 8, paddingHorizontal: 14, paddingVertical: 8 },
   docHead: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 44 },
-  versionsHead: { borderTopWidth: StyleSheet.hairlineWidth, justifyContent: 'center', minHeight: 44, paddingTop: 6 },
+  versionsHead: { borderTopWidth: 1, justifyContent: 'center', minHeight: 44, paddingTop: 6 },
   version: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 44 },
-  option: { alignItems: 'center', borderRadius: 14, flexDirection: 'row', gap: 10, minHeight: 48, paddingHorizontal: 14, paddingVertical: 9 },
+  option: { alignItems: 'flex-start', borderWidth: 1, flexDirection: 'row', gap: 10, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10 },
+  mark: { alignItems: 'center', borderWidth: 1.5, height: 20, justifyContent: 'center', marginTop: 1, width: 20 },
+  round: { borderRadius: 10 },
+  square: { borderRadius: 5 },
+  rule: { height: 6 },
 });

@@ -3,17 +3,18 @@
  * channels (a channel that cannot be read can be told where it stands), its readiness list and its history.
  */
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Connection, getLaunch, launchAction, LaunchAction, LaunchBoard, LaunchCell } from '../api';
 import { Nav } from '../crew';
 import { Theme, useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
-import { Button, Chips, Field, Group, Label, Row, Txt, Toggle } from '../ui/kit';
-import { ago, Line, Page, Tag, useLoad } from '../ui/page';
+import { Icon } from '../ui/Icon';
+import { Button, cardOf, Chips, Field, Group, Label, Row, Sign, styles as kit, Txt, Toggle } from '../ui/kit';
+import { ago, Line, None, Page, Tag, useLoad } from '../ui/page';
 
 const HOW: Record<string, string> = { read: 'read', told: 'told', none: 'not known' };
 const MARK: Record<string, string> = { pass: 'Done', fail: 'Missing', unknown: 'Not known', yours: 'Yours' };
-const toneOf = (c: LaunchCell, t: Theme) => (c.how === 'none' ? t.ink3 : c.tone === 'ok' ? t.good : c.tone === 'bad' ? t.bad : c.tone === 'look' ? t.warn : c.tone === 'go' ? t.accentText : t.ink2);
+const toneOf = (c: LaunchCell, t: Theme) => (c.how === 'none' ? t.ink3 : c.tone === 'ok' ? t.good : c.tone === 'bad' ? t.bad : c.tone === 'look' ? t.warn : c.tone === 'go' ? t.info : t.ink2);
 const when = (at?: number) => (at ? ago(at) : '');
 
 export function LaunchScreen({ connection, nav, product }: { connection: Connection; nav: Nav; product?: string }) {
@@ -43,25 +44,27 @@ export function LaunchScreen({ connection, nav, product }: { connection: Connect
 
   return (
     <Page title="Launch" note="Every product on every store and channel" onBack={nav.back} onRefresh={load} error={error} loading={!shown}>
-      {shown && !shown.planFound ? <Txt color={t.ink2}>{`No launch plan yet. Write one at ${shown.planFile}: each product and its ids on each channel.`}</Txt> : null}
+      {shown && !shown.planFound ? <None>{`No launch plan yet. Write one${shown.planFile ? ` at ${shown.planFile}` : ' on the PC'}: each product and its ids on each channel.`}</None> : null}
       {shown?.planFound ? (
         <>
-          <Txt size={14} color={t.ink2}>{`Each state is read from the channel itself, told by a person, or not known; nothing unread is shown as live. Checked ${when(shown.checkedAt) || 'never'}.`}</Txt>
+          <Txt size={13} color={t.ink2}>{`Each state is read from the channel itself, told by a person, or not known; nothing unread is shown as live. Checked ${when(shown.checkedAt) || 'never'}.`}</Txt>
           <Button label="Check now" kind="quiet" icon="reset" busy={busy} disabled={busy} onPress={() => act({ action: 'check' })} />
           {shown.rows.map((r) => (
-            <View key={r.name} style={[styles.card, { backgroundColor: t.card, borderColor: t.line }]}>
-              <Txt size={17} weight={700} onPress={() => nav.push({ name: 'launch', product: r.name })}>{r.name}</Txt>
-              <Txt size={14} color={r.next?.waits === 'you' ? t.warn : t.ink2}>{r.next ? `Next: ${r.next.text}. Waits for ${r.next.waits}.` : 'Nothing waits'}</Txt>
+            <View key={r.name} style={[cardOf(t), styles.card]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Open ${r.name}`} onPress={() => nav.push({ name: 'launch', product: r.name })} style={({ pressed }) => [styles.cardHead, pressed && kit.dim]}>
+                <Sign size={18} style={kit.flex}>{r.name}</Sign>
+                <Icon name="chevron" size={16} color={t.ink3} />
+              </Pressable>
+              <Txt size={13} color={r.next?.waits === 'you' ? t.warn : t.ink2}>{r.next ? `Next: ${r.next.text}. Waits for ${r.next.waits}.` : 'Nothing waits'}</Txt>
               {shown.channels.filter((c) => r.cells[c.id]).map((c) => {
                 const cell = r.cells[c.id] as LaunchCell;
                 return (
                   <View key={c.id} style={styles.channel}>
-                    <Txt size={13} color={t.ink3} style={styles.channelName}>{c.name}</Txt>
+                    <Txt size={13} color={t.ink2} style={styles.channelName}>{c.name}</Txt>
                     <Tag text={cell.state} color={toneOf(cell, t)} />
                   </View>
                 );
               })}
-              <Button label="Open" kind="quiet" icon="chevron" onPress={() => nav.push({ name: 'launch', product: r.name })} />
             </View>
           ))}
         </>
@@ -91,7 +94,7 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onReleaseTo,
   const saidIds = (channel: string, key: string, was: string) => ids[channel]?.[key] ?? was;
   return (
     <Page title={name} note="Its channels, readiness and history" onBack={nav.back} onRefresh={onRefresh} error={error} loading={!board}>
-      {board && !r ? <Txt color={t.ink2}>That product is not in the launch plan.</Txt> : null}
+      {board && !r ? <None>That product is not in the launch plan.</None> : null}
       {r ? (
         <>
           {r.note ? <Txt size={14} color={t.ink2}>{r.note}</Txt> : null}
@@ -106,7 +109,7 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onReleaseTo,
             </Group>
           ) : <Txt size={13} color={t.ink2}>No channels yet: add one below, then say where its release goes.</Txt>}
           <Txt size={13} color={t.ink2}>Nothing is sent or published by choosing: this only says where the next release may go. Any send still asks you on a card.</Txt>
-          <Button label="Save where it goes" busy={busy} disabled={busy} onPress={() => onReleaseTo(chosen)} />
+          <Button label="Save where it goes" kind="quiet" busy={busy} disabled={busy} onPress={() => onReleaseTo(chosen)} />
           {r.canRelease ? (
             <>
               <Label>Release</Label>
@@ -125,9 +128,9 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onReleaseTo,
             const cell = r.cells[c.id];
             const tone = cell ? toneOf(cell, t) : t.ink3;
             return (
-              <View key={c.id} style={[styles.card, { backgroundColor: t.card, borderColor: t.line }]}>
+              <View key={c.id} style={[cardOf(t), styles.card]}>
                 <View style={styles.channel}>
-                  <Txt size={15} weight={700} style={styles.channelName}>{c.name}</Txt>
+                  <Sign size={17} style={styles.channelName}>{c.name}</Sign>
                   <Tag text={cell ? cell.state : 'Not in this release'} color={tone} />
                 </View>
                 {cell ? (
@@ -161,14 +164,14 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onReleaseTo,
                 <Field key={key} label={field.label} value={ids[add]?.[key] ?? ''} maxLength={200} placeholder={field.hint}
                   onChangeText={(v) => setIds((s) => ({ ...s, [add]: { ...(s[add] ?? {}), [key]: v } }))} />
               ))}
-              <Button label="Add the channel" busy={busy} disabled={busy || !add} onPress={() => onChannel('add', add, Object.fromEntries(idFields(add).map(([key]) => [key, ids[add]?.[key] ?? ''])))} />
+              <Button label="Add the channel" kind="quiet" busy={busy} disabled={busy || !add} onPress={() => onChannel('add', add, Object.fromEntries(idFields(add).map(([key]) => [key, ids[add]?.[key] ?? ''])))} />
             </>
           ) : null}
           <Label>Ready for its next release</Label>
           <Group>
             {r.readiness.map((i, index) => (
               <Line key={`${i.group}-${i.text}`} title={i.text} detail={i.detail || undefined} note={i.group}
-                right={<Tag text={MARK[i.state] ?? i.state} color={i.state === 'pass' ? t.good : i.state === 'fail' ? t.bad : i.state === 'yours' ? t.warn : t.ink3} />}
+                right={<Tag text={MARK[i.state] ?? i.state} color={i.state === 'pass' ? t.good : i.state === 'fail' ? t.bad : i.state === 'yours' ? t.go : t.ink3} />}
                 last={index === r.readiness.length - 1} />
             ))}
           </Group>
@@ -180,7 +183,7 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onReleaseTo,
                   note={[when(h.at), h.from ? `was ${h.from}` : '', h.how === 'told' ? 'told' : ''].filter(Boolean).join(', ')} last={index === r.history.length - 1} />
               ))}
             </Group>
-          ) : <Txt color={t.ink2}>Nothing has changed since the first check.</Txt>}
+          ) : <None>Nothing has changed since the first check.</None>}
         </>
       ) : null}
     </Page>
@@ -188,7 +191,8 @@ function ProductScreen({ board, name, nav, busy, onTell, onRelease, onReleaseTo,
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 6, marginBottom: 10 },
-  channel: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  card: { gap: 8, padding: 14 },
+  cardHead: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 28 },
+  channel: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   channelName: { minWidth: 96 },
 });

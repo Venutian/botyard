@@ -2,15 +2,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Connection, DayReport, decide, getOwnPages, getSummary, Guard, NeedsYou, OwnPage, Plans, setGuard, Summary } from '../api';
-import { Nav, Route } from '../crew';
+import { isDecision, Nav, Route } from '../crew';
 import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
 import { ConnectionBadge } from '../ui/ConnectionBadge';
 import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Chips, Field, GlassButton, Group, Hazard, Hinted, Label, Row, styles as kit, Title, Toggle, Txt, useTap } from '../ui/kit';
+import { Button, cardOf, Chips, Field, GlassButton, Group, Hinted, Label, Row, Shortcut, Sign, styles as kit, Title, Toggle, Txt, useTap } from '../ui/kit';
 import { IconName, isIcon } from '../ui/Icon';
-import { alpha, mix, readable } from '../theme/color';
+import { Line, Tag } from '../ui/page';
 import { BotBadge } from '../mascot/BotBadge';
 import { Portrait } from '../mascot/look';
 
@@ -46,15 +46,15 @@ function UsageCard({ plans, guard, connection, onChange }: { plans?: Plans; guar
   ].filter(Boolean) as { id: string; name: string; share: number; note: string }[];
   return (
     <Group>
-      <View style={styles.usage}>
+      <View style={[styles.usage, { borderBottomColor: t.line }]}>
         {rows.map((row) => (
-          <View key={row.id}>
+          <View key={row.id} style={styles.usageItem}>
             <View style={styles.usageRow}>
-              <Txt size={14} weight={600} style={styles.usageName}>{row.name}</Txt>
-              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.meter, { backgroundColor: t.control, borderColor: t.edge, borderWidth: StyleSheet.hairlineWidth }]}>
-                <View style={{ backgroundColor: row.share >= 0.9 ? t.bad : row.share >= 0.8 ? t.warn : t.accent, height: '100%', width: `${Math.min(100, row.share * 100)}%` }} />
-              </View>
-              <Txt size={14} color={t.ink2} style={styles.usageCount}>{Math.round(row.share * 100)}%</Txt>
+              <Txt size={14} weight={600} style={kit.flex}>{row.name}</Txt>
+              <Txt size={14} weight={600} color={row.share >= 0.9 ? t.bad : row.share >= 0.8 ? t.warn : t.ink}>{Math.round(row.share * 100)}%</Txt>
+            </View>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.meter, { backgroundColor: t.control }]}>
+              <View style={[styles.meterFill, { backgroundColor: row.share >= 0.9 ? t.badPaint : row.share >= 0.8 ? t.warnPaint : t.goodPaint, width: `${Math.min(100, row.share * 100)}%` }]} />
             </View>
             <Txt size={12} color={t.ink3}>{row.note}</Txt>
           </View>
@@ -86,16 +86,13 @@ function when(stamp: number | null | undefined) {
 
 function ReportCard({ report, onOpen }: { report: DayReport; onOpen: (id: string) => void }) {
   const { t } = useLook();
+  const shown = report.finished.slice(0, 4);
   return (
     <Group>
-      <View style={styles.report}>
+      <View style={[styles.report, shown.length ? { borderBottomColor: t.line, borderBottomWidth: 1 } : null]}>
         <Txt size={15} weight={600}>{report.finishedCount ? `${report.finishedCount} job${report.finishedCount === 1 ? '' : 's'} finished` : 'Nothing finished yet'}</Txt>
-        {report.finished.slice(0, 4).map((job) => (
-          <Pressable key={job.id} accessibilityRole="button" onPress={() => onOpen(job.id)} style={({ pressed }) => [styles.reportLine, pressed && kit.dim]}>
-            <Txt size={14} color={t.ink2} numberOfLines={1}>{job.title}</Txt>
-          </Pressable>
-        ))}
       </View>
+      {shown.map((job, index) => <Line key={job.id} title={job.title} last={index === shown.length - 1} onPress={() => onOpen(job.id)} />)}
     </Group>
   );
 }
@@ -104,13 +101,17 @@ function ReportCard({ report, onOpen }: { report: DayReport; onOpen: (id: string
 export function SortButton({ label, onPress }: { label: string; onPress: () => void }) {
   const { t } = useLook();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={8} onPress={onPress} style={({ pressed }) => [styles.sortButton, pressed && kit.dim]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={8} onPress={onPress} style={({ pressed }) => [styles.sortButton, { borderRadius: t.r.button }, pressed && { backgroundColor: t.control }]}>
       <Txt size={13} weight={600} color={t.ink2}>{label}</Txt>
     </Pressable>
   );
 }
 
-export function NeedsYouCard({ item, connection, onDone, onOpen, onMark, who }: { item: NeedsYou; connection: Connection; onDone: () => void; onOpen: (item: NeedsYou) => void; onMark?: (item: NeedsYou, change: { read?: boolean; archived?: boolean }) => void; /** The bot the card is about, when it names one: its colour on the edge, its face by the words. */ who?: Portrait | null }) {
+/**
+ * One thing on the owner's desk. A card that waits for the owner's own answer wears the owner's yellow (its edge and
+ * its word); news that asks for nothing is a plain card with its state in a chip. A card not yet read has a dot.
+ */
+export function NeedsYouCard({ item, connection, onDone, onOpen, onMark, who }: { item: NeedsYou; connection: Connection; onDone: () => void; onOpen: (item: NeedsYou) => void; onMark?: (item: NeedsYou, change: { read?: boolean; archived?: boolean }) => void; /** The bot the card is about, when it names one: its face and name over the words. */ who?: Portrait | null }) {
   const { p, t } = useLook();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -128,32 +129,32 @@ export function NeedsYouCard({ item, connection, onDone, onOpen, onMark, who }: 
     });
   };
   const tag = { approval: 'Approval', question: 'Question for you', blocked: 'Blocked', review: 'Ready to review', failed: 'Failed', other: 'For you' }[item.kind];
-  const tone = item.kind === 'failed' || item.kind === 'blocked' ? t.bad : item.kind === 'question' ? t.accentText : t.warn;
-  // The bot the card is about wears the edge; the state keeps its word in colour, so the two never fight for it.
-  const paint = who ? readable(who.colour, [t.card, t.app], 3, t.ink) : undefined;
+  const waits = isDecision(item) && !item.archived;
+  const tone = item.kind === 'failed' || item.kind === 'blocked' ? t.bad : item.kind === 'review' ? t.info : isDecision(item) ? t.go : t.ink2;
+  const opens = item.kind !== 'approval' && Boolean(item.id);
   return (
-    <Pressable
-      accessibilityRole={item.kind === 'approval' || !item.id ? undefined : 'button'}
-      accessibilityLabel={item.kind === 'approval' || !item.id ? undefined : [item.read ? '' : 'New', tag, item.title, item.detail].filter(Boolean).join('. ')}
-      disabled={item.kind === 'approval' || !item.id}
-      onPress={() => onOpen(item)}
-      style={[
-        styles.card,
-        { backgroundColor: who && !item.read ? mix(who.colour, t.card, 0.1) : item.read ? 'transparent' : t.card, borderColor: t.outline ? t.ink : paint ?? tone, borderLeftColor: paint ?? tone, borderLeftWidth: 4, borderWidth: t.outline ? 2 : 0, boxShadow: item.read ? undefined : t.shadow },
-        // A plate: small corners, and hazard stripes along the top while it is new.
-        t.plates && { borderRadius: t.r.card, borderWidth: item.read ? StyleSheet.hairlineWidth : 0, borderLeftWidth: item.read ? StyleSheet.hairlineWidth : paint ? 4 : 0, overflow: 'hidden', borderColor: t.line, borderLeftColor: paint ?? t.line },
-        t.plates && !item.read && styles.striped,
-      ]}
-    >
-      {t.plates && !item.read ? <Hazard /> : null}
-      <View style={styles.cardHead}>
-        {who ? <BotBadge who={who} size={22} tag={false} /> : null}
-        <Txt size={12} weight={700} color={tone} style={kit.flex}>{item.read || t.plates ? '' : '● '}{tag}</Txt>
-      </View>
-      {p.explain && tag && (DESCRIBE.status as Record<string, string>)[tag] ? <Txt size={13} color={t.ink2}>{(DESCRIBE.status as Record<string, string>)[tag]}</Txt> : null}
-      <Txt size={16} weight={item.read ? 400 : 600} color={item.read ? t.ink2 : undefined}>{item.title}</Txt>
-      {item.detail ? <Txt size={14} color={t.ink2}>{item.detail}</Txt> : null}
-      {item.kind === 'approval' ? <Field value={note} onChangeText={setNote} placeholder="Add a note (optional)" accessibilityLabel="A note with your answer, optional" maxLength={2000} style={{ backgroundColor: t.control }} /> : null}
+    <View style={[cardOf(t), styles.card, waits && { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 }, item.read && { boxShadow: undefined }]}>
+      <Pressable
+        accessibilityRole={opens ? 'button' : undefined}
+        accessibilityLabel={opens ? [item.read ? '' : 'New', tag, item.title, item.detail].filter(Boolean).join('. ') : undefined}
+        disabled={!opens}
+        onPress={() => onOpen(item)}
+        style={({ pressed }) => [styles.cardBody, pressed && kit.dim]}
+      >
+        <View style={styles.cardHead}>
+          {item.read ? null : <View accessibilityLabel="New" style={[styles.newDot, { backgroundColor: t.accent }]} />}
+          {who ? <BotBadge who={who} size={22} tag={false} /> : null}
+          <Txt size={12} weight={600} color={t.ink2} numberOfLines={1} style={kit.flex}>{who?.name ?? ''}</Txt>
+          <Tag text={tag} color={tone} />
+        </View>
+        {p.explain && tag && (DESCRIBE.status as Record<string, string>)[tag] ? <Txt size={13} color={t.ink2}>{(DESCRIBE.status as Record<string, string>)[tag]}</Txt> : null}
+        <View style={styles.cardTitle}>
+          <Sign size={17} color={item.read ? t.ink2 : t.ink} style={kit.flex}>{item.title}</Sign>
+          {opens ? <Icon name="chevron" size={16} color={t.ink3} /> : null}
+        </View>
+        {item.detail ? <Txt size={14} color={t.ink2}>{item.detail}</Txt> : null}
+      </Pressable>
+      {item.kind === 'approval' ? <Field value={note} onChangeText={setNote} placeholder="Add a note (optional)" accessibilityLabel="A note with your answer, optional" maxLength={2000} /> : null}
       {item.kind === 'approval' ? (
         <View style={styles.actions}>
           <View style={kit.flex}><Button label="Approve" hint={DESCRIBE.act.Approve} onPress={() => act('approve')} busy={busy} /></View>
@@ -169,13 +170,13 @@ export function NeedsYouCard({ item, connection, onDone, onOpen, onMark, who }: 
           )}
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
 /**
- * Every section of the studio the PC map has. The four used most are big tiles that say how things stand;
- * the rest are small tiles, three to a row. `detail` is what a screen reader says.
+ * Every section of the studio the PC page has. The four used most are rows that say how things stand;
+ * the rest are short ways in, two to a row. `detail` is what a screen reader says.
  */
 type Section = { title: string; short: string; detail: string; icon: IconName; route: Route };
 const MAIN: Section[] = [
@@ -198,7 +199,7 @@ const MORE: Section[] = [
   { title: 'Setup', short: '', detail: 'What the studio needs to run: free models, your AI sign-ins, keys', icon: 'sliders', route: { name: 'setup' } },
 ];
 
-/** How a big tile's section stands now, from the studio's summary; nothing when there is nothing to say. */
+/** How a main section stands now, from the studio's summary; nothing when there is nothing to say. */
 function tileStatus(title: string, s: Summary) {
   if (title === 'Jobs') return `${s.running.length} running, ${s.queued.length} queued${s.stalled ? `, ${s.stalled} stuck` : ''}`;
   if (title === 'Bots') {
@@ -210,8 +211,8 @@ function tileStatus(title: string, s: Summary) {
   return undefined;
 }
 
-/** A section as a tile: its icon on a tinted square, its name, and on a big tile how it stands now. */
-function Tile({ section, big, status, onPress }: { section: Section; big?: boolean; status?: string; onPress: () => void }) {
+/** A main section as a row: its icon, its name, and how it stands now. */
+function SectionRow({ section, status, last, onPress }: { section: Section; status?: string; last: boolean; onPress: () => void }) {
   const { p, t } = useLook();
   const tap = useTap();
   return (
@@ -220,29 +221,20 @@ function Tile({ section, big, status, onPress }: { section: Section; big?: boole
       accessibilityLabel={section.title}
       accessibilityHint={[status, section.detail].filter(Boolean).join('. ')}
       onPress={() => { tap(); onPress(); }}
-      style={({ pressed }) => [
-        big ? styles.bigTile : styles.smallTile,
-        { backgroundColor: t.card, borderColor: t.line, borderRadius: t.r.card, boxShadow: t.shadow },
-        pressed && styles.tilePressed,
-      ]}
+      style={({ pressed }) => [styles.section, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && { backgroundColor: t.control }]}
     >
-      <View style={[big ? styles.bigIcon : styles.smallIcon, { backgroundColor: alpha(t.accent, t.dark ? 0.16 : 0.2) }]}>
-        <Icon name={section.icon} size={big ? 22 : 20} color={t.accentText} />
+      <Icon name={section.icon} size={20} color={t.ink2} weight={1.8} />
+      <View style={styles.sectionText}>
+        <Txt size={15} weight={600} numberOfLines={1}>{section.title}</Txt>
+        <Txt size={13} color={t.ink2} numberOfLines={2}>{status || section.short}</Txt>
+        {p.explain ? <Txt size={12} color={t.ink3}>{section.detail}</Txt> : null}
       </View>
-      {big ? (
-        <View style={styles.bigText}>
-          <Txt size={17} weight={700} numberOfLines={1}>{section.title}</Txt>
-          <Txt size={13} color={status ? t.ink : t.ink2} weight={status ? 600 : 400} numberOfLines={2}>{status || section.short}</Txt>
-        </View>
-      ) : (
-        <Txt size={13} weight={600} numberOfLines={1} style={styles.smallName}>{section.title}</Txt>
-      )}
-      {big && p.explain ? <Txt size={12} color={t.ink3}>{section.detail}</Txt> : null}
+      <Icon name="chevron" size={16} color={t.ink3} />
     </Pressable>
   );
 }
 
-/** A page of the owner's own that has a phone view, as a big tile after the studio's own: its icon, or a page. */
+/** A page of the owner's own that has a phone view, as a row after the studio's own: its icon, or a page. */
 const ownSection = (page: OwnPage): Section => ({ title: page.title, short: page.does, detail: page.does, icon: isIcon(page.icon) ? page.icon : 'book', route: { name: 'own', page: page.name, title: page.title } });
 
 export function StudioScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
@@ -282,32 +274,35 @@ export function StudioScreen({ connection, nav }: { connection: Connection; nav:
     setRefreshing(false);
   };
   const open = (id: string) => nav.push({ name: 'job', id });
+  const main = [...MAIN, ...ownPages.map(ownSection)];
 
   return (
     <ScrollView
-      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 120 }}
+      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 84 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.accent} colors={[t.accent]} progressBackgroundColor={t.card} />}
     >
       <View style={styles.pad}>
         <View style={styles.head}>
-          <View style={kit.flex}>
+          <View style={styles.headText}>
             <Title>{summary?.company || 'Studio'}</Title>
             <ConnectionBadge connection={connection} />
           </View>
-          <GlassButton icon="plus" label="New job" hint={DESCRIBE.icon.newJob} onPress={() => nav.push({ name: 'new' })} />
+          <GlassButton icon="plus" label="New job" kind="primary" hint={DESCRIBE.icon.newJob} onPress={() => nav.push({ name: 'new' })} />
         </View>
         {error ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">{summary ? 'Showing the last update. ' : ''}{error}</Txt> : null}
         {!summary && !error ? <ActivityIndicator color={t.accent} style={styles.firstLabel} accessibilityLabel="Loading" /> : null}
 
-        <View style={[styles.grid, styles.firstLabel]}>
-          {[...MAIN, ...ownPages.map(ownSection)].map((section) => (
-            <Tile key={section.title} section={section} big onPress={() => nav.push(section.route)}
-              status={summary ? tileStatus(section.title, summary) : undefined} />
-          ))}
+        <View style={styles.firstLabel}>
+          <Group>
+            {main.map((section, index) => (
+              <SectionRow key={section.title} section={section} last={index === main.length - 1} onPress={() => nav.push(section.route)}
+                status={summary ? tileStatus(section.title, summary) : undefined} />
+            ))}
+          </Group>
         </View>
         <Label>More</Label>
         <View style={styles.grid}>
-          {MORE.map((section) => <Tile key={section.title} section={section} onPress={() => nav.push(section.route)} />)}
+          {MORE.map((section) => <View key={section.title} style={styles.cell}><Shortcut icon={section.icon} label={section.title} hint={section.detail} onPress={() => nav.push(section.route)} /></View>)}
         </View>
 
         {summary?.report ? (
@@ -323,46 +318,39 @@ export function StudioScreen({ connection, nav }: { connection: Connection; nav:
           </>
         ) : null}
         {summary?.sessions.length ? <Label>Other live sessions</Label> : null}
-        <View style={styles.stack}>
-          {summary?.sessions.map((session, index) => (
-            <View key={`${session.title}-${index}`} style={[styles.card, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0, borderRadius: t.r.card, boxShadow: t.shadow }]}>
-              <Txt size={15} weight={600} numberOfLines={2}>{session.title}</Txt>
-              <Txt size={13} color={t.ink2}>{[session.project, session.harness].filter(Boolean).join(', ')}</Txt>
-            </View>
-          ))}
-        </View>
+        {summary?.sessions.length ? (
+          <Group>
+            {summary.sessions.map((session, index) => (
+              <Row key={`${session.title}-${index}`} title={session.title} detail={[session.project, session.harness].filter(Boolean).join(', ')} last={index === summary.sessions.length - 1} />
+            ))}
+          </Group>
+        ) : null}
       </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  waiting: { alignItems: 'center', flex: 1, gap: 14, justifyContent: 'center', padding: 24 },
-  centerText: { textAlign: 'center' },
-  pad: { paddingHorizontal: 18 },
-  head: { alignItems: 'center', flexDirection: 'row', gap: 12 },
+  pad: { paddingHorizontal: 16 },
+  head: { alignItems: 'flex-start', flexDirection: 'row', gap: 12 },
+  headText: { flex: 1, gap: 2, minWidth: 0 },
   firstLabel: { marginTop: 18 },
-  usage: { gap: 12, padding: 14 },
-  report: { gap: 0, padding: 14 },
-  usageRow: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  usageName: { width: 56 },
-  usageCount: { textAlign: 'right', width: 52 },
-  meter: { borderRadius: 6, flex: 1, height: 12, overflow: 'hidden' },
-  indent: { marginLeft: 4 },
-  stack: { gap: 8 },
-  card: { borderRadius: 18, gap: 4, padding: 14 },
-  cardHead: { alignItems: 'center', flexDirection: 'row', gap: 6 },
-  striped: { paddingTop: 21 },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 10 },
-  sort: { flexDirection: 'row', gap: 8, justifyContent: 'flex-end', marginBottom: -8, marginTop: 0 },
-  sortButton: { justifyContent: 'center', minHeight: 44, minWidth: 44, paddingHorizontal: 8 },
-  reportLine: { justifyContent: 'center', minHeight: 44 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  bigTile: { borderWidth: StyleSheet.hairlineWidth, flexBasis: '46%', flexGrow: 1, gap: 14, minHeight: 132, padding: 14 },
-  smallTile: { alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, flexBasis: '30%', flexGrow: 1, gap: 10, justifyContent: 'center', minHeight: 96, paddingHorizontal: 6, paddingVertical: 14 },
-  tilePressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },
-  bigIcon: { alignItems: 'center', borderRadius: 12, height: 42, justifyContent: 'center', width: 42 },
-  smallIcon: { alignItems: 'center', borderRadius: 12, height: 40, justifyContent: 'center', width: 40 },
-  bigText: { gap: 2 },
-  smallName: { textAlign: 'center' },
+  usage: { borderBottomWidth: 1, gap: 14, padding: 14 },
+  usageItem: { gap: 5 },
+  usageRow: { alignItems: 'baseline', flexDirection: 'row', gap: 10 },
+  meter: { borderRadius: 3, height: 6, overflow: 'hidden' },
+  meterFill: { borderRadius: 3, height: '100%' },
+  report: { paddingHorizontal: 14, paddingVertical: 12 },
+  card: { gap: 10, padding: 14 },
+  cardBody: { gap: 6 },
+  cardHead: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 22 },
+  cardTitle: { alignItems: 'flex-start', flexDirection: 'row', gap: 8 },
+  newDot: { borderRadius: 4, height: 7, width: 7 },
+  actions: { flexDirection: 'row', gap: 10 },
+  sort: { flexDirection: 'row', gap: 8, justifyContent: 'flex-end', marginBottom: -6, marginRight: -6, marginTop: -6 },
+  sortButton: { justifyContent: 'center', minHeight: 36, minWidth: 44, paddingHorizontal: 10 },
+  section: { alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: 56, paddingHorizontal: 14, paddingVertical: 10 },
+  sectionText: { flex: 1, gap: 1, minWidth: 0 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  cell: { flexBasis: '47%', flexGrow: 1 },
 });

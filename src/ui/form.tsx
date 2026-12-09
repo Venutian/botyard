@@ -2,6 +2,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, TextStyle, View } from 'react-native';
 import { Plan } from '../api';
+import { alpha, mix } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { ask, tell } from './ask';
 import { Icon } from './Icon';
@@ -75,8 +76,6 @@ export function Choice({ title, detail, active, locked, right, onPress, last, ch
 }) {
   const { t } = useLook();
   const tap = useTap();
-  // The ring of a choice not picked must show on the plate: light ink by night, dark by day.
-  const edge = t.dark ? t.ink2 : t.ink;
   return (
     <Pressable
       accessibilityRole={locked ? 'checkbox' : 'radio'}
@@ -87,9 +86,9 @@ export function Choice({ title, detail, active, locked, right, onPress, last, ch
         tap();
         onPress?.();
       }}
-      style={({ pressed }) => [styles.choice, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }, pressed && kit.dim]}
+      style={({ pressed }) => [styles.choice, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && { backgroundColor: t.control }]}
     >
-      <View style={[styles.mark, locked ? styles.square : styles.round, { borderColor: locked ? t.ink3 : edge, backgroundColor: active ? (locked ? t.control : t.accent) : 'transparent' }]}>
+      <View style={[styles.mark, locked ? styles.square : styles.round, { borderColor: locked ? t.ink3 : active ? t.accent : t.edge, backgroundColor: active ? (locked ? t.control : t.accent) : 'transparent' }]}>
         {active ? (locked ? <Icon name="check" size={13} color={t.ink2} weight={3} /> : <View style={[styles.pip, { backgroundColor: t.accentInk }]} />) : null}
       </View>
       <View style={kit.flex}>
@@ -104,14 +103,16 @@ export function Choice({ title, detail, active, locked, right, onPress, last, ch
   );
 }
 
-/** A line that says how something stands, with a painted bar down its side. */
+/** A line that says how something stands, on the soft ground of its state with a dot of its paint. */
 export function Note({ tone, children }: { tone: 'good' | 'warn' | 'bad'; children: ReactNode }) {
   const { t } = useLook();
-  const paint = tone === 'good' ? t.good : tone === 'bad' ? t.bad : t.plates ? '#ffc61a' : t.warn;
+  const ink = tone === 'good' ? t.good : tone === 'bad' ? t.bad : t.warn;
+  const ground = tone === 'good' ? t.goodSoft : tone === 'bad' ? t.badSoft : t.warnSoft;
+  const paint = tone === 'good' ? t.goodPaint : tone === 'bad' ? t.badPaint : t.warnPaint;
   return (
-    <View style={[styles.note, { backgroundColor: t.card, borderColor: t.plates && t.dark ? '#05070a' : t.outline ? t.ink : t.line, borderRadius: t.r.field, borderWidth: t.outline ? 2 : StyleSheet.hairlineWidth }]}>
-      <View style={[styles.noteBar, { backgroundColor: paint }]} />
-      <Txt size={14} style={styles.noteText}>{children}</Txt>
+    <View style={[styles.note, { backgroundColor: ground, borderColor: alpha(ink, 0.4), borderRadius: t.r.card }]}>
+      <View style={[styles.noteDot, { backgroundColor: paint }]} />
+      <Txt size={14} style={kit.flex}>{children}</Txt>
     </View>
   );
 }
@@ -121,9 +122,9 @@ export function Small({ label, onPress, disabled, danger }: { label: string; onP
   const { t } = useLook();
   const tap = useTap();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} hitSlop={6}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
       onPress={() => { tap('light'); onPress(); }}
-      style={({ pressed }) => [styles.small, { borderColor: danger ? t.bad : t.ink3, borderRadius: t.plates ? t.r.chip : 14, borderWidth: t.plates ? 2 : 1 }, (pressed || disabled) && kit.dim]}>
+      style={({ pressed }) => [styles.small, { backgroundColor: t.card, borderColor: danger ? mix(t.lineStrong, t.bad, 0.45) : t.lineStrong, borderRadius: t.r.button, boxShadow: t.shadow }, pressed && kit.pressed, disabled && kit.off]}>
       <Txt size={13} weight={600} color={danger ? t.bad : t.ink}>{label}</Txt>
     </Pressable>
   );
@@ -141,7 +142,7 @@ function Inline({ value, onChangeText, label, width = 58, onFocus, ...rest }: { 
       placeholderTextColor={t.ink3}
       selectTextOnFocus
       {...rest}
-      style={[styles.inline, plainField, font(600), { width, backgroundColor: t.control, borderColor: t.edge, borderRadius: t.r.chip, color: t.ink }]}
+      style={[styles.inline, plainField, font(600), { width, backgroundColor: t.card, borderColor: t.edge, borderRadius: t.r.field, color: t.ink }]}
     />
   );
 }
@@ -203,14 +204,13 @@ export function WhenPicker({ start, onChange }: { start?: Plan | null; onChange:
     onChange(planOf(k, next));
   };
   const digits = (text: string) => text.replace(/\D/g, '');
-  const edge = t.dark ? t.ink2 : t.ink;
 
   const row = (k: Plan['kind'], words: string, parts: ReactNode, last = false, under?: ReactNode) => {
     const active = kind === k;
     return (
       <Pressable key={k} accessibilityRole="radio" accessibilityState={{ checked: active }} accessibilityLabel={words} onPress={() => pick(k)}
-        style={[styles.choice, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
-        <View style={[styles.mark, styles.round, styles.beside, { borderColor: edge, backgroundColor: active ? t.accent : 'transparent' }]}>
+        style={[styles.choice, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
+        <View style={[styles.mark, styles.round, styles.beside, { borderColor: active ? t.accent : t.edge, backgroundColor: active ? t.accent : 'transparent' }]}>
           {active ? <View style={[styles.pip, { backgroundColor: t.accentInk }]} /> : null}
         </View>
         <View style={kit.flex}>
@@ -245,7 +245,7 @@ export function WhenPicker({ start, onChange }: { start?: Plan | null; onChange:
           autoCorrect={false}
           spellCheck={false}
           maxLength={120}
-          style={[styles.cron, plainField, MONO, { backgroundColor: t.control, borderColor: t.edge, borderRadius: t.r.chip, color: t.ink }]}
+          style={[styles.cron, plainField, MONO, { backgroundColor: t.card, borderColor: t.edge, borderRadius: t.r.field, color: t.ink }]}
         />
       ), true, <Txt size={12} color={t.ink3} style={styles.under}>Five parts: minute, hour, day of the month, month, day of the week. <Txt size={12} color={t.ink2} style={MONO}>30 7 * * 1-5</Txt> is 07:30 on weekdays.</Txt>) : (
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: false }} onPress={() => setAdvanced(true)} style={({ pressed }) => [styles.advanced, pressed && kit.dim]}>
@@ -259,18 +259,17 @@ export function WhenPicker({ start, onChange }: { start?: Plan | null; onChange:
 const styles = StyleSheet.create({
   choice: { alignItems: 'flex-start', flexDirection: 'row', gap: 12, minHeight: 52, paddingHorizontal: 14, paddingVertical: 12 },
   choiceHead: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  mark: { alignItems: 'center', borderWidth: 2, height: 22, justifyContent: 'center', marginTop: 1, width: 22 },
+  mark: { alignItems: 'center', borderWidth: 1.5, height: 20, justifyContent: 'center', marginTop: 2, width: 20 },
   round: { borderRadius: 11 },
   beside: { marginTop: 7 },
   square: { borderRadius: 5 },
   pip: { borderRadius: 4, height: 8, width: 8 },
-  note: { flexDirection: 'row', overflow: 'hidden' },
-  noteBar: { width: 8 },
-  noteText: { flex: 1, paddingHorizontal: 12, paddingVertical: 10 },
-  small: { justifyContent: 'center', minHeight: 44, paddingHorizontal: 12, paddingVertical: 5 },
-  inline: { borderWidth: 1, fontSize: 15, minHeight: 44, paddingHorizontal: 6, paddingVertical: 4, textAlign: 'center' },
+  note: { alignItems: 'flex-start', borderWidth: 1, flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
+  noteDot: { borderRadius: 4, height: 8, marginTop: 6, width: 8 },
+  small: { alignItems: 'center', borderWidth: 1, justifyContent: 'center', minHeight: 36, paddingHorizontal: 12, paddingVertical: 5 },
+  inline: { borderWidth: 1, fontSize: 15, minHeight: 40, paddingHorizontal: 6, paddingVertical: 4, textAlign: 'center' },
   sentence: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8, minHeight: 28 },
   under: { marginTop: 10 },
-  cron: { borderWidth: 1, flex: 1, fontSize: 15, minHeight: 44, minWidth: 180, paddingHorizontal: 10, paddingVertical: 6 },
-  advanced: { justifyContent: 'center', minHeight: 48, paddingHorizontal: 14 },
+  cron: { borderWidth: 1, flex: 1, fontSize: 15, minHeight: 40, minWidth: 180, paddingHorizontal: 10, paddingVertical: 6 },
+  advanced: { justifyContent: 'center', minHeight: 44, paddingHorizontal: 14 },
 });

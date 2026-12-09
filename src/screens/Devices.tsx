@@ -5,7 +5,8 @@ import { Connection, currentRoute, Devices, getDevices, retireSharedKey, revokeD
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
-import { Button, GlassButton, Group, Label, Row, Title, Txt } from '../ui/kit';
+import { Button, Group, Label, Row, Txt } from '../ui/kit';
+import { Banner, None, PageHead } from '../ui/page';
 import { shortWhen } from '../ui/time';
 
 const VIA = {
@@ -52,9 +53,7 @@ export function DevicesScreen({ connection, nav }: { connection: Connection; nav
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
-      <GlassButton icon="back" label="Back" onPress={nav.back} />
-      <Title>Devices</Title>
-      <Txt color={t.ink2}>What can reach your studio. Pair another one by running npm run pair on the PC.</Txt>
+      <PageHead title="Devices" onBack={nav.back} note="What can reach your studio. Pair another one by running npm run pair on the PC." />
       {error ? <Txt color={t.bad}>{error}</Txt> : null}
       {!state && !error ? <ActivityIndicator color={t.accent} /> : null}
       {state ? (
@@ -75,7 +74,7 @@ export function DevicesScreen({ connection, nav }: { connection: Connection; nav
                 );
               })}
             </Group>
-          ) : <Txt color={t.ink2}>No device has its own key yet.</Txt>}
+          ) : <None>No device has its own key yet.</None>}
           <Label>Away from home</Label>
           {state.away || state.tailnet || connection.edge ? (
             <Group>
@@ -85,18 +84,18 @@ export function DevicesScreen({ connection, nav }: { connection: Connection; nav
               {via ? <Row title="This phone" detail={VIA[via]} last /> : null}
             </Group>
           ) : (
-            <Txt color={t.ink2}>Not set up, so the app works on home Wi-Fi only. Away access is set up on the PC: Cloudflare, WireGuard or Tailscale.</Txt>
+            <None>Not set up, so the app works on home Wi-Fi only. Away access is set up on the PC: Cloudflare, WireGuard or Tailscale.</None>
           )}
           {state.away?.changed ? (
-            <View style={[styles.warning, { borderColor: t.warn, borderWidth: t.hair }]}>
+            <Banner tone="warn">
               <Txt size={15} weight={600}>Your home internet address changed</Txt>
               <Txt size={14} color={t.ink2}>Away access needs it. The note on the PC says what to change in the WireGuard app.</Txt>
-            </View>
+            </Banner>
           ) : null}
           {state.sharedActive ? (
             <>
               <Label>Old shared key</Label>
-              <View style={[styles.warning, { borderColor: t.warn, borderWidth: t.hair }]}>
+              <Banner tone="warn">
                 <Txt size={15} weight={600}>The old key still works</Txt>
                 <Txt size={14} color={t.ink2}>Anyone who saw it could still get in. Turn it off once this phone and the PC window both appear above.</Txt>
                 <Button
@@ -105,7 +104,7 @@ export function DevicesScreen({ connection, nav }: { connection: Connection; nav
                   disabled={!state.current}
                   onPress={() => ask('Turn off the old key?', 'Any device not listed above stops working until you pair it again.', 'Turn off', () => run(() => retireSharedKey(connection)))}
                 />
-              </View>
+              </Banner>
             </>
           ) : null}
         </>
@@ -116,5 +115,4 @@ export function DevicesScreen({ connection, nav }: { connection: Connection; nav
 
 const styles = StyleSheet.create({
   page: { gap: 10, paddingHorizontal: 16 },
-  warning: { borderRadius: 18, gap: 8, padding: 14 },
 });

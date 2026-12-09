@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BotNow, Connection, Digest, DigestCard, FeedItem, Flow, FlowWindow, getDigest, getFlow, getManager, getNow, getOwnPages, OwnPage, getTray, JobPile, Manager, markCards, ManagerBot, ManagerProject, NeedsYou, StepState, TrayItem, WorkLine } from '../api';
+import { BotNow, Connection, Digest, DigestCard, FeedItem, Flow, FlowWindow, getDigest, getFlow, getManager, getNow, getOwnPages, OwnPage, getTray, JobPile, Manager, markCards, ManagerProject, NeedsYou, StepState, TrayItem, WorkLine } from '../api';
 import { BotBadge } from '../mascot/BotBadge';
 import { Portrait, portraitOf } from '../mascot/look';
 import { readable } from '../theme/color';
@@ -12,10 +12,10 @@ import { ConnectionBadge } from '../ui/ConnectionBadge';
 import { CrewTree } from '../ui/CrewTree';
 import { DigestCards } from '../ui/Digest';
 import { PcLoadCard } from '../ui/PcLoad';
-import { Icon, IconName, isIcon } from '../ui/Icon';
+import { Icon, isIcon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Chips, GlassButton, Group, Hinted, Label, Sign, styles as kit, Txt, Words } from '../ui/kit';
-import { Tag } from '../ui/page';
+import { Button, cardOf, Dot, GlassButton, Group, Hinted, Label, Shortcut, Sign, styles as kit, Txt, Words } from '../ui/kit';
+import { Count, Tag } from '../ui/page';
 import { clock } from '../ui/time';
 import { NeedsYouCard } from './Studio';
 import { checkForUpdate, UpdateOffer } from './Update';
@@ -37,17 +37,6 @@ export const headline = (state: string) => state.replace(/:[^.]*(?:\.\.\.|…)?[
 /** The jobs pile a problem line opens, when it names one. */
 const troublePile = (text: string): JobPile | undefined => (/blocked/i.test(text) ? 'blocked' : /in progress/i.test(text) ? 'inhand' : undefined);
 
-/** A view of the owner's own (Engram, a page), as a small button with its icon. */
-function ViewButton({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
-  const { t } = useLook();
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-      style={({ pressed }) => [styles.viewButton, { backgroundColor: t.card, borderColor: t.line, borderRadius: t.r.button }, pressed && kit.dim]}>
-      <Icon name={icon} size={18} color={t.accentText} />
-      <Txt size={14} weight={600}>{label}</Txt>
-    </Pressable>
-  );
-}
 const STEP_NAMES = ['Build', 'Check', 'Final check', 'Merge', 'Push'];
 const STEP_SHORT = ['Build', 'Check', 'Final', 'Merge', 'Push'];
 
@@ -56,10 +45,11 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const sameAs = (a: Manager | null, b: Manager) => Boolean(a) && JSON.stringify({ ...a, at: 0 }) === JSON.stringify({ ...b, at: 0 });
 
 function stepColor(state: StepState, t: Theme) {
-  if (state === 'done') return t.good;
+  if (state === 'done') return t.goodPaint;
+  // The step a run is on is the one picked out: the accent, as anything current is.
   if (state === 'now') return t.accent;
-  if (state === 'failed') return t.bad;
-  // Waiting is grey, a shade above not started: orange is kept for the step a run is on.
+  if (state === 'failed') return t.badPaint;
+  // Waiting is grey, a shade above not started.
   if (state === 'queued') return t.ink3;
   return t.edge;
 }
@@ -74,8 +64,8 @@ const Steps = memo(function Steps({ steps }: { steps: StepState[] }) {
         const active = state === 'now' || state === 'failed' || state === 'queued';
         return (
           <View key={index} style={styles.stepBox}>
-            <View style={[styles.step, { backgroundColor: stepColor(state, t), opacity: state === 'skipped' ? 0.35 : 1 }]} />
-            <Txt size={10} weight={active ? 700 : 400} color={active ? t.ink : t.ink3} numberOfLines={1}>{STEP_SHORT[index]}</Txt>
+            <View style={[styles.step, { backgroundColor: stepColor(state, t), opacity: state === 'skipped' ? 0.4 : 1 }]} />
+            <Txt size={11} weight={active ? 600 : 400} color={active ? t.ink : t.ink3} numberOfLines={1}>{STEP_SHORT[index]}</Txt>
           </View>
         );
       })}
@@ -83,49 +73,47 @@ const Steps = memo(function Steps({ steps }: { steps: StepState[] }) {
   );
 });
 
-/** What is happening on a line of work, in one word: a run is going, it waits for a bot, it failed, or nobody has touched it. */
-function lineState(line: WorkLine, stalled: boolean, t: Theme): { word: string; color: string; fill: boolean } {
-  if (line.steps.includes('failed')) return { word: 'Stopped', color: t.bad, fill: true };
-  if (stalled) return { word: 'Not moving', color: t.warn, fill: false };
-  if (line.steps.includes('now')) return { word: 'Working', color: t.good, fill: true };
-  if (line.steps.includes('queued')) return { word: line.late ? 'Waiting long' : 'Waiting', color: line.late ? t.warn : t.ink3, fill: false };
-  return { word: 'Open', color: t.ink3, fill: false };
+/** What is happening on a line of work, in one word, and the colour of its chip: a run is going, it waits for a bot, it failed, or nobody has touched it. */
+function lineState(line: WorkLine, stalled: boolean, t: Theme): { word: string; color: string } {
+  if (line.steps.includes('failed')) return { word: 'Stopped', color: t.bad };
+  if (stalled) return { word: 'Not moving', color: t.warn };
+  if (line.steps.includes('now')) return { word: 'Working', color: t.good };
+  if (line.steps.includes('queued')) return { word: line.late ? 'Waiting long' : 'Waiting', color: line.late ? t.warn : t.ink3 };
+  return { word: 'Open', color: t.ink3 };
 }
 
-/**
- * A line of work: the bot on it with its face, name and colour, what is happening in a word, the job, and the five
- * steps by name. One nobody is on says so.
- */
 /** What a working bot is doing now and the files it changed, under its line or on a row of its own. */
 function NowLine({ now }: { now: BotNow }) {
   const { t } = useLook();
   return (
     <>
-      <Txt size={13} weight={600} color={t.good} numberOfLines={2}>{now.doing}</Txt>
+      <Txt size={13} color={t.good} numberOfLines={2}>{now.doing}</Txt>
       {now.files.length ? <Txt size={12} color={t.ink3} numberOfLines={2}>{`Changed: ${now.files.join(', ')}`}</Txt> : null}
     </>
   );
 }
 
+/**
+ * A line of work: the bot on it with its face and name, what is happening in a word, the job, and the five
+ * steps by name. The bot's colour is a rule down the side. One nobody is on says so.
+ */
 const LineRow = memo(function LineRow({ line, who, stalled, now, onOpen }: { line: WorkLine; who: Portrait | null; stalled?: boolean; now?: BotNow; onOpen: (id: string) => void }) {
   const { t } = useLook();
   const state = lineState(line, Boolean(stalled), t);
-  const colour = who?.colour ? readable(who.colour, [t.card], 3, t.ink) : t.line;
+  const colour = who?.colour ? readable(who.colour, [t.card], 3, t.ink) : t.lineStrong;
   const tone = state.word === 'Stopped' ? t.bad : line.late || stalled ? t.warn : t.ink2;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${line.bot || 'No bot'}, ${state.word}. ${line.ref} ${line.title}. ${line.note}`}
       onPress={() => onOpen(line.id)}
-      style={({ pressed }) => [styles.card, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : 0, borderLeftWidth: 5, borderLeftColor: colour, borderRadius: t.r.card }, pressed && kit.dim]}
+      style={({ pressed }) => [cardOf(t), styles.card, { borderLeftColor: colour }, pressed && kit.dim]}
     >
       <View style={styles.lineHead}>
-        {who ? <BotBadge who={who} size={26} tag={false} state={state.word === 'Working' ? 'working' : undefined} /> : <View style={[styles.noBot, { borderColor: t.line }]} />}
-        <Txt size={13} weight={700} color={who ? colour : t.ink3} numberOfLines={1} style={styles.shrink}>{line.bot || 'No bot on it'}</Txt>
+        {who ? <BotBadge who={who} size={26} tag={false} state={state.word === 'Working' ? 'working' : undefined} /> : <View style={[styles.noBot, { borderColor: t.edge }]} />}
+        <Txt size={13} weight={600} color={who ? t.ink : t.ink3} numberOfLines={1} style={styles.shrink}>{line.bot || 'No bot on it'}</Txt>
         <View style={kit.flex} />
-        <View style={[styles.stateChip, state.fill ? { backgroundColor: state.color } : { borderColor: state.color, borderWidth: 1 }]}>
-          <Txt size={11} weight={700} color={state.fill ? t.app : state.color}>{state.word}</Txt>
-        </View>
+        <Tag text={state.word} color={state.color} />
       </View>
       <Txt size={15} weight={600} numberOfLines={2}>{line.title}</Txt>
       <Txt size={12} color={t.ink3} numberOfLines={1}>{line.ref} · {line.project}</Txt>
@@ -149,22 +137,45 @@ function projectLine(project: ManagerProject) {
 
 const FeedRow = memo(function FeedRow({ item, last, onOpen }: { item: FeedItem; last: boolean; onOpen: (id: string) => void }) {
   const { t } = useLook();
-  const tone = item.kind === 'blocking' || item.kind === 'stopped' ? t.bad : item.kind === 'merged' || item.kind === 'check' || item.kind === 'done' ? t.good : t.ink3;
+  const tone = item.kind === 'blocking' || item.kind === 'stopped' ? t.badPaint : item.kind === 'merged' || item.kind === 'check' || item.kind === 'done' ? t.goodPaint : t.greyPaint;
   return (
     <Pressable
       accessibilityRole={item.id ? 'button' : 'text'}
       disabled={!item.id}
       onPress={() => onOpen(item.id)}
-      style={({ pressed }) => [styles.feed, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }, pressed && kit.dim]}
+      style={({ pressed }) => [styles.feed, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && { backgroundColor: t.control }]}
     >
-      <View style={[styles.dot, { backgroundColor: tone }]} />
+      <View style={styles.feedDot}><Dot color={tone} /></View>
       <Txt size={12} color={t.ink3} style={styles.feedTime}>{clock(new Date(item.at).toISOString())}</Txt>
       <Txt size={13} color={t.ink2} style={kit.flex}>{item.text}</Txt>
     </Pressable>
   );
 });
 
-/** The manager's home: what is going on in the studio right now, on one screen. */
+/** A heading over a part of the work in hand: what the lines under it share, a light for it, and how many. */
+function GroupName({ name, n, paint }: { name: string; n: number; paint: string }) {
+  const { t } = useLook();
+  return (
+    <View style={styles.groupName} accessibilityRole="header">
+      <Dot color={paint} />
+      <Txt size={13} weight={600} color={t.ink2}>{name}</Txt>
+      <Count n={n} />
+    </View>
+  );
+}
+
+/** A row that opens what is folded under it. */
+function Fold({ open, onPress, children }: { open: boolean; onPress: () => void; children: React.ReactNode }) {
+  const { t } = useLook();
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onPress} style={({ pressed }) => [cardOf(t), styles.fold, pressed && { backgroundColor: t.control }]}>
+      {children}
+      <Icon name={open ? 'up' : 'down'} size={16} color={t.ink3} />
+    </Pressable>
+  );
+}
+
+/** The manager's home: what is going on in the studio right now, on one screen. What needs you, then who is working, then the projects. */
 export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread }: { connection: Connection; crew: Crew; nav: Nav; /** Opens the lead's chat. */ onTalk: () => void; leadName?: string; /** The lead said something not yet read. */ leadUnread?: boolean }) {
   const { p, t } = useLook();
   const insets = useSafeAreaInsets();
@@ -286,7 +297,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
     return (
       <View style={[styles.waiting, { paddingTop: insets.top }]}>
         {error ? <Txt color={t.bad} style={styles.centerText} accessibilityLiveRegion="polite">{error}</Txt> : <ActivityIndicator color={t.accent} accessibilityLabel="Loading" />}
-        {error ? <Button label="Try again" onPress={load} /> : null}
+        {error ? <Button label="Try again" kind="quiet" onPress={load} /> : null}
       </View>
     );
   }
@@ -296,7 +307,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const isStalled = (line: WorkLine) => ['build', 'check', 'fix', 'ruling'].includes(line.stage) && view.at - line.at >= STALL_HOURS * 3_600_000;
   const moving = open.filter((line) => !isStalled(line));
   const stalled = open.filter(isStalled);
-  // Each bot's colour by its name, the one its robot wears: a line is coloured by the bot on it.
+  // Each bot's face by its name, the one its robot wears: a line carries the face and the colour of the bot on it.
   const faces = new Map(view.bots.map((b) => [b.name, portraitOf(b, p.bots[b.id])]));
   // A card is the bot's that asked it, when it names one: the same faces as a line's, so its colour is one source.
   const cardFace = (item: NeedsYou) => { const bot = item.botId ? crew.bots?.find((b) => b.id === item.botId) : undefined; return bot ? portraitOf(bot, p.bots[bot.id]) : null; };
@@ -320,53 +331,58 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const others = shownCards.filter((c) => !isDecision(c));
   const waiting = waitingCount(cards);
   const calm = !decisions.length;
+  const unreadDecisions = unread.filter(isDecision);
 
   return (
     <ScrollView
       ref={scroller}
-      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 120, paddingHorizontal: 18 }}
+      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 84, paddingHorizontal: 16 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.accent} colors={[t.accent]} progressBackgroundColor={t.card} />}
     >
       <View style={styles.head}>
-        <View style={kit.flex}>
-          {t.plates ? <Sign size={28} accessibilityRole="header">{headline(view.state)}</Sign> : <Txt size={22} weight={700} accessibilityRole="header" style={styles.state}>{headline(view.state)}</Txt>}
-          <Txt size={12} color={t.ink3}>As of {clock(new Date(view.at).toISOString())}</Txt>
-          <ConnectionBadge connection={connection} />
+        <View style={styles.headText}>
+          <Sign size={24} accessibilityRole="header">{headline(view.state)}</Sign>
+          <View style={styles.asOf}>
+            <Txt size={12} color={t.ink3}>As of {clock(new Date(view.at).toISOString())}</Txt>
+            <ConnectionBadge connection={connection} />
+          </View>
         </View>
         <View style={styles.headButtons}>
           <GlassButton icon="chat" label={leadName ? `Talk to ${leadName}` : 'Talk to the crew'} dot={leadUnread} onPress={onTalk} />
-          <GlassButton icon="plus" label="New job" hint={DESCRIBE.icon.newJob} onPress={() => nav.push({ name: 'new' })} />
+          <GlassButton icon="plus" label="New job" kind="primary" hint={DESCRIBE.icon.newJob} onPress={() => nav.push({ name: 'new' })} />
         </View>
       </View>
       {error ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">Showing the last update. {error}</Txt> : null}
       <UpdateOffer />
 
       {/* The owner's other views, one tap from the top: Engram (the notes), Status, and the owner's own pages on screens of their own. */}
-      <View style={styles.views}>
-        <ViewButton icon="sparkle" label="Engram" onPress={() => nav.push({ name: 'engram' })} />
-        <ViewButton icon="check" label="Status" onPress={() => nav.push({ name: 'status' })} />
-        {ownPages.map((page) => <ViewButton key={page.name} icon={isIcon(page.icon) ? page.icon : 'book'} label={page.title} onPress={() => nav.push({ name: 'own', page: page.name, title: page.title })} />)}
-      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.views} style={styles.bleed}>
+        <Shortcut icon="sparkle" label="Engram" hint={DESCRIBE.home.engram} onPress={() => nav.push({ name: 'engram' })} />
+        <Shortcut icon="check" label="Status" onPress={() => nav.push({ name: 'status' })} />
+        {ownPages.map((page) => <Shortcut key={page.name} icon={isIcon(page.icon) ? page.icon : 'book'} label={page.title} onPress={() => nav.push({ name: 'own', page: page.name, title: page.title })} />)}
+      </ScrollView>
 
       {/* The decisions first: five at most, the ones only the owner may answer on top (ui/Digest.tsx). */}
       <DigestCards digest={digest} connection={connection} onOpen={openDigest} onChange={(next) => { setDigest(next); load(); }} />
 
-      <View onLayout={(e) => { needsAt.current = e.nativeEvent.layout.y; }}>
-        <Label style={styles.firstLabel}>{`Needs you (${waiting})`}</Label>
-      </View>
-      {calm ? <Txt color={t.ink2} style={styles.indent}>Nothing right now.</Txt> : null}
-      {traySaid ? <Txt size={14} weight={600} color={t.good} accessibilityLiveRegion="polite">{traySaid}</Txt> : null}
-      <TrayBar connection={connection} items={tray} onChange={(next, words) => { setTray(next); if (words) { setTraySaid(words); load(); } }} />
-      {decisions.some((d) => d.kind === 'question') ? <Button label="Answer several, send once" kind="quiet" icon="check" hint={DESCRIBE.home.several} onPress={() => nav.push({ name: 'tray' })} /> : null}
-      <View style={styles.stack}>
-        {unread.filter(isDecision).length > 1 ? (
+      <View onLayout={(e) => { needsAt.current = e.nativeEvent.layout.y; }} style={styles.needsHead}>
+        <Sign size={17} accessibilityRole="header" accessibilityLabel={`Needs you (${waiting})`}>Needs you</Sign>
+        {waiting ? <Count n={waiting} yours /> : null}
+        <View style={kit.flex} />
+        {unreadDecisions.length > 1 ? (
           <Hinted hint={DESCRIBE.home.markAllRead}>
-            <Pressable accessibilityRole="button" accessibilityHint={DESCRIBE.home.markAllRead} onPress={() => mark(unread.filter(isDecision), { read: true })} style={({ pressed }) => [styles.allRead, pressed && kit.dim]}>
-              <Txt size={13} weight={600} color={t.accentText}>Mark all {unread.filter(isDecision).length} read</Txt>
+            <Pressable accessibilityRole="button" accessibilityHint={DESCRIBE.home.markAllRead} hitSlop={10} onPress={() => mark(unreadDecisions, { read: true })} style={({ pressed }) => pressed && kit.dim}>
+              <Txt size={13} weight={600} color={t.accentText}>Mark all {unreadDecisions.length} read</Txt>
             </Pressable>
           </Hinted>
         ) : null}
+      </View>
+      {calm ? <Txt size={14} color={t.ink2}>Nothing waits for you.</Txt> : null}
+      {traySaid ? <Txt size={14} weight={600} color={t.good} accessibilityLiveRegion="polite">{traySaid}</Txt> : null}
+      <View style={styles.stack}>
+        <TrayBar connection={connection} items={tray} onChange={(next, words) => { setTray(next); if (words) { setTraySaid(words); load(); } }} />
         {decisions.map((item) => <NeedsYouCard key={item.key || `${item.kind}-${item.id}`} item={item} connection={connection} onDone={load} onOpen={openNeed} onMark={(i, change) => mark([i], change)} who={cardFace(item)} />)}
+        {decisions.some((d) => d.kind === 'question') ? <Button label="Answer several, send once" kind="quiet" icon="check" hint={DESCRIBE.home.several} onPress={() => nav.push({ name: 'tray' })} /> : null}
       </View>
 
       {view.trouble.length ? <Label>{`Problems (${view.trouble.length})`}</Label> : null}
@@ -374,14 +390,14 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
         <Group>
           {view.trouble.map((item, index) => {
             const pile = troublePile(item.text);
-            const row = (
-              <View style={[styles.trouble, index < view.trouble.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
-                <View style={[styles.troubleDot, { backgroundColor: item.level === 'bad' ? t.bad : item.level === 'warn' ? t.warn : t.ink3 }]} />
-                <Txt size={14} style={kit.flex} numberOfLines={2}>{item.text}</Txt>
+            const row = (pressed: boolean) => (
+              <View style={[styles.trouble, index < view.trouble.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && { backgroundColor: t.control }]}>
+                <Dot color={item.level === 'bad' ? t.badPaint : item.level === 'warn' ? t.warnPaint : t.greyPaint} />
+                <Txt size={14} color={item.level === 'bad' ? t.bad : t.ink} style={kit.flex} numberOfLines={2}>{item.text}</Txt>
                 {pile ? <Icon name="chevron" size={16} color={t.ink3} /> : null}
               </View>
             );
-            return pile ? <Pressable key={item.text} accessibilityRole="button" onPress={() => nav.push({ name: 'jobs', pile })} style={({ pressed }) => pressed && kit.dim}>{row}</Pressable> : <View key={item.text}>{row}</View>;
+            return pile ? <Pressable key={item.text} accessibilityRole="button" onPress={() => nav.push({ name: 'jobs', pile })}>{({ pressed }) => row(pressed)}</Pressable> : <View key={item.text}>{row(false)}</View>;
           })}
         </Group>
       ) : null}
@@ -393,8 +409,9 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
 
       {archivedCards.length ? (
         <Hinted hint={DESCRIBE.home.archived}>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showArchived }} onPress={() => setShowArchived((v) => !v)} style={({ pressed }) => [styles.allRead, pressed && kit.dim]}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showArchived }} onPress={() => setShowArchived((v) => !v)} style={({ pressed }) => [styles.link, pressed && kit.dim]}>
             <Txt size={13} weight={600} color={t.ink2}>{showArchived ? 'Hide archived' : `Archived (${archivedCards.length})`}</Txt>
+            <Icon name={showArchived ? 'up' : 'down'} size={14} color={t.ink3} />
           </Pressable>
         </Hinted>
       ) : null}
@@ -407,68 +424,71 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
       <Label>Work in hand</Label>
       {/* The piles in one row that scrolls sideways: each opens its jobs. */}
       {view.piles?.length ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.piles} style={styles.pileRow}>
-          {view.piles.map((pile) => (
-            <Pressable key={pile.id} accessibilityRole="button" accessibilityLabel={`${pile.name}: ${pile.count}`} onPress={() => nav.push({ name: 'jobs', pile: pile.id })}
-              style={({ pressed }) => [styles.pile, { backgroundColor: t.card, borderColor: pile.id === 'blocked' && pile.count ? t.bad : t.line, borderRadius: t.r.chip }, pressed && kit.dim]}>
-              <Txt size={18} weight={700} color={pile.id === 'blocked' && pile.count ? t.bad : t.ink}>{pile.count}</Txt>
-              <Txt size={12} color={t.ink2} numberOfLines={1}>{pile.name}</Txt>
-            </Pressable>
-          ))}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.piles} style={styles.bleed}>
+          {view.piles.map((pile) => {
+            const bad = pile.id === 'blocked' && pile.count > 0;
+            return (
+              <Pressable key={pile.id} accessibilityRole="button" accessibilityLabel={`${pile.name}: ${pile.count}`} onPress={() => nav.push({ name: 'jobs', pile: pile.id })}
+                style={({ pressed }) => [cardOf(t), styles.pile, pressed && { backgroundColor: t.control }]}>
+                <Txt size={12} color={t.ink2} numberOfLines={1}>{pile.name}</Txt>
+                <Sign size={24} color={bad ? t.bad : t.ink}>{pile.count}</Sign>
+              </Pressable>
+            );
+          })}
         </ScrollView>
       ) : null}
-      {open.length === 0 ? <Txt color={t.ink2} style={styles.indent}>No open work.</Txt> : null}
-      {working.length || otherNow.length ? <Txt size={12} weight={700} color={t.good} style={styles.groupName}>{`WORKING NOW · ${working.length + otherNow.length}`}</Txt> : null}
+      {open.length === 0 ? <Txt size={14} color={t.ink2}>No open work.</Txt> : null}
+      {working.length || otherNow.length ? <GroupName name="Working now" n={working.length + otherNow.length} paint={t.goodPaint} /> : null}
       <View style={styles.stack}>
         {working.map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} now={nowOf(line)} onOpen={openJob} />)}
         {otherNow.map((r) => (
-          <Pressable key={r.run} accessibilityRole="button" onPress={() => r.job && openJob(r.job)} style={({ pressed }) => [styles.card, { backgroundColor: t.card, borderRadius: t.r.card }, pressed && kit.dim]}>
-            <Txt size={13} weight={700} color={t.ink2} numberOfLines={1}>{r.name}</Txt>
+          <Pressable key={r.run} accessibilityRole="button" onPress={() => r.job && openJob(r.job)} style={({ pressed }) => [cardOf(t), styles.card, { borderLeftColor: t.lineStrong }, pressed && kit.dim]}>
+            <Txt size={13} weight={600} numberOfLines={1}>{r.name}</Txt>
             <NowLine now={r} />
           </Pressable>
         ))}
       </View>
-      {stoppedLines.length ? <Txt size={12} weight={700} color={t.bad} style={styles.groupName}>{`STOPPED · ${stoppedLines.length}`}</Txt> : null}
+      {stoppedLines.length ? <GroupName name="Stopped" n={stoppedLines.length} paint={t.badPaint} /> : null}
       <View style={styles.stack}>
         {stoppedLines.map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} onOpen={openJob} />)}
       </View>
-      {waitingLines.length ? <Txt size={12} weight={700} color={t.ink3} style={styles.groupName}>{`WAITING FOR A BOT · ${waitingLines.length}`}</Txt> : null}
+      {waitingLines.length ? <GroupName name="Waiting for a bot" n={waitingLines.length} paint={t.greyPaint} /> : null}
       <View style={styles.stack}>
         {(allWork ? waitingLines : waitingLines.slice(0, SHOWN_WAITING)).map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} onOpen={openJob} />)}
       </View>
       {waitingLines.length > SHOWN_WAITING && !allWork ? (
-        <Pressable accessibilityRole="button" onPress={() => setAllWork(true)} style={styles.more}>
+        <Pressable accessibilityRole="button" onPress={() => setAllWork(true)} style={({ pressed }) => [styles.more, pressed && kit.dim]}>
           <Txt size={14} weight={600} color={t.accentText}>Show all {waitingLines.length} waiting</Txt>
           <Icon name="chevron" size={16} color={t.accentText} />
         </Pressable>
       ) : null}
       {stalled.length ? (
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showStalled }} onPress={() => setShowStalled((v) => !v)} style={({ pressed }) => [styles.fold, { borderColor: t.line }, pressed && kit.dim]}>
-          <View style={[styles.troubleDot, { backgroundColor: t.warn }]} />
-          <Txt size={14} weight={600} style={kit.flex}>{`${stalled.length} not moving: nothing done for ${STALL_HOURS} hours or more`}</Txt>
-          <Icon name={showStalled ? 'up' : 'down'} size={16} color={t.ink2} />
-        </Pressable>
+        <View style={styles.foldGap}>
+          <Fold open={showStalled} onPress={() => setShowStalled((v) => !v)}>
+            <Dot color={t.warnPaint} />
+            <Txt size={14} weight={600} style={kit.flex}>{`${stalled.length} not moving: nothing done for ${STALL_HOURS} hours or more`}</Txt>
+          </Fold>
+        </View>
       ) : null}
-      {showStalled ? <View style={styles.stack}>{stalled.map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} stalled onOpen={openJob} />)}</View> : null}
+      {showStalled ? <View style={[styles.stack, styles.foldGap]}>{stalled.map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} stalled onOpen={openJob} />)}</View> : null}
       {view.piles?.length ? <Words title="What the piles and dots mean" from={{ ...DESCRIBE.pile, Dots: DESCRIBE.home.dots }} words={[...view.piles.map((pile) => pile.name), ...(open.length ? ['Dots'] : [])]} /> : null}
 
       {/* The crew: the pace, and who works on what. The tree is long, so it waits to be opened. */}
-      <Label>Crew</Label>
       <PcLoadCard connection={connection} />
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showCrew }} onPress={() => setShowCrew((v) => !v)} style={({ pressed }) => [styles.fold, { borderColor: t.line }, pressed && kit.dim]}>
-        <Icon name="people" size={18} color={t.accentText} />
-        <Txt size={14} weight={600} color={t.accentText} style={kit.flex}>{showCrew ? 'Hide the crew map' : 'Show the crew map: who works on what'}</Txt>
-        <Icon name={showCrew ? 'up' : 'down'} size={16} color={t.accentText} />
-      </Pressable>
-      {showCrew ? <CrewTree flow={flow} fallback={view} waiting={waiting} window={flowWindow} onWindow={chooseWindow} onOpenBot={openBot} onOwner={() => scroller.current?.scrollTo({ y: Math.max(0, needsAt.current - 8), animated: true })} /> : null}
+      <Label>Crew</Label>
+      <Fold open={showCrew} onPress={() => setShowCrew((v) => !v)}>
+        <Icon name="people" size={18} color={t.ink2} weight={1.8} />
+        <Txt size={14} weight={600} style={kit.flex}>{showCrew ? 'Hide the crew map' : 'Show the crew map: who works on what'}</Txt>
+      </Fold>
+      {showCrew ? <View style={styles.foldGap}><CrewTree flow={flow} fallback={view} waiting={waiting} window={flowWindow} onWindow={chooseWindow} onOpenBot={openBot} onOwner={() => scroller.current?.scrollTo({ y: Math.max(0, needsAt.current - 8), animated: true })} /></View> : null}
 
       <Label>Projects</Label>
       <Group>
         {view.projects.slice(0, SHOWN_PROJECTS).map((project, index, list) => (
           <Pressable key={project.id} accessibilityRole="button" onPress={() => nav.push({ name: 'project', id: project.id })}
-            style={({ pressed }) => [styles.project, index < list.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }, pressed && kit.dim]}>
-            <View style={kit.flex}>
-              {t.plates ? <Sign size={20}>{project.name}</Sign> : <Txt size={15} weight={600}>{project.name}</Txt>}
+            style={({ pressed }) => [styles.project, index < list.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && { backgroundColor: t.control }]}>
+            <View style={styles.projectText}>
+              <Sign size={17}>{project.name}</Sign>
               <Txt size={13} color={project.blocked ? t.bad : t.ink2}>{projectLine(project)}</Txt>
             </View>
             <Icon name="chevron" size={16} color={t.ink3} />
@@ -477,21 +497,21 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
       </Group>
 
       {view.projects.length > SHOWN_PROJECTS ? (
-        <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'projects' })} style={styles.more}>
+        <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'projects' })} style={({ pressed }) => [styles.more, pressed && kit.dim]}>
           <Txt size={14} weight={600} color={t.accentText}>All {view.projects.length} projects</Txt>
           <Icon name="chevron" size={16} color={t.accentText} />
         </Pressable>
       ) : null}
 
       <Label>Lately</Label>
-      {feed.length === 0 ? <Txt color={t.ink2} style={styles.indent}>Nothing has happened today yet.</Txt> : null}
+      {feed.length === 0 ? <Txt size={14} color={t.ink2}>Nothing has happened today yet.</Txt> : null}
       {feed.length ? (
         <Group>
           {feed.map((item, index) => <FeedRow key={`${item.at}-${index}`} item={item} last={index === feed.length - 1} onOpen={openJob} />)}
         </Group>
       ) : null}
       {view.feed.length > SHOWN_FEED && !allFeed ? (
-        <Pressable accessibilityRole="button" onPress={() => setAllFeed(true)} style={styles.more}>
+        <Pressable accessibilityRole="button" onPress={() => setAllFeed(true)} style={({ pressed }) => [styles.more, pressed && kit.dim]}>
           <Txt size={14} weight={600} color={t.accentText}>Show all {view.feed.length}</Txt>
           <Icon name="chevron" size={16} color={t.accentText} />
         </Pressable>
@@ -502,36 +522,33 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
 
 const styles = StyleSheet.create({
   headButtons: { flexDirection: 'row', gap: 8 },
-  allRead: { alignSelf: 'flex-end', justifyContent: 'center', minHeight: 44, paddingHorizontal: 4 },
   waiting: { alignItems: 'center', flex: 1, gap: 14, justifyContent: 'center', padding: 24 },
   centerText: { textAlign: 'center' },
   head: { alignItems: 'flex-start', flexDirection: 'row', gap: 12 },
-  state: { letterSpacing: -0.3, lineHeight: 28 },
-  firstLabel: { marginTop: 18 },
-  indent: { marginLeft: 4 },
+  headText: { flex: 1, gap: 4, minWidth: 0 },
+  asOf: { alignItems: 'center', columnGap: 12, flexDirection: 'row', flexWrap: 'wrap', rowGap: 2 },
+  bleed: { flexGrow: 0, marginHorizontal: -16 },
+  views: { gap: 8, paddingHorizontal: 16, paddingTop: 14 },
+  needsHead: { alignItems: 'center', flexDirection: 'row', gap: 8, marginBottom: 8, marginLeft: 2, marginTop: 22, minHeight: 24 },
   stack: { gap: 8 },
   shrink: { flexShrink: 1 },
-  trouble: { alignItems: 'center', flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
-  troubleDot: { borderRadius: 4, height: 8, width: 8 },
-  bot: { alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: 64, paddingHorizontal: 12, paddingVertical: 9 },
-  botHead: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
-  card: { borderRadius: 18, gap: 3, padding: 14 },
-  lineHead: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  steps: { flexDirection: 'row', gap: 4, marginTop: 8 },
+  trouble: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 44, paddingHorizontal: 14, paddingVertical: 11 },
+  card: { borderLeftWidth: 3, gap: 3, paddingHorizontal: 14, paddingVertical: 12 },
+  lineHead: { alignItems: 'center', flexDirection: 'row', gap: 8, marginBottom: 3 },
+  steps: { flexDirection: 'row', gap: 4, marginTop: 9 },
   stepBox: { alignItems: 'center', flex: 1, gap: 3 },
-  step: { alignSelf: 'stretch', borderRadius: 3, height: 5 },
-  noBot: { borderRadius: 13, borderStyle: 'dashed', borderWidth: 1, height: 26, width: 26 },
-  stateChip: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 3 },
-  groupName: { letterSpacing: 0.5, marginBottom: 6, marginLeft: 6, marginTop: 10 },
+  step: { alignSelf: 'stretch', borderRadius: 2, height: 4 },
+  noBot: { borderRadius: 6, borderStyle: 'dashed', borderWidth: 1, height: 26, width: 26 },
+  groupName: { alignItems: 'center', flexDirection: 'row', gap: 7, marginBottom: 8, marginLeft: 2, marginTop: 14 },
   project: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 56, paddingHorizontal: 14, paddingVertical: 11 },
+  projectText: { flex: 1, gap: 2, minWidth: 0 },
   feed: { alignItems: 'flex-start', flexDirection: 'row', gap: 8, minHeight: 44, paddingHorizontal: 14, paddingVertical: 11 },
-  dot: { borderRadius: 4, height: 8, marginTop: 6, width: 8 },
-  feedTime: { marginTop: 1, width: 38 },
-  more: { alignItems: 'center', flexDirection: 'row', gap: 4, justifyContent: 'center', minHeight: 48 },
-  fold: { alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 10, minHeight: 48 },
-  pileRow: { marginHorizontal: -18 },
-  piles: { gap: 8, paddingHorizontal: 18 },
-  pile: { borderWidth: StyleSheet.hairlineWidth, gap: 1, minHeight: 56, minWidth: 84, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8 },
-  views: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  viewButton: { alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 8, minHeight: 44, paddingHorizontal: 14 },
+  feedDot: { marginTop: 6 },
+  feedTime: { marginTop: 1, width: 40 },
+  more: { alignItems: 'center', flexDirection: 'row', gap: 4, justifyContent: 'center', minHeight: 44 },
+  link: { alignItems: 'center', alignSelf: 'flex-start', flexDirection: 'row', gap: 6, minHeight: 44, paddingHorizontal: 2 },
+  fold: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 48, paddingHorizontal: 14, paddingVertical: 8 },
+  foldGap: { marginTop: 8 },
+  piles: { gap: 8, paddingBottom: 2, paddingHorizontal: 16 },
+  pile: { gap: 2, minHeight: 60, minWidth: 92, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8 },
 });

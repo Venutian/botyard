@@ -689,10 +689,57 @@ function salesView(month: string, product = '', q = '') {
   };
 }
 
+// ── launch and tracks: enough to draw both screens ───────────────────────────────────
+
+const cell = (state: string, tone: 'ok' | 'go' | 'look' | 'bad' | 'wait', how: 'read' | 'told' | 'none', detail = '', next = '') => ({ state, tone, how, version: '', detail, waits: '', next, checkedAt: Date.now() - 40 * 60_000 });
+const launchSample = {
+  channels: [{ id: 'play', name: 'Google Play' }, { id: 'web', name: 'Website' }],
+  all: [{ id: 'play', name: 'Google Play' }, { id: 'web', name: 'Website' }, { id: 'itch', name: 'itch.io' }],
+  fields: { itch: { page: { label: 'Page address', hint: 'studio.itch.io/lighthouse' } } },
+  checkedAt: Date.now() - 40 * 60_000, stale: false, planFound: true, planFile: 'launch.json',
+  rows: [
+    {
+      name: 'Lighthouse', project: 'Lighthouse', kind: 'app', note: 'The tide and timetable app.', first: true, canRelease: true, release: null, releaseTo: ['play'],
+      cells: { play: cell('In testing', 'look', 'read', 'Version 1.4 is in the closed test.', 'Send it for review'), web: cell('Live', 'ok', 'read') },
+      plan: [{ id: 'play', name: 'Google Play', ids: {}, problem: null }, { id: 'web', name: 'Website', ids: {}, problem: null }],
+      next: { channel: 'play', text: 'send version 1.4 for review', waits: 'you' },
+      readiness: [
+        { group: 'Build', text: 'The release build passes its checks', state: 'pass', detail: '' },
+        { group: 'Listing', text: 'Store text in English', state: 'pass', detail: '' },
+        { group: 'Listing', text: 'Eight screenshots', state: 'fail', detail: 'Six of eight are made.' },
+        { group: 'You', text: 'Your yes to send it for review', state: 'yours', detail: '' },
+      ],
+      history: [{ at: Date.now() - 26 * 3600_000, channel: 'play', from: 'Draft', to: 'In testing', how: 'read' }],
+    },
+    {
+      name: 'Harbour', project: 'Harbour', kind: 'site', note: '', first: false, canRelease: false, release: null, releaseTo: [],
+      cells: { play: null, web: cell('Not known', 'wait', 'none') },
+      plan: [{ id: 'web', name: 'Website', ids: {}, problem: null }],
+      next: null, readiness: [], history: [],
+    },
+  ],
+};
+
+const trackStep = (id: string, kind: 'bot' | 'script' | 'gate', title: string) => ({ id, kind, title, needs: [], leaves: [] });
+const tracksSample = {
+  tracks: [{
+    id: 't1', key: 'build', title: 'Build, check, land', description: 'A bot builds, a script runs the tests, another bot checks, you say yes, it lands in main.', version: 3, builtIn: true, delivers: 'main',
+    steps: [trackStep('build', 'bot', 'Build'), trackStep('tests', 'script', 'Run the tests'), trackStep('check', 'bot', 'Check'), trackStep('yes', 'gate', 'Your yes'), trackStep('land', 'script', 'Land in main')],
+    lines: [{ from: 'build', to: 'tests', on: 'pass' }, { from: 'tests', to: 'check', on: 'pass' }, { from: 'check', to: 'yes', on: 'pass' }, { from: 'yes', to: 'land', on: 'pass' }, { from: 'check', to: 'build', on: 'fail', rounds: 3 }],
+  }],
+  requests: [
+    { id: 'r1', job: 'LH-30', jobId: 'j4', title: 'Lighthouse timetable readability', track: 'build', status: 'waiting', state: 'Waits for you', at: 'Your yes', tripId: '', tripStatus: 'waiting', waitsForOwner: true, reason: '', costUsd: 0.4, cost: '$0.40', updatedAt: minutes(12) },
+    { id: 'r2', job: 'LH-31', jobId: 'j1', title: 'Fix the Lighthouse map loading crash', track: 'build', status: 'working', state: 'Building', at: 'Build', tripId: '', tripStatus: 'working', waitsForOwner: false, reason: '', costUsd: 0.1, cost: '$0.10', updatedAt: minutes(3) },
+    { id: 'r3', job: 'LH-28', jobId: 'j3', title: 'Jetty onboarding copy', track: 'build', status: 'working', state: 'Blocked', at: 'Check', tripId: '', tripStatus: 'stuck', waitsForOwner: false, reason: 'The check failed three times.', costUsd: 0.9, cost: '$0.90', updatedAt: minutes(31) },
+  ],
+};
+
 export function sample(path: string, method: string, _body?: unknown) {
   const [route] = path.split('?');
   const shaped = shaping(route, method, (_body ?? {}) as Record<string, any>);
   if (shaped !== undefined) return shaped;
+  if (route === '/launch') return launchSample;
+  if (route === '/tracks') return tracksSample;
   if (route === '/marks/sources') return reviewSample;
   if (route === '/digest') return { cards: [], applied: [], waiting: 0, must: 0, folded: 0, more: 0, notes: '', at: new Date().toISOString() };
   if (route === '/tray' && method === 'GET') return { items: [] };

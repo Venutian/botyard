@@ -3,7 +3,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { Bot, botAction, Connection, getBot } from '../api';
 import { Crew, leadOf, Nav } from '../crew';
 import { BotBadge } from '../mascot/BotBadge';
@@ -11,13 +10,12 @@ import { BotState, portraitOf, STATE_WORDS, SUIT_COLOURS } from '../mascot/look'
 import { useLook, WallpaperId, WALLPAPERS } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { BOT_WORDS, DESCRIBE } from '../ui/describe';
-import { Button, Chips, ColorPicker, Field, GlassButton, Group, Label, Row, Segmented, Toggle, Txt, useTap, Words } from '../ui/kit';
+import { Button, Chips, ColorPicker, Field, Group, Label, Row, Segmented, Toggle, Txt, useTap, Words } from '../ui/kit';
 import { WALLPAPER_NAMES } from '../ui/Wallpaper';
 import { CAN_TALK } from '../voice';
-import { ago, Line, tokens, useLoad } from '../ui/page';
+import { ago, Line, PageHead, Tag, tokens, useLoad } from '../ui/page';
 import { engineLine, RunLine, stateTone, wasteWords } from './Crew';
 
-const STAGE = 230;
 const SHOWN = 46;
 /** The states a badge can show, in the order work moves through them. */
 const STATES: BotState[] = ['free', 'working', 'waiting', 'blocked', 'off'];
@@ -78,29 +76,11 @@ export function BotScreen({ botId, connection, crew, nav }: { botId: string; con
   };
 
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
-      <View style={[styles.stage, { height: STAGE + insets.top }]}>
-        <Svg pointerEvents="none" width="100%" height="100%" style={StyleSheet.absoluteFill}>
-          <Defs>
-            <RadialGradient id="glow" cx="50%" cy="60%" r="62%">
-              <Stop offset="0" stopColor={who.colour} stopOpacity={0.5} />
-              <Stop offset="1" stopColor={who.colour} stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Rect width="100%" height="100%" fill="url(#glow)" />
-        </Svg>
-        <View style={[styles.stageBar, { top: insets.top + 8 }]}>
-          <GlassButton icon="back" label="Back" onPress={nav.back} />
-        </View>
-        <View style={{ marginTop: insets.top + 34 }}>
-          <BotBadge who={who} size={130} />
-        </View>
-        <Txt size={24} weight={700} accessibilityRole="header" style={styles.stageName}>{who.name}</Txt>
-        <Txt size={14} color={t.ink2} numberOfLines={1}>{bot.title}</Txt>
-      </View>
-
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + 32, paddingTop: insets.top + 8 }}>
       <View style={styles.page}>
-        {chats ? <Button label={`Chat with ${who.name}`} onPress={() => nav.replace({ name: 'chat', botId })} /> : null}
+        {/* Who it is: its name and what it does, with its face. */}
+        <PageHead title={who.name} note={bot.title || undefined} onBack={nav.back} right={<BotBadge who={who} size={56} />} />
+        {chats ? <View style={styles.chat}><Button label={`Chat with ${who.name}`} icon="chat" onPress={() => nav.replace({ name: 'chat', botId })} /></View> : null}
 
         <Label>Now</Label>
         {page.error && !info ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">{page.error}</Txt> : null}
@@ -109,7 +89,7 @@ export function BotScreen({ botId, connection, crew, nav }: { botId: string; con
           {info ? (
             <>
               <Row title={info.state} detail={info.restingWhy || (info.job ? `On ${info.job.ref} ${info.job.title}` : info.status === 'error' ? 'Its last run stopped on an error' : undefined)}
-                right={<Txt size={12} weight={700} color={stateTone(info.status, t)}>{info.resting ? 'Resting' : ''}</Txt>}
+                right={info.resting ? <Tag text="Resting" color={stateTone(info.status, t)} /> : undefined}
                 onPress={info.job ? () => nav.push({ name: 'job', id: info.job!.id }) : undefined} />
               <Row title={`Thinks on ${engineLine(info).what}`} detail={engineLine(info).why || undefined} />
               <Row title={`${tokens(info.today.tokens)} tokens today, ${tokens(info.week.tokens)} this week`} detail={`${info.week.runs} runs this week${info.reportsTo ? `. Reports to ${info.reportsTo}` : ''}`} />
@@ -170,7 +150,7 @@ export function BotScreen({ botId, connection, crew, nav }: { botId: string; con
               <Row title="Fit" last>
                 <Segmented<'plate' | 'round'>
                   value={look.frame ?? 'plate'}
-                  options={[{ id: 'plate', name: 'Plate' }, { id: 'round', name: 'Round' }]}
+                  options={[{ id: 'plate', name: 'Square' }, { id: 'round', name: 'Round' }]}
                   onChange={(frame) => set({ frame })}
                 />
                 <Button label="Remove photo" kind="danger" hint="Goes back to the drawing of the bot" onPress={() => updateBot(botId, { photo: undefined })} />
@@ -202,10 +182,8 @@ export function BotScreen({ botId, connection, crew, nav }: { botId: string; con
 }
 
 const styles = StyleSheet.create({
-  stage: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  stageBar: { left: 14, position: 'absolute' },
-  stageName: { marginTop: 4 },
-  page: { paddingHorizontal: 16, paddingTop: 10 },
+  page: { paddingHorizontal: 16 },
+  chat: { marginTop: 6 },
   states: { flexDirection: 'row', justifyContent: 'space-evenly', paddingHorizontal: 6, paddingVertical: 12 },
   state: { alignItems: 'center', gap: 5 },
   stack: { gap: 10 },

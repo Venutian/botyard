@@ -30,16 +30,16 @@ export function TrackDrawing({ steps, lines, states = {}, current = '', title }:
         const b = index.get(line.to);
         if (a === undefined || b === undefined) return null;
         const fail = line.on === 'fail';
-        if (b === a + 1 && !fail) return <Path key={n} d={`M${W / 2} ${y(a) + H} V${y(b) - 3}`} stroke={t.ink3} strokeWidth={1.6} fill="none" markerEnd="url(#tk-a)" />;
+        if (b === a + 1 && !fail) return <Path key={n} d={`M${W / 2} ${y(a) + H} V${y(b) - 3}`} stroke={t.ink3} strokeWidth={1.4} fill="none" markerEnd="url(#tk-a)" />;
         if (b > a) {
           const x = x1 + 12 + (right++ % 4) * 11;
-          return <Path key={n} d={`M${x1} ${y(a) + H * 0.62} H${x} V${y(b) + H * 0.38} H${x1 + 3}`} stroke={fail ? t.warn : t.ink3} strokeWidth={1.6} fill="none" markerEnd="url(#tk-a)" />;
+          return <Path key={n} d={`M${x1} ${y(a) + H * 0.62} H${x} V${y(b) + H * 0.38} H${x1 + 3}`} stroke={fail ? t.warn : t.ink3} strokeWidth={1.4} fill="none" markerEnd="url(#tk-a)" />;
         }
         const x = x0 - 12 - (left++ % 4) * 11;
         return (
           <G key={n}>
-            <Path d={`M${x0} ${y(a) + H * 0.62} H${x} V${y(b) + H * 0.38} H${x0 - 3}`} stroke={t.bad} strokeWidth={1.6} strokeDasharray="4 3" fill="none" markerEnd="url(#tk-b)" />
-            {line.rounds ? <SvgText x={x - 4} y={(y(a) + y(b) + H) / 2} fill={t.bad} fontSize={12} fontWeight="700" textAnchor="end">{`×${line.rounds}`}</SvgText> : null}
+            <Path d={`M${x0} ${y(a) + H * 0.62} H${x} V${y(b) + H * 0.38} H${x0 - 3}`} stroke={t.bad} strokeWidth={1.4} strokeDasharray="4 3" fill="none" markerEnd="url(#tk-b)" />
+            {line.rounds ? <SvgText x={x - 4} y={(y(a) + y(b) + H) / 2} fill={t.bad} fontSize={12} fontWeight="600" textAnchor="end">{`×${line.rounds}`}</SvgText> : null}
           </G>
         );
       })}
@@ -48,7 +48,7 @@ export function TrackDrawing({ steps, lines, states = {}, current = '', title }:
         const name = s.title || s.id;
         return (
           <G key={s.id}>
-            <Rect x={x0} y={y(i)} width={x1 - x0} height={H} rx={9} fill={s.kind === 'script' ? t.panel : t.card} stroke={edge(state, s.id)} strokeWidth={s.id === current ? 3 : state ? 2 : 1.5} strokeDasharray={s.kind === 'gate' ? '5 3' : undefined} />
+            <Rect x={x0} y={y(i)} width={x1 - x0} height={H} rx={8} fill={s.kind === 'script' ? t.control : t.card} stroke={edge(state, s.id)} strokeWidth={s.id === current ? 2 : state ? 1.5 : 1} strokeDasharray={s.kind === 'gate' ? '5 3' : undefined} />
             <SvgText x={x0 + 12} y={y(i) + 17} fill={t.ink3} fontSize={12}>{`${KIND[s.kind] || s.kind}${s.ruling ? ', ruling' : ''}`}</SvgText>
             <SvgText x={x0 + 12} y={y(i) + 35} fill={state === 'not-started' ? t.ink3 : t.ink} fontSize={14} fontWeight="600">{name.length > 30 ? `${name.slice(0, 29)}…` : name}</SvgText>
           </G>

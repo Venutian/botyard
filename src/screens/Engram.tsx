@@ -6,8 +6,8 @@ import { Brain, BrainNote, Connection, getBrain, getBrainNote } from '../api';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { DESCRIBE } from '../ui/describe';
-import { Chips, Field, Label, Txt, Words } from '../ui/kit';
-import { Line, Page, Tag, useLoad } from '../ui/page';
+import { cardOf, Chips, Field, Group, Label, Txt, Words } from '../ui/kit';
+import { Line, None, Page, Tag, useLoad } from '../ui/page';
 import { Markdown } from '../ui/Markdown';
 
 /**
@@ -22,7 +22,7 @@ const DAY = 86400000;
 const dayOf = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
 const said = (iso: string) => { const d = new Date(dayOf(iso)); return `${d.getUTCDate()} ${SHORT[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
 const KIND: Record<BrainNote['kind'], string> = { decision: 'Decision', preference: 'Preference', fact: 'Fact', inbox: 'Inbox note', note: 'Note' };
-/** The same inks as the PC view, by day and by night: at least 3:1 on the plates. */
+/** The same inks as the PC view, by day and by night: at least 3:1 on a card. */
 const DAY_INKS = ['#1f5fbf', '#0b7a63', '#7a3fd1', '#b0461a', '#a3127a', '#4a7512', '#8a6000', '#b8261b', '#20698c', '#6b5838'];
 const NIGHT_INKS = ['#7fb2ff', '#4fd1bd', '#c3a3ff', '#ff9f6b', '#ff7ad9', '#a8dc5a', '#ffd166', '#ff8a80', '#7fd3f0', '#d9c29a'];
 
@@ -144,7 +144,7 @@ export function EngramScreen({ connection, nav }: { connection: Connection; nav:
   }
   return (
     <Page title="Engram" note={brain ? `${brain.notes.length} notes, ${said(brain.from)} to ${said(brain.to)}. Read-only: edit notes in their files.` : undefined} onBack={nav.back} onRefresh={load} error={error} loading={!data && !error}>
-      {data && !data.on ? <Txt color={t.ink2}>{data.why} Set the notes folder on the PC, in the Engram view.</Txt> : null}
+      {data && !data.on ? <None>{data.why} Set the notes folder on the PC, in the Engram view.</None> : null}
       {brain ? (
         <>
           <BrainField brain={brain} chosenArea={area} onArea={setArea} onNote={(id) => nav.push({ name: 'engramNote', id })} />
@@ -152,10 +152,11 @@ export function EngramScreen({ connection, nav }: { connection: Connection; nav:
           <Chips value={area} options={[{ id: '', name: 'All areas' }, ...brain.areas.map((a) => ({ id: a.id, name: `${a.name} ${a.count}` }))]} onChange={setArea} />
           <Txt size={13} color={t.ink2}>{DESCRIBE.brain.area}</Txt>
           <Words from={DESCRIBE.engram} words={[...(brain.notes.some((n) => n.status === 'superseded') ? ['Replaced'] : []), ...(brain.notes.some((n) => n.imported) ? ['To review'] : [])]} />
-          {months.length === 0 ? <Txt color={t.ink2}>No note matches.</Txt> : null}
+          {months.length === 0 ? <None>No note matches.</None> : null}
           {months.map((m) => (
             <View key={m.name}>
               <Label>{m.name}</Label>
+              <Group>
               {m.notes.map((n, i) => (
                 <Line
                   key={n.id}
@@ -169,6 +170,7 @@ export function EngramScreen({ connection, nav }: { connection: Connection; nav:
                   last={i === m.notes.length - 1}
                 />
               ))}
+              </Group>
             </View>
           ))}
         </>
@@ -188,7 +190,7 @@ export function EngramNoteScreen({ id, connection, nav }: { id: string; connecti
   const list = (label: string, ids: string[]) => ids.length ? (
     <View>
       <Label>{label}</Label>
-      {ids.map((x, i) => <Line key={x} title={title(x)} onPress={() => nav.push({ name: 'engramNote', id: x })} last={i === ids.length - 1} />)}
+      <Group>{ids.map((x, i) => <Line key={x} title={title(x)} onPress={() => nav.push({ name: 'engramNote', id: x })} last={i === ids.length - 1} />)}</Group>
     </View>
   ) : null;
   // [[links]] read as the note's title; the links are listed below as buttons.
@@ -198,7 +200,7 @@ export function EngramNoteScreen({ id, connection, nav }: { id: string; connecti
       {n ? (
         <>
           {list('Replaced by', n.supersededBy)}
-          <View style={[styles.text, { backgroundColor: t.card, borderColor: t.line }]}><Markdown text={text} ink={t.ink} size={15} /></View>
+          <View style={[cardOf(t), styles.text]}><Markdown text={text} ink={t.ink} size={15} /></View>
           {list('Replaces', n.supersedes)}
           {list('Links to', n.links)}
           {list('Named by', backs)}
@@ -212,5 +214,5 @@ export function EngramNoteScreen({ id, connection, nav }: { id: string; connecti
 const styles = StyleSheet.create({
   field: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: VOID },
   lobe: { position: 'absolute', width: 80, alignItems: 'center', paddingVertical: 2, borderWidth: 1, borderRadius: 999, backgroundColor: 'rgba(2,3,9,0.72)' },
-  text: { padding: 14, borderRadius: 10, borderWidth: 1 },
+  text: { padding: 14 },
 });

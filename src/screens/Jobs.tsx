@@ -10,7 +10,7 @@ import { tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
 import { Chips, Group, plainField, Txt, Words } from '../ui/kit';
-import { ago, Line, More, Page, Tag } from '../ui/page';
+import { ago, Line, More, None, Page, Tag } from '../ui/page';
 
 const ALL = '';
 /** The piles before the door has said how many each holds. */
@@ -22,10 +22,10 @@ const PILES: { id: JobPile; name: string }[] = [
 export const pileName = (p: { name: string; count?: number }) => (typeof p.count === 'number' ? `${p.name}  ${p.count}` : p.name);
 const SEARCH_WAIT_MS = 350;
 
-/** One job: whose it is in colour, on the edge and in the face beside the title, and its state in the tag. */
+/** One job: whose it is as a rule of the bot's colour down the side and its face beside the title, and its state in the tag. */
 export function JobLine({ job, who, last, onOpen }: { job: JobListRow; who?: Portrait | null; last?: boolean; onOpen: () => void }) {
   const { t } = useLook();
-  const tone = job.status === 'blocked' ? t.bad : job.status === 'in_review' ? t.warn : job.status === 'in_progress' ? t.accentText : t.ink3;
+  const tone = job.status === 'blocked' ? t.bad : job.status === 'in_review' ? t.info : job.status === 'in_progress' ? t.good : t.ink3;
   // The bot's colour, kept far enough from the row for the edge to read; a job nobody is on stays plain.
   const edge = who ? readable(who.colour, [t.card, t.app], 3, t.ink) : undefined;
   return (
@@ -103,16 +103,16 @@ export function JobsScreen({ connection, nav, project: firstProject, bot: firstB
   const faces = useMemo(() => new Map(names.bots.map((b) => [b.name, portraitOf(b)])), [names.bots]);
   return (
     <Page title="Jobs" onBack={nav.back} onRefresh={load} error={error} loading={!jobs}>
-      <View style={[styles.search, { backgroundColor: t.card, borderColor: t.edge, borderWidth: StyleSheet.hairlineWidth }]}>
-        <Icon name="search" size={18} color={t.ink2} />
+      <View style={[styles.search, { backgroundColor: t.card, borderColor: t.edge, borderRadius: t.r.field }]}>
+        <Icon name="search" size={17} color={t.ink3} />
         <TextInput value={words} onChangeText={setWords} placeholder="Search every job" accessibilityLabel="Search every job" placeholderTextColor={t.ink3} autoCorrect={false} returnKeyType="search" style={[styles.input, font(400), plainField, { color: t.ink }]} />
         {words ? <Pressable accessibilityRole="button" accessibilityLabel="Clear the search" accessibilityHint={DESCRIBE.icon.clearSearch} hitSlop={8} onPress={() => setWords('')} style={styles.clear}><Icon name="close" size={16} color={t.ink2} /></Pressable> : null}
       </View>
       <Chips<JobPile> value={pile} options={[...(piles.length ? piles : PILES).map((p) => ({ id: p.id, name: pileName(p) })), { id: 'all', name: 'All' }]} onChange={setPile}
         hints={Object.fromEntries([...(piles.length ? piles : PILES), { id: 'all', name: 'All' }].filter((p) => (DESCRIBE.pile as Record<string, string>)[p.name]).map((p) => [p.id, (DESCRIBE.pile as Record<string, string>)[p.name]]))} />
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: filters }} onPress={() => setFilters(!filters)} style={styles.filters}>
-        <Txt size={14} weight={600} color={t.accentText}>{filters ? 'Hide filters' : narrowed ? `Filtered: ${narrowed}` : 'Filter by project or bot'}</Txt>
-        <Icon name={filters ? 'up' : 'down'} size={16} color={t.accentText} />
+        <Txt size={13} weight={600} color={t.accentText}>{filters ? 'Hide filters' : narrowed ? `Filtered: ${narrowed}` : 'Filter by project or bot'}</Txt>
+        <Icon name={filters ? 'up' : 'down'} size={14} color={t.accentText} />
       </Pressable>
       {filters ? (
         <>
@@ -120,7 +120,7 @@ export function JobsScreen({ connection, nav, project: firstProject, bot: firstB
           <Chips value={bot} options={[{ id: ALL, name: 'Every bot' }, ...names.bots]} onChange={setBot} />
         </>
       ) : null}
-      {jobs && !jobs.length ? <Txt color={t.ink2}>{q ? 'No job matches that search.' : 'No jobs here.'}</Txt> : null}
+      {jobs && !jobs.length ? <None>{q ? 'No job matches that search.' : 'No jobs here.'}</None> : null}
       {jobs?.length ? <Words words={jobs.map((j) => j.state)} /> : null}
       {jobs?.length ? (
         <Group>
@@ -133,8 +133,8 @@ export function JobsScreen({ connection, nav, project: firstProject, bot: firstB
 }
 
 const styles = StyleSheet.create({
-  search: { alignItems: 'center', borderRadius: 14, flexDirection: 'row', gap: 8, minHeight: 44, paddingHorizontal: 12 },
-  input: { flex: 1, fontSize: 16, minHeight: 44, paddingVertical: 8 },
-  filters: { alignItems: 'center', flexDirection: 'row', gap: 4, minHeight: 44 },
+  search: { alignItems: 'center', borderWidth: 1, flexDirection: 'row', gap: 8, minHeight: 44, paddingHorizontal: 12 },
+  input: { flex: 1, fontSize: 15, minHeight: 42, paddingVertical: 8 },
+  filters: { alignItems: 'center', alignSelf: 'flex-start', flexDirection: 'row', gap: 4, minHeight: 36 },
   clear: { padding: 6 },
 });
