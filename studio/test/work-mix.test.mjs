@@ -106,6 +106,12 @@ test('the guard refuses the crew\'s upkeep past its share, but never project wor
     createJob(store, 'co', { title: 'Ruling: allow the merge?' }, { now: NOW + 12 * MIN, ...bot })
     createJob(store, 'co', { title: 'Land NGE-6918' }, { now: NOW + 12 * MIN, ...bot })
     assert.throws(() => createJob(store, 'co', { title: 'Improve: another note' }, { now: NOW + 12 * MIN, ...bot }), (err) => err.status === 429)
+    // Work that finishes what was built passes too (9 Dec 2026: the lead bot's landings and the fix rounds of crew fixes were refused):
+    // a fix round, a landing titled the owner's way, and a new job that goes on from a built commit.
+    createJob(store, 'co', { title: 'Fix 2 of Crew watch fix: refusals, 2026-12-09' }, { now: NOW + 12 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Crew: the sandbox watch fix lands in main' }, { now: NOW + 12 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Crew watch fix: refusals, next try', baseRef: '4c57c0a5' }, { now: NOW + 12 * MIN, ...bot })
+    assert.throws(() => createJob(store, 'co', { title: 'Crew watch fix: refusals, a new one' }, { now: NOW + 12 * MIN, ...bot }), (err) => err.status === 429, 'new upkeep is still held')
     // A check of project work is project work.
     createJob(store, 'co', { title: 'Check LH-1: Lamp: part 0' }, { now: NOW + 13 * MIN, ...bot })
   } finally { setMixSettings(null) }

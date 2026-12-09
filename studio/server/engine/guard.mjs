@@ -5,7 +5,7 @@
  */
 import { Refused, createCard, createJob, note } from './write.mjs'
 import { careIn, parseCare, withCare } from '../lib/goal.mjs'
-import { kindOf, mixSettings, refusable, workKey } from '../lib/work-mix.mjs'
+import { continuesBuild, kindOf, mixSettings, refusable, workKey } from '../lib/work-mix.mjs'
 
 /** The limits, per creator and per hour. */
 export const GUARD = { jobsPerHour: 20, runsPerHour: 30 }
@@ -176,6 +176,8 @@ export function mixRefusal(store, body, who, now, settings = settingsNow(now)) {
         + 'it is not opened again. Find why it does not finish, and fix that instead.'
     }
   }
+  // Work that goes on from a build (a fix round, a landing, a next try) finishes what was built: no share holds it back.
+  if (continuesBuild(body)) return ''
   if (mine === 'hunt' && settings.huntPerDay > 0) {
     const day = iso(now - 86_400_000)
     const today = rows.filter((r) => r.createdAt >= day && kind(r) === 'hunt').length

@@ -36,9 +36,12 @@ const UPKEEP = [
 const REF = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/
 /** Steps that only carry another job's work: they take the kind of the job they name. */
 const CARRIES = /^\s*(Check|Fix \d+ of|Review|Rule on landing|Ruling|Unblock|Decide next step|Answer a bot|Land)\b/i
-/** Kinds that are never refused: the steps that put finished work into main, the checks of a named job and the rulings
- * that finish work already built (the owner, 9 Dec 2026), and the plan that opens the projects' work. New upkeep is still held. */
-const NEVER_REFUSED = /^\s*(Rule on landing|Unblock|Land\b|Decide next step|Plan:|Ruling\b|Check\s+[A-Z][A-Z0-9]{1,9}-\d+)/i
+/** Kinds that are never refused: the steps that put finished work into main, the checks of a named job, its fix rounds and
+ * the rulings that finish work already built (the owner, 9 Dec 2026), and the plan that opens the projects' work. New upkeep
+ * is still held. */
+const NEVER_REFUSED = /^\s*(Rule on landing|Unblock|Land\b|Decide next step|Plan:|Ruling\b|Check\s+[A-Z][A-Z0-9]{1,9}-\d+|Fix \d+ of\b)/i
+/** A landing titled the owner's way ("Crew: the watch fix lands in main") is a landing all the same (9 Dec 2026: the lead bot's were refused). */
+const LANDS = /\b(lands?|landed|landing)\s+(in|into|on)\s+main\b/i
 
 const patterns = (list) => (Array.isArray(list) ? list : []).flatMap((p) => { try { return [new RegExp(String(p), 'i')] } catch { return [] } })
 
@@ -84,7 +87,14 @@ export function kindOf(job, { lookup = () => null, parent = () => null, settings
 }
 
 /** True when a job of this title may be refused by the mix (the landing steps and critical work never are). */
-export const refusable = ({ title = '', priority = '' } = {}) => priority !== 'critical' && !NEVER_REFUSED.test(title)
+export const refusable = ({ title = '', priority = '' } = {}) => priority !== 'critical' && !NEVER_REFUSED.test(title) && !LANDS.test(title)
+
+/**
+ * True for a new job that goes on from work already built: it names a commit or branch to start from (a fix round, a
+ * landing, the next try at a failed check). It finishes work instead of opening new work, so the upkeep share does not
+ * hold it back (the owner, 9 Dec 2026: finishing and landing come first), though the repeat limit still does.
+ */
+export const continuesBuild = (body = {}) => Boolean(body.baseRef || body.executionWorkspaceSettings?.workspaceStrategy?.baseRef || body.startFrom)
 
 /** The same work, whatever day, time, round or job number it carries: what the repeat limit counts. */
 export function workKey(title) {
