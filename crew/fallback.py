@@ -506,10 +506,37 @@ def lanes_of(agents, spec_name, lanes):
     return {ai: by_name[crew_set.lane_name(spec_name, ai)] for ai in lanes if crew_set.lane_name(spec_name, ai) in by_name}
 
 
+# A check job: the review script's "Check NGE-1: ..." and a track's check step, "<the work> · Check" or "· Check (round 2)".
+CHECK_STEP = re.compile(r' · Check( \(round \d+\))?$')
+
+
+def is_check(title):
+    title = title or ''
+    return title.startswith('Check ') or bool(CHECK_STEP.search(title))
+
+
+def failed_at(call, job):
+    """When the job's newest run failed (epoch seconds), else None: a run that succeeded, or none at all, is not a
+    check waiting for another AI."""
+    try:
+        runs = call('GET', f"/issues/{job['id']}/runs") or []
+    except (urllib.error.URLError, ValueError):
+        return None
+    newest = max(runs, key=lambda r: r.get('createdAt') or '', default=None)
+    if not newest or newest.get('status') != 'failed':
+        return None
+    stamp = newest.get('finishedAt') or newest.get('createdAt') or ''
+    try:
+        return datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return None
+
+
 def route_checks(call=call, now=None):
     """Checks that wait for the checker are moved down the order: a check on a free model that is busy or resting, or one
     that has waited CHECK_WAIT, goes to the first lane that answers, and a check that is waiting on a lane that is out
-    moves on. Only a check with no live run is touched. Returns the moves, as text."""
+    moves on. A check waits when it has not started, or when its newest run failed. Only a check with no live run is
+    touched. Returns the moves, as text."""
     now = now or time.time()
     bots = setup()
     files = bots.crew()
@@ -538,11 +565,21 @@ def route_checks(call=call, now=None):
     project_names = {p['id']: p['name'] for p in rows if isinstance(p, dict)} if isinstance(rows, list) else {}
     moves = []
     for agent_id, now_on in ours.items():
-        for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent_id}&status=todo"):
-            if job.get('executionRunId') or not (job.get('title') or '').startswith('Check '):
+        waiting = [(job, None) for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent_id}&status=todo")]
+        # A check whose run started and then failed is in progress with no run: it waits for an AI as much as one that
+        # never started, and was woken on the same failing free models for hours (9 Dec 2026, four checks, while Codex
+        # had 90% of its week left).
+        for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent_id}&status=in_progress") or []:
+            if not job.get('executionRunId') and is_check(job.get('title')):
+                failed = failed_at(call, job)
+                if failed:
+                    waiting.append((job, failed))
+        for job, failed in waiting:
+            if job.get('executionRunId') or not is_check(job.get('title')):
                 continue
             made = datetime.fromisoformat((job.get('updatedAt') or job['createdAt']).replace('Z', '+00:00')).timestamp()
-            waited = now - made
+            # A run that failed on this AI has had its wait: the check moves down the order now, not after CHECK_WAIT more.
+            waited = max(now - made, CHECK_WAIT) if failed else now - made
             text = job.get('description') or ''
             built_by = (MARK_BUILT_BY.findall(text) or [None])[0]
             built_on = (re.findall(r'built-on: (\S+) -->', text) or [None])[0]

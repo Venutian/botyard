@@ -238,6 +238,7 @@ class Routing(Lanes):
         self.agents = [{'id': 'a-checker', 'name': 'Checker'}, {'id': 'a-codex', 'name': 'Checker on Codex'},
                        {'id': 'a-gemini', 'name': 'Checker on Gemini'}, {'id': 'a-claude', 'name': 'Checker on Claude'}]
         self.jobs = {'a-checker': [], 'a-codex': [], 'a-gemini': [], 'a-claude': []}
+        self.runs = {}
         self.sent = []
 
     def tearDown(self):
@@ -252,7 +253,10 @@ class Routing(Lanes):
         if path.endswith('/projects'):
             return [{'id': 'p-hidden', 'name': 'Hidden Project'}, {'id': 'p-open', 'name': 'Open Project'}]
         if '/issues?assigneeAgentId=' in path:
-            return self.jobs[path.split('assigneeAgentId=')[1].split('&')[0]]
+            status = path.split('status=')[1] if 'status=' in path else 'todo'
+            return [j for j in self.jobs[path.split('assigneeAgentId=')[1].split('&')[0]] if j.get('status', 'todo') == status]
+        if path.endswith('/runs'):
+            return self.runs.get(path.split('/')[2], [])
         return {}
 
     def job(self, text='', title='Check TST-1: x'):
@@ -283,6 +287,33 @@ class Routing(Lanes):
     def test_a_free_only_check_never_leaves_free_models(self):
         self.jobs['a-checker'] = [self.job('<!-- check-engines: free -->')]
         self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
+
+    def test_a_check_whose_run_failed_moves_at_once_though_it_is_in_progress(self):
+        # 9 Dec 2026: four checks sat in progress, woken again and again on free models that failed, never routed.
+        self.rested = {}     # a free model "answers", but its run failed: the check has had its wait
+        fresh = '2026-11-18T10:39:50Z'   # ten seconds before `now`
+        self.jobs['a-checker'] = [{**self.job(), 'status': 'in_progress', 'updatedAt': fresh}]
+        self.runs['j1'] = [{'status': 'succeeded', 'createdAt': '2026-11-18T09:00:00Z'},
+                           {'status': 'failed', 'createdAt': '2026-11-18T10:39:00Z', 'finishedAt': fresh}]
+        moves = fb.route_checks(self.call, now=1795000000)
+        self.assertEqual(len(moves), 1, moves)
+        self.assertEqual([b for m, p, b in self.sent if m == 'PATCH'], [{'assigneeAgentId': 'a-gemini'}])
+
+    def test_a_check_in_progress_whose_run_did_not_fail_is_left_alone(self):
+        self.jobs['a-checker'] = [{**self.job(), 'status': 'in_progress'}]
+        self.runs['j1'] = [{'status': 'succeeded', 'createdAt': '2026-11-18T10:39:00Z'}]
+        self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
+        self.runs['j1'] = []
+        self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
+
+    def test_a_tracks_check_step_is_a_check_too(self):
+        self.assertTrue(fb.is_check('Check TST-1: x'))
+        self.assertTrue(fb.is_check('Status page shows its goal · Check'))
+        self.assertTrue(fb.is_check('Release steps done · Check (round 2)'))
+        self.assertFalse(fb.is_check('Status page shows its goal · Build'))
+        self.assertFalse(fb.is_check('Audit: repo, 18 Nov'))
+        self.jobs['a-checker'] = [self.job(title='Status page shows its goal · Check')]
+        self.assertEqual(len(fb.route_checks(self.call, now=1795000000)), 1)
 
     def test_a_check_on_a_lane_does_not_flip_back_up_the_order(self):
         self.rested = {}
