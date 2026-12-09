@@ -2,6 +2,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -97,6 +98,9 @@ class Keeper(unittest.TestCase):
         open(os.path.join(self.repo, 'ledger.json'), 'w').write('{"a": 1}\n')
         self.assertEqual(self.mc.faults(self.folder), [])
         open(os.path.join(self.repo, 'run.py'), 'w').write('x = 2\n')
+        self.assertEqual(self.mc.faults(self.folder), [], 'an edit made just now is a session at work')
+        old = time.time() - self.mc.GRACE - 60
+        os.utime(os.path.join(self.repo, 'run.py'), (old, old))
         got = self.mc.faults(self.folder)
         self.assertEqual(len(got), 1)
         self.assertIn('uncommitted code edits (run.py)', got[0])
