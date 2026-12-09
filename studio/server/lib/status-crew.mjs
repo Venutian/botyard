@@ -320,6 +320,12 @@ export function projectBlocks(view, { now = Date.now() } = {}) {
   const rows = Array.isArray(view?.rows) ? view.rows : []
   const out = [{ kind: 'heading', text: 'Projects' }]
   if (!rows.length) return [...out, { kind: 'text', text: 'No project yet.', quiet: true }]
+  const mix = view?.mix
+  if (mix?.total) {
+    const pct = (n) => Math.round((n / mix.total) * 100)
+    out.push({ kind: 'text', tone: mix.over ? 'bad' : undefined, text: plain(`Last ${mix.days} days: ${pct(mix.work)}% project work (${mix.work}), `
+      + `${pct(mix.upkeep)}% crew upkeep (${mix.upkeep}${mix.limit < 1 ? `, limit ${Math.round(mix.limit * 100)}%` : ''})${mix.hunt ? `, ${pct(mix.hunt)}% money hunting (${mix.hunt})` : ''}`, 200) })
+  }
   // A watch project whose check fails comes first; the quiet ones fold away at the bottom.
   const live = [...rows.filter((r) => !quietRow(r) && r.red), ...rows.filter((r) => !quietRow(r) && !r.red)]
   const rest = rows.filter(quietRow)

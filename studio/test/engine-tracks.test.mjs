@@ -7,7 +7,7 @@ import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { putDocument } from '../server/engine/write.mjs'
 import {
-  BUILD_TRACK, SAMPLE_TRACK, answerGate, checkTrack, getRequest, pauseTrip, rerunTrip, resumeTrip, saveTrack, startRequest, stopTrip, tickTracks, trackIo, tripView, verdictOf,
+  BUILD_TRACK, SAMPLE_TRACK, answerGate, checkTrack, getRequest, pauseTrip, rerunTrip, resumeTrip, saveTrack, startRequest, stopTrip, tickTracks, trackIo, tripView, verdictOf, rulingCommit,
 } from '../server/engine/tracks.mjs'
 
 const OWNER = { user: 'local-board' }
@@ -948,4 +948,65 @@ test('a job sent back is idle from when it was sent back, and the round before\'
   const tries = tripView(store, tripId).steps.find((s) => s.id === 'build').tries
   assert.equal(tries.at(-1).status === 'stale' ? tries.at(-1).snapshot.verdict : tries.at(-1).snapshot?.verdict, 'fail')
   assert.match(tries.at(-1).snapshot.findings, /did not leave commit/)
+})
+
+test('a ruling that says PASS and names the commit hands that commit to the next step, so a build that never left one is not stuck', async () => {
+  const { store, dataDir } = yard()
+  const RULED = {
+    key: 'ruled', title: 'Build, rule, land', inputs: ['brief'],
+    steps: [
+      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit'] },
+      { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
+      { id: 'land', kind: 'script', command: 'land it', needs: ['commit'], leaves: ['commit'] },
+    ],
+    lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 1, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
+  }
+  saveTrack(store, 'co', RULED, { now: T0, actor: OWNER })
+  const io = fakeIo({ 'land it': () => ({ out: { verdict: 'pass', leaves: { commit: 'abc1234' } } }) })
+  startRequest(store, 'co', { track: 'ruled', title: 'Fix the sims', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (n) => tickTracks(store, { dataDir, io, now: T0 + n * 1000 })
+  await tick(1)
+  const tripId = store.row('SELECT id FROM trips').id
+  // The build's job is cancelled: it leaves no commit, and the trip goes to the ruling.
+  const build = workingJob(store, tripId, 'build')
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', build), status: 'cancelled' })
+  await tick(2)
+  assert.equal(tripView(store, tripId).current, 'rule')
+  // The ruling's PASS names the commit to land, in its own words (nothing else holds it).
+  botDoes(store, workingJob(store, tripId, 'rule'), { verdict: 'PASS. Land commit 53e702cc (branch x) as it is.' }, T0)
+  await tick(3)
+  await tick(4)
+  assert.notEqual(tripView(store, tripId).status, 'stuck', tripView(store, tripId).reason)
+  assert.equal(io.ran.at(-1).line, 'land it')
+  assert.equal(io.ran.at(-1).env.BOTYARD_IN_COMMIT, '53e702cc')
+  assert.equal(rulingCommit('FAIL. Land 53e702cc'), '', 'a FAIL names no commit to land')
+  assert.equal(rulingCommit('VERDICT: PASS. Land 53e702cc as it is'), '53e702cc')
+  assert.equal(rulingCommit('PASS: land the branch'), '')
+})
+
+test('a ruling that sends the work back opens a new budget of tries, so a build cancelled past the cap is not stuck after the ruling', async () => {
+  const { store, dataDir } = yard()
+  const RULED = {
+    key: 'ruled2', title: 'Build, rule, land', inputs: ['brief'], maxTries: 1,
+    steps: [
+      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit'] },
+      { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
+      { id: 'land', kind: 'script', command: 'land it', needs: ['commit'], leaves: ['commit'] },
+    ],
+    lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 2, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
+  }
+  saveTrack(store, 'co', RULED, { now: T0, actor: OWNER })
+  const io = fakeIo({})
+  startRequest(store, 'co', { track: 'ruled2', title: 'Fix', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (n) => tickTracks(store, { dataDir, io, now: T0 + n * 1000 })
+  await tick(1)
+  const tripId = store.row('SELECT id FROM trips').id
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build')), status: 'cancelled' })
+  await tick(2)
+  botDoes(store, workingJob(store, tripId, 'rule'), { verdict: 'FAIL. Rebuild from 1c569e41 and fix the scratch.' }, T0)
+  await tick(3)
+  await tick(4)
+  const view = tripView(store, tripId)
+  assert.notEqual(view.status, 'stuck', view.reason)
+  assert.equal(view.current, 'build')
 })
