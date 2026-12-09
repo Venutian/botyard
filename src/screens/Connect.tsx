@@ -43,14 +43,14 @@ export function ConnectScreen({ onConnect, problem = '' }: { onConnect: (connect
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 32 }]}>
         <View style={styles.hero}>
-          <BotBadge who={HOST} size={132} state="waiting" />
+          <BotBadge who={HOST} size={96} state="waiting" />
         </View>
         <Title>Botyard</Title>
-        <Txt color={t.ink2}>Scan the pairing code on your PC with the camera. Or copy the pairing link there and paste it here: that works from anywhere.</Txt>
+        <Txt size={14} color={t.ink2}>Scan the pairing code on your PC with the camera. Or copy the pairing link there and paste it here: that works from anywhere.</Txt>
         <Field label="Pairing link" value={link} onChangeText={setLink} autoCapitalize="none" autoCorrect={false} placeholder="botyard://connect?..." />
         <Button label="Pair with this link" onPress={() => connect('link', () => connectFromLink(link))} busy={busy === 'link'} disabled={!link.trim() || busy === 'hand'} />
         {said ? <Txt color={t.bad} accessibilityLiveRegion="polite">{said}</Txt> : null}
-        <Txt color={t.ink2}>On the same Wi-Fi as the PC, you can type its address and a token instead.</Txt>
+        <Txt size={14} color={t.ink2}>On the same Wi-Fi as the PC, you can type its address and a token instead.</Txt>
         <Field label="PC address" value={host} onChangeText={setHost} autoCapitalize="none" autoCorrect={false} placeholder="192.168.0.2:5288" />
         <Field label="Token" value={token} onChangeText={setToken} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Pairing token" />
         <Button label="Connect" kind="quiet" onPress={byHand} busy={busy === 'hand'} disabled={!host.trim() || (!token.trim() && !holdsLink(host)) || busy === 'link'} />

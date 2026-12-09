@@ -8,8 +8,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { SHOTS, findBrowser, takeShots } from '../tools/shots.mjs'
 
-test('the pictures are the ones the front page shows: the map by day and night, what needs you, a job, a run, a bot\'s settings and instructions, Setup, the phone', () => {
-  assert.deepEqual(SHOTS.map((shot) => shot.name), ['crewmap', 'crewmap-night', 'map', 'needs', 'job', 'jobs', 'jobs-night', 'jobs-phone', 'job-phone', 'jobs-phone-night', 'job-page', 'job-page-night', 'job-phone-night', 'tasks', 'tasks-night', 'tasks-phone', 'tasks-phone-night', 'run', 'crew', 'rules', 'setup', 'engram', 'engram-note', 'engram-night', 'engram-375', 'engram-375-night', 'night', 'status', 'status-390', 'phone'])
+test('the pictures are the ones the front page shows: the yard by day and night, what needs you, the work list, a job, a run, a bot\'s settings and instructions, Setup, the phone', () => {
+  assert.deepEqual(SHOTS.map((shot) => shot.name), ['map', 'night', 'needs', 'work', 'work-night', 'job', 'job-night', 'status', 'crewmap', 'crewmap-night', 'run', 'crew', 'rules', 'setup', 'engram', 'engram-note', 'engram-night', 'home-phone', 'work-phone', 'job-phone', 'status-phone', 'engram-phone', 'phone'])
   // Every picture the front page points to is one this takes, and it takes no other.
   const readme = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'README.md'), 'utf8')
   const used = [...readme.matchAll(/studio\/docs\/images\/([\w-]+\.png)/g)].map((found) => found[1]).sort()
@@ -31,6 +31,6 @@ test('a browser is found where one is installed, the one named first', () => {
 })
 
 test('it says so when it cannot work, before starting anything', async () => {
-  await assert.rejects(takeShots({ names: ['nothing'], log: () => {} }), /No picture is called nothing\. There are: crewmap, crewmap-night, map, needs, job, jobs, jobs-night, jobs-phone, job-phone, jobs-phone-night, job-page, job-page-night, job-phone-night, tasks, tasks-night, tasks-phone, tasks-phone-night, run, crew, rules, setup, engram, engram-note, engram-night, engram-375, engram-375-night, night, status, status-390, phone/)
+  await assert.rejects(takeShots({ names: ['nothing'], log: () => {} }), /No picture is called nothing\. There are: map, night, needs, work, work-night, job, job-night, status, crewmap, crewmap-night, run, crew, rules, setup, engram, engram-note, engram-night, home-phone, work-phone, job-phone, status-phone, engram-phone, phone/)
   await assert.rejects(takeShots({ browser: '', log: () => {} }), /No browser was found/)
 })

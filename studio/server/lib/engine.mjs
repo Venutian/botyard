@@ -522,6 +522,8 @@ export async function jobDetail(jobId, options) {
     comments: comments.map((c) => ({
       id: c.id,
       from: authorOf(c, names),
+      // Whose words it is: a bot's own report, the owner's, or a note from Botyard or a script.
+      kind: noteOf(c) ? 'note' : c.authorAgentId ? 'bot' : 'you',
       text: textOf(c),
       at: c.createdAt,
     })),

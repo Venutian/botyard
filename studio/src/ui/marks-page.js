@@ -32,26 +32,28 @@ addPieceKind('page', {
   draw(box, piece, marks, api) {
     const list = recent()
     box.innerHTML = `<p class="mk-hint">Open a page running on this computer, use it to get where you want, then press Point at something and click it.</p>
-      <form class="mk-look-bar"><label class="mk-label" for="mk-look-url">Page address</label>
-        <input id="mk-look-url" name="url" type="url" required placeholder="http://localhost:5173/" value="${esc(open?.url || list[0] || '')}" list="mk-look-recent">
+      <form class="mk-look-bar"><label class="stack" for="mk-look-url">Page address
+          <input id="mk-look-url" name="url" type="url" required placeholder="http://localhost:5173/" value="${esc(open?.url || list[0] || '')}" list="mk-look-recent"></label>
         <datalist id="mk-look-recent">${list.map((u) => `<option value="${esc(u)}">`).join('')}</datalist>
         <button class="btn" type="submit">Open</button>
-        <button class="btn primary" type="button" data-point aria-pressed="false" ${open ? '' : 'disabled'}>Point at something</button></form>
-      <p class="mk-look-note"></p>
-      ${marks.length ? `<p class="mk-none small">Marked on this page: ${marks.map((m) => `${m.n} (${esc(m.element || 'an element')})`).join(', ')}</p>` : ''}
-      <div class="mk-look-frame">${open ? `<iframe title="The page" src="${esc(open.relay)}"></iframe>` : '<p class="mk-none">No page open yet.</p>'}</div>`
+        <button class="btn" type="button" data-point aria-pressed="false" ${open ? '' : 'disabled'}>Point at something</button></form>
+      <p class="mk-look-note" role="status"></p>
+      ${marks.length ? `<p class="hint mk-look-marked">Marked on this page: ${marks.map((m) => `${m.n} (${esc(m.element || 'an element')})`).join(', ')}</p>` : ''}
+      <div class="mk-look-frame">${open ? `<iframe title="The page" src="${esc(open.relay)}"></iframe>` : '<p class="none">No page open yet. Type its address and press Open.</p>'}</div>`
     const note = box.querySelector('.mk-look-note')
     const frame = () => box.querySelector('iframe')
     const pointer = box.querySelector('[data-point]')
     const point = (on) => { pointer.setAttribute('aria-pressed', String(on)); pointer.textContent = on ? 'Pointing: click the element' : 'Point at something'; frame()?.contentWindow?.postMessage({ type: 'botyard-look', on }, '*') }
+    // The line under the bar says the page is being opened, plainly, or why it could not be, as an error.
+    const say = (text, bad = false) => { note.textContent = text; note.classList.toggle('err', bad) }
     box.querySelector('form').addEventListener('submit', async (e) => {
       e.preventDefault()
-      note.textContent = 'Opening…'
+      say('Opening…')
       try {
         open = await post('/api/studio/look', { url: e.target.url.value })
         remember(open.url)
         api.state && this.draw(box, piece, marks, api)
-      } catch (err) { note.textContent = err.message }
+      } catch (err) { say(err.message, true) }
     })
     pointer.addEventListener('click', () => point(pointer.getAttribute('aria-pressed') !== 'true'))
     if (listening) window.removeEventListener('message', listening)

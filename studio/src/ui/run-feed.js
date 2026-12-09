@@ -25,6 +25,33 @@ export function feedKey(item, seen) {
 
 const STATE_WORDS = { running: 'Running', done: 'Done', failed: 'Failed', unfinished: 'No result' }
 
+/**
+ * What a tool call was, said the way a person would: "Ran npm test", "Read src/x.js", "Edited src/x.js". Each
+ * AI tool names its tools its own way (Bash, shell, run_shell_command…); they are matched by what they do. A tool
+ * that is none of these keeps its own name. While it is still going the word says so: "Running npm test".
+ * @returns {[string, string]} the words in front, and the rest of the line (a command, a path, a search)
+ */
+const TOOL_WORDS = [
+  [/^(bash|shell|sh|exec|exec_command|run_shell_command|local_shell|command|terminal)$/i, 'Ran', 'Running'],
+  [/^(read|read_file|view|cat|open|notebookread|read_many_files)$/i, 'Read', 'Reading'],
+  [/^(edit|multiedit|replace|str_replace|str_replace_editor|apply_patch|patch|notebookedit)$/i, 'Edited', 'Editing'],
+  [/^(write|write_file|create|create_file)$/i, 'Wrote', 'Writing'],
+  [/^(grep|glob|search|rg|find|ls|list|list_directory|search_file_content|codesearch)$/i, 'Searched', 'Searching'],
+  [/^(webfetch|web_fetch|fetch)$/i, 'Fetched', 'Fetching'],
+  [/^(websearch|web_search|google_web_search)$/i, 'Searched the web for', 'Searching the web for'],
+  [/^(task|agent)$/i, 'Asked a helper:', 'Asking a helper:'],
+  [/^(todowrite|todo_write|update_plan|todoread)$/i, 'Updated its plan', 'Updating its plan'],
+  [/^(skill)$/i, 'Used the skill', 'Using the skill'],
+]
+export function toolWords(item, { live = false } = {}) {
+  const name = String(item?.name || 'Tool')
+  const known = TOOL_WORDS.find(([match]) => match.test(name.trim()))
+  if (!known) return [name, String(item?.summary || '')]
+  const going = live && item.state === 'running'
+  // The plan a bot keeps has no one line worth showing; everything else shows what it was run on.
+  return [going ? known[2] : known[1], /plan$/.test(known[1]) ? '' : String(item?.summary || '')]
+}
+
 /** One item of the feed, as the inside of its row. `live` says a tool still running is running now. */
 export function feedItemHtml(item, { live = false } = {}) {
   const depth = item.depth ? ' sub' : ''
@@ -39,7 +66,8 @@ export function feedItemHtml(item, { live = false } = {}) {
     const state = item.state === 'running' && !live ? 'unfinished' : item.state
     const body = `${item.input ? `<h5>Input</h5><pre>${esc(item.input)}</pre>` : ''}${item.output ? `<h5>${state === 'failed' ? 'Error' : 'Result'}</h5><pre class="${state === 'failed' ? 'bad' : ''}">${esc(item.output)}</pre>` : state === 'running' ? '<p class="dim">Still running…</p>' : ''}`
     const can = Boolean(item.input || item.output)
-    return `<li class="tool ${esc(state)}${depth}"><details ${can ? '' : 'class="empty"'}><summary title="${esc(STATE_WORDS[state] || '')}"><i class="dot" aria-label="${esc(STATE_WORDS[state] || '')}"></i><b>${esc(item.name)}</b><span class="sum">${esc(item.summary)}</span></summary>${can ? `<div class="io">${body}</div>` : ''}</details></li>`
+    const [words, rest] = toolWords(item, { live })
+    return `<li class="tool ${esc(state)}${depth}"><details ${can ? '' : 'class="empty"'}><summary title="${esc([STATE_WORDS[state], item.name].filter(Boolean).join(': '))}"><i class="dot" aria-label="${esc(STATE_WORDS[state] || '')}"></i><b>${esc(words)}</b><span class="sum">${esc(rest)}</span></summary>${can ? `<div class="io">${body}</div>` : ''}</details></li>`
   }
   return ''
 }
@@ -48,15 +76,31 @@ export function feedItemHtml(item, { live = false } = {}) {
 export function feedFrameHtml({ trimmed = false } = {}) {
   return `<div class="run-feed" data-part="run-feed">
     <p class="feed-state"><span class="live-dot" hidden></span><span class="feed-says">Reading the run…</span></p>
-    <div class="feed-box" tabindex="0" aria-live="polite">${trimmed ? '<p class="hint feed-cut">Earlier steps are left out: this is the end of a long run.</p>' : ''}<ol class="feed"></ol></div>
+    <div class="feed-box" tabindex="0" aria-live="polite">${trimmed ? '<p class="hint feed-cut">Earlier steps are left out: this is the end of a long run.</p>' : ''}<button class="link feed-earlier" type="button" hidden></button><ol class="feed"></ol></div>
     <button class="btn feed-jump" type="button" hidden>New steps below</button>
   </div>`
 }
 
 /** The feed in a page: items patched in place, so an opened tool stays open and the scroll stays put. */
 export class FeedView {
-  constructor(root) {
+  /**
+   * @param {HTMLElement} root the feed's frame (feedFrameHtml)
+   * @param {{ keep?: number }} [opts] `keep` shows only the last so many steps until the reader asks for the earlier
+   *   ones: a job's page shows where a long run has got to, not its whole history. 0 shows them all.
+   */
+  constructor(root, { keep = 0 } = {}) {
     this.root = root
+    this.keep = keep
+    this.all = !keep
+    this.earlier = root.querySelector('.feed-earlier')
+    this.earlier?.addEventListener('click', () => {
+      // The earlier steps open above what is being read: the place being read stays where it is.
+      const before = this.box.scrollHeight - this.box.scrollTop
+      this.all = true
+      for (const row of this.rows.values()) row.hidden = false
+      this.earlier.hidden = true
+      this.box.scrollTop = this.box.scrollHeight - before
+    })
     this.box = root.querySelector('.feed-box')
     this.list = root.querySelector('.feed')
     this.says = root.querySelector('.feed-says')
@@ -102,6 +146,12 @@ export class FeedView {
       next.push(row)
     }
     this.rows = new Map(next.map((r) => [r.dataset.key, r]))
+    const held = this.all ? 0 : Math.max(0, next.length - this.keep)
+    next.forEach((row, n) => { row.hidden = n < held })
+    if (this.earlier) {
+      this.earlier.hidden = !held
+      if (held) this.earlier.textContent = `Show the ${held} earlier step${held === 1 ? '' : 's'}`
+    }
     this.list.replaceChildren(...next)
     this.root.querySelector('.feed-cut')?.toggleAttribute('hidden', !feedTrimmed)
     this.dot.hidden = !live

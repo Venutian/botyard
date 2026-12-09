@@ -7,7 +7,7 @@ import { useLook } from '../theme/prefs';
 import { ask } from '../ui/ask';
 import { useAct } from '../ui/form';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Chips, Field, Group, Label, Txt, Words } from '../ui/kit';
+import { Button, cardOf, Chips, Field, Group, Label, Sign, Txt, Words } from '../ui/kit';
 import { Line, Page, Tag, useLoad } from '../ui/page';
 import { TrackDrawing } from '../ui/track';
 
@@ -31,7 +31,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
     setTimeout(() => { load(); }, 6000);
   }, 'That did not reach the trip');
 
-  const tone = (s: TripStep) => (s.state === 'passed' ? t.good : s.state === 'failed' ? t.bad : s.state === 'working' || s.state === 'waiting' ? t.warn : t.ink3);
+  const tone = (s: TripStep) => (s.state === 'passed' ? t.good : s.state === 'failed' ? t.bad : s.state === 'working' ? (s.kind === 'gate' ? t.go : t.good) : t.ink3);
   const gate = trip?.gate;
   const before = gate?.backTo[gate.backTo.length - 1];
   const target = to || before?.id || '';
@@ -46,7 +46,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
       {trip ? (
         <>
           <View style={styles.head}>
-            <Tag text={trip.state} color={trip.status === 'stuck' ? t.bad : trip.status === 'done' ? t.good : t.warn} />
+            <View style={styles.state}><Tag text={trip.state} color={trip.status === 'stuck' ? t.bad : trip.status === 'done' || trip.status === 'working' ? t.good : gate ? t.go : t.warn} /></View>
             {trip.reason ? <Txt size={14} color={trip.status === 'stuck' ? t.bad : t.ink2}>{trip.reason}</Txt> : null}
             {trip.refusal && trip.refusal.reason !== trip.reason ? <Txt size={14} color={t.bad}>{trip.refusal.reason}</Txt> : null}
             {(trip.waivers ?? []).map((w) => <Txt key={w.at} size={14} color={t.ink2}>{`Landed on a waiver${w.by ? ` by ${w.by}` : ''}: ${w.reason}`}</Txt>)}
@@ -54,8 +54,8 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
           </View>
 
           {gate ? (
-            <View style={[styles.gate, { borderColor: t.warn, backgroundColor: t.card }]}>
-              <Txt size={16} weight={700}>{`Waits for you: ${gate.title}`}</Txt>
+            <View style={[cardOf(t), styles.gate, { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 }]}>
+              <Sign size={18}>{`Waits for you: ${gate.title}`}</Sign>
               {gate.ask?.prompt ? <Txt size={14} color={t.ink2}>{gate.ask.prompt}</Txt> : null}
               {hasWork ? <Button label="Look at the change" kind="quiet" icon="pin" onPress={() => nav.push({ name: 'tripReview', id })} /> : null}
               <Button label={gate.ask?.accept || 'Approve'} hint={DESCRIBE.act['Approve step']} busy={busy === 'approve'} disabled={Boolean(busy)} onPress={() => { act('approve'); }} />
@@ -64,7 +64,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
               {before ? <Button label={`Add this and run “${before.title}” again`} kind="quiet" hint={DESCRIBE.act['Add note and run again']} busy={busy === 'context'} disabled={needNote || Boolean(busy)} onPress={() => { act('context', { note }); }} /> : null}
               {gate.backTo.length ? (
                 <>
-                  <Txt size={14} weight={600} color={t.ink2}>Send back to</Txt>
+                  <Txt size={13} weight={600} color={t.ink2}>Send back to</Txt>
                   <Chips value={target} options={gate.backTo.map((s) => ({ id: s.id, name: s.title }))} onChange={setTo} />
                   <Button label="Send back with the note" kind="quiet" hint={DESCRIBE.act['Send back']} busy={busy === 'back'} disabled={needNote || Boolean(busy)} onPress={() => { act('back', { to: target, note }); }} />
                 </>
@@ -97,7 +97,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
             {trip.can.pause ? <Button label="Pause" kind="quiet" hint={DESCRIBE.act['Pause run']} busy={busy === 'pause'} disabled={Boolean(busy)} onPress={() => { act('pause'); }} /> : null}
             {trip.can.resume ? <Button label="Resume" hint={DESCRIBE.act['Resume run']} busy={busy === 'resume'} disabled={Boolean(busy)} onPress={() => { act('resume'); }} /> : null}
           </View>
-          <Txt size={14} weight={600} color={t.ink2}>Run again from</Txt>
+          <Txt size={13} weight={600} color={t.ink2}>Run again from</Txt>
           <Chips value={rerunFrom} options={trip.steps.map((s) => ({ id: s.id, name: s.title }))} onChange={setFrom} />
           <Field label="Context for that step (optional)" value={rerunNote} onChangeText={setRerunNote} multiline maxLength={4000} />
           <Button label="Run again from there" kind="quiet" hint={DESCRIBE.act['Run again from there']} busy={busy === 'rerun'} disabled={Boolean(busy)} onPress={() => { act('rerun', { step: rerunFrom, note: rerunNote }); }} />
@@ -114,6 +114,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
 
 const styles = StyleSheet.create({
   head: { gap: 6 },
-  gate: { borderWidth: 2, borderRadius: 12, padding: 12, gap: 10 },
+  state: { alignItems: 'flex-start' },
+  gate: { gap: 10, padding: 14 },
   row: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
 });

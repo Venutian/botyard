@@ -6,7 +6,8 @@ import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Field, GlassButton, Label, Title, Txt } from '../ui/kit';
+import { Button, cardOf, Field, Label, Sign, Txt } from '../ui/kit';
+import { None, PageHead } from '../ui/page';
 
 /** How the tray says what it holds. */
 export function trayWords(items: TrayItem[]) {
@@ -33,11 +34,11 @@ export function TrayBar({ connection, items, onChange }: { connection: Connectio
     }
   };
   return (
-    <View style={[styles.tray, { backgroundColor: t.card, borderColor: t.ink, borderLeftColor: '#ffc61a' }]}>
-      <Txt size={17} weight={700}>{trayWords(items)}</Txt>
-      <Txt size={12} color={t.ink2}>The bots carry on meanwhile; each answer goes to the job that asked.</Txt>
+    <View style={[styles.tray, { backgroundColor: t.accentSoft, borderColor: t.accent, borderRadius: t.r.card }]}>
+      <Sign size={17}>{trayWords(items)}</Sign>
+      <Txt size={13} color={t.ink2}>The bots carry on meanwhile; each answer goes to the job that asked.</Txt>
       {items.map((i) => (
-        <View key={i.key} style={[styles.held, { borderTopColor: t.line }]}>
+        <View key={i.key} style={[styles.held, { borderTopColor: t.lineStrong }]}>
           <View style={styles.flex}>
             <Txt size={14} weight={600} numberOfLines={1}>{i.job || i.title}</Txt>
             <Txt size={12} color={t.ink2} numberOfLines={2}>{i.kind === 'review' ? 'Review' : i.title}: {itemWords(i)}</Txt>
@@ -66,7 +67,7 @@ function QuestionForm({ q, onHold }: { q: TrayQuestion; onHold: (kind: 'answer' 
   if (q.kind === 'confirm') {
     return (
       <View style={styles.gap}>
-        <Txt size={15} weight={700}>{q.title}</Txt>
+        <Sign size={17}>{q.title}</Sign>
         {q.prompt ? <Txt size={14} color={t.ink2}>{q.prompt}</Txt> : null}
         <Field label={q.tripId ? 'What to change, if no (goes back with the work)' : 'Why, if no (optional)'} value={reason} onChangeText={setReason} multiline maxLength={4000} />
         <View style={styles.pair}>
@@ -81,7 +82,7 @@ function QuestionForm({ q, onHold }: { q: TrayQuestion; onHold: (kind: 'answer' 
   const said = q.items.map((item, i) => [...item.options.filter((o) => answers[i].optionIds.includes(o.id)).map((o) => o.label), answers[i].otherText].filter(Boolean).join(', ')).filter(Boolean).join('; ');
   return (
     <View style={styles.gap}>
-      <Txt size={15} weight={700}>{q.title}</Txt>
+      <Sign size={17}>{q.title}</Sign>
       {q.items.map((item) => (
         <View key={item.id} style={styles.gap}>
           {item.prompt && item.prompt !== q.title ? <Txt size={14} weight={600}>{item.prompt}</Txt> : null}
@@ -90,7 +91,7 @@ function QuestionForm({ q, onHold }: { q: TrayQuestion; onHold: (kind: 'answer' 
             return (
               <Pressable key={o.id} accessibilityRole={item.multiple ? 'checkbox' : 'radio'} accessibilityState={{ checked: on }}
                 onPress={() => setPicked((p) => ({ ...p, [item.id]: item.multiple ? (on ? (p[item.id] || []).filter((x) => x !== o.id) : [...(p[item.id] || []), o.id]) : [o.id] }))}
-                style={[styles.option, { borderColor: on ? t.ink : t.line, backgroundColor: on ? 'rgba(255,198,26,0.22)' : t.control }]}>
+                style={[styles.option, { borderColor: on ? t.accent : t.line, backgroundColor: on ? t.accentSoft : t.app, borderRadius: t.r.button }]}>
                 <Txt size={15} weight={600}>{o.label}</Txt>
                 {o.hint ? <Txt size={12} color={t.ink2}>{o.hint}</Txt> : null}
               </Pressable>
@@ -136,20 +137,18 @@ export function TrayScreen({ connection, nav }: { connection: Connection; nav: N
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 28 }]}>
-        <GlassButton icon="back" label="Back" onPress={nav.back} />
-        <Title>Answer several</Title>
-        <Txt size={14} color={t.ink2}>Answer what waits, hold each answer, and send them all at once. The bots carry on meanwhile.</Txt>
+        <PageHead title="Answer several" onBack={nav.back} note="Answer what waits, hold each answer, and send them all at once. The bots carry on meanwhile." />
         {said ? <Txt size={15} weight={600} color={t.good} accessibilityLiveRegion="polite">{said}</Txt> : null}
         {error ? <Txt color={t.bad} accessibilityLiveRegion="polite">{error}</Txt> : null}
         <TrayBar connection={connection} items={items} onChange={(next, words) => { setItems(next); if (words) { setSaid(words); load(); } }} />
         {!asked ? <ActivityIndicator color={t.accent} accessibilityLabel="Loading" /> : null}
-        {asked && !asked.length ? <Txt color={t.ink2}>No question waits for you.</Txt> : null}
+        {asked && !asked.length ? <None>No question waits for you.</None> : null}
         {asked?.map((a) => (
           <View key={a.jobId} style={styles.gap}>
             <Label>{a.job}</Label>
             {a.questions.map((q) => (
-              <View key={q.id} style={[styles.card, { backgroundColor: t.card, borderColor: t.ink }]}>
-                {heldKeys.has(`card:${a.jobId}:${q.id}`) ? <Txt size={13} weight={700} color={t.good}>Answer held. Answer again to change it.</Txt> : null}
+              <View key={q.id} style={[cardOf(t), styles.card]}>
+                {heldKeys.has(`card:${a.jobId}:${q.id}`) ? <Txt size={13} weight={600} color={t.good}>Answer held. Answer again to change it.</Txt> : null}
                 <QuestionForm q={q} onHold={async (kind, extra) => {
                   try {
                     const out = await holdInTray(connection, { kind, jobId: a.jobId, cardId: q.id, title: q.title, job: a.job, ...(a.need.botId ? { botId: a.need.botId } : {}), ...(q.tripId ? { tripId: q.tripId } : {}), ...extra });
@@ -157,7 +156,7 @@ export function TrayScreen({ connection, nav }: { connection: Connection; nav: N
                   } catch (err) { setError((err as Error).message); }
                 }} />
                 <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'review', job: a.jobId })}>
-                  <Txt size={13} color={t.accentText}>Something to point at instead? Mark exact places</Txt>
+                  <Txt size={13} weight={600} color={t.accentText}>Something to point at instead? Mark exact places</Txt>
                 </Pressable>
               </View>
             ))}
@@ -174,8 +173,8 @@ const styles = StyleSheet.create({
   page: { gap: 10, paddingHorizontal: 16 },
   gap: { gap: 8 },
   pair: { flexDirection: 'row', gap: 8 },
-  tray: { gap: 6, padding: 12, borderWidth: 2, borderLeftWidth: 8, borderRadius: 12 },
-  held: { alignItems: 'center', flexDirection: 'row', gap: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
-  card: { gap: 10, padding: 12, borderWidth: 2, borderRadius: 12 },
-  option: { gap: 2, minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderWidth: 2, borderRadius: 10 },
+  tray: { borderWidth: 1, gap: 6, padding: 14 },
+  held: { alignItems: 'center', borderTopWidth: 1, flexDirection: 'row', gap: 10, paddingTop: 8 },
+  card: { gap: 10, padding: 14 },
+  option: { borderWidth: 1, gap: 2, justifyContent: 'center', minHeight: 44, paddingHorizontal: 12, paddingVertical: 8 },
 });

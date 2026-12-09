@@ -3,7 +3,8 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { Connection, getPcLoad, LoadLevel, PaceAbout, PcLoad, setPcLoad } from '../api';
 import { useLook } from '../theme/prefs';
 import { ask } from './ask';
-import { Label, Segmented, styles as kit, Txt } from './kit';
+import { alpha } from '../theme/color';
+import { cardOf, Label, Segmented, Sign, styles as kit, Txt } from './kit';
 
 const NAMES: Record<LoadLevel, string> = { sprint: 'Sprint', run: 'Run', jog: 'Jog', walk: 'Walk', crawl: 'Crawl', stop: 'Stop' };
 const LEVELS: LoadLevel[] = ['sprint', 'run', 'jog', 'walk', 'crawl', 'stop'];
@@ -77,12 +78,12 @@ export function PcLoadCard({ connection, every = 30_000 }: { connection: Connect
   return (
     <View>
       <Label>{state.label || 'Pace'}</Label>
-      <View style={[styles.card, { backgroundColor: t.card, borderColor: stopped ? t.bad : t.line }, t.plates && { borderRadius: t.r.card }]}>
+      <View style={[cardOf(t), styles.card, stopped && { borderColor: alpha(t.bad, 0.5) }]}>
         {state.labelSays && p.explain ? <Txt size={13} color={t.ink2}>{state.labelSays}</Txt> : null}
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`Pace: ${here?.name || 'not known'}. Show all paces`}
-          onPress={() => setOpen((v) => !v)} style={({ pressed }) => [styles.now, { borderColor: t.line }, pressed && kit.dim]}>
+          onPress={() => setOpen((v) => !v)} style={({ pressed }) => [styles.now, pressed && kit.dim]}>
           <View style={kit.flex}>
-            <Txt size={16} weight={700} color={stopped ? t.bad : t.ink}>{here?.name || 'Not known'}</Txt>
+            <Sign size={20} color={stopped ? t.bad : t.ink}>{here?.name || 'Not known'}</Sign>
             {here?.numbers || here?.says ? <Txt size={13} color={t.ink2}>{here.numbers || here.says}</Txt> : null}
           </View>
           <Txt size={13} weight={600} color={t.accentText}>{open ? 'Close' : 'Change'}</Txt>
@@ -93,9 +94,9 @@ export function PcLoadCard({ connection, every = 30_000 }: { connection: Connect
               const on = r.id === now;
               return (
                 <Pressable key={r.id} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: busy }} onPress={() => choose(r.id)}
-                  style={({ pressed }) => [styles.row, { borderColor: on ? t.accent : t.line, borderWidth: on ? 2 : 1 }, pressed && kit.dim]}>
+                  style={({ pressed }) => [styles.row, { borderColor: on ? t.accent : t.line, backgroundColor: on ? t.accentSoft : 'transparent', borderRadius: t.r.button }, pressed && kit.dim]}>
                   <View style={kit.flex}>
-                    <Txt size={15} weight={700} color={r.id === 'stop' ? t.bad : t.ink}>{`${on ? '\u2713 ' : ''}${r.name}`}</Txt>
+                    <Txt size={15} weight={on ? 700 : 600} color={r.id === 'stop' ? t.bad : t.ink}>{`${on ? '\u2713 ' : ''}${r.name}`}</Txt>
                     {r.says ? <Txt size={13} color={t.ink2}>{r.says}</Txt> : null}
                     {r.numbers ? <Txt size={13} color={t.ink2}>{r.numbers}</Txt> : null}
                     {r.warn ? <Txt size={13} weight={600} color={r.id === 'stop' ? t.bad : t.warn}>{r.warn}</Txt> : null}
@@ -112,7 +113,7 @@ export function PcLoadCard({ connection, every = 30_000 }: { connection: Connect
           </Txt>
           {stopped ? (
             <Pressable accessibilityRole="button" accessibilityHint="Goes back to the pace before Stop" onPress={() => set(before.current)} style={({ pressed }) => [styles.link, pressed && kit.dim]}>
-              <Txt size={14} weight={700} color={t.accentText}>Resume</Txt>
+              <Txt size={14} weight={600} color={t.accentText}>Resume</Txt>
             </Pressable>
           ) : null}
         </View> : null}
@@ -132,10 +133,10 @@ export function PcLoadCard({ connection, every = 30_000 }: { connection: Connect
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, gap: 8, padding: 12 },
-  now: { alignItems: 'center', borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 8, minHeight: 56, padding: 10 },
+  card: { gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
+  now: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 48 },
   list: { gap: 6 },
-  row: { borderRadius: 12, borderWidth: 1, minHeight: 44, padding: 10 },
+  row: { borderWidth: 1, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10 },
   status: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 28 },
   link: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44, paddingHorizontal: 2 },
   split: { gap: 8 },

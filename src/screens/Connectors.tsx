@@ -11,7 +11,7 @@ import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { DESCRIBE } from '../ui/describe';
 import { Button, Group, Label, Row, Segmented, Toggle, Txt, Words } from '../ui/kit';
-import { ago, Line, Page, Tag, useLoad } from '../ui/page';
+import { Line, None, Page, Tag, ago, useLoad } from '../ui/page';
 
 const LEVELS = [{ id: 'off' as const, name: 'No' }, { id: 'read' as const, name: 'May look' }, { id: 'write' as const, name: 'May change' }];
 const OWNERS = [{ id: 'own' as const, name: 'My own' }, { id: 'business' as const, name: 'A business' }];
@@ -38,7 +38,7 @@ export function ConnectorsScreen({ connection, nav }: { connection: Connection; 
                 );
               })}
             </Group>
-          ) : <Txt color={t.ink2}>Nothing is connected yet.</Txt>}
+          ) : <None>Nothing is connected yet.</None>}
           <Txt size={12} color={t.ink3}>Add a service, or sign in to one again, on the PC under Connectors: the service sends you back to that computer.</Txt>
           <Label>What the bots run on</Label>
           <Words words={data.engines.map((e) => (e.ok ? 'Signed in' : 'Needs sign-in'))} />
@@ -80,7 +80,7 @@ export function ConnectorScreen({ id, connection, nav }: { id: string; connectio
   const allowed = changes.filter((tool) => tool.allowed).map((tool) => tool.name);
   return (
     <Page title={c?.name ?? 'Connector'} note={c?.about} onBack={nav.back} onRefresh={load} error={error} loading={!data}>
-      {data && !c ? <Txt color={t.ink2}>That connector was removed.</Txt> : null}
+      {data && !c ? <None>That connector was removed.</None> : null}
       {c ? (
         <>
           <Group>
@@ -112,7 +112,7 @@ export function ConnectorScreen({ id, connection, nav }: { id: string; connectio
                   right={<Toggle label={tool.name} value={tool.allowed} onChange={(on) => save({ writes: on ? [...allowed, tool.name] : allowed.filter((name) => name !== tool.name) })} />} />
               ))}
             </Group>
-          ) : <Txt color={t.ink2}>{c.tools.length ? 'It has none.' : 'Its tools are read once it is signed in.'}</Txt>}
+          ) : <None>{c.tools.length ? 'It has none.' : 'Its tools are read once it is signed in.'}</None>}
           {c.reads ? <View><Txt size={13} color={t.ink3}>{`${c.reads} more tools only look, and need no switch.`}</Txt></View> : null}
         </>
       ) : null}

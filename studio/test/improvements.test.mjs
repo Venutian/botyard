@@ -88,7 +88,7 @@ test('the page opens on what waits for a decision (New and Ask me), and every fi
   const data = improvementsView({ folder: folderWith(FINDINGS) })
   const open = improvementsScreen(data)
   assert.ok(open.includes('Reports name no commit') && open.includes('Asked one') && !open.includes('Old briefs stay'))
-  for (const name of ['To decide <span>2', 'All <span>3', 'New <span>1', 'Ask me <span>1', 'Accepted <span>0', 'Done <span>0', 'Rejected <span>1', 'Stale <span>0']) assert.ok(open.includes(name), name)
+  for (const name of ['To decide <b>2', 'All <b>3', 'New <b>1', 'Ask me <b>1', 'Accepted <b>0', 'Done <b>0', 'Rejected <b>1', 'Stale <b>0']) assert.ok(open.includes(name), name)
   assert.ok(improvementsScreen(data, 'rejected').includes('Old briefs stay'))
   assert.ok(improvementsScreen(data, 'done').includes('Nothing in this state.'))
   assert.ok(improvementsScreen({ items: [], counts: {} }, '').includes('No improvements listed yet.'))

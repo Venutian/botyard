@@ -8,7 +8,7 @@ import qrcode from 'qrcode-generator'
 import { diffHtml, editSummary, esc } from './studio-crew.js'
 import {
   aiDetail, botEditScreen, botForm, botNewScreen, changedFields, firstScreen, helpersTable, newBotFields, projectAddForm,
-  healthList, projectEditScreen, readBotForm, readWhen, rulesScreen, setupScreen,
+  plainRow, projectEditScreen, readBotForm, readWhen, rulesScreen, setupScreen, templateNote,
 } from './studio-shape.js'
 import { ntfyHtml } from './ntfy-view.js'
 
@@ -195,8 +195,8 @@ export function shapeMethods({ call, STAGE }) {
       s.variables = fresh.variables
       const holder = document.createElement('div')
       holder.innerHTML = botEditScreen({ ...s }, {})
-      const now = col.el.querySelector('.plate-sec .vars')?.closest('.plate-sec') || col.el.querySelector('[data-part="var-add"]')?.closest('.plate-sec')
-      const next = holder.querySelector('[data-part="var-add"]')?.closest('.plate-sec')
+      const now = col.el.querySelector('.form-sec .vars')?.closest('.form-sec') || col.el.querySelector('[data-part="var-add"]')?.closest('.form-sec')
+      const next = holder.querySelector('[data-part="var-add"]')?.closest('.form-sec')
       if (now && next) now.replaceWith(next)
     },
 
@@ -272,7 +272,7 @@ export function shapeMethods({ call, STAGE }) {
       try {
         el.innerHTML = `<h3>What that version changed</h3>${diffHtml(await call(`/api/studio/instructions/diff?bot=${b.id}&from=${from}&to=${to}`))}`
       } catch (err) {
-        el.innerHTML = `<p class="none">${esc(err.message)}</p>`
+        el.innerHTML = `<p class="none err">${esc(err.message)}</p>`
       }
       el.scrollIntoView({ block: 'nearest' })
     },
@@ -291,7 +291,7 @@ export function shapeMethods({ call, STAGE }) {
         const fields = newBotFields(data, from)
         this._newFrom = { from, fields }
         const t = data.templates.find((x) => x.id === from)
-        return `${t ? `<p class="flag good"><i></i><span>From the template <b>${esc(t.name)}</b>. Its instructions come with it; you can edit them once it is added.${t.needs ? ` It starts switched off until ${esc(t.aiName)} is signed in.` : ''}</span></p>` : ''}
+        return `${templateNote(t)}
           <div class="bot-edit">${botForm(fields, data.choices, { adding: true, ready })}</div>`
       })
       if (d) this._botNew = d
@@ -337,7 +337,7 @@ export function shapeMethods({ call, STAGE }) {
 
     _archivedHtml(first) {
       const gone = first?.archived || []
-      return gone.length ? `<section class="setup-group"><h3>Archived projects</h3>${gone.map((p) => `<div class="setup-row"><div class="what"><b>${esc(p.name)}</b><span>Off the map. Its jobs and folder are as you left them.</span></div><span></span><div class="do"><button class="btn" data-act="project-restore" data-id="${esc(p.id)}">Bring it back</button></div></div>`).join('')}</section>` : ''
+      return gone.length ? `<section class="part-group"><h3>Archived projects</h3><ul class="parts">${gone.map((p) => plainRow(p.name, 'Off the map. Its jobs and folder are as you left them.', `<button class="btn small" data-act="project-restore" data-id="${esc(p.id)}">Bring it back</button>`)).join('')}</ul></section>` : ''
     },
 
     /** Draw whichever page shows the setup rows again: Setup itself, or the first run's second step. */
@@ -353,6 +353,8 @@ export function shapeMethods({ call, STAGE }) {
       if (button) button.disabled = true
       try {
         const out = await call('/api/studio/setup-rows', { action, ...(id ? { id } : {}) })
+        // One button asks every part again: the tools Botyard lists, and the probes of what works now.
+        if (action === 'check') await call('/api/health/check', {}).catch(() => null)
         if (action === 'start') {
           this.actions.toast(out.opened === false
             ? `No terminal could be opened. Run this yourself: ${out.command}`
@@ -365,20 +367,6 @@ export function shapeMethods({ call, STAGE }) {
       } catch (err) {
         if (button) button.disabled = false
         this.actions.toast(err.message || 'That did not work', 'err')
-      }
-    },
-
-    /** "Check again" on what works now: every part is asked again, and the list drawn from the answers. */
-    async _healthCheck(button) {
-      if (button) button.disabled = true
-      try {
-        const h = await call('/api/health/check', {})
-        const el = this.deck.querySelector('[data-part="health"]')
-        if (el) el.outerHTML = healthList(h)
-        this.actions.toast('Checked')
-      } catch (err) {
-        if (button) button.disabled = false
-        this.actions.toast(err.message || 'The check did not finish', 'err')
       }
     },
 
@@ -406,7 +394,7 @@ export function shapeMethods({ call, STAGE }) {
         const h = await call('/api/studio/helpers')
         if (el()) el().innerHTML = helpersTable(h)
       } catch (err) {
-        if (el()) el().innerHTML = `<p class="none">${esc(err.message)}</p>`
+        if (el()) el().innerHTML = `<p class="none err">${esc(err.message)}</p>`
       }
     },
 
@@ -450,7 +438,7 @@ export function shapeMethods({ call, STAGE }) {
       try {
         this._first = await call('/api/studio/first-run')
       } catch (err) {
-        if (col.screen === 'first' && seq === col.seq) col.el.querySelector('.sheet-body').innerHTML = `<p class="none">${esc(err.message)}</p><div class="acts"><button class="btn" data-act="retry">Try again</button></div>`
+        if (col.screen === 'first' && seq === col.seq) col.el.querySelector('.sheet-body').innerHTML = `<p class="none err">${esc(err.message)}</p><div class="acts"><button class="btn" data-act="retry">Try again</button></div>`
         return
       }
       if (col.screen !== 'first' || seq !== col.seq) return
@@ -603,14 +591,14 @@ export function shapeMethods({ call, STAGE }) {
     openProjectNew() {
       const body = this._openSheet('project-new', 'Add a project', 'A folder of code the crew works in')
       this._reopen = () => this.openProjectNew()
-      body.innerHTML = `<p class="hint">Each job gets its own branch in the project's folder, so nothing touches your own work until you take it.</p>${projectAddForm()}`
+      body.innerHTML = `<p class="hint">Each job gets its own branch in the project's folder, so nothing touches your own work until you take it.</p>${projectAddForm({ bar: true })}`
       body.querySelector('input[name="folder"]')?.focus()
     },
 
     _projectFormError(form, error) {
-      form.querySelector('.flag')?.remove()
+      form.querySelector('.banner')?.remove()
       if (!error?.canInit) return
-      form.querySelector('.acts').insertAdjacentHTML('beforebegin', `<p class="flag warn"><i></i><span>${esc(error.message)}. <button class="link" type="button" data-act="project-init">Start git in that folder and add it</button></span></p>`)
+      form.querySelector('.acts').insertAdjacentHTML('beforebegin', `<p class="banner warn"><span class="dot warn" aria-hidden="true"></span><span>${esc(error.message)}. <button class="link" type="button" data-act="project-init">Start git in that folder and add it</button></span></p>`)
     },
 
     async _addProject(form, { init = false } = {}) {
@@ -760,8 +748,7 @@ export function shapeMethods({ call, STAGE }) {
       if (act === 'setup-start') { this._setupDo('start', id, el); return true }
       if (act === 'setup-forget') { this._confirmAsk('<b>Forget this key?</b> It is deleted from this computer. Bots that need it stop working until you paste one again.', 'Forget it', () => this._setupDo('forget', id)); return true }
       if (act === 'setup-check') { this._setupDo('check', '', el); return true }
-      if (act === 'health-check') { this._healthCheck(el); return true }
-      if (act === 'helper') { this._helper(el.dataset.do, el.dataset.name, el); return true }
+            if (act === 'helper') { this._helper(el.dataset.do, el.dataset.name, el); return true }
       if (act === 'first-open') { if (this._colOf('first')) { this._firstAt = el.dataset.step; this._last.first = null; this._putFirst(); this._firstNeeds() } else this.openFirst(el.dataset.step); return true }
       if (act === 'first-skip') { this._firstMark({ step: el.dataset.step, mark: 'skip' }); return true }
       if (act === 'first-seen') { this._firstMark({ step: el.dataset.step, mark: 'seen' }); return true }

@@ -4,20 +4,24 @@
  */
 import { esc } from './studio-crew.js'
 
-const tick = (name, on, label) => `<label class="check"><input type="checkbox" data-part="ntfy-send" name="${name}" ${on ? 'checked' : ''}> ${label}</label>`
+/** One kind of push, as a setting on a line: what it is on the left, the switch on the right. */
+const tick = (name, on, label) => `<label class="row"><span class="label">${label}</span><input type="checkbox" class="toggle" data-part="ntfy-send" name="${name}" ${on ? 'checked' : ''}></label>`
+
+const note = (tone, html) => `<p class="banner ${tone}"><span class="dot ${tone === 'good' ? 'go' : tone}" aria-hidden="true"></span><span>${html}</span></p>`
 
 /** `v` is what GET /api/studio/ntfy says; `qr` the subscribe link drawn as an SVG. `short` leaves the server form out. */
 export function ntfyHtml(v, qr, { short = false } = {}) {
-  if (!v) return '<p class="none">Reading…</p>'
-  if (v.error) return `<p class="none">${esc(v.error)}</p>`
-  const head = `<p class="hint">The free ntfy app on the phone gets a push for each card that waits, each job that finishes and each fault. A card's push has Approve and Reject on it. They open the Botyard app, which asks for the fingerprint and answers with that phone's own key. Nothing secret goes through ntfy.</p>`
+  if (!v) return '<div class="skeleton" aria-busy="true"><i></i><i></i></div>'
+  if (v.error) return `<p class="none err">${esc(v.error)}</p>`
+  const head = '<p class="hint ntfy-about">The free ntfy app on the phone gets a push for each card that waits, each job that finishes and each fault. A card\'s push has Approve and Reject on it; they open the Botyard app, which asks for the fingerprint and answers with that phone\'s own key. Nothing secret goes through ntfy.</p>'
   if (!v.on) {
-    return `${head}<div class="acts"><button class="btn" type="button" data-act="ntfy-on">Send pushes to the phone</button></div>
-      <p class="hint">Uses ${esc(v.server.replace(/^https?:\/\//, ''))} with a long random topic. You can change the server below.</p>
-      ${short ? '' : serverForm(v)}`
+    return `<div class="ntfy">${head}
+      <div class="acts"><button class="btn" type="button" data-act="ntfy-on">Send pushes to the phone</button></div>
+      <p class="hint">Uses ${esc(v.server.replace(/^https?:\/\//, ''))} with a long random topic.${short ? ' The server can be changed in Settings.' : ' You can change the server below.'}</p>
+      ${short ? '' : serverForm(v)}</div>`
   }
   const sub = v.subscribe
-  return `${head}
+  return `<div class="ntfy">${head}
     <div class="pair-code">
       ${qr ? `<div class="qr" role="img" aria-label="Code that subscribes the ntfy app">${qr}</div>` : ''}
       <ol class="pair-how">
@@ -28,9 +32,9 @@ export function ntfyHtml(v, qr, { short = false } = {}) {
       </ol>
       ${sub ? `<p class="pair-link"><label class="stack">Subscribe link<input readonly value="${esc(sub.app)}" aria-label="ntfy subscribe link"></label></p>` : ''}
     </div>
-    ${v.public && !v.details ? '<p class="flag good"><i></i><span>On ntfy.sh anyone who knows the topic can read it, so pushes say what happened and not what it was about.</span></p>' : ''}
-    <div class="acts"><button class="btn primary" type="button" data-act="ntfy-test">Send a test push</button><button class="btn" type="button" data-act="ntfy-topic">New topic</button><button class="btn ghost" type="button" data-act="ntfy-off">Stop pushes</button></div>
-    ${short ? '' : `<div class="fields">${tick('cards', v.send.cards, 'Cards that wait on you')}${tick('done', v.send.done, 'Finished jobs')}${tick('faults', v.send.faults, 'Faults: a failed run, a stuck job')}${tick('details', v.details, 'Say what each one is about (card and job titles)')}</div>${serverForm(v)}`}`
+    ${v.public && !v.details ? note('good', 'On ntfy.sh anyone who knows the topic can read it, so pushes say what happened and not what it was about.') : ''}
+    <div class="acts"><button class="btn" type="button" data-act="ntfy-test">Send a test push</button><button class="btn" type="button" data-act="ntfy-topic">New topic</button><button class="btn ghost" type="button" data-act="ntfy-off">Stop pushes</button></div>
+    ${short ? '' : `<div class="rows-list">${tick('cards', v.send.cards, 'Cards that wait on you')}${tick('done', v.send.done, 'Finished jobs')}${tick('faults', v.send.faults, 'Faults: a failed run, a stuck job')}${tick('details', v.details, 'Say what each one is about (card and job titles)')}</div>${serverForm(v)}`}</div>`
 }
 
 function serverForm(v) {

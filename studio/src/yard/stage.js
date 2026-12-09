@@ -1,13 +1,25 @@
 import * as THREE from 'three'
 import { QUALITIES } from './settings.js'
 
+// The film-like curve: a fit of the ACES curve in one line of sums (K. Narkowicz), in place of three's own, which
+// is two matrix products dearer for every pixel of the picture. Used by this renderer only: it is the one that
+// asks for the custom curve.
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+  'vec3 CustomToneMapping( vec3 color ) { return color; }',
+  `vec3 CustomToneMapping( vec3 color ) {
+	color *= toneMappingExposure;
+	return saturate( ( color * ( 2.51 * color + 0.03 ) ) / ( color * ( 2.43 * color + 0.59 ) + 0.14 ) );
+}`,
+)
+
 /**
  * The picture: one canvas, one scene, one camera, drawn only when something asks.
  *
- * The yard stands still, so there is no loop. Whoever changes what is seen calls `redraw()`;
- * the next animation frame draws once. A helper that is still moving something (the camera
- * gliding to a bay) says so from its `step` and gets the frame after that too. After each
- * drawing the `drawn` listeners place whatever sits over the picture (signs, names).
+ * There is no loop here. Whoever changes what is seen calls `redraw()`; the next animation frame
+ * draws once. A helper that is still moving something (the camera gliding to a bay) says so from
+ * its `step` and gets the frame after that too; the yard's own life is a clock of its own
+ * (motion.js) that asks for a drawing on each of its ticks. After each drawing the `drawn`
+ * listeners place whatever sits over the picture (signs, names).
  */
 export class Stage {
   /**
@@ -46,8 +58,13 @@ export class Stage {
     canvas.className = 'yard-canvas'
     canvas.setAttribute('aria-label', 'The yard: a bay for each project and the crew at work')
     canvas.tabIndex = 0
+    if (this.air) canvas.style.background = this.air
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: quality.smooth, powerPreference: 'high-performance' })
+    // Light is added up in linear numbers and brought to the screen through a film-like curve, worked out by each
+    // paint as it is drawn (no extra pass over the picture): bright faces roll off softly and never burn out.
     renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMapping = THREE.CustomToneMapping
+    renderer.toneMappingExposure = this.exposure ?? 1
     renderer.shadowMap.enabled = quality.shadows > 0
     renderer.shadowMap.type = THREE.PCFShadowMap
     // The sun's shadows fall on things that stand still, so they are drawn once and kept: only a
@@ -88,9 +105,19 @@ export class Stage {
     (this.resized ||= []).push(resized)
   }
 
-  /** The edge shade for the hour: light and warm by day, deeper by night. */
-  grade(hour) {
+  /**
+   * The picture's grade for the hour: the page's edge shade (light by day, deeper by night), and how much light the
+   * film-like curve lets in.
+   */
+  grade(hour, exposure = 1, air = '') {
     if (this.veil) this.veil.dataset.hour = hour
+    this.exposure = exposure
+    if (this.renderer) this.renderer.toneMappingExposure = exposure
+    // The canvas's own ground is the colour the yard fades into at its edge: should the browser ever fail to show
+    // part of the picture (seen in a headless browser while a sheet's entrance animation is held), the page's
+    // own ground colour shows there, not whatever lies behind the canvas.
+    this.air = air || this.air
+    if (this.canvas && this.air) this.canvas.style.background = this.air
   }
 
   /**

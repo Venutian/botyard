@@ -1,0 +1,92 @@
+/*
+ * Needs you: what waits for the owner's own answer, and under it the news that asks for nothing.
+ * One card per question. The owner's yellow marks a card that waits; a card that was read or that
+ * has a default is plain. The page reads top to bottom: held answers, cards, decided for you,
+ * archived, rules, then "also going on" and what happened lately.
+ */
+
+/* ── a card ──────────────────────────────────────────────────────────────────────── */
+.sheet-body .ask[data-card], .sheet-body .digest-card {
+  position: relative;
+  display: flex; flex-direction: column; gap: var(--s-3);
+  width: 100%; margin: 0 0 var(--s-3); padding: var(--s-4);
+  border: 1px solid var(--line); border-radius: var(--r-3);
+  background: var(--raise); color: var(--text);
+  box-shadow: var(--shadow-1);
+  font: inherit; text-align: left;
+}
+.sheet-body button.digest-card { cursor: pointer; }
+.sheet-body button.digest-card:hover { border-color: var(--line-strong); }
+.sheet-body :is(.ask[data-card], .digest-card).wants { border-color: var(--yours-line); box-shadow: inset 3px 0 0 var(--go), var(--shadow-1); }
+.sheet-body .ask .ask-open {
+  display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 0;
+  border: 0; background: none; color: inherit; font: inherit; text-align: left;
+}
+.sheet-body .ask button.ask-open { cursor: pointer; }
+.sheet-body .ask button.ask-open:hover b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.sheet-body :is(.ask, .digest-card) .kind { display: flex; align-items: center; gap: var(--s-2); min-height: 24px; color: var(--muted); font-size: var(--t-caption); font-weight: 500; }
+.sheet-body .ask .kind .face { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+.sheet-body .ask .kind .face.empty { display: none; }
+.sheet-body .ask .kind .about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body .ask .kind .new { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.sheet-body :is(.ask, .digest-card) > b, .sheet-body .ask .ask-open > b { font: 600 var(--t-lead)/1.3 var(--font-head); letter-spacing: 0.005em; color: var(--text); text-wrap: balance; }
+.sheet-body :is(.ask, .digest-card) small { color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.sheet-body .ask small.default { color: var(--dim); }
+.sheet-body .ask.read .ask-open > b { font-weight: 500; }
+.sheet-body .ask .ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.sheet-body .ask .ask-foot:empty { display: none; }
+.sheet-body .ask .pair { display: inline-flex; gap: var(--s-2); }
+.sheet-body :is(.ask, .digest-card) .sort { margin-left: auto; }
+/* On a digest card "Only you" is the owner's yellow, like the cards above it. */
+.sheet-body .digest-card .kind .state.warn { background: var(--go); color: var(--go-ink); font-weight: 600; }
+.sheet-body .digest-card .kind .state.warn::before { content: none; }
+
+.sheet-body .digest { margin-bottom: var(--s-2); }
+.sheet-body .digest-head small { display: block; margin: 4px 0 0; }
+
+/* Folded away: archived cards, standing rules. */
+.sheet-body :is(.archived-cards, .rules) { margin: var(--s-4) 0 0; }
+.sheet-body :is(.archived-cards, .rules) > summary { min-height: var(--h-md); display: flex; align-items: center; color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body :is(.archived-cards, .rules) > summary:hover { color: var(--text); }
+.sheet-body :is(.archived-cards, .rules)[open] > summary { margin-bottom: var(--s-2); }
+.sheet-body .rules > .hint { margin-bottom: var(--s-3); }
+
+/* "Always for this kind": a rule made from this answer. */
+.hud .always { margin-top: var(--s-3); padding-top: var(--s-3); border-top: 1px solid var(--line); font-size: var(--t-small); }
+.hud .always > summary { color: var(--muted); font-weight: 500; }
+.hud .always .hint { margin: var(--s-2) 0; }
+.hud .always .row { justify-content: flex-start; flex-wrap: wrap; gap: var(--s-2) var(--s-4); min-height: 0; margin-top: var(--s-2); }
+.hud .always .row label { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); }
+.hud .always select { min-height: var(--h-sm); font-size: var(--t-small); }
+.hud .always-try { margin-top: var(--s-3); padding: var(--s-3); border-radius: var(--r-2); background: var(--sunk); }
+.hud .always-try p { margin-bottom: var(--s-2); }
+.hud .always-try ul { margin: 0 0 var(--s-2); padding-left: 18px; }
+
+/* ── also going on, and lately: news in one line each ────────────────────────────── */
+.sheet-body .also-list, .sheet-body .feed { border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); overflow: hidden; }
+.sheet-body .also, .sheet-body .trouble, .sheet-body .event {
+  display: flex; align-items: baseline; gap: var(--s-3);
+  width: 100%; margin: 0; padding: 10px var(--s-4);
+  border: 0; border-top: 1px solid var(--line); background: none; color: var(--text);
+  font: 400 var(--t-small)/1.45 var(--font-body); text-align: left;
+}
+.sheet-body :is(.also, .trouble, .event):first-child { border-top: 0; }
+.sheet-body button.also { cursor: pointer; }
+.sheet-body button.also:hover { background: var(--sunk); }
+.sheet-body .also .chip { flex: none; }
+.sheet-body .trouble .dot { flex: none; transform: translateY(-1px); }
+.sheet-body .trouble.warn .dot { background: var(--yellow-paint); }
+.sheet-body .event time { flex: none; width: 64px; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body .event { color: var(--muted); }
+
+/* ── the answer tray: answers held to send at once ───────────────────────────────── */
+.sheet-body .tray-slot:empty { display: none; }
+.sheet-body .tray-slot .tray { margin: 0 0 var(--s-4); padding: var(--s-4); border: 1px solid var(--accent); border-radius: var(--r-3); background: var(--accent-soft); }
+.sheet-body .tray-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--s-3); }
+.sheet-body .tray-head b { font: 600 var(--t-lead)/1.2 var(--font-head); }
+.sheet-body .tray-head span { color: var(--muted); font-size: var(--t-small); }
+.sheet-body .tray ul { margin: 0 0 var(--s-3); padding: 0; list-style: none; }
+.sheet-body .tray li { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) 0; border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+.sheet-body .tray-what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sheet-body .tray-what small { color: var(--muted); font-size: var(--t-small); }
+.sheet-body .tray-what small.err { color: var(--red); }

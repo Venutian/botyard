@@ -7,7 +7,7 @@ import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { leaving, useAct, useLeaveGuard } from '../ui/form';
 import { Button, Group, Label, Txt } from '../ui/kit';
-import { Line, Page, Tag, useLoad } from '../ui/page';
+import { Line, None, Page, Tag, useLoad } from '../ui/page';
 import { BotForm, Draft, draftOf, draftProblem, fieldsOf, Ready } from './BotEdit';
 
 /** A blank bot's starting fields, or a template's. */
@@ -66,7 +66,7 @@ export function BotNewScreen({ from, connection, nav }: { from?: string; connect
                 </Group>
               </View>
             ))}
-            {sets.length ? null : <Txt color={t.ink2}>This copy of Botyard ships no templates yet. Start from a blank bot.</Txt>}
+            {sets.length ? null : <None>This copy of Botyard ships no templates yet. Start from a blank bot.</None>}
           </>
         ) : null}
       </Page>

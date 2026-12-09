@@ -4,14 +4,13 @@ import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { Group, Label, Txt } from '../ui/kit';
-import { ago, Line, More, Page, useLoad } from '../ui/page';
+import { Line, More, None, Page, ago, useLoad } from '../ui/page';
 import { ProofRow } from '../ui/Proof';
 
 const KIND_WORDS: Record<string, string> = { image: 'Picture', document: 'Document', text: 'Text', video: 'Video', file: 'File' };
 
 /** What the crew made, newest first: the pictures as a strip, everything else as a list, each with its job. */
 export function LibraryScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
-  const { t } = useLook();
   const first = useLoad(() => getLibrary(connection), [connection]);
   const [extra, setExtra] = useState<{ items: LibraryItem[]; next: string | null }>({ items: [], next: null });
   const [busy, setBusy] = useState(false);
@@ -34,7 +33,7 @@ export function LibraryScreen({ connection, nav }: { connection: Connection; nav
   const rest = items.filter((i) => !(i.kind === 'image' && i.file));
   return (
     <Page title="Library" note="What the crew made, newest first." onBack={nav.back} onRefresh={async () => { setExtra({ items: [], next: null }); await first.load(); }} error={first.error} loading={!first.data}>
-      {first.data && !items.length ? <Txt color={t.ink2}>Nothing yet.</Txt> : null}
+      {first.data && !items.length ? <None>Nothing yet.</None> : null}
       {pictures.length ? (
         <>
           <Label>Pictures</Label>
@@ -77,7 +76,7 @@ export function CompanyScreen({ connection, nav }: { connection: Connection; nav
             <Group>
               {data.invites.map((i, index) => <Line key={i.id} title={ROLE_WORDS[i.role] ?? (i.role || 'Invite')} detail={i.expires ? `Runs out ${new Date(i.expires).toLocaleDateString()}` : 'Does not run out'} last={index === data.invites.length - 1} />)}
             </Group>
-          ) : <Txt color={t.ink2}>None.</Txt>}
+          ) : <None>None.</None>}
           <Txt size={12} color={t.ink3}>Invite people, take back an invite and see the secrets on the PC, in Settings.</Txt>
         </>
       ) : null}

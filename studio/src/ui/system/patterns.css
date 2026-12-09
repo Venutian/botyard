@@ -1,0 +1,328 @@
+/*
+ * Patterns: how a sheet is laid out and the handful of shapes its content takes. A sheet has a head
+ * (what it is, a way back, a way out), a body that scrolls, and sometimes a bar that asks before
+ * something is lost. Inside the body: sections under a heading, rows, tables, cards, facts, and the
+ * three states every list has besides "here it is": still reading, nothing here, could not read.
+ */
+
+/* ── the sheet ───────────────────────────────────────────────────────────────────── */
+.studio-sheet {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  box-shadow: var(--shadow-3);
+  overflow: clip;
+  pointer-events: auto;
+}
+.studio-sheet[hidden] { display: none; }
+/* The sheet itself holds the focus when it opens; the ring is for the controls inside it. */
+.hud .studio-sheet[tabindex]:focus, .hud .studio-sheet[tabindex]:focus-visible { outline: none; }
+
+.studio-sheet .col-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  flex: none;
+  padding: var(--s-4) var(--s-3) var(--s-3) var(--s-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.studio-sheet .col-head > div { flex: 1; min-width: 0; padding-top: 2px; }
+.studio-sheet .col-head strong { display: block; font: 600 var(--t-h2)/1.15 var(--font-head); letter-spacing: 0.005em; overflow-wrap: anywhere; }
+.studio-sheet .col-head p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-3); margin-top: 3px; color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
+.studio-sheet .col-head p:empty { display: none; }
+.studio-sheet .col-head .btn { flex: none; width: 32px; min-width: 32px; min-height: 32px; height: 32px; }
+.studio-sheet .col-head .back { margin-left: calc(var(--s-2) * -1); }
+.studio-sheet .col-head .dot-sep { display: none; }
+
+.studio-sheet .sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-4) var(--s-5) var(--s-6);
+  font-size: var(--t-body);
+  line-height: 1.5;
+}
+/* A wide sheet reads in a column of its own width, not edge to edge. */
+.studio-sheet.wide .sheet-body > * { max-width: 1120px; }
+
+/* Reading: a thin line moves under the head while the page's answer is on its way. */
+.studio-sheet .col-head { position: relative; }
+.studio-sheet.reading .col-head::after { content: ''; position: absolute; left: 0; bottom: -1px; width: 30%; height: 2px; background: var(--accent); animation: sheet-reading 1.1s ease-in-out infinite; }
+@keyframes sheet-reading { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .studio-sheet.reading .col-head::after { animation: none; width: 100%; opacity: 0.4; } }
+
+/* The bar that asks before something is lost. */
+.studio-sheet .sheet-confirm {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2);
+  flex: none; padding: var(--s-3) var(--s-5);
+  border-top: 1px solid var(--yours-line); background: var(--yours); color: var(--yours-ink);
+}
+.studio-sheet .sheet-confirm[hidden] { display: none; }
+.studio-sheet .sheet-confirm p { flex: 1 1 220px; font-size: var(--t-small); font-weight: 500; }
+
+/* ── inside a body ───────────────────────────────────────────────────────────────── */
+/* A section's heading: what the rows under it are. */
+.sheet-body h3 { margin: var(--s-6) 0 var(--s-2); font: 600 var(--t-lead)/1.2 var(--font-head); color: var(--text); }
+.sheet-body h3:first-child { margin-top: 0; }
+.sheet-body h3 small { margin-left: var(--s-2); font: 400 var(--t-small)/1 var(--font-body); color: var(--dim); }
+.sheet-body h4 { margin: var(--s-4) 0 var(--s-2); font: 600 var(--t-body)/1.3 var(--font-body); }
+.sheet-body > p { margin-bottom: var(--s-3); }
+.sheet-body > p.sub, .sheet-body .sub { color: var(--muted); font-size: var(--t-small); max-width: var(--read); }
+.sheet-body > .hint { margin-bottom: var(--s-3); max-width: var(--read); }
+.sheet-body > .acts { margin: var(--s-3) 0 var(--s-4); }
+
+/* Nothing here: one plain line that says so, and what to do if there is something to do. */
+.hud .none {
+  margin: var(--s-2) 0;
+  padding: var(--s-4);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-3);
+  color: var(--muted);
+  font-size: var(--t-small);
+  line-height: 1.5;
+  text-align: left;
+}
+.hud .none.err, .hud .none.bad { border-style: solid; border-color: color-mix(in srgb, var(--red) 40%, var(--line)); background: var(--red-soft); color: var(--red); }
+.hud td > .none, .hud li > .none, .hud .none.bare { padding: 0; border: 0; }
+
+/* Still reading: the page's shape in grey. */
+.hud .skeleton { display: grid; gap: 10px; padding: var(--s-2) 0; }
+.hud .skeleton :is(i, b) { display: block; height: 14px; border-radius: var(--r-1); background: linear-gradient(90deg, var(--sunk) 25%, var(--line) 37%, var(--sunk) 63%); background-size: 400% 100%; animation: skeleton 1.4s ease infinite; }
+.hud .skeleton i:nth-child(3n) { width: 72%; }
+.hud .skeleton i:nth-child(4n + 1) { width: 92%; }
+.hud .skeleton b { width: 40%; height: 18px; margin-top: var(--s-4); }
+@keyframes skeleton { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
+@media (prefers-reduced-motion: reduce) { .hud .skeleton :is(i, b) { animation: none; } }
+
+/* ── a card: one thing with a few facts and its own actions ───────────────────────── */
+.hud .card, .hud .plate {
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--raise);
+  box-shadow: var(--shadow-1);
+}
+
+/* ── rows that open something ────────────────────────────────────────────────────── */
+/* A job in a list: its code, its title, where it stands, and a line on who is on it. */
+.sheet-body .row:has(> .line) { display: flex; align-items: stretch; gap: 0; min-height: 0; position: relative; border-radius: var(--r-2); }
+.sheet-body .line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'ref title stage' 'ref note note';
+  align-items: start;
+  column-gap: var(--s-3);
+  row-gap: 3px;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+  border: 0;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+}
+/* The bot on it, as a rule down the side: who, before a word is read. */
+.sheet-body .line::before { content: ''; position: absolute; left: 4px; top: 12px; bottom: 12px; width: 3px; border-radius: 2px; background: var(--bot, var(--line-strong)); }
+.sheet-body .row:hover:has(> .line), .sheet-body > .line:hover { background: var(--sunk); }
+.sheet-body .line .ref { grid-area: ref; min-width: 54px; padding-top: 2px; font: 600 var(--t-small)/1.45 var(--font-head); letter-spacing: 0.02em; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sheet-body .line .title { grid-area: title; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.sheet-body .line .stage { grid-area: stage; }
+.sheet-body .line .note { grid-area: note; color: var(--muted); font-size: var(--t-small); line-height: 1.4; overflow-wrap: anywhere; }
+.sheet-body .line.late .note { color: var(--amber); }
+.sheet-body .line.done { grid-template-areas: 'ref title note'; }
+.sheet-body .line.done .title { color: var(--muted); font-weight: 400; }
+.sheet-body .line.done .note { color: var(--dim); font-size: var(--t-caption); white-space: nowrap; }
+.sheet-body .line.done > span:empty { display: none; }
+.sheet-body .row + .row, .sheet-body .line + .line { box-shadow: 0 -1px 0 var(--line); }
+.sheet-body .row > .clear {
+  align-self: center; flex: none; width: 28px; height: 28px; margin-right: 4px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: var(--r-2); background: transparent; color: var(--dim); cursor: pointer; opacity: 0;
+}
+.sheet-body .row > .clear svg { width: 14px; height: 14px; }
+.sheet-body .row:hover > .clear, .sheet-body .row > .clear:focus-visible { opacity: 1; }
+.sheet-body .row > .clear:hover { background: var(--red-soft); color: var(--red); }
+/* Where nothing hovers (a touch screen) the cross is left out: a job is cancelled from its own page. */
+@media (hover: none) { .sheet-body .row > .clear { display: none; } }
+
+/* The row whose page is open beside the list. */
+.studio-sheet .picked, .studio-sheet tr.picked > td, .studio-sheet .row:has(> .picked) { background: var(--accent-soft) !important; }
+.studio-sheet :is(button, div, a).picked { box-shadow: none; }
+.studio-sheet .line.picked::before { background: var(--accent); }
+.studio-sheet tr.picked > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* A question asked in place of a row: "clear this job?" */
+.sheet-body .ask { padding: var(--s-3) var(--s-4); border: 1px solid var(--yours-line); border-radius: var(--r-3); background: var(--yours); color: var(--yours-ink); }
+
+/* A button that looks like a search field: it opens the place where the search is. */
+.sheet-body .find {
+  display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: var(--h-md); padding: 0 var(--s-3);
+  border: 1px solid var(--field); border-radius: var(--r-2); background: var(--raise); color: var(--dim);
+  font: 400 var(--t-small)/1 var(--font-body); text-align: left; cursor: pointer;
+}
+.sheet-body .find:hover { border-color: var(--dim); color: var(--text); }
+.sheet-body .find svg { width: 16px; height: 16px; flex: none; }
+.sheet-body .find.add { border-style: dashed; background: transparent; color: var(--muted); }
+.sheet-body .find:disabled { opacity: 0.6; cursor: progress; }
+
+/* ── tables ──────────────────────────────────────────────────────────────────────── */
+.hud .grid-wrap, .hud .vb-scroll { overflow-x: auto; margin: 0 0 var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.hud table.grid, .hud table.vb-table { width: 100%; border-collapse: collapse; font-size: var(--t-small); line-height: 1.4; }
+.hud table.grid th, .hud table.vb-table thead th {
+  padding: 9px var(--s-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font: 500 var(--t-caption)/1.3 var(--font-body);
+  text-align: left;
+  white-space: nowrap;
+  position: sticky; top: 0; z-index: 1;
+}
+.hud table.grid td, .hud table.vb-table :is(td, tbody th) { padding: 10px var(--s-3); border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; font-weight: 400; }
+.hud table.grid tbody tr:last-child td, .hud table.vb-table tbody tr:last-child :is(td, th) { border-bottom: 0; }
+.hud table.grid :is(.n, th.n) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hud table.grid .t { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hud table.grid small { display: block; margin-top: 2px; color: var(--dim); font-size: var(--t-caption); }
+.hud table.grid tr.go-row { cursor: pointer; }
+.hud table.grid tr.go-row:hover td { background: var(--sunk); }
+.hud table.grid tr.go-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hud table.grid.slim td { padding: 6px var(--s-3); }
+.hud table.grid .btn { min-height: var(--h-sm); padding: 0 var(--s-2); font-size: var(--t-caption); }
+.hud table.grid .btn + .btn { margin-left: var(--s-1); }
+.hud table.grid .who { display: flex; align-items: center; gap: var(--s-3); min-width: 170px; }
+.hud table.grid .who span { display: flex; flex-direction: column; min-width: 0; }
+.hud table.grid .who b { font-weight: 600; }
+.hud table.vb-table tbody th { font-weight: 500; }
+
+/* ── facts: a name and its value, in two columns ─────────────────────────────────── */
+.hud dl.facts, .sheet-body dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-5); margin: 0 0 var(--s-4); font-size: var(--t-small); line-height: 1.5; }
+.hud dl.facts dt, .sheet-body dl dt { color: var(--muted); }
+.hud dl.facts dd, .sheet-body dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* ── a figure: one number that matters, and what it counts ───────────────────────── */
+.hud .tile, .hud .vb-tile { display: flex; flex-direction: column; gap: 2px; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); min-width: 0; }
+.hud :is(.tile, .vb-tile) :is(.vb-label, span:first-child) { color: var(--muted); font-size: var(--t-caption); font-weight: 500; }
+.hud :is(.tile, .vb-tile) :is(b, .vb-value) { font: 600 var(--t-h1)/1.1 var(--font-head); font-variant-numeric: tabular-nums; letter-spacing: 0.005em; }
+.hud :is(.tile, .vb-tile) small { color: var(--dim); font-size: var(--t-caption); }
+
+/* ── how far along: a bar ────────────────────────────────────────────────────────── */
+.hud .bar-track, .hud .vb-track { height: 6px; border-radius: var(--r-full); background: var(--sunk); overflow: hidden; }
+.hud .bar-fill, .hud .vb-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.hud :is(.bar-fill, .vb-fill):is(.good, .vb-good) { background: var(--green-paint); }
+.hud :is(.bar-fill, .vb-fill):is(.warn, .vb-warn) { background: var(--yellow-paint); }
+.hud :is(.bar-fill, .vb-fill):is(.bad, .vb-bad) { background: var(--red-paint); }
+
+/* ── what was said: text a bot or the owner wrote, as markdown ───────────────────── */
+.hud .said { font-size: var(--t-body); line-height: 1.55; color: var(--text); overflow-wrap: anywhere; white-space: normal; }
+.hud .said > * { margin: 0 0 var(--s-2); }
+.hud .said > :last-child { margin-bottom: 0; }
+.hud .said :is(h4, h5) { margin-top: var(--s-3); font: 600 var(--t-body)/1.3 var(--font-body); }
+.hud .said h4.big { font: 600 var(--t-lead)/1.25 var(--font-head); }
+.hud .said :is(ul, ol) { padding-left: 20px; }
+.hud .said li { margin: 2px 0; }
+.hud .said li.task { list-style: none; margin-left: -18px; }
+.hud .said li.task input { margin: 0 6px 0 0; vertical-align: -2px; accent-color: var(--green-paint); }
+.hud .said blockquote { margin-left: 0; padding-left: var(--s-3); border-left: 2px solid var(--line-strong); color: var(--muted); }
+.hud .said del { color: var(--dim); }
+.hud .said .table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-2); }
+.hud .said table { width: 100%; border-collapse: collapse; font-size: var(--t-small); line-height: 1.4; }
+.hud .said :is(th, td) { padding: 6px var(--s-2); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.hud .said th { font-weight: 600; background: var(--sunk); }
+.hud .said tbody tr:last-child td { border-bottom: 0; }
+.hud .said img { max-width: 100%; border-radius: var(--r-2); }
+
+/* Pictures in a message or a job: small, a click opens one large. */
+.hud .pics { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
+.hud .pics .view-img { display: block; width: 96px; height: 72px; border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; background: var(--sunk); }
+.hud .pics .view-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ── a popover: a small sheet under the button that opened it ──────────────────────
+ * The box clips and an inner box scrolls: a box that scrolls by itself over the yard's canvas can leave
+ * the canvas undrawn under what it has scrolled out of sight. */
+.hud .pop, .hud .usage-pop {
+  position: absolute;
+  z-index: 20;
+  width: min(380px, calc(100% - 24px));
+  max-height: min(70vh, 640px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  pointer-events: auto;
+}
+.hud :is(.pop, .usage-pop) > .pop-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.hud :is(.pop, .usage-pop)[hidden] { display: none; }
+
+/* ── a table in a narrow column: each row becomes a small card ────────────────────
+ * Every cell carries its column's name (labelTables in studio-crew.js sets data-label), so nothing
+ * scrolls sideways: the first cell is the card's title, the rest are labelled values under it. */
+@container sheet (max-width: 560px) {
+  .hud table.grid, .hud table.grid tbody { display: block; }
+  .hud table.grid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hud table.grid tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px var(--s-4); padding: var(--s-3); border-bottom: 1px solid var(--line); }
+  .hud table.grid tbody tr:last-child { border-bottom: 0; }
+  .hud table.grid td { display: block; padding: 0; border: 0; min-width: 0; }
+  .hud table.grid td:first-child { grid-column: 1 / -1; }
+  .hud table.grid td.job, .hud table.grid td.wide { grid-column: 1 / -1; }
+  .hud table.grid :is(.n, th.n) { text-align: left; }
+  .hud table.grid td[data-label]:not(:first-child, .job)::before { content: attr(data-label); display: block; margin-bottom: 1px; color: var(--dim); font: 500 var(--t-caption)/1.3 var(--font-body); }
+  .hud table.grid td:empty { display: none; }
+  .hud table.grid tr.bot-row > td:first-child { box-shadow: none; }
+  .hud table.grid tbody tr.bot-row { box-shadow: inset 3px 0 0 var(--bot, transparent); }
+}
+
+/* ── a bar across the top of a page's body: what was read and when, and the page's own actions ── */
+.sheet-body .page-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-4); color: var(--muted); font-size: var(--t-small); }
+.sheet-body .page-bar > :first-child { flex: 1 1 260px; min-width: 0; }
+
+/* ── figures in a row ─────────────────────────────────────────────────────────────── */
+.hud .tiles, .hud .vb-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--s-3); margin-bottom: var(--s-4); }
+
+/* ── pills: filters that can be on or off, each with a count ─────────────────────── */
+.hud .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s-3); }
+.hud .pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--h-sm); padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--r-full); background: var(--raise); color: var(--muted);
+  font: 500 var(--t-caption)/1 var(--font-body); white-space: nowrap; cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s, color 0.12s;
+}
+.hud .pill:hover { border-color: var(--line-strong); color: var(--text); }
+.hud .pill b { color: var(--dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+.hud .pill:is(.on, [aria-pressed='true'], [aria-selected='true']) { background: var(--text); border-color: var(--text); color: var(--surface); font-weight: 600; }
+.hud .pill:is(.on, [aria-pressed='true'], [aria-selected='true']) b { color: inherit; opacity: 0.7; }
+
+/* ── a banner: one thing the page must say before anything else ──────────────────── */
+.hud .banner { display: flex; align-items: flex-start; gap: var(--s-3); margin-bottom: var(--s-4); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); font-size: var(--t-small); line-height: 1.5; }
+.hud .banner > :first-child:not(.dot, svg) { flex: 1; min-width: 0; }
+.hud .banner .dot { margin-top: 6px; }
+.hud .banner.yours { border-color: var(--yours-line); background: var(--yours); color: var(--yours-ink); }
+.hud .banner.bad { border-color: color-mix(in srgb, var(--red) 40%, var(--line)); background: var(--red-soft); }
+.hud .banner.good { border-color: color-mix(in srgb, var(--green) 35%, var(--line)); background: var(--green-soft); }
+.hud .banner.warn { border-color: color-mix(in srgb, var(--amber) 40%, var(--line)); background: var(--amber-soft); }
+
+/* ── small print in a row: facts about one thing, side by side ───────────────────── */
+.hud .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-4); color: var(--muted); font-size: var(--t-small); }
+
+/* A job row in a very narrow column: the state moves down beside the note, so the title keeps the width. */
+@container sheet (max-width: 400px) {
+  .sheet-body .line { grid-template-areas: 'ref title title' 'ref note stage'; }
+  .sheet-body .line .stage { align-self: end; }
+}
+@container sheet (max-width: 560px) {
+  .hud table.grid tbody tr.bot-row { padding-left: var(--s-4); }
+}
