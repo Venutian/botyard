@@ -41,3 +41,10 @@
 .sheet-body :is(form.routine-add, form[data-part='routine-edit']) > label:not(.stack) select { min-width: 200px; }
 .sheet-body tr.paused td { color: var(--muted); }
 .sheet-body .warnish { color: var(--amber); }
+
+/* What the crew made, in a narrow column: the thing's name and what it says take the card's width. */
+@container sheet (max-width: 560px) {
+  .sheet-body table.made td:nth-child(2) { grid-column: 1 / -1; }
+  .sheet-body table.made td.look { width: auto; }
+  .sheet-body table.made td:nth-child(2)::before { content: none; }
+}

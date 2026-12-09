@@ -466,6 +466,10 @@
   .studio-sheet .sheet-body { padding: var(--s-3) var(--s-4) var(--s-6); }
   .hud .settings.panel { top: var(--top-h); right: 0; left: 0; width: auto; max-height: none; bottom: var(--tabs-h); border-radius: 0; border: 0; }
   .hud .toasts { top: calc(var(--top-h) + var(--s-2)); }
+  /* A list under a reading in the bar takes the window's width, wherever its button stands. */
+  .hud .usage-pop { left: var(--s-2) !important; right: var(--s-2) !important; top: calc(var(--top-h) + 54px + var(--s-2)) !important; width: auto; max-height: calc(100% - var(--top-h) - 54px - var(--tabs-h) - var(--s-4)); z-index: 22; }
+  .hud .ld-layer { left: var(--s-2) !important; right: var(--s-2) !important; top: calc(var(--top-h) + 54px + var(--s-2)) !important; z-index: 22; }
+  .hud .ld-pop, .hud .ld-confirm { width: auto; }
   .hud .btn { min-height: 40px; }
   .hud .btn:is(.small, .slim) { min-height: 36px; }
 }
