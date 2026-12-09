@@ -20,7 +20,7 @@ import { jobNames } from './lib/crew.mjs'
 import { activityPage, askBotEvals, botList, botPage, improvementsView, instructionsDiff, moneyView, resetBotSession, restoreInstructions, rollbackBot, runDetail, runList, saveInstructions, tokenWindows } from './lib/crew.mjs'
 import { openrouterLeft, usageRows } from './lib/usage.mjs'
 import { readPlans } from './lib/plans.mjs'
-import { syncGithub } from './lib/github-sync.mjs'
+import { findProjects, settleFound } from './lib/find-projects.mjs'
 import { deviceView, devicesFile, readDevices, revokeDevice } from './lib/devices.mjs'
 import { companySettings, inviteMember, revokeInvite } from './lib/company.mjs'
 import { addBot, addProject, addStarterCrew, archiveProject, botSettings, firstRun, firstRunMark, helperAct, helperTimetable, moveProject, nameStudio, newBotChoices, removeBot, removeVariable, renameProject, saveBot, setVariable, setupAct, setupState } from './lib/shape.mjs'
@@ -321,8 +321,8 @@ async function studioRoute(req, res, url) {
       if (body.action === 'archive' || body.action === 'restore') return changed(res, 200, await archiveProject(id, body.action === 'archive'))
     }
     if (url.pathname === '/api/studio/github-issues' && req.method === 'POST') return send(res, 200, await switchIssues(String(body.project || ''), body))
-    // Repos of the owner's GitHub that look like projects: a dry list first, then the add.
-    if (url.pathname === '/api/studio/github-sync' && req.method === 'POST') return changed(res, 200, await syncGithub({ add: body.action === 'add' }))
+    // Repos in the project folders and on the owner's GitHub that look like projects: a dry list first, then the add.
+    if (url.pathname === '/api/studio/find-projects' && req.method === 'POST') return changed(res, 200, await findProjects({ action: String(body.action || 'dry'), keys: body.keys }))
     if (url.pathname === '/api/studio/first-run' && req.method === 'POST') {
       if (body.action === 'name') { await nameStudio(body.name, { file: FIRST_RUN_FILE }); return changed(res, 200, await firstRun({ file: FIRST_RUN_FILE })) }
       return changed(res, 200, await firstRunMark(body, { file: FIRST_RUN_FILE }))
@@ -341,8 +341,8 @@ async function studioRoute(req, res, url) {
       if (body.always) return changed(res, 200, await answerAlways({ jobId: body.chat, cardId: body.card, verb: body.verb, answers: body.answers, reason: body.reason, always: body.always }))
       if (body.verb === 'respond') return send(res, 200, await answerQuestion(body.chat, body.card, body.answers))
       // A card that held a bot's call on the owner's own account: the yes sends it, the no tells the bot.
-      if (body.verb === 'accept') { const out = await acceptQuestion(body.chat, body.card); await settleHeld(body.card, 'accept').catch(() => null); return send(res, 200, out) }
-      if (body.verb === 'reject') { const out = await rejectQuestion(body.chat, body.card, body.reason); await settleHeld(body.card, 'reject', { reason: body.reason || '' }).catch(() => null); return send(res, 200, out) }
+      if (body.verb === 'accept') { const out = await acceptQuestion(body.chat, body.card); await settleHeld(body.card, 'accept').catch(() => null); settleFound(body.card); return send(res, 200, out) }
+      if (body.verb === 'reject') { const out = await rejectQuestion(body.chat, body.card, body.reason); await settleHeld(body.card, 'reject', { reason: body.reason || '' }).catch(() => null); settleFound(body.card); return send(res, 200, out) }
       if (body.verb === 'connected' || body.verb === 'not-connected') return send(res, 200, await settleConnectCard(String(body.card || ''), { connected: body.verb === 'connected', service: body.service }))
     }
     if (url.pathname === '/api/studio/bot' && req.method === 'POST' && ['pause', 'resume'].includes(body.action)) {

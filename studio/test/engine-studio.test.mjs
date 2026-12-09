@@ -113,8 +113,13 @@ test('a project is made with its repository, changed, given a second folder, and
   assert.equal((await s.call('POST', `/api/companies/${id}/projects`, { name: 'Tide Tables' })).status, 409)
   assert.equal((await s.get('/api/health')).setUp, true)
 
-  const changed = await s.patch(`/api/projects/${project.id}`, { name: 'Tide Tables 2', description: 'GOAL: ship part two', color: '#3366ff' })
-  assert.equal(changed.urlKey, 'tide-tables-2')
+  const changed = await s.patch(`/api/projects/${project.id}`, { name: 'Tide Two', description: 'GOAL: ship part two', color: '#3366ff' })
+  assert.equal(changed.urlKey, 'tide-two')
+  // A project's name is short: a long one is refused with a name to try, on a rename as on a new project.
+  const long = await s.call('PATCH', `/api/projects/${project.id}`, { name: 'Tide Tables For Every Harbour' })
+  assert.equal(long.status, 400)
+  assert.match(long.body.error, /1 or 2 words, 14 characters at most.*Try "Tide Tables"/)
+  assert.equal((await s.call('POST', `/api/companies/${id}/projects`, { name: 'Harbour Weather Alerts' })).status, 400)
   assert.equal(changed.primaryWorkspace.cwd, folder, 'its folder stays when its name changes')
   assert.equal((await s.get(`/api/projects/${project.id}`)).description, 'GOAL: ship part two')
 
@@ -141,6 +146,43 @@ test('a project is made with its repository, changed, given a second folder, and
   assert.equal((await s.get(`/api/issues/${job.id}`)).projectId, project.id)
   assert.equal((await s.call('POST', `/api/companies/${id}/issues`, { title: 'Another', projectId: project.id })).status, 400)
   assert.equal((await s.patch(`/api/projects/${project.id}`, { archived: false })).archivedAt, null)
+  await s.engine.stop()
+})
+
+test('a job works in the folder it names: a project with a product folder and a crew folder cuts each job from its own', async () => {
+  const s = await fresh()
+  const id = s.company.id
+  const product = repo()
+  const crew = repo()
+  const project = await s.post(`/api/companies/${id}/projects`, { name: 'Botyard', workspace: { cwd: product } })
+  const second = await s.post(`/api/projects/${project.id}/workspaces`, { cwd: crew, name: 'crew' })
+  const { rootOfJob } = await import('../server/engine/projects.mjs')
+  const store = s.engine.store
+  const root = async (job) => rootOfJob(store, await s.get(`/api/issues/${job.id}`))
+
+  const plain = await s.post(`/api/companies/${id}/issues`, { title: 'A page', projectId: project.id })
+  assert.equal(await root(plain), product, 'no folder named: the primary one')
+  const named = await s.post(`/api/companies/${id}/issues`, { title: 'A crew script', projectId: project.id, workspace: 'crew' })
+  assert.equal(named.projectWorkspaceId, second.id)
+  assert.equal(await root(named), crew)
+  const child = await s.post(`/api/companies/${id}/issues`, { title: 'Its check', projectId: project.id, parentId: named.id })
+  assert.equal(await root(child), crew, 'a job under a parent works where its parent does')
+  const byPath = await s.post(`/api/companies/${id}/issues`, { title: 'By path', projectId: project.id, projectWorkspaceId: crew })
+  assert.equal(await root(byPath), crew)
+  const wrong = await s.call('POST', `/api/companies/${id}/issues`, { title: 'Nowhere', projectId: project.id, workspace: 'elsewhere' })
+  assert.equal(wrong.status, 400)
+  assert.match(wrong.body.error, /no folder elsewhere: it has .*crew/)
+
+  // Two projects merged: a job moved over and pointed at the same folder keeps its worktree.
+  const old = await s.post(`/api/companies/${id}/projects`, { name: 'Crew', workspace: { cwd: crew } })
+  const moved = await s.post(`/api/companies/${id}/issues`, { title: 'Old crew job', projectId: old.id })
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', moved.id), executionWorkspaceId: 'kept-tree' })
+  const after = await s.patch(`/api/issues/${moved.id}`, { projectId: project.id, workspace: 'crew' })
+  assert.equal(after.projectWorkspaceId, second.id)
+  assert.equal(after.executionWorkspaceId, 'kept-tree', 'same folder: the worktree is kept')
+  const elsewhere = await s.patch(`/api/issues/${moved.id}`, { workspace: product })
+  assert.equal(elsewhere.projectWorkspaceId, null, 'the primary folder is the default, kept as none')
+  assert.equal(elsewhere.executionWorkspaceId, null, 'another folder: a fresh worktree')
   await s.engine.stop()
 })
 

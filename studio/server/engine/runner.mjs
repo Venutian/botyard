@@ -21,6 +21,7 @@ import { envForRun } from './bots.mjs'
 import { FREE_REFUSED, FREE_REFUSED_WHY, autoFreeModel, pathOf, stopTree, windowsEnv } from './start-tool.mjs'
 import { lastPrinted, ownShare } from './run-usage.mjs'
 import { addComment, patchJob } from './write.mjs'
+import { rootOfJob } from './projects.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
@@ -28,7 +29,7 @@ import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary
 import { sandboxSettings } from './sandbox.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
-import { guardRun } from './guard.mjs'
+import { careHold, guardRun } from './guard.mjs'
 import { forReplay } from './evals.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir } from './names.mjs'
 
@@ -119,9 +120,7 @@ export function retryOf(store, jobId, now) {
 export async function workspaceFor(store, job, { io = realIo, now = Date.now() } = {}) {
   const known = job.executionWorkspaceId ? store.object('SELECT raw FROM workspaces WHERE id = ?', job.executionWorkspaceId) : null
   if (known && fs.existsSync(known.cwd)) return known
-  const project = job.projectId ? store.object('SELECT raw FROM projects WHERE id = ?', job.projectId) : null
-  const root = (project?.primaryWorkspace || project?.workspaces?.[0])?.cwd
-    || store.row('SELECT cwd FROM project_workspaces WHERE project_id = ? ORDER BY is_primary DESC LIMIT 1', job.projectId || '')?.cwd
+  const root = rootOfJob(store, job)
   if (!root || !fs.existsSync(root)) return null
   const name = `${job.identifier}-${slugOf(job.title)}`
   let cwd = root
@@ -315,6 +314,8 @@ function hold(store, wake, agent, job, ctx = {}) {
   // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
   const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
   if (runaway) return { wait: runaway }
+  const frozen = careHold(store, job)
+  if (frozen) return { wait: frozen, care: true }
   // A budget pauses the work instead of only saying so (watch.mjs): the wake waits until the reason is gone.
   const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
   if (over) return { wait: over.why, budget: over }
@@ -326,10 +327,7 @@ export class FolderGone extends Error {}
 
 /** The folder a job's project names when it is not on disk (so the job would be worked in another folder), else ''. */
 function projectFolderMissing(store, job) {
-  if (!job.projectId) return ''
-  const project = store.object('SELECT raw FROM projects WHERE id = ?', job.projectId)
-  const root = (project?.primaryWorkspace || project?.workspaces?.[0])?.cwd
-    || store.row('SELECT cwd FROM project_workspaces WHERE project_id = ? ORDER BY is_primary DESC LIMIT 1', job.projectId)?.cwd
+  const root = rootOfJob(store, job)
   return root && !fs.existsSync(root) ? root : ''
 }
 
@@ -624,6 +622,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
       continue
     }
     if (held.budget) { noteBudget(store, job, held.budget, now); (report.held ||= []).push({ id: wake.id, why: held.budget.why }) }
+    if (held.care) (report.held ||= []).push({ id: wake.id, why: held.wait })
     if (held.wait) continue
     if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.

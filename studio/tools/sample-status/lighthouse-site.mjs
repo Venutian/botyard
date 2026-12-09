@@ -1,2 +1,0 @@
-// Sample reader for the made-up yard (npm run demo): printed numbers are fixtures, not measured.
-console.log(JSON.stringify({ project: "Lighthouse Site", headline: "Four of six pages say what they are for", done: ["Home", "About", "Contact", "Work"], left: [{ what: "pages with no opening line", number: 2 }], percent: 67, percentHow: "4 of 6 pages pass", nextStep: "Write the two opening lines", waits: "ruling", updated: new Date().toISOString() }))

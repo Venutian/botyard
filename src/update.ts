@@ -38,10 +38,33 @@ export function phoneApk(release: unknown): Apk | null {
   return null;
 }
 
-/** The latest release's phone app when it is newer than `current`, else null. */
-export async function newerApk(current: string, get: typeof fetch = fetch): Promise<Apk | null> {
-  const res = await get(LATEST, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Botyard-phone/${current}` } });
+const PAGE = 'https://github.com/Venutian/botyard/releases'; // the repository's own releases. release-check: allow
+const PAGE_APK = /\/releases\/download\/(v[\w.-]+)\/(Botyard-phone-(\d+\.\d+\.\d+)-android-arm64\.apk)/;
+
+/**
+ * The latest release's phone app read from the plain release pages, for when GitHub's API says no. Its limit is
+ * 60 asks an hour for each address, and a phone network often shares one address among many phones. The pages have
+ * no such limit: /latest leads to the newest release's own page, and its file list names the APK.
+ */
+export async function pageApk(get: typeof fetch = fetch): Promise<Apk | null> {
+  const latest = await get(`${PAGE}/latest`, { redirect: 'follow' });
+  const tag = /\/releases\/tag\/(v[\w.-]+)/.exec(String(latest.url || ''))?.[1];
+  if (!tag) throw new Error('GitHub did not say which release is the latest');
+  const res = await get(`${PAGE}/expanded_assets/${tag}`);
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-  const apk = phoneApk(await res.json());
+  const m = PAGE_APK.exec(await res.text());
+  return m && m[1] === tag ? { version: m[3], name: m[2], url: `${PAGE}/download/${m[1]}/${m[2]}`, size: 0 } : null;
+}
+
+/** The latest release's phone app when it is newer than `current`, else null. The API first, the pages when it fails. */
+export async function newerApk(current: string, get: typeof fetch = fetch): Promise<Apk | null> {
+  let apk: Apk | null;
+  try {
+    const res = await get(LATEST, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Botyard-phone/${current}` } });
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+    apk = phoneApk(await res.json());
+  } catch {
+    apk = await pageApk(get);
+  }
   return apk && newer(apk.version, current) ? apk : null;
 }

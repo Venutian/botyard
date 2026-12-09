@@ -5,7 +5,8 @@
  * The findings are one plain file, improvements.json in the crew folder, which a crew's own audit script
  * may write too. The server changes it directly with the same fields (status, decidedBy, decidedAt,
  * reason, job), so a yard needs no script of its own to use the page. A finding names its project in
- * `project`; one that names none makes a job with no project.
+ * `project`; one that names none makes a job with no project. `workspace` names which of the project's folders
+ * the job is cut from, when not its first one.
  * Every owner decision is written whole to a temp file and renamed over the original, so a reader
  * never sees half a file, and the one it replaces is pushed onto the finding's `history` so no
  * decision is lost. An owner decision always wins: a second click just changes the status again.
@@ -105,6 +106,7 @@ export async function decideImprovement(id, { action, reason = '' } = {}, { fold
       title: `Improve: ${line(item.title).slice(0, 150)}`,
       description: action === 'send' ? `${plan}\n\nPlan this and start it.` : `${plan}\n\nBrief outline: ${item.fix || item.title}`,
       ...(project ? { projectId: project.id } : {}),
+      ...(project && line(item.workspace) ? { workspace: line(item.workspace) } : {}),
       ...(lead ? { botId: lead.id } : {}),
       priority: 'medium',
     }, engine)

@@ -18,13 +18,15 @@ import { Apk, newerApk } from '../update';
 
 const HOST = portraitOf({ name: 'Lead', role: 'lead' });
 const APP_PAGE = 'https://github.com/Venutian/botyard/releases/latest';
-const AGAIN_MS = 4 * 60 * 60 * 1000;
+// Looked again when the app comes to the front this long after the last look; Home's pull-down and the
+// "Check for update" row on Style look at once.
+const AGAIN_MS = 30 * 60 * 1000;
 const ANDROID = Platform.OS === 'android';
 
 // ── one look at the releases, shared by every screen that shows it ─────────────────────────
 
-type State = { apk: Apk | null; busy: boolean; progress: number; problem: string };
-let state: State = { apk: null, busy: false, progress: 0, problem: '' };
+type State = { apk: Apk | null; busy: boolean; progress: number; problem: string; looking: boolean; looked: number; failed: string };
+let state: State = { apk: null, busy: false, progress: 0, problem: '', looking: false, looked: 0, failed: '' };
 let lookedAt = 0;
 const listeners = new Set<() => void>();
 const set = (change: Partial<State>) => {
@@ -39,8 +41,15 @@ const subscribe = (tell: () => void) => {
 function look(force = false) {
   if (!ANDROID || (!force && Date.now() - lookedAt < AGAIN_MS)) return;
   lookedAt = Date.now();
-  newerApk(APP_VERSION).then((apk) => set({ apk }), () => { lookedAt = 0; });
+  set({ looking: true });
+  newerApk(APP_VERSION).then(
+    (apk) => set({ apk, looking: false, looked: Date.now(), failed: '' }),
+    (err) => { lookedAt = 0; set({ looking: false, failed: err instanceof Error ? err.message : String(err) }); },
+  );
 }
+
+/** Look at the releases now, whenever it was last done: Home's pull-down and the Style page's row. */
+export const checkForUpdate = () => look(true);
 
 /** Download the newer APK and open Android's installer on it. */
 async function install() {
@@ -100,6 +109,18 @@ export function UpdateOffer() {
       </View>
     </View>
   );
+}
+
+/** The app's version and a check-now, for the Style page: says what the last look found. */
+export function useUpdateRow() {
+  const s = useAppUpdate();
+  const detail = !ANDROID ? `Version ${APP_VERSION}`
+    : s.looking ? `Version ${APP_VERSION}. Looking for a newer one…`
+    : s.apk ? `Version ${APP_VERSION}. Version ${s.apk.version} is out`
+    : s.failed ? `Version ${APP_VERSION}. Could not look: ${s.failed}`
+    : s.looked ? `Version ${APP_VERSION}, the newest`
+    : `Version ${APP_VERSION}`;
+  return { detail, apk: s.apk, busy: s.busy || s.looking, label: s.apk ? label(s) : 'Check for update', press: s.apk ? install : checkForUpdate, problem: s.problem };
 }
 
 /** Shown instead of everything else when the PC's Botyard no longer answers an app this old. */

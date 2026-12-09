@@ -48,7 +48,7 @@ function store() {
 }
 
 const health = { rows: [{ id: 'engine', title: 'The engine', state: 'ready' }, { id: 'away', title: 'Away from home', state: 'not_checked', detail: 'Not checked yet', fix: 'Open Setup' }] }
-const timers = { last: { notes: { lastOk: true }, sync: { lastOk: false, failing: 3, lastError: 'Exit code 1 in /home/someone/x', lastStart: NOW - 600e3 } }, notices: [{ timer: 'sync', kind: 'switched-off', text: 'sync failed 10 times' }] }
+const timers = { last: { notes: { lastOk: true }, sync: { lastOk: false, failing: 3, lastError: 'Exit code 1 in /home/user/x', lastStart: NOW - 600e3 } }, notices: [{ timer: 'sync', kind: 'switched-off', text: 'sync failed 10 times' }] }
 const kinds = (blocks) => blocks.map((b) => (b.kind === 'heading' ? `# ${b.text}` : b.kind))
 
 test('the crew sections come in page order, with the projects marked after the numbers and own pages\' sections after them', async () => {
@@ -98,7 +98,7 @@ test('a timer switched off is named while it still fails; no timers, no section'
 })
 
 test('words for the screen hide paths, addresses and long numbers; waits read short', () => {
-  assert.equal(plain('see /home/someone/x and a@b.com 1234567'), 'see a folder and an address …')
+  assert.equal(plain('see /home/user/x and a@b.com 1234567'), 'see a folder and an address …')
   assert.equal(waited(NOW - 35 * 60e3, NOW), '35 min')
   assert.equal(waited(NOW - 52 * 3600e3, NOW), '2 d 4 h')
 })
@@ -126,12 +126,14 @@ const view = {
   ],
 }
 
-test('the phone gets the same page, the projects as bars with what is left folded under them', () => {
+test('the phone gets the same page, the projects as bars with each one folded under them', () => {
   const got = statusPhone(view, [{ kind: 'hero', label: 'Botyard now', value: 'x' }, { kind: 'projects' }, { kind: 'heading', text: 'Does everything work' }], { now: NOW })
   assert.equal(got.title, 'Status')
   assert.equal(got.note, 'Projects read 3 min ago')
-  assert.deepEqual(kinds(got.blocks), ['hero', '# Projects', 'bars', 'fold', 'text', '# Does everything work'])
-  assert.deepEqual(got.blocks[2].items.map((b) => [b.label, b.value, b.shown, b.note]), [['Lamp', 88, '88%', 'Next: Fix the rows, waits for the crew'], ['Shed', 0, 'not measured', 'no reader']])
+  assert.deepEqual(kinds(got.blocks), ['hero', '# Projects', 'bars', 'fold', 'fold', '# Does everything work'])
+  assert.deepEqual(got.blocks[2].items.map((b) => [b.label, b.value, b.shown, b.note]), [['Lamp', 88, '88%', 'No ship date'], ['Shed', 0, 'not measured', 'No ship date']])
+  assert.match(JSON.stringify(got.blocks[3]), /Next: Fix the rows, waits for the crew/)
+  assert.match(JSON.stringify(got.blocks[4]), /Goal not measured: no reader/)
   assert.deepEqual(projectBlocks({ rows: [] }).map((b) => b.kind), ['heading', 'text'])
 })
 
