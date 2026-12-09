@@ -291,7 +291,8 @@ class Routing(Lanes):
     def test_a_check_whose_run_failed_moves_at_once_though_it_is_in_progress(self):
         # 9 Dec 2026: four checks sat in progress, woken again and again on free models that failed, never routed.
         self.rested = {}     # a free model "answers", but its run failed: the check has had its wait
-        fresh = '2026-11-18T10:39:50Z'   # ten seconds before `now`
+        import datetime
+        fresh = datetime.datetime.fromtimestamp(1795000000 - 10, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')   # ten seconds before `now`
         self.jobs['a-checker'] = [{**self.job(), 'status': 'in_progress', 'updatedAt': fresh}]
         self.runs['j1'] = [{'status': 'succeeded', 'createdAt': '2026-11-18T09:00:00Z'},
                            {'status': 'failed', 'createdAt': '2026-11-18T10:39:00Z', 'finishedAt': fresh}]
@@ -299,12 +300,33 @@ class Routing(Lanes):
         self.assertEqual(len(moves), 1, moves)
         self.assertEqual([b for m, p, b in self.sent if m == 'PATCH'], [{'assigneeAgentId': 'a-gemini'}])
 
-    def test_a_check_in_progress_whose_run_did_not_fail_is_left_alone(self):
+    def test_a_check_whose_run_just_ended_or_that_waits_for_a_heavy_job_is_left_alone(self):
+        self.rested = {}
         self.jobs['a-checker'] = [{**self.job(), 'status': 'in_progress'}]
-        self.runs['j1'] = [{'status': 'succeeded', 'createdAt': '2026-11-18T10:39:00Z'}]
-        self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
+        import datetime
+        at = lambda ago: datetime.datetime.fromtimestamp(1795000000 - ago, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
+        self.runs['j1'] = [{'status': 'succeeded', 'createdAt': at(90), 'finishedAt': at(30)}]
+        self.assertEqual(fb.route_checks(self.call, now=1795000000), [])   # ended half a minute ago
         self.runs['j1'] = []
-        self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
+        self.assertEqual(fb.route_checks(self.call, now=1795000000), [])   # never ran: the todo rule's, not this one's
+        self.runs['j1'] = [{'status': 'succeeded', 'createdAt': '2026-11-18T09:00:00Z', 'finishedAt': '2026-11-18T09:05:00Z'}]
+        saved, fb.waiting_jobs = fb.waiting_jobs, lambda path=None: {'j1'}
+        try:
+            self.assertEqual(fb.route_checks(self.call, now=1795000000), [])   # it waits for its heavy job
+        finally:
+            fb.waiting_jobs = saved
+
+    def test_a_check_whose_run_ended_long_ago_with_no_verdict_and_no_wait_moves(self):
+        # 10 Dec 2026: a check ran 28 times on free models, each run "succeeded", none closed it.
+        self.rested = {}
+        self.jobs['a-checker'] = [{**self.job(), 'status': 'in_progress'}]
+        self.runs['j1'] = [{'status': 'succeeded', 'createdAt': '2026-11-18T09:00:00Z', 'finishedAt': '2026-11-18T09:05:00Z'}]
+        saved, fb.waiting_jobs = fb.waiting_jobs, lambda path=None: set()
+        try:
+            self.assertEqual(len(fb.route_checks(self.call, now=1795000000)), 1)
+        finally:
+            fb.waiting_jobs = saved
+        self.assertEqual([b for m, p, b in self.sent if m == 'PATCH'], [{'assigneeAgentId': 'a-gemini'}])
 
     def test_a_tracks_check_step_is_a_check_too(self):
         self.assertTrue(fb.is_check('Check TST-1: x'))

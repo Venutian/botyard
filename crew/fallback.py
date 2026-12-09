@@ -515,21 +515,41 @@ def is_check(title):
     return title.startswith('Check ') or bool(CHECK_STEP.search(title))
 
 
-def failed_at(call, job):
-    """When the job's newest run failed (epoch seconds), else None: a run that succeeded, or none at all, is not a
-    check waiting for another AI."""
+CHECK_STALLED = 20 * 60     # a check in progress with no run and no live wait for this long is not being worked
+WAITS = botyard_home.state('waits.json')
+
+
+def waiting_jobs(path=None):
+    """The ids of the jobs that wait for a heavy job's done file (botyard-wait): those are being worked."""
+    try:
+        with open(path or WAITS) as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    rows = got if isinstance(got, list) else list(got.values()) if isinstance(got, dict) else []
+    return {w.get('issueId') for w in rows if isinstance(w, dict)}
+
+
+def failed_at(call, job, now=None, waiting=()):
+    """When this check in progress stopped being worked (epoch seconds), else None. Its newest run failed: at once.
+    Its newest run ended without closing it and it registered no wait: after CHECK_STALLED (10 Dec 2026: a check had
+    run 28 times on free models, each run ending "succeeded" with no verdict). No run at all: not ours to judge."""
+    now = now or time.time()
     try:
         runs = call('GET', f"/issues/{job['id']}/runs") or []
     except (urllib.error.URLError, ValueError):
         return None
     newest = max(runs, key=lambda r: r.get('createdAt') or '', default=None)
-    if not newest or newest.get('status') != 'failed':
+    if not newest or newest.get('status') in ('running', 'queued'):
         return None
     stamp = newest.get('finishedAt') or newest.get('createdAt') or ''
     try:
-        return datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp()
+        ended = datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp()
     except ValueError:
         return None
+    if newest.get('status') == 'failed':
+        return ended
+    return ended if job.get('id') not in waiting and now - ended >= CHECK_STALLED else None
 
 
 def route_checks(call=call, now=None):
@@ -564,6 +584,7 @@ def route_checks(call=call, now=None):
     rows = call('GET', f'/companies/{COMPANY}/projects')
     project_names = {p['id']: p['name'] for p in rows if isinstance(p, dict)} if isinstance(rows, list) else {}
     moves = []
+    waiting_now = waiting_jobs()
     for agent_id, now_on in ours.items():
         waiting = [(job, None) for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent_id}&status=todo")]
         # A check whose run started and then failed is in progress with no run: it waits for an AI as much as one that
@@ -571,7 +592,7 @@ def route_checks(call=call, now=None):
         # had 90% of its week left).
         for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent_id}&status=in_progress") or []:
             if not job.get('executionRunId') and is_check(job.get('title')):
-                failed = failed_at(call, job)
+                failed = failed_at(call, job, now, waiting_now)
                 if failed:
                     waiting.append((job, failed))
         for job, failed in waiting:
