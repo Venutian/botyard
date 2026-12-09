@@ -10,47 +10,114 @@ import { whenPicker } from './studio-shape.js'
 
 const at = (iso) => when(typeof iso === 'number' ? iso : Date.parse(iso || '') || 0)
 const STATE_CLASS = { in_progress: 'go', in_review: 'warn', blocked: 'bad', cancelled: 'dim', done: 'done' }
-const stateHtml = (j) => `<span class="state ${STATE_CLASS[j.status] || ''}">${esc(j.state)}</span>`
 const PRIORITY = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' }
 const size = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 const fileUrl = (id) => `/api/studio/file?id=${encodeURIComponent(id)}`
 const md = (text) => markdown(text, { jobs: true })
 
-// ── Jobs ────────────────────────────────────────────────────────────────────────
+// ── the Work list ───────────────────────────────────────────────────────────────
 
-/** The piles, in the order the server sends them with their counts; these when it sends none. */
-export const PILES = [['inhand', 'In hand'], ['waiting', 'Waiting to start'], ['backlog', 'Backlog'], ['blocked', 'Blocked'], ['today', 'Done today'], ['cancelled', 'Cancelled']]
-
-/** The piles as tabs, each with its count when it is known: one tap shows that pile. */
-export function pileTabs(piles, on, act) {
-  const list = piles?.length ? piles : PILES.map(([id, name]) => ({ id, name, count: null }))
-  return list.map((p) => `<button type="button" class="pill pile ${on === p.id ? 'on' : ''}" ${on !== undefined ? `aria-pressed="${on === p.id}"` : ''} data-act="${act}" data-pile="${esc(p.id)}"><span>${esc(p.name)}</span>${p.count === null || p.count === undefined ? '' : `<b>${esc(String(p.count))}</b>`}</button>`).join('')
+/** Where a piece of work stands, in a word, and the chip's colour. */
+export const STAGE = {
+  queued: ['Waiting', 'wait'], build: ['Building', 'go'], fix: ['Failed its check', 'bad'], check: ['Checking', 'look'],
+  ruling: ['Checking', 'look'], ruled: ['Ruling', 'look'], blocked: ['Blocked', 'bad'], failed: ['Failed', 'bad'], merge: ['To merge', 'ok'],
+  push: ['To push', 'ok'], done: ['Done', 'ok'], stopped: ['Cancelled', 'wait'], replaced: ['Replaced', 'wait'],
+  passed: ['To merge', 'warn'], built: ['Built', 'ok'], merged: ['Merged', 'ok'], pushed: ['Pushed', 'ok'], kept: ['Kept here', 'ok'],
+  waits: ['Waits for you', 'yours'],
 }
 
-/** "Where is that job?" A pile, a project, a bot and words; one table; a pager. */
-export function jobsScreen({ filter, data }) {
-  const pick = (name, label, all, list) => `<label>${label} <select data-jobs="${name}"><option value="">${all}</option>${list.map((x) => `<option value="${esc(x.id)}" ${filter[name] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`
-  const head = `<form class="filters" data-part="jobs-filter">
-    <div class="piles" role="group" aria-label="Piles">${pileTabs(data.piles, filter.pile, 'jobs-pile')}<button type="button" class="pill pile ${filter.pile === '' ? 'on' : ''}" aria-pressed="${filter.pile === ''}" data-act="jobs-pile" data-pile=""><span>All</span></button></div>
-    ${pick('project', 'Project', 'Every one', data.projects || [])}
-    ${pick('bot', 'Bot', 'Everyone', data.bots || [])}
-    <input class="search" type="search" name="q" value="${esc(filter.q)}" placeholder="Search titles, details and comments" maxlength="120" aria-label="Search jobs">
-  </form>`
-  const jobs = data.jobs || []
-  // A row is the bot's it belongs to: its colour down the edge, a low tint over it, its face by the
-  // title. A job nobody is on keeps the plate and the tint out, and reads neutral.
-  const rows = jobs.map((j) => `<tr class="go-row bot-row tint" style="${j.bot ? rowPaint(j.bot) : ''}" data-act="open-job" data-id="${esc(j.id)}" tabindex="0">
-    <td class="nowrap"><b>${esc(j.ref)}</b></td>
-    <td class="job">${botFace(j.bot)}${esc(j.title)}${j.snippet ? `<small>${esc(j.snippet)}</small>` : ''}</td>
-    <td>${stateHtml(j)}${j.priority === 'critical' || j.priority === 'high' ? `<small>${PRIORITY[j.priority]}</small>` : ''}</td>
-    <td class="nowrap opt">${esc(j.bot)}</td>
-    <td class="opt">${esc(j.project)}</td>
-    <td class="t">${esc(at(j.at))}</td>
-  </tr>`).join('')
-  const pager = data.page > 0 || data.more ? `<div class="pager"><button class="btn ghost" data-act="jobs-page" data-by="-1" ${data.page === 0 ? 'disabled' : ''}>Newer</button><span>Page ${data.page + 1}</span><button class="btn ghost" data-act="jobs-page" data-by="1" ${data.more ? '' : 'disabled'}>Older</button></div>` : ''
-  return head + (jobs.length
-    ? `<div class="grid-wrap"><table class="grid jobs"><thead><tr><th>Job</th><th>What</th><th>State</th><th class="opt">Bot</th><th class="opt">Project</th><th>Last touched</th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : `<p class="none">${filter.q ? 'No job matches those words.' : 'No jobs here.'}</p>`) + pager
+/** The tabs of the Work list (server/lib/work-list.mjs keeps the same ones), and how far back Done looks. */
+export const WORK_TABS = [['running', 'Running now'], ['next', 'Up next'], ['blocked', 'Blocked'], ['backlog', 'Backlog'], ['done', 'Done'], ['cancelled', 'Cancelled'], ['all', 'All']]
+export const DONE_PERIODS = [['today', 'Today'], ['week', '7 days'], ['ever', 'All time']]
+const EMPTY = {
+  running: 'No bot is working on anything right now.',
+  next: 'Nothing waits to start.',
+  blocked: 'Nothing is blocked.',
+  backlog: 'The backlog is empty.',
+  cancelled: 'Nothing was cancelled.',
+  all: 'No work yet. Give the crew a job with New job.',
+}
+const DONE_EMPTY = { today: 'Nothing was finished today.', week: 'Nothing was finished in the last 7 days.', ever: 'Nothing is finished yet.' }
+
+/** How long ago, short: "now", "12 min", "3 h", "4 d", then the date. */
+export function ago(then, now = Date.now()) {
+  if (!then) return ''
+  const minutes = Math.max(0, Math.round((now - then) / 60000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes} min`
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`
+  if (minutes < 30 * 1440) return `${Math.round(minutes / 1440)} d`
+  return new Date(then).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(now - then > 300 * 86400000 ? { year: 'numeric' } : {}) })
+}
+
+/** The filters over the list: a project, a bot, and words. Drawn once; the tabs and the rows change under it. */
+export function workShell({ project = '', bot = '', q = '' } = {}, { projects = [], bots = [] } = {}) {
+  const pick = (name, label, all, list, on) => `<label class="sr-only" for="work-${name}">${label}</label><select id="work-${name}" data-work="${name}" title="${label}"><option value="">${all}</option>${list.map((x) => `<option value="${esc(x.id)}" ${on === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`
+  return `<div class="work-bar">
+      <nav class="pills work-tabs" data-part="work-tabs" aria-label="Which work to show"></nav>
+      <div class="filters work-filters">
+        ${pick('project', 'Project', 'Every project', projects, project)}
+        ${pick('bot', 'Bot', 'Every bot', bots, bot)}
+        <form class="work-find" data-part="work-filter" role="search"><input class="search" type="search" name="q" value="${esc(q)}" placeholder="Search titles, details and comments" maxlength="120" aria-label="Search the work"></form>
+      </div>
+    </div>
+    <div data-part="work-rows"></div>`
+}
+
+/** The tabs, each with the number of rows it shows; Blocked stands out when it holds anything. */
+export function workTabsHtml(view, { tab = 'running' } = {}) {
+  const counts = view?.counts || null
+  return WORK_TABS.map(([id, name]) => {
+    const n = counts ? counts[id] ?? 0 : null
+    return `<button type="button" class="pill ${id === 'blocked' && n ? 'has-bad' : ''}" aria-pressed="${tab === id}" data-act="work-tab" data-work-tab="${id}"><span>${name}</span>${n === null ? '' : `<b>${n}</b>`}</button>`
+  }).join('')
+}
+
+/**
+ * One piece of work as a row: its code, its title, the step it is on, who is on it, its project and when it last
+ * moved. The same row in every tab. `opts.project` false leaves the project's name out (it is the filter).
+ */
+export function workRow(l, { now = Date.now(), project = true, clearable = false, botId = '' } = {}) {
+  const [word, tone] = l.tab === 'backlog' && l.stage === 'queued' ? ['Backlog', 'wait'] : STAGE[l.pill || l.stage] || [l.stage, '']
+  const first = (name) => String(name || '').split(' ')[0]
+  // Whoever the note names is said by first name, as everywhere else on the page.
+  const note = l.bot ? String(l.note || '').split(l.bot).join(first(l.bot)) : String(l.note || '')
+  const steps = (l.steps || []).length ? `Step: ${word}. ${note}` : note
+  return `<div class="row"><button type="button" class="line work ${l.late ? 'late' : ''}" style="${l.bot ? rowPaint(l.bot) : ''}" data-line="${esc(l.id)}" data-job="${esc(l.ref)}" data-bot="${esc(botId)}">
+      <span class="ref">${esc(l.ref)}</span><span class="title">${esc(l.title)}</span>
+      <span class="stage ${esc(tone)}" title="${esc(steps)}">${esc(word)}</span>
+      <span class="note">${botFace(l.bot)}<span>${esc(note)}</span></span>
+      <span class="when">${project && l.project ? `<span class="where">${esc(l.project)}</span>` : ''}<time title="Last touched">${esc(ago(l.at, now))}</time></span>
+      ${l.snippet ? `<span class="snippet">${esc(l.snippet)}</span>` : ''}
+    </button>${clearable ? `<button type="button" class="clear" data-clear="${esc(l.id)}" title="Clear ${esc(l.ref)}: no longer needed" aria-label="Clear ${esc(l.ref)}">${CLEAR_ICON}</button>` : ''}</div>`
+}
+const CLEAR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>'
+/** Work that can still be called off. Past its check it is merged or waiting to be, not cleared. */
+export const CLEARABLE = new Set(['build', 'check', 'ruling', 'fix', 'blocked', 'queued'])
+
+/**
+ * The rows of the tab in hand, with what the list says when it is still read, could not be read, or holds nothing.
+ * @param {object|null} view the server's answer (lib/work-list.mjs), or null before the first one
+ * @param {object} state the page's own choices: tab, period, project, bot, q, error
+ * @param {object} [opts] `clearing` (the row whose "clear it?" shows), `botIdOf(name)`, `now`
+ */
+export function workRowsHtml(view, state = {}, { clearing = '', cleared = new Set(), botIdOf = () => '', now = Date.now() } = {}) {
+  if (state.error && !view) return `<p class="none err">The work could not be read: ${esc(state.error)}.</p><div class="acts"><button type="button" class="btn" data-act="work-retry">Try again</button></div>`
+  if (!view) return `<div class="skeleton" aria-label="Reading" role="status">${'<i></i>'.repeat(6)}</div>`
+  const filtered = Boolean(state.project || state.bot || state.q)
+  const periods = view.tab === 'done'
+    ? `<div class="work-period"><div class="seg" role="group" aria-label="Finished when">${DONE_PERIODS.map(([id, name]) => `<button type="button" aria-pressed="${view.period === id}" data-act="work-period" data-period="${id}">${name}<b>${view.periods?.[id] ?? 0}</b></button>`).join('')}</div></div>`
+    : ''
+  const rows = view.rows.filter((l) => !cleared.has(l.id))
+  const none = filtered
+    ? `<p class="none">No work matches these filters${view.tab === 'all' ? '' : ' in this tab'}. <button type="button" class="link" data-act="work-clear-filters">Clear the filters</button></p>`
+    : `<p class="none">${view.tab === 'done' ? DONE_EMPTY[view.period] : EMPTY[view.tab]}</p>`
+  const list = rows.map((l) => (l.id === clearing
+    ? `<div class="ask"><p><b>Clear ${esc(l.ref)}?</b> It stops and closes, its checks too. It can be reopened from its page.</p>
+        <div class="acts"><button type="button" class="btn primary small" data-clear="${esc(l.id)}" data-answer="yes">Clear it</button><button type="button" class="btn ghost small" data-clear="${esc(l.id)}" data-answer="no">Keep it</button></div></div>`
+    : workRow(l, { now, project: !state.project, clearable: CLEARABLE.has(l.stage), botId: botIdOf(l.bot) }))).join('')
+  const more = view.more ? `<div class="pager"><span>Showing ${view.shown} of ${view.total}</span><button type="button" class="btn" data-act="work-more">Show ${Math.min(40, view.total - view.shown)} more</button></div>` : view.total > 12 ? `<p class="hint work-count">${view.total} in all</p>` : ''
+  return `${periods}${state.error ? `<p class="none err">Not read again just now: ${esc(state.error)}. These rows are from the last read.</p>` : ''}${rows.length ? `<div class="work-rows">${list}</div>${more}` : none}`
 }
 
 // ── one job ─────────────────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ import { clearWork } from './lib/manager.mjs'
 import { readFace, staleStudioView, studioView } from './lib/studio.mjs'
 import { guardFolder, readGuard, writeGuard } from './lib/guard.mjs'
 import { MAX_ATTACH_BYTES, EngineError, call, companyId, crewOf, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, attachmentFile, cancelJob, chatList, decideApproval, jobWorkspace, pauseRoutine, removeRoutine, reopenJob, resumeRoutine, routineList, runRoutine, chatThread, pauseBot, rejectQuestion, resumeBot, sendChat, settleConnectCard, stopJob, studioSummary, uploadAttachment, uploadChatPicture } from './lib/engine.mjs'
+import { workList } from './lib/work-list.mjs'
 import { artifactList, documentRevisions, editJob, jobIdOf, jobList, jobPage, projectPage, saveGoal, restoreDocument, routinePage, saveDocument, saveSkillFile, setRoutineSchedule, skillFile, skillList } from './lib/work.mjs'
 import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { changeDetail } from './lib/changes.mjs'
@@ -193,6 +194,8 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/helpers' && read) return send(res, 200, await helperTimetable())
     if (url.pathname === '/api/studio/instructions/diff' && read) return send(res, 200, await instructionsDiff(q('bot'), q('from'), q('to')))
     // Jobs and projects in full, routines and timers, and the library.
+    // The Work list: every piece of work, one tab at a time, narrowed by project, bot and words (lib/work-list.mjs).
+    if (url.pathname === '/api/studio/work' && read) return send(res, 200, await workList({ tab: q('tab') || undefined, project: q('project'), bot: q('bot'), q: q('q'), period: q('period') || undefined, limit: Number(q('limit')) || undefined }))
     if (url.pathname === '/api/studio/jobs' && read) return send(res, 200, await jobList({ pile: q('pile'), project: q('project'), bot: q('bot'), q: q('q'), page: Number(q('page')) || 0 }))
     if (url.pathname === '/api/studio/job/changes' && read) {
       const detail = await changeDetail((await jobWorkspace(await jobIdOf(q('id')))) ?? undefined)

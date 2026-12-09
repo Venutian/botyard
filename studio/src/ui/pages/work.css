@@ -3,17 +3,46 @@
  * and the form that gives the crew a new job.
  */
 
-/* ── piles: the kinds of job, as pills with counts ───────────────────────────────── */
-.sheet-body .piles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s-3); }
-.sheet-body .piles + .find { margin-bottom: var(--s-3); }
+/* ── the list: tabs that filter it in place, three filters, rows ─────────────────── */
+.sheet-body .work-bar { position: sticky; top: calc(var(--s-4) * -1); z-index: 2; margin: calc(var(--s-4) * -1) calc(var(--s-5) * -1) var(--s-3); padding: var(--s-4) var(--s-5) var(--s-3); background: var(--surface); border-bottom: 1px solid var(--line); }
+.sheet-body .work-tabs { margin-bottom: var(--s-3); }
+.sheet-body .work-tabs .pill.has-bad { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); background: var(--red-soft); color: var(--red); }
+.sheet-body .work-tabs .pill.has-bad b { color: inherit; opacity: 0.85; }
+.sheet-body .work-tabs .pill.has-bad[aria-pressed='true'] { background: var(--red-paint); border-color: var(--red-paint); color: #fff; }
+.sheet-body .filters.work-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr); gap: var(--s-2); margin: 0; }
+.sheet-body .work-filters select { width: 100%; min-width: 0; font-size: var(--t-small); }
+.sheet-body .work-find { display: flex; min-width: 0; }
+.sheet-body .work-find .search { width: 100%; min-width: 0; font-size: var(--t-small); }
+@container sheet (max-width: 430px) {
+  .sheet-body .filters.work-filters { grid-template-columns: 1fr 1fr; }
+  .sheet-body .work-find { grid-column: 1 / -1; }
+  /* Seven tabs in a narrow column: one row that slides, not three rows that push the list down. */
+  .sheet-body .work-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: calc(var(--s-4) * -1); padding-right: var(--s-4); }
+  .sheet-body .work-tabs::-webkit-scrollbar { display: none; }
+  .sheet-body .work-tabs .pill { flex: none; }
+}
+.sheet-body .work-period { margin-bottom: var(--s-3); }
+.sheet-body .work-count { margin-top: var(--s-3); text-align: center; }
+/* A row of the list: under the title, who is on it and what they are doing; at the right, its project and when it last moved. */
+.sheet-body .line.work { grid-template-areas: 'ref title stage' 'ref note when' 'ref snippet snippet'; }
+.sheet-body .line.work .stage { justify-self: end; }
+.sheet-body .line.work .note { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sheet-body .line.work .note .face { width: 18px; height: 18px; border-radius: 5px; font-size: 10px; }
+.sheet-body .line.work .note .face.empty { display: none; }
+.sheet-body .line.work .note > span { min-width: 0; }
+.sheet-body .line.work .when { grid-area: when; display: flex; align-items: baseline; justify-content: flex-end; gap: var(--s-2); color: var(--dim); font-size: var(--t-caption); white-space: nowrap; }
+.sheet-body .line.work .when .where { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.sheet-body .line.work .snippet { grid-area: snippet; color: var(--muted); font-size: var(--t-caption); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@container sheet (max-width: 400px) {
+  .sheet-body .line.work { grid-template-areas: 'ref title title' 'ref note note' 'ref stage when' 'ref snippet snippet'; }
+  .sheet-body .line.work .stage { justify-self: start; }
+}
 
 /* ── every job: filters over one table ───────────────────────────────────────────── */
 .sheet-body .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-4); }
-.sheet-body .filters .piles { flex: 1 1 100%; margin-bottom: 0; }
 .sheet-body .filters label { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
 .sheet-body .filters select { min-height: var(--h-md); font-size: var(--t-small); }
 .sheet-body .filters .search { flex: 1 1 220px; min-width: 0; }
-.sheet-body table.jobs td.job { min-width: 200px; }
 .sheet-body table.grid td.job .face { width: 22px; height: 22px; margin-right: var(--s-2); border-radius: 6px; font-size: 11px; vertical-align: -5px; }
 .sheet-body table.grid td.job .face.empty { visibility: hidden; }
 /* A row is the bot's it belongs to: its colour down the edge. */

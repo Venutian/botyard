@@ -30,7 +30,7 @@ import { FeedView, feedFrameHtml } from './run-feed.js'
 import { usageHtml } from './usage.js'
 import { chipLevel, chipText, runningHtml } from './running.js'
 import { connectorNewScreen, connectorScreen, connectorsScreen } from './studio-connect.js'
-import { changesHtml, docHistory, filesScreen, jobScreen, jobsScreen, kitJob, madeScreen, pileTabs, projectExtras, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
+import { CLEARABLE, STAGE, changesHtml, docHistory, filesScreen, jobScreen, kitJob, madeScreen, projectExtras, workRowsHtml, workShell, workTabsHtml, projectGoal, projectPlan, routineScreen, routinesScreen, skillScreen, skillsScreen } from './studio-work.js'
 import './lightbox.js'
 import './shape.css'
 import { shapeMethods } from './studio-shape-acts.js'
@@ -124,25 +124,17 @@ const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', min
 const BOT_STATE = { running: 'Working', idle: 'Free', paused: 'Paused', error: 'Stopped on an error' }
 // The third step is the lead's own check: called a ruling only when a bot whose role is ruler makes it.
 const STEP_NAMES = ['Build', 'Check', 'Final check', 'Merge', 'Push']
-/** Where a job stands, in a word, and its colour: the row says it instead of five unlabelled dots. */
-const STAGE = {
-  queued: ['Waiting', 'wait'], build: ['Building', 'go'], fix: ['Fixing', 'go'], check: ['Checking', 'look'],
-  ruling: ['Checking', 'look'], ruled: ['Ruling', 'look'], blocked: ['Blocked', 'bad'], failed: ['Failed', 'bad'], merge: ['To merge', 'ok'],
-  push: ['To push', 'ok'], done: ['Done', 'ok'], stopped: ['Stopped', 'bad'], replaced: ['Replaced', 'wait'],
-  passed: ['Passed', 'ok'], built: ['Built', 'ok'], merged: ['Merged', 'ok'], pushed: ['Pushed', 'ok'], kept: ['Kept here', 'ok'],
-  waits: ['Waits for you', 'yours'],
-}
 const CHAT_MS = 4000
 const SHOWN_LINES = 12
 const SHOWN_FEED = 10
 /** How often the owner's own asks (approvals, questions) are read again: they are heavier than the map's poll. */
 const NEEDS_EVERY_MS = 60_000
+/** How often the open Work list is read again. */
+const WORK_EVERY_MS = 10_000
 /** Lists whose last answer is shown again while they are read afresh: read-only pages that take a moment to answer. */
 const KEPT = new Set(['bots', 'runs', 'improvements', 'models'])
 /** Where the window keeps which home it last stood on (the yard or the crew map). */
 const HOME_KEY = 'botyard.home.v2'
-/** Work that can still be called off. Past its check it is merged or waiting to be, not cleared. */
-const CLEARABLE = new Set(['build', 'check', 'ruling', 'fix', 'blocked', 'queued'])
 const CLOSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
 
 /** The dock: what each button opens. Chats and settings are the same screens their rooms open. */
@@ -378,7 +370,8 @@ export class Studio {
     this.cur = this.cols.a
     this._runs = { view: 'runs', filter: { bot: '', status: '' }, page: 0 }
     /** The Jobs screen's filter and page; each project page's extras, by project id, with when they were read. */
-    this._jobs = { filter: { pile: 'inhand', project: '', bot: '', q: '' }, page: 0 }
+    /** The Work list: the tab and filters chosen, how many rows are asked for, and the server's last answer. */
+    this._work = { tab: 'running', period: 'week', project: '', bot: '', q: '', limit: 40, data: null, error: '', at: 0, seq: 0 }
     this._projectInfo = new Map()
     /** What the left panel shows: 'attention', 'work', 'projects', a project's name after 'project:', or nothing. */
     this.tab = null
@@ -648,6 +641,13 @@ export class Studio {
         const q = e.target.value
         this._findTimer = setTimeout(() => { this.cur = col; this.openConnectors({ q }) }, 180)
       })
+      col.el.addEventListener('input', (e) => {
+        // The Work list narrows as words are typed, a moment after the last key.
+        if (!e.target.closest('[data-part="work-filter"]')) return
+        clearTimeout(this._workTimer)
+        const q = e.target.value.trim()
+        this._workTimer = setTimeout(() => this._workPick({ q }), 260)
+      })
       col.el.addEventListener('input', (e) => this._shapeInput(col, e))
       col.el.addEventListener('keydown', (e) => { this.cur = col; this._sheetKey(e) })
     }
@@ -698,14 +698,17 @@ export class Studio {
       if (opened && !opened.read && (el.dataset.line || el.dataset.bot)) this._markCards([opened], { read: true })
       if (el.dataset.routine) return this.openRoutine(el.dataset.routine)
       if (el.dataset.act === 'open-bot') return this.openBot(el.dataset.id)
-      if (el.dataset.act === 'all-jobs') return this.openJobs({ pile: '' }, true)
-      if (el.dataset.act === 'pile') return this.openJobs({ pile: el.dataset.pile })
+      if (el.dataset.act === 'work-tab') return this._workPick({ tab: el.dataset.workTab })
+      if (el.dataset.act === 'work-period') return this._workPick({ period: el.dataset.period })
+      if (el.dataset.act === 'work-more') return this._workPick({ limit: this._work.limit + 40 }, { keep: true })
+      if (el.dataset.act === 'work-retry') return this._loadWork()
+      if (el.dataset.act === 'work-clear-filters') return this._workPick({ project: '', bot: '', q: '' }, { shell: true })
       if (el.dataset.act === 'project-new') return this.openProjectNew()
       if (el.dataset.act === 'find-projects') return this.findProjects('dry')
       if (el.dataset.act === 'found-add') return this.findProjects('add', el.dataset.key ? [el.dataset.key] : undefined)
       if (el.dataset.act === 'found-ignore') return this.findProjects('ignore', [el.dataset.key])
       if (el.dataset.act === 'found-close') { this._sync = null; this._last.panel = null; return this._putPanel() }
-      if (el.dataset.act === 'project-jobs') return this.openJobs({ project: el.dataset.id, pile: '' })
+      if (el.dataset.act === 'project-jobs') return this.openWork({ project: el.dataset.id, tab: 'all' })
       if (el.dataset.clear) return this._askClear(el.dataset.clear, el.dataset.answer)
       if (el.dataset.act === 'approve' || el.dataset.act === 'reject') return this._decide(el.dataset.id, el.dataset.act)
       if (el.dataset.act === 'close-panel') return this.show(null)
@@ -805,7 +808,7 @@ export class Studio {
       if (el.dataset.act === 'goal-edit') return this._goalEdit(true)
       if (el.dataset.act === 'goal-cancel') return this._goalEdit(false)
       if (el.dataset.act === 'care-set') return this._saveCare(el.dataset.level)
-      if (el.dataset.act === 'project-jobs') return this._go(() => this.openJobs({ project: el.dataset.id, pile: '' }))
+      if (el.dataset.act === 'project-jobs') return this.openWork({ project: el.dataset.id, tab: 'all' })
       if (el.dataset.act === 'fly') return this.actions.focusProject(el.dataset.project)
       if (el.dataset.act === 'open-plan') return this._go(() => this.openJob(el.dataset.id))
       if (el.dataset.line) return this._go(() => this.openJob(el.dataset.line))
@@ -818,7 +821,7 @@ export class Studio {
       e.preventDefault()
       const part = e.target.dataset.part
       if (this._shapeSubmit(e.target)) return
-      if (part === 'jobs-filter') { this._jobs.filter.q = e.target.elements.q.value.trim(); this._jobs.page = 0; return this._loadJobs(true) }
+      if (part === 'work-filter') return this._workPick({ q: e.target.elements.q.value.trim() })
       if (part === 'files-filter' && this._files) return this._filesFilter({ q: e.target.elements.q.value.trim() })
       if (part === 'job-edit') return this._saveJob(e.target)
       if (part === 'routine-add') return this._addRoutine(e.target)
@@ -841,8 +844,8 @@ export class Studio {
       if (['connector-level', 'connector-write', 'connector-owner'].includes(e.target.dataset.part)) return this._connectorAccess()
       if (e.target.dataset.part === 'skill-file' && this._skill) return this.openSkill(this._skill.id, e.target.value)
       if (e.target.dataset.files === 'project') return this._filesFilter({ project: e.target.value })
-      const pick = e.target.dataset.jobs
-      if (pick) { this._jobs.filter[pick] = e.target.value; this._jobs.page = 0; return this._loadJobs() }
+      const pick = e.target.dataset.work
+      if (pick === 'project' || pick === 'bot') return this._workPick({ [pick]: e.target.value })
       const filter = e.target.closest('[data-filter]')?.dataset.filter
       if (!filter) return
       this._runs.filter[filter] = e.target.value
@@ -876,7 +879,7 @@ export class Studio {
     this.cur = A
     A.el.hidden = false
     A.el.classList.remove('wide')
-    A.el.classList.toggle('tab-wide', tab === 'attention')
+    A.el.classList.toggle('tab-wide', tab === 'attention' || tab === 'work')
     const body = A.el.querySelector('.sheet-body')
     body.classList.add('studio-body')
     this.root.classList.add('studio-open')
@@ -890,6 +893,7 @@ export class Studio {
     this._putDock()
     body.scrollTop = 0
     if (tab === 'attention') this._loadNeeds()
+    if (tab === 'work' && Date.now() - this._work.at > 2500) this._loadWork()
   }
 
   // ── the two columns ──────────────────────────────────────────────────────────────
@@ -1271,6 +1275,8 @@ setView(view) {
       call('/api/studio/first-run').then((first) => { if (first) { this._first = first; this._putTop() } }).catch(() => {})
     }
     if (Date.now() - (this._needsAt || 0) > NEEDS_EVERY_MS) this._loadNeeds()
+    // The Work list, while it is open, is read again every few polls: it is heavier than the board.
+    if (this.tab === 'work' && !this.cols.a.screen && !this.cols.a.el.hidden && Date.now() - this._work.at > WORK_EVERY_MS) this._loadWork()
   }
 
   // ── the deck: top bar, dock, crew ────────────────────────────────────────────────
@@ -1395,7 +1401,8 @@ setView(view) {
     const waiting = waitingCount(this._cards || this._needs || [])
     const counts = {
       attention: waiting,
-      work: m.lines.filter((l) => l.open && !this._cleared.has(l.id)).length,
+      // Work still open (running, up next, blocked), in the Work list's own unit; an older service sends only the board's lines.
+      work: m.work ? m.work.open : m.lines.filter((l) => l.open && !this._cleared.has(l.id)).length,
     }
     const here = this._here()
     const items = this._dockItems()
@@ -1488,8 +1495,8 @@ setView(view) {
     if (!this.tab || !this.view || this.cols.a.screen) return
     const m = this.view.manager
     const A = this.cols.a.el
-    // Needs you is wider than the lists: a card is read, not scanned.
-    A.classList.toggle('tab-wide', this.tab === 'attention')
+    // Needs you and Work are wider than the other lists: a card is read, and the work has its tabs and filters.
+    A.classList.toggle('tab-wide', this.tab === 'attention' || this.tab === 'work')
     // A list's name and what it is for go in the column's own head, which stays put while the list scrolls.
     const head = (title, sub = '') => {
       A.querySelector('.col-head strong').textContent = title
@@ -1506,12 +1513,8 @@ setView(view) {
         + (also ? `<h3>Also going on</h3><div class="also-list">${also}</div>` : '')
         + (m.feed.length ? `<h3>Lately</h3><div class="feed">${m.feed.slice(0, SHOWN_FEED).map((f) => `<p class="event ${esc(f.kind)}"><time>${clock(f.at)}</time><span>${esc(f.text)}</span></p>`).join('')}</div>` : '')
     } else if (this.tab === 'work') {
-      const done = m.lines.filter((l) => !l.open).slice(0, 10)
-      html = head('Work', 'What the crew has in hand, newest step first')
-        + (m.piles?.length ? `<nav class="piles" aria-label="Every pile of jobs">${pileTabs(m.piles, undefined, 'pile')}</nav>` : '')
-        + `<button class="find" data-act="all-jobs">${ICONS.search}<span>Find one job by its words</span></button>`
-        + this._lines(m.lines)
-        + (done.length ? `<h3>Finished lately</h3>${done.map((l) => `<button class="line done" data-line="${esc(l.id)}"><span class="ref">${esc(l.ref)}</span><span class="title">${esc(l.title)}</span><span></span><span class="note">${esc(l.note || l.stage)}</span></button>`).join('')}` : '')
+      head('Work', 'Every piece of work, newest step first. A build with its checks and fixes is one row')
+      return this._putWork()
     } else if (this.tab === 'projects') {
       const order = this._rankedProjects()
       html = head('Projects', 'Ranked: a free bot takes the next job from the highest project with work for it')
@@ -1714,8 +1717,9 @@ setView(view) {
     try {
       await call('/api/studio/job', { id, action: 'clear' })
       this._cleared.add(id)
-      this.actions.toast(`${line?.ref || 'The job'} is cleared`)
+      this.actions.toast(`${line?.ref || (this._work.data?.rows || []).find((l) => l.id === id)?.ref || 'The job'} is cleared`)
       this.actions.refresh()
+      if (this.tab === 'work') this._loadWork()
     } catch (err) {
       this.actions.toast(err.message || 'That did not work', 'err')
     }
@@ -2018,33 +2022,82 @@ setView(view) {
     }
   }
 
-  /** Every job: a pile, a project, a bot, words, a page at a time. */
-  openJobs(filter = null, focus = !filter) {
-    if (filter) this._jobs = { filter: { pile: 'inhand', project: '', bot: '', q: '', ...filter }, page: 0 }
-    this._openSheet('jobs', 'Jobs', 'Every job the crew has had, newest first', { wide: true })
-    this._reopen = () => this.openJobs()
-    this._loadJobs(focus)
+  // ── the Work list: one list, filtered in place ───────────────────────────────────
+
+  /** Open the Work list on a tab and filters: "every job of this project" from a project's page, say. */
+  openWork(pick = {}) {
+    Object.assign(this._work, { tab: 'running', period: 'week', project: '', bot: '', q: '', limit: 40, ...pick, data: null, error: '' })
+    this._last.panel = null
+    this.show('work')
   }
 
-  _loadJobs(focus = false) {
-    const col = this._colOf('jobs')
-    if (!col) return
-    this.cur = col
-    const { filter, page } = this._jobs
-    const seq = ++this._sheetSeq
-    const q = new URLSearchParams({ pile: filter.pile, page: String(page), ...(filter.project ? { project: filter.project } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.q ? { q: filter.q } : {}) })
-    this._fill('jobs', seq, () => call(`/api/studio/jobs?${q}`), (data) => {
-      // The crew's colours, from the same list: a row is drawn in the bot's own paint.
-      learnColours(data.bots)
-      return jobsScreen({ filter, data })
-    }).then((data) => {
-      if (data && focus) this._colOf('jobs')?.el.querySelector('input.search')?.focus()
-    })
+  /** A tab, a period, a filter or more rows was chosen: note it, show it at once where it can be, and read. */
+  _workPick(change, { keep = false, shell = false } = {}) {
+    const w = this._work
+    const same = Object.entries(change).every(([k, v]) => w[k] === v)
+    if (same) return
+    Object.assign(w, change)
+    // A new tab or filter starts at the top with the first rows; "more" keeps the place.
+    if (!keep) w.limit = 40
+    if (shell) this._last.panel = null
+    this._putWork()
+    this._loadWork()
   }
 
-  // ── connectors ───────────────────────────────────────────────────────────────────────
+  /** Read the list for the tab and filters in hand. A late answer for an older choice is dropped. */
+  async _loadWork() {
+    const w = this._work
+    const seq = ++w.seq
+    w.at = Date.now()
+    const ask = new URLSearchParams({ tab: w.tab, period: w.period, limit: String(w.limit) })
+    for (const key of ['project', 'bot', 'q']) if (w[key]) ask.set(key, w[key])
+    const A = this.cols.a.el
+    A.classList.add('reading')
+    try {
+      const data = await call(`/api/studio/work?${ask}`)
+      if (seq !== w.seq) return
+      w.data = data
+      w.error = ''
+    } catch (err) {
+      if (seq !== w.seq) return
+      w.error = err.message || 'the service did not answer'
+    }
+    A.classList.remove('reading')
+    if (this.tab === 'work' && !this.cols.a.screen) this._putWork()
+  }
 
-  /** The services the crew may use and the sign-ins of the engines the bots run on. */
+  /**
+   * Draw the Work list. The filters are drawn once (so a word being typed keeps the cursor); the tabs and the
+   * rows under them are redrawn when they change.
+   */
+  _putWork() {
+    if (this.tab !== 'work' || this.cols.a.screen) return
+    const w = this._work
+    const body = this.panel.querySelector('.sheet-body')
+    const m = this.view?.manager
+    const lists = { projects: w.data?.projects || (m?.projects || []).map((p) => ({ id: p.id, name: p.name })), bots: w.data?.bots || (m?.bots || []).map((b) => ({ id: b.id, name: b.name })) }
+    const shell = `work|${w.project}|${w.bot}|${JSON.stringify(lists)}`
+    if (this._last.panel !== shell || !body.querySelector('[data-part="work-rows"]')) {
+      this._last.panel = shell
+      this._last['work-tabs'] = this._last['work-rows'] = null
+      body.innerHTML = workShell(w, lists)
+    }
+    // The answer in hand is for another tab while the new one is read: its rows wait, its counts stay.
+    const view = w.data && w.data.tab === w.tab && (w.tab !== 'done' || w.data.period === w.period) ? w.data : null
+    const tabs = body.querySelector('[data-part="work-tabs"]')
+    this._put('work-tabs', tabs, workTabsHtml(w.data, w))
+    // Where the tabs slide in one row (a narrow column), the one in hand is brought into sight.
+    const on = tabs.querySelector('[aria-pressed="true"]')
+    if (on && tabs.scrollWidth > tabs.clientWidth && (on.offsetLeft < tabs.scrollLeft || on.offsetLeft + on.offsetWidth > tabs.scrollLeft + tabs.clientWidth)) tabs.scrollLeft = Math.max(0, on.offsetLeft - 16)
+    const known = new Set((m?.lines || []).map((l) => l.id))
+    for (const id of this._cleared) if (!known.has(id) && !(w.data?.rows || []).some((l) => l.id === id)) this._cleared.delete(id)
+    this._put('work-rows', body.querySelector('[data-part="work-rows"]'), workRowsHtml(view, w, {
+      clearing: this._clearing || '', cleared: this._cleared,
+      botIdOf: (name) => m?.bots.find((b) => b.name === name)?.id || '',
+    }))
+    this._applyPick()
+  }
+
   async openConnectors({ q = this._connectQ || '' } = {}) {
     this._connectQ = q
     if (this.screen !== 'connectors') this._openSheet('connectors', 'Connectors', 'Services the crew may use, and the sign-ins the bots run on', { wide: true })
@@ -3183,8 +3236,6 @@ setView(view) {
   /** The sheet's own links and buttons for the jobs, routines and library screens. @returns {boolean} whether it was one */
   _workAct(el) {
     const { act, id, key } = el.dataset
-    if (act === 'jobs-pile') { this._jobs.filter.pile = el.dataset.pile; this._jobs.page = 0; this._loadJobs(); return true }
-    if (act === 'jobs-page') { this._jobs.page = Math.max(0, this._jobs.page + Number(el.dataset.by)); this._loadJobs(); return true }
     if (act === 'job-edit') { this.openJob(this._job?.id, { editing: el.getAttribute('aria-pressed') !== 'true' }); return true }
     if (act === 'job-attach') { this.deck.querySelector('[data-part="attach"]')?.click(); return true }
     if (act === 'job-changes') { this._jobChanges(); return true }

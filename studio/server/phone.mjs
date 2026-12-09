@@ -63,6 +63,7 @@ import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { workList } from './lib/work-list.mjs'
 import { liveHub, serveLive } from './lib/live.mjs'
 import { crewNow } from './lib/now.mjs'
 import { ntfyFile, ntfyView, ntfyWatch, publish, readNtfy, testPush, writeNtfy } from './lib/ntfy.mjs'
@@ -793,6 +794,11 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
       }
       // The map's sections, read the same way the map reads them and cut down for a phone.
+      // The Work list, the same one the map shows: pieces of work by tab, with project, bot and search (lib/work-list.mjs).
+      // `/v1/jobs` below stays for an app that still asks for piles.
+      if (pathname === '/v1/work' && req.method === 'GET') {
+        return send(res, 200, await workList({ tab: q('tab') || undefined, project: q('project'), bot: q('bot'), q: q('q'), period: q('period') || undefined, limit: Number(q('limit')) || undefined, ...options }))
+      }
       if (pathname === '/v1/jobs' && req.method === 'GET') {
         // 'all' is every pile; a phone that names none gets the older Active pile, as it always did.
         return send(res, 200, await jobList({ pile: q('pile') === 'all' ? '' : q('pile') || 'active', project: q('project'), bot: q('bot'), q: q('q'), page: page(), ...options }))
