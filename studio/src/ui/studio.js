@@ -547,6 +547,8 @@ export class Studio {
   /** Go to one of the three homes from the rail or the mark: what is open over it closes first. */
   goHome(mode) {
     if (this._unsaved()) return this._guard(() => this.goHome(mode))
+    // A note being edited in Engram asks before it is left for another home.
+    if (this.home === 'brain' && mode !== 'brain' && this.brainMap?.dirty) return this.brainMap._leave(() => this.goHome(mode))
     this._nav(false)
     if (!this.cols.a.el.hidden) this._closeCol(this.cols.a)
     if (this.chatBot && this._narrow?.matches) this.closeChat()

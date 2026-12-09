@@ -182,8 +182,9 @@
 .hud label.stack, .hud .field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--t-small); font-weight: 500; }
 .hud label.stack > :is(input, textarea, select), .hud .field > :is(input, textarea, select) { width: 100%; font-weight: 400; }
 .hud .hint { color: var(--dim); font-size: var(--t-caption); line-height: 1.45; font-weight: 400; }
-/* A setting on one line: what it is on the left, its control on the right. */
-.hud .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: 44px; }
+/* A setting on one line: what it is on the left, its control on the right. Only where a setting row is meant
+   (the yard's settings, a card's own choices, a list of switches): `row` is too plain a name to style everywhere. */
+.hud :is(.settings, .always, .card, .rows-list) .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: 44px; }
 .hud .row .label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* An on/off switch (a checkbox drawn as a switch). */
