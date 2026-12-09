@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { careNote, careOf, goalInput, goalNote, parseCare, planOf, readGoal, shipStanding, withCare, writeGoal } from '../server/lib/goal.mjs'
+import { asScript, careNote, careOf, goalInput, goalNote, parseCare, planOf, readGoal, shipStanding, withCare, writeGoal } from '../server/lib/goal.mjs'
 
 // A project's goal lives in its description in the engine, where Lead reads it (setup-bots.py, GOALS).
 const HARBOUR = 'Harbour, a medieval settlement game (three.js). GOAL (owner, 11 Nov 2026): production ready; the crew works on it until it is. OPEN NOW: M9 waits on the owner\'s ruling.'
@@ -113,4 +113,8 @@ test('the lead is told what a care level means for him', () => {
   assert.match(careNote('Site', 'watch'), /^Site is now at care level watch\. It is done: plan nothing for it\. A script checks it/)
   assert.match(careNote('Site', 'build'), /back to build/)
   assert.match(goalNote('Site', { goal: 'g', care: 'keep' }), /CARE: keep\. It is done/)
+})
+
+test('the studio notes carry the script mark, so they never count as the owner speaking (NGE-6698)', () => {
+  assert.match(asScript(careNote('Site', 'watch')), /^Site is now at care level watch[\s\S]*<!-- botyard-script: /)
 })
