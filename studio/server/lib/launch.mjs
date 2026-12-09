@@ -4,7 +4,8 @@
  * API or the live thing), "told" (typed by a person, with its age) or "not known" (no key, no id, or no API), and
  * is never shown as live when it was not read.
  *
- * The plan (which products, which channels, their ids) is `launch-plan.json` in Botyard's data folder; what the
+ * The plan (which products, which channels, their ids, and where each product's next release goes) is
+ * `launch-plan.json` in Botyard's data folder; what the
  * checks found, the history of every change, and each product's "what changed" read from its own repository
  * (lib/release-notes.mjs), is `launch-state.json` beside it.
  */
@@ -51,7 +52,8 @@ export const readPlan = (file = planFile()) => {
   const plan = readJson(file, null)
   // `release.inputs` names the studio's own bots for the release track (builder, writer, artist, reviewer).
   const release = plan?.release && typeof plan.release === 'object' ? { track: String(plan.release.track || 'release-app'), inputs: plan.release.inputs && typeof plan.release.inputs === 'object' ? plan.release.inputs : {} } : { track: 'release-app', inputs: {} }
-  return { products: Array.isArray(plan?.products) ? plan.products.filter((p) => p?.name) : [], found: Boolean(plan), release }
+  const products = Array.isArray(plan?.products) ? plan.products.filter((p) => p?.name).map((p) => ({ ...p, releaseTo: releaseToOf(p) })) : []
+  return { products, found: Boolean(plan), release }
 }
 export const readState = (file = stateFile()) => {
   const s = readJson(file, null)
@@ -60,6 +62,136 @@ export const readState = (file = stateFile()) => {
 
 const keyOf = (product, channel) => `${product}|${channel}`
 const cell = (state, more = {}) => ({ state, tone: 'wait', version: '', detail: '', how: 'read', waits: '', next: '', ...more })
+
+// ── the plan: where a release goes, and a product's channels ─────────────────────────────────────────────
+
+/** The id fields each channel takes, in the order the page shows them; a channel with no API takes none. */
+export const ID_FIELDS = {
+  play: { package: { label: 'Package name', hint: 'com.studio.game' } },
+  appstore: { bundle: { label: 'Bundle id', hint: 'com.studio.game' } },
+  web: { url: { label: 'Address', hint: 'https://studio.test' } },
+  github: { repo: { label: 'Repository', hint: 'studio/lamp' } },
+  itch: { target: { label: 'Page', hint: 'studio/lamp' } },
+  steam: { app: { label: 'App id', hint: '480' } },
+}
+const PACKAGE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i
+const PATH = /^[\w.-]+\/[\w.-]+$/
+const WHY = {
+  play: 'A Play package name is like com.studio.game: letters, digits and dots',
+  appstore: 'An App Store bundle id is like com.studio.game: letters, digits and dots',
+  web: 'A web address starts with https://',
+  github: 'A GitHub repository is owner/name, like studio/lamp',
+  itch: 'An itch.io page is user/game, like studio/lamp',
+  steam: 'A Steam app id is a number, like 480',
+}
+
+/** Why these ids are not accepted, or null when they are: what the owner is told when an id fails. */
+export function channelProblem(channel, ids = {}) {
+  const value = (key) => String(ids?.[key] ?? '').trim()
+  if (channel === 'play') return !value('package') || PACKAGE.test(value('package')) ? null : WHY.play
+  if (channel === 'appstore') return !value('bundle') || PACKAGE.test(value('bundle')) ? null : WHY.appstore
+  if (channel === 'web') {
+    if (!value('url')) return null
+    try { return /^https?:$/.test(new URL(value('url')).protocol) ? null : WHY.web } catch { return WHY.web }
+  }
+  if (channel === 'github') return !value('repo') || PATH.test(value('repo')) ? null : WHY.github
+  if (channel === 'itch') return !value('target') || PATH.test(value('target')) ? null : WHY.itch
+  if (channel === 'steam') return !value('app') || /^\d{1,10}$/.test(value('app')) ? null : WHY.steam
+  return null
+}
+
+/** Where a product's next release goes. Nothing is pre-selected: with no choice yet every channel it has is shown. */
+const releaseToOf = (p) => (Array.isArray(p.releaseTo) ? p.releaseTo.map(String).filter((id) => CHANNEL.has(id) && p.channels?.[id]) : [])
+
+/** The channels a product shows for it: the chosen ones once there is a choice, else all it has. */
+const shownOf = (p) => {
+  const planned = Object.keys(p.channels || {}).filter((id) => CHANNEL.has(id))
+  const to = releaseToOf(p)
+  return to.length ? planned.filter((id) => to.includes(id)) : planned
+}
+
+/** A channel's names as one line, for the release's words. */
+const namesOf = (ids) => {
+  const names = ids.map((id) => CHANNEL.get(id)?.name).filter(Boolean)
+  return names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
+const planProduct = (raw, product) => {
+  if (!raw || !Array.isArray(raw.products)) throw new EngineError(400, 'There is no launch plan yet')
+  const found = raw.products.find((p) => p?.name === product)
+  if (!found) throw new EngineError(404, 'That product is not in the launch plan')
+  return found
+}
+
+/** Write the plan back, keeping every other key the owner has in it. */
+export function writePlan(plan, { file = planFile() } = {}) {
+  writeJson(file, plan)
+  return plan
+}
+
+/** Add a channel to a product, with its ids checked: a new channel needs only its id fields. */
+export function addChannel({ product, channel, ids = {} }, { file = planFile() } = {}) {
+  if (!CHANNEL.has(channel)) throw new EngineError(400, 'There is no such channel')
+  const raw = readJson(file, null)
+  const p = planProduct(raw, product)
+  p.channels ||= {}
+  if (p.channels[channel]) throw new EngineError(409, `${product} is already on ${CHANNEL.get(channel).name}`)
+  const fields = ID_FIELDS[channel] || {}
+  const kept = {}
+  for (const key of Object.keys(fields)) {
+    const said = String(ids?.[key] ?? '').trim()
+    if (!said) throw new EngineError(400, `Say its ${fields[key].label.toLowerCase()} first`)
+    kept[key] = said
+  }
+  const bad = channelProblem(channel, kept)
+  if (bad) throw new EngineError(400, bad)
+  p.channels[channel] = kept
+  return writePlan(raw, { file })
+}
+
+/** Take a channel off a product: its cells go with it, and it leaves the choice for the next release. */
+export function removeChannel({ product, channel }, { file = planFile() } = {}) {
+  const raw = readJson(file, null)
+  const p = planProduct(raw, product)
+  if (!p.channels?.[channel]) throw new EngineError(404, `${product} is not on that channel`)
+  delete p.channels[channel]
+  if (Array.isArray(p.releaseTo)) p.releaseTo = p.releaseTo.filter((id) => id !== channel)
+  return writePlan(raw, { file })
+}
+
+/** Set the ids of a channel a product already has, checked the same way as a new one. */
+export function setIds({ product, channel, ids = {} }, { file = planFile() } = {}) {
+  const raw = readJson(file, null)
+  const p = planProduct(raw, product)
+  if (!p.channels?.[channel]) throw new EngineError(404, `${product} is not on that channel`)
+  const fields = ID_FIELDS[channel] || {}
+  const kept = { ...p.channels[channel] }
+  for (const key of Object.keys(fields)) kept[key] = String(ids?.[key] ?? '').trim()
+  const bad = channelProblem(channel, kept)
+  if (bad) throw new EngineError(400, bad)
+  p.channels[channel] = kept
+  return writePlan(raw, { file })
+}
+
+/** The page's channel edit in one call: add one, take one off, or set its ids. */
+export function channelAct({ op, ...rest }) {
+  if (op === 'add') return addChannel(rest)
+  if (op === 'remove') return removeChannel(rest)
+  if (op === 'ids') return setIds(rest)
+  throw new EngineError(400, 'Say what to do with the channel')
+}
+
+/** Say where a product's next release goes: nothing pre-selected, and only the channels it has. */
+export function setReleaseTo({ product, releaseTo = [] }, { file = planFile() } = {}) {
+  const said = Array.isArray(releaseTo) ? releaseTo.map(String) : String(releaseTo || '').split(',').map((s) => s.trim())
+  const to = [...new Set(said.filter(Boolean))]
+  for (const id of to) if (!CHANNEL.has(id)) throw new EngineError(400, 'There is no such channel')
+  const raw = readJson(file, null)
+  const p = planProduct(raw, product)
+  for (const id of to) if (!p.channels?.[id]) throw new EngineError(400, `${product} is not on ${CHANNEL.get(id).name}: add the channel first`)
+  p.releaseTo = to
+  return writePlan(raw, { file })
+}
 
 // ── how each channel is read ─────────────────────────────────────────────────────────────
 
@@ -274,9 +406,11 @@ async function leadInput(co, inputs, options) {
 export async function startRelease(name, { plan = readPlan(), file = stateFile(), now = Date.now(), ...options } = {}) {
   const product = plan.products.find((p) => p.name === name)
   if (!product) throw new EngineError(404, 'That product is not in the launch plan')
+  // Where this release goes is the owner's choice, kept in the plan: nothing goes anywhere until it is made.
+  const to = releaseToOf(product)
+  if (!to.length) throw new EngineError(400, 'Choose where this release goes first: tick its channels under "Release to" on its page')
   const play = product.channels?.play?.package || ''
   const bundle = product.channels?.appstore?.bundle || ''
-  if (!play && !bundle) throw new EngineError(400, 'A release goes to Google Play or the App Store: name its package or bundle id in the launch plan first')
   const state = readState(file)
   const open = state.releases[name]
   if (open?.requestId) {
@@ -288,14 +422,14 @@ export async function startRelease(name, { plan = readPlan(), file = stateFile()
   const project = projects.find((p) => p.name === (product.project || product.name))
   const request = await call(`/companies/${co}/requests`, { ...options, method: 'POST', body: {
     track: plan.release?.track || 'release-app', title: `Release ${name}`, ...(project ? { projectId: project.id } : {}),
-    words: `Release ${name} to ${[play && 'Google Play', bundle && 'the App Store'].filter(Boolean).join(' and ')}.${product.note ? `\n\n${product.note}` : ''}`,
+    words: `Release ${name} to ${namesOf(to)}.${product.note ? `\n\n${product.note}` : ''}`,
     inputs: { ...(await leadInput(co, plan.release?.inputs || {}, options)), ...(plan.release?.inputs || {}), package: play, bundle,
       // The store-rules scan checks the laws of the countries it ships to and of what it does (docs/launch.md).
       ...(Array.isArray(product.regions) && product.regions.length ? { regions: product.regions.join(',') } : {}),
       ...(Array.isArray(product.features) && product.features.length ? { features: product.features.join(',') } : {}) },
   } })
-  state.releases[name] = { requestId: request.id, jobCode: request.jobCode || '', at: now }
-  state.history.unshift({ at: now, product: name, channel: play ? 'play' : 'appstore', from: '', to: `Release ${request.jobCode || ''} started`, how: 'told', by: 'owner' })
+  state.releases[name] = { requestId: request.id, jobCode: request.jobCode || '', at: now, releaseTo: to }
+  state.history.unshift({ at: now, product: name, channel: to[0], from: '', to: `Release ${request.jobCode || ''} started, to ${namesOf(to)}`, how: 'told', by: 'owner' })
   writeJson(file, { ...state, history: state.history.slice(0, HISTORY) })
   return request
 }
@@ -338,18 +472,21 @@ function readinessOf(product, cells, keys) {
 export function launchPage({ plan = readPlan(), state = readState(), keys = {}, releases = {}, now = Date.now() } = {}) {
   const used = CHANNELS.filter((c) => plan.products.some((p) => p.channels?.[c.id]))
   const rows = plan.products.map((p) => {
-    const cells = Object.fromEntries(used.map((c) => [c.id, p.channels?.[c.id] ? state.cells[keyOf(p.name, c.id)] || cell('Not checked yet', { how: 'none' }) : null]))
+    const shown = shownOf(p)
+    const cells = Object.fromEntries(used.map((c) => [c.id, shown.includes(c.id) ? state.cells[keyOf(p.name, c.id)] || cell('Not checked yet', { how: 'none' }) : null]))
     const waiting = Object.entries(cells).filter(([, x]) => x?.next).sort(([, a], [, b]) => ORDER[a.waits || ''] - ORDER[b.waits || ''])[0]
     return {
       name: p.name, project: p.project || '', kind: p.kind || '', note: p.note || '', first: Boolean(p.first), cells,
-      canRelease: Boolean(p.channels?.play?.package || p.channels?.appstore?.bundle), release: releases[p.name] || null,
+      releaseTo: releaseToOf(p),
+      plan: Object.keys(p.channels || {}).filter((id) => CHANNEL.has(id)).map((id) => ({ id, name: CHANNEL.get(id).name, ids: p.channels[id] || {}, problem: channelProblem(id, p.channels[id]) })),
+      canRelease: Boolean(Object.keys(p.channels || {}).length), release: releases[p.name] || null,
       next: waiting ? { channel: CHANNEL.get(waiting[0]).name, text: waiting[1].next, waits: WAITS[waiting[1].waits] || '' } : null,
       readiness: readinessOf(p, cells, keys),
       notes: state.notes[p.name] || null,
       history: state.history.filter((h) => h.product === p.name).slice(0, 20),
     }
   })
-  return { channels: used.map(({ id, name }) => ({ id, name })), rows, checkedAt: state.checkedAt, stale: now - state.checkedAt > AGE_MS, planFound: plan.found, planFile: planFile().replace(os.homedir(), '~') }
+  return { channels: used.map(({ id, name }) => ({ id, name })), all: CHANNELS.map(({ id, name }) => ({ id, name })), fields: ID_FIELDS, rows, checkedAt: state.checkedAt, stale: now - state.checkedAt > AGE_MS, planFound: plan.found, planFile: planFile().replace(os.homedir(), '~') }
 }
 
 let running = null
