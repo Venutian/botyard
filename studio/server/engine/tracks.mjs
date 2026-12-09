@@ -1423,6 +1423,7 @@ export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(
  *   a request whose trip is stuck: its job blocked, with the reason, once
  *   a request whose trip was stopped: its job cancelled, with the reason
  *   a request whose own job was cancelled while its trip still runs: the trip stopped
+ *   a request whose trip is stuck or paused and whose own job was closed since: the trip stopped
  *
  * Returns the codes of the jobs it closed. Nothing it closes had a bot at work on it: a step at work is a
  * working row, which it does not touch.
@@ -1447,6 +1448,18 @@ export function settleLeftovers(store, { now = Date.now() } = {}) {
     if (!job || job.status !== 'cancelled') continue
     const version = versionOf(store, trip.trackId, trip.version)
     putTrip(store, stopped(store, trip, version, `The request's job ${job.identifier} was cancelled`, now), now)
+    settled.push(job.identifier)
+  }
+  // A held trip (stuck or paused) whose own job was closed since, by a bot, a ruling or the owner, has nothing left to
+  // deliver: it ends there, so the Work list stops showing it as held up (9 Dec 2026: 17 of the 30 rows under Blocked
+  // were trips whose jobs had been done or cancelled for days, and nothing ever ended them).
+  for (const trip of store.objects("SELECT t.raw AS raw FROM trips t WHERE t.status IN ('stuck', 'paused') AND t.parent_trip_id IS NULL")) {
+    const request = store.object('SELECT raw FROM requests WHERE id = ?', trip.requestId)
+    const job = request && store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId)
+    if (!job || !['done', 'cancelled'].includes(job.status)) continue
+    const version = versionOf(store, trip.trackId, trip.version)
+    const how = job.status === 'done' ? 'closed as done' : 'cancelled'
+    putTrip(store, stopped(store, trip, version, `Its job ${job.identifier} was ${how} while the track was ${trip.status}: the track ends there`, now), now)
     settled.push(job.identifier)
   }
   const done = store.objects("SELECT t.raw AS raw FROM trips t WHERE t.status IN ('stuck', 'stopped') AND t.parent_trip_id IS NULL")
