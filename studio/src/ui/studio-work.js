@@ -28,6 +28,16 @@ export const STAGE = {
 
 /** The tabs of the Work list (server/lib/work-list.mjs keeps the same ones), and how far back Done looks. */
 export const WORK_TABS = [['running', 'Running now'], ['next', 'Up next'], ['blocked', 'Blocked'], ['backlog', 'Backlog'], ['done', 'Done'], ['cancelled', 'Cancelled'], ['all', 'All']]
+/** What each tab holds, for its tooltip. */
+const TAB_HOLDS = {
+  running: 'Running now: a bot is on it this minute',
+  next: 'Up next: waiting for its bot to start',
+  blocked: 'Blocked: stuck, failed its check with no fix begun, or waiting for your answer',
+  backlog: 'Backlog: kept for later, not handed out yet',
+  done: 'Done: finished, with whether it is in main',
+  cancelled: 'Cancelled: stopped, and nothing replaced it',
+  all: 'All: every piece of work',
+}
 export const DONE_PERIODS = [['today', 'Today'], ['week', '7 days'], ['ever', 'All time']]
 const EMPTY = {
   running: 'No bot is working on anything right now.',
@@ -69,7 +79,7 @@ export function workTabsHtml(view, { tab = 'running' } = {}) {
   const counts = view?.counts || null
   return WORK_TABS.map(([id, name]) => {
     const n = counts ? counts[id] ?? 0 : null
-    return `<button type="button" class="pill ${id === 'blocked' && n ? 'has-bad' : ''}" aria-pressed="${tab === id}" data-act="work-tab" data-work-tab="${id}"><span>${name}</span>${n === null ? '' : `<b>${n}</b>`}</button>`
+    return `<button type="button" class="pill ${id === 'blocked' && n ? 'has-bad' : ''}" aria-pressed="${tab === id}" title="${TAB_HOLDS[id]}" data-act="work-tab" data-work-tab="${id}"><span>${name}</span>${n === null ? '' : `<b>${n}</b>`}</button>`
   }).join('')
 }
 
