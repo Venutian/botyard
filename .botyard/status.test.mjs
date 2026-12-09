@@ -1,7 +1,7 @@
 /**
  * Test for .botyard/status.mjs
  */
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
@@ -29,42 +29,41 @@ function parseOutput(stdout) {
 
 const DONE_WHEN_TEXT = 'DONE WHEN: studio test suite and crew test suite pass on main (run their documented test commands, count), every page has a phone view (count pages versus phone views from the repo), crew watch 0 critical faults for 7 days (read the watch state file; not measured if absent)';
 
+let cachedResult = null;
+let cachedParsed = null;
+
 describe('Botyard status reader', () => {
+  before(() => {
+    cachedResult = runStatusScript('Botyard', DONE_WHEN_TEXT);
+    cachedParsed = parseOutput(cachedResult.stdout);
+  });
+
   it('exits with code 0', () => {
-    const result = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    assert.strictEqual(result.status, 0, `Expected exit code 0, got ${result.status}. stderr: ${result.stderr}`);
+    assert.strictEqual(cachedResult.status, 0, `Expected exit code 0, got ${cachedResult.status}. stderr: ${cachedResult.stderr}`);
   });
 
   it('outputs valid JSON', () => {
-    const result = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    const parsed = parseOutput(result.stdout);
-    assert.ok(parsed, 'Output should be valid JSON');
+    assert.ok(cachedParsed, 'Output should be valid JSON');
   });
 
   it('has all required fields', () => {
-    const result = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    const parsed = parseOutput(result.stdout);
-    assert.ok(parsed.project, 'Should have project field');
-    assert.ok(parsed.headline, 'Should have headline field');
-    assert.ok(Array.isArray(parsed.done), 'Should have done array');
-    assert.ok(Array.isArray(parsed.left), 'Should have left array');
-    assert.ok(typeof parsed.percent === 'number', 'Should have percent number');
-    assert.ok(parsed.percentHow, 'Should have percentHow string');
-    assert.ok(parsed.nextStep, 'Should have nextStep string');
-    assert.ok(parsed.waits, 'Should have waits string');
-    assert.ok(parsed.updated, 'Should have updated string');
+    assert.ok(cachedParsed.project, 'Should have project field');
+    assert.ok(cachedParsed.headline, 'Should have headline field');
+    assert.ok(Array.isArray(cachedParsed.done), 'Should have done array');
+    assert.ok(Array.isArray(cachedParsed.left), 'Should have left array');
+    assert.ok(typeof cachedParsed.percent === 'number', 'Should have percent number');
+    assert.ok(cachedParsed.percentHow, 'Should have percentHow string');
+    assert.ok(cachedParsed.nextStep, 'Should have nextStep string');
+    assert.ok(cachedParsed.waits, 'Should have waits string');
+    assert.ok(cachedParsed.updated, 'Should have updated string');
   });
 
   it('percent is between 0 and 100', () => {
-    const result = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    const parsed = parseOutput(result.stdout);
-    assert.ok(parsed.percent >= 0 && parsed.percent <= 100, `Percent should be 0-100, got ${parsed.percent}`);
+    assert.ok(cachedParsed.percent >= 0 && cachedParsed.percent <= 100, `Percent should be 0-100, got ${cachedParsed.percent}`);
   });
 
   it('project name matches input', () => {
-    const result = runStatusScript('Botyard', DONE_WHEN_TEXT);
-    const parsed = parseOutput(result.stdout);
-    assert.strictEqual(parsed.project, 'Botyard');
+    assert.strictEqual(cachedParsed.project, 'Botyard');
   });
 
   it('runs consistently (two runs produce same percent)', () => {
