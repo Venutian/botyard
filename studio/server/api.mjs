@@ -8,6 +8,7 @@ import { clearWork } from './lib/manager.mjs'
 import { readFace, staleStudioView, studioView } from './lib/studio.mjs'
 import { guardFolder, readGuard, writeGuard } from './lib/guard.mjs'
 import { MAX_ATTACH_BYTES, EngineError, call, companyId, crewOf, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, attachmentFile, cancelJob, chatList, decideApproval, jobWorkspace, pauseRoutine, removeRoutine, reopenJob, resumeRoutine, routineList, runRoutine, chatThread, pauseBot, rejectQuestion, resumeBot, sendChat, settleConnectCard, stopJob, studioSummary, uploadAttachment, uploadChatPicture } from './lib/engine.mjs'
+import { workList } from './lib/work-list.mjs'
 import { artifactList, documentRevisions, editJob, jobIdOf, jobList, jobPage, projectPage, saveGoal, restoreDocument, routinePage, saveDocument, saveSkillFile, setRoutineSchedule, skillFile, skillList } from './lib/work.mjs'
 import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { changeDetail } from './lib/changes.mjs'
@@ -38,7 +39,7 @@ import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
 import { traceView } from './lib/trace-view.mjs'
 import { reviewAct, reviewOf } from './lib/diff-review.mjs'
 import { projectIssues, switchIssues } from './lib/github-issues.mjs'
-import { launchView, startRelease, tellState } from './lib/launch.mjs'
+import { channelAct, launchView, setReleaseTo, startRelease, tellState } from './lib/launch.mjs'
 import { statusView } from './lib/status.mjs'
 import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
@@ -196,6 +197,8 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/helpers' && read) return send(res, 200, await helperTimetable())
     if (url.pathname === '/api/studio/instructions/diff' && read) return send(res, 200, await instructionsDiff(q('bot'), q('from'), q('to')))
     // Jobs and projects in full, routines and timers, and the library.
+    // The Work list: every piece of work, one tab at a time, narrowed by project, bot and words (lib/work-list.mjs).
+    if (url.pathname === '/api/studio/work' && read) return send(res, 200, await workList({ tab: q('tab') || undefined, project: q('project'), bot: q('bot'), q: q('q'), period: q('period') || undefined, limit: Number(q('limit')) || undefined }))
     if (url.pathname === '/api/studio/jobs' && read) return send(res, 200, await jobList({ pile: q('pile'), project: q('project'), bot: q('bot'), q: q('q'), page: Number(q('page')) || 0 }))
     if (url.pathname === '/api/studio/job/changes' && read) {
       const detail = await changeDetail((await jobWorkspace(await jobIdOf(q('id')))) ?? undefined)
@@ -268,6 +271,9 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/launch' && req.method === 'POST') {
       if (body.action === 'release') await startRelease(String(body.product || ''))
       if (body.action === 'tell') tellState({ product: String(body.product || ''), channel: String(body.channel || ''), state: String(body.state || ''), tone: String(body.tone || ''), next: String(body.next || ''), waits: String(body.waits || '') })
+      // Where a release goes, and the product's channel list, are the plan's own data (docs/launch.md).
+      if (body.action === 'release-to') setReleaseTo({ product: String(body.product || ''), releaseTo: body.releaseTo })
+      if (body.action === 'channel') channelAct({ op: String(body.op || ''), product: String(body.product || ''), channel: String(body.channel || ''), ids: body.ids })
       return send(res, 200, await launchView({ force: body.action === 'check' }))
     }
     if (url.pathname === '/api/studio/review' && req.method === 'POST') return changed(res, 200, await reviewAct(String(body.trip || ''), { action: String(body.action || ''), note: String(body.note || ''), comments: body.comments }))

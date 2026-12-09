@@ -98,30 +98,28 @@ function TabBar({ tab, onChange }: { tab: Tab; onChange: (next: Tab) => void }) 
   const insets = useSafeAreaInsets();
   const tap = useTap();
   return (
-    <View pointerEvents="box-none" style={[styles.tabHolder, { bottom: Math.max(insets.bottom, 10) }]}>
-      <View style={[styles.tabBar, { backgroundColor: t.glass, borderColor: t.line, boxShadow: t.shadow }]} accessibilityRole="tablist">
-        {TABS.map(({ id, name, icon }) => {
-          const active = tab === id;
-          return (
-            <Pressable
-              key={id}
-              accessibilityRole="tab"
-              accessibilityLabel={name}
-              accessibilityState={{ selected: active }}
-              onPress={() => {
-                tap();
-                onChange(id);
-              }}
-              style={({ pressed }) => [styles.tab, pressed && { opacity: 0.7 }]}
-            >
-              <View style={[styles.tabIcon, active && { backgroundColor: t.accent }]}>
-                <Icon name={icon} size={20} color={active ? t.accentInk : t.ink2} weight={active ? 2.2 : 2} />
-              </View>
-              {p.tabLabels ? <Txt size={11} weight={active ? 700 : 600} color={active ? t.ink : t.ink2}>{name}</Txt> : null}
-            </Pressable>
-          );
-        })}
-      </View>
+    <View style={[styles.tabBar, { backgroundColor: t.panel, borderTopColor: t.line, paddingBottom: insets.bottom }]} accessibilityRole="tablist">
+      {TABS.map(({ id, name, icon }) => {
+        const active = tab === id;
+        return (
+          <Pressable
+            key={id}
+            accessibilityRole="tab"
+            accessibilityLabel={name}
+            accessibilityState={{ selected: active }}
+            onPress={() => {
+              tap();
+              onChange(id);
+            }}
+            style={({ pressed }) => [styles.tab, pressed && { opacity: 0.7 }]}
+          >
+            {/* The place you are in: ink, and the owner's yellow as a short rule over it. */}
+            {active ? <View style={[styles.tabMark, { backgroundColor: t.go }]} /> : null}
+            <Icon name={icon} size={22} color={active ? t.ink : t.ink3} weight={active ? 2.1 : 1.8} />
+            {p.tabLabels ? <Txt size={11} weight={active ? 700 : 600} color={active ? t.ink : t.ink3}>{name}</Txt> : null}
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -144,7 +142,7 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'bots' ? <BotsScreen connection={connection} nav={nav} /> : null}
       {route.name === 'runs' ? <RunsScreen key={route.bot ?? ''} bot={route.bot} connection={connection} nav={nav} /> : null}
       {route.name === 'run' ? <RunScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
-      {route.name === 'jobs' ? <JobsScreen project={route.project} bot={route.bot} pile={route.pile} connection={connection} nav={nav} /> : null}
+      {route.name === 'jobs' ? <JobsScreen project={route.project} bot={route.bot} pile={route.pile} tab={route.tab} connection={connection} crew={crew} nav={nav} /> : null}
       {route.name === 'projects' ? <ProjectsScreen connection={connection} nav={nav} /> : null}
       {route.name === 'project' ? <ProjectScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
       {route.name === 'library' ? <LibraryScreen connection={connection} nav={nav} /> : null}
@@ -427,8 +425,7 @@ const styles = StyleSheet.create({
   listPane: { borderRightWidth: 1, width: LIST_WIDTH },
   resting: { alignItems: 'center', flex: 1, gap: 10, justifyContent: 'center' },
   center: { alignItems: 'center', flex: 1, justifyContent: 'center' },
-  tabHolder: { alignItems: 'center', left: 0, position: 'absolute', right: 0 },
-  tabBar: { borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', paddingHorizontal: 6, paddingVertical: 6, width: '88%', maxWidth: 420 },
-  tab: { alignItems: 'center', flex: 1, gap: 3, justifyContent: 'center', minHeight: 52 },
-  tabIcon: { alignItems: 'center', borderRadius: 16, height: 32, justifyContent: 'center', width: 56 },
+  tabBar: { borderTopWidth: 1, bottom: 0, flexDirection: 'row', left: 0, position: 'absolute', right: 0 },
+  tab: { alignItems: 'center', flex: 1, gap: 4, justifyContent: 'center', minHeight: 58 },
+  tabMark: { borderBottomLeftRadius: 2, borderBottomRightRadius: 2, height: 2, left: '28%', position: 'absolute', right: '28%', top: 0 },
 });

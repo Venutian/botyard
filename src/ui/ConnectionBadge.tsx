@@ -41,7 +41,7 @@ export function ConnectionBadge({ connection }: { connection: Connection }) {
   const text = way ? `Connected over ${wayLabel(way)}` : reason;
   return (
     <View style={styles.row}>
-      <View style={[styles.dot, { backgroundColor: way ? t.good : t.bad }]} />
+      <View style={[styles.dot, { backgroundColor: way ? t.goodPaint : t.badPaint }]} />
       <Txt size={13} color={way ? t.ink3 : t.bad}>{text}</Txt>
     </View>
   );

@@ -1,0 +1,160 @@
+/*
+ * Work: the jobs in hand (a list beside the yard), every job (a table with filters), one job's page,
+ * and the form that gives the crew a new job.
+ */
+
+/* ── the list: tabs that filter it in place, three filters, rows ─────────────────── */
+.sheet-body .work-bar { position: sticky; top: calc(var(--s-4) * -1); z-index: 2; margin: calc(var(--s-4) * -1) calc(var(--s-5) * -1) var(--s-3); padding: var(--s-4) var(--s-5) var(--s-3); background: var(--surface); border-bottom: 1px solid var(--line); }
+.sheet-body .work-tabs { margin-bottom: var(--s-3); }
+.sheet-body .work-tabs .pill.has-bad { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); background: var(--red-soft); color: var(--red); }
+.sheet-body .work-tabs .pill.has-bad b { color: inherit; opacity: 0.85; }
+.sheet-body .work-tabs .pill.has-bad[aria-pressed='true'] { background: var(--red-paint); border-color: var(--red-paint); color: #fff; }
+.sheet-body .filters.work-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr); gap: var(--s-2); margin: 0; }
+.sheet-body .work-filters select { width: 100%; min-width: 0; font-size: var(--t-small); }
+.sheet-body .work-find { display: flex; min-width: 0; }
+.sheet-body .work-find .search { width: 100%; min-width: 0; font-size: var(--t-small); }
+@container sheet (max-width: 430px) {
+  .sheet-body .filters.work-filters { grid-template-columns: 1fr 1fr; }
+  .sheet-body .work-find { grid-column: 1 / -1; }
+  /* Seven tabs in a narrow column: one row that slides, not three rows that push the list down. */
+  .sheet-body .work-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: calc(var(--s-4) * -1); padding-right: var(--s-4); }
+  .sheet-body .work-tabs::-webkit-scrollbar { display: none; }
+  .sheet-body .work-tabs .pill { flex: none; }
+}
+.sheet-body .work-period { margin-bottom: var(--s-3); }
+.sheet-body .work-count { margin-top: var(--s-3); text-align: center; }
+/* A row of the list: under the title, who is on it and what they are doing; at the right, its project and when it last moved. */
+.sheet-body .line.work { grid-template-areas: 'ref title stage' 'ref note when' 'ref snippet snippet'; }
+.sheet-body .line.work .stage { justify-self: end; }
+.sheet-body .line.work .note { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sheet-body .line.work .note .face { width: 18px; height: 18px; border-radius: 5px; font-size: 10px; }
+.sheet-body .line.work .note .face.empty { display: none; }
+.sheet-body .line.work .note > span { min-width: 0; }
+.sheet-body .line.work .when { grid-area: when; display: flex; align-items: baseline; justify-content: flex-end; gap: var(--s-2); color: var(--dim); font-size: var(--t-caption); white-space: nowrap; }
+.sheet-body .line.work .when .where { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.sheet-body .line.work .snippet { grid-area: snippet; color: var(--muted); font-size: var(--t-caption); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@container sheet (max-width: 400px) {
+  .sheet-body .line.work { grid-template-areas: 'ref title title' 'ref note note' 'ref stage when' 'ref snippet snippet'; }
+  .sheet-body .line.work .stage { justify-self: start; }
+}
+
+/* ── every job: filters over one table ───────────────────────────────────────────── */
+.sheet-body .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-4); }
+.sheet-body .filters label { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body .filters select { min-height: var(--h-md); font-size: var(--t-small); }
+.sheet-body .filters .search { flex: 1 1 220px; min-width: 0; }
+.sheet-body table.grid td.job .face { width: 22px; height: 22px; margin-right: var(--s-2); border-radius: 6px; font-size: 11px; vertical-align: -5px; }
+.sheet-body table.grid td.job .face.empty { visibility: hidden; }
+/* A row is the bot's it belongs to: its colour down the edge. */
+.sheet-body table.grid tr.bot-row > td:first-child { box-shadow: inset 3px 0 0 var(--bot, transparent); }
+.sheet-body .pager { display: flex; align-items: center; justify-content: center; gap: var(--s-3); margin-top: var(--s-3); color: var(--muted); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+
+/* ── one job ─────────────────────────────────────────────────────────────────────────
+ * It reads top to bottom like a session with the bot: where the job stands (its steps), what was done in one or
+ * two sentences, what it waits on, what the owner can do, what the bot is doing now step by step, and a box to
+ * say something. Everything else (details, what was said, the brief, the runs) is under that, folded. */
+
+/* The summary: the bot's own one or two sentences, read first. */
+.sheet-body .job-summary { margin: 0 0 var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); box-shadow: var(--shadow-1); }
+.sheet-body .job-summary.waits { border-color: var(--yours-line); box-shadow: inset 3px 0 0 var(--go), var(--shadow-1); }
+.sheet-body .job-summary .js-text { font-size: var(--t-lead); line-height: 1.5; color: var(--text); max-width: var(--read); text-wrap: pretty; }
+.sheet-body .job-summary .js-text.none-yet { color: var(--muted); font-size: var(--t-body); }
+.sheet-body .job-summary .js-wait { display: flex; align-items: baseline; gap: var(--s-2); margin-top: var(--s-2); color: var(--amber); font-size: var(--t-body); font-weight: 500; }
+.sheet-body .job-summary .js-wait .dot { transform: translateY(-1px); }
+.sheet-body .job-summary .js-meta { margin-top: var(--s-3); }
+.sheet-body .job-summary .js-from { display: inline-flex; align-items: center; gap: var(--s-2); }
+.sheet-body .job-summary .js-from .face { width: 20px; height: 20px; border-radius: 6px; font-size: 10px; }
+.sheet-body .job-summary .js-from .face.empty { display: none; }
+.sheet-body .job-summary + .acts { margin-top: 0; }
+
+/* What the bot is doing, right under it. */
+.sheet-body [data-part='job-feed']:empty { display: none; }
+.sheet-body [data-part='job-feed'] { margin: var(--s-5) 0 var(--s-4); }
+.sheet-body .job-feed-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-2); }
+.sheet-body .job-feed-head h3 { margin: 0; }
+.sheet-body .job-feed-head .link { font-size: var(--t-small); }
+.sheet-body [data-part='job-feed'] .run-feed { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body [data-part='job-feed'] .run-feed .feed-box { max-height: min(52vh, 520px); padding-left: 0; border-left: 0; }
+.run-feed .feed-earlier { display: block; margin: 0 0 var(--s-2); font-size: var(--t-small); }
+.run-feed .feed-earlier[hidden] { display: none; }
+.sheet-body .job-fold > .note-row:first-of-type { margin-top: var(--s-4); }
+.sheet-body .job-fold > .grid-wrap { margin-top: var(--s-4); }
+
+/* Its five steps, as a line: done, now, still to come. */
+.sheet-body .steps.big { display: flex; align-items: flex-start; margin: 0 0 var(--s-5); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .steps.big > span {
+  position: relative; flex: 1; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  color: var(--dim); font-size: var(--t-caption); font-weight: 500; text-align: center;
+}
+.sheet-body .steps.big > span i { position: relative; z-index: 1; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-strong); }
+.sheet-body .steps.big > span::before { content: ''; position: absolute; top: 6px; right: 50%; width: 100%; height: 2px; background: var(--line); }
+.sheet-body .steps.big > span:first-child::before { content: none; }
+.sheet-body .steps.big > span.done { color: var(--muted); }
+.sheet-body .steps.big > span.done i { background: var(--green-paint); border-color: var(--green-paint); }
+.sheet-body .steps.big > span:is(.done, .now)::before { background: var(--green-paint); }
+.sheet-body .steps.big > span.now { color: var(--text); font-weight: 600; }
+.sheet-body .steps.big > span.now i { background: var(--raise); border-color: var(--green-paint); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green-paint) 22%, transparent); }
+.sheet-body .steps.big > span:is(.fail, .bad, .failed) i { background: var(--red-paint); border-color: var(--red-paint); }
+.sheet-body .steps.big > span:is(.fail, .bad, .failed) { color: var(--red); }
+
+.sheet-body dl.facts dd small { display: block; margin-top: 2px; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body dl.facts dd .who { display: flex; align-items: center; gap: var(--s-3); }
+.sheet-body dl.facts dd .who > span { display: flex; flex-direction: column; }
+.sheet-body dl.facts dd .who small { margin-top: 0; }
+.sheet-body dl.facts .add, .sheet-body .patch .add { color: var(--green); }
+.sheet-body dl.facts .del, .sheet-body .patch .del { color: var(--red); }
+
+.sheet-body form.job-edit { margin: 0 0 var(--s-5); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body form.job-edit > label:not(.stack) { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body form.job-edit > label:not(.stack) select { min-width: 200px; }
+
+/* What a bot asked on this job: its cards, answered here. */
+.sheet-body .asked { margin-bottom: var(--s-5); }
+
+/* What it made: pictures, then files. */
+.sheet-body .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: var(--s-2); margin-bottom: var(--s-3); }
+.sheet-body .thumbs .view-img { display: block; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; background: var(--sunk); }
+.sheet-body .thumbs .view-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sheet-body ul.files { margin: 0 0 var(--s-4); padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body ul.files li { padding: 10px var(--s-4); border-top: 1px solid var(--line); font-size: var(--t-small); overflow-wrap: anywhere; }
+.sheet-body ul.files li:first-child { border-top: 0; }
+
+/* What was said on it: each line with the face of who said it. */
+.sheet-body .note-row { display: flex; align-items: flex-start; gap: var(--s-3); margin-bottom: var(--s-3); }
+.sheet-body .note-row .face { margin-top: 2px; }
+.sheet-body .note-row .said-body { flex: 1; min-width: 0; }
+.sheet-body .note-row .from { display: block; margin-bottom: 4px; color: var(--text); font-size: var(--t-small); font-weight: 600; }
+.sheet-body .note-row .from time { margin-left: var(--s-2); color: var(--dim); font-weight: 400; font-size: var(--t-caption); }
+.sheet-body .note-row .said { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: 4px var(--r-3) var(--r-3) var(--r-3); background: var(--raise); box-shadow: inset 3px 0 0 var(--bot, transparent); }
+.sheet-body .said.clip { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.sheet-body .note-row .more { margin-top: 6px; font-size: var(--t-small); }
+
+.sheet-body form.comment { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--s-2); margin: var(--s-4) 0 var(--s-5); }
+.sheet-body form.comment textarea { min-height: var(--h-lg); height: var(--h-lg); }
+.sheet-body form.comment > .btn { min-height: var(--h-lg); }
+@container sheet (max-width: 420px) { .sheet-body form.comment { grid-template-columns: 1fr; } .sheet-body form.comment > .btn { justify-self: end; } }
+
+/* A document or the brief: folded, read in a column of reading width. */
+.sheet-body .doc-box { margin-bottom: var(--s-2); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .doc-box > summary { display: flex; align-items: center; min-height: 44px; padding: 0 var(--s-4); gap: var(--s-2); }
+.sheet-body .doc-box > summary b { font-weight: 600; }
+.sheet-body .doc-box > summary .dim { margin-left: auto; font-size: var(--t-caption); }
+.sheet-body .doc-box[open] > summary { border-bottom: 1px solid var(--line); }
+.sheet-body .doc-box > :not(summary) { margin: var(--s-3) var(--s-4); }
+.sheet-body .doc-box .said.doc { max-width: var(--read); }
+.sheet-body .doc-box textarea { width: 100%; min-height: 280px; font-family: var(--font-mono); font-size: var(--t-small); }
+
+/* The branch's changes: commits, then each file's patch. */
+.sheet-body ol.commits { margin: 0 0 var(--s-3); padding-left: 22px; font-size: var(--t-small); }
+.sheet-body .patch { margin-bottom: var(--s-1); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--raise); }
+.sheet-body .patch > summary { display: flex; align-items: center; gap: var(--s-3); min-height: 36px; padding: 0 var(--s-3); font-size: var(--t-small); }
+.sheet-body .patch .path { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--t-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body .patch pre { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-2) var(--r-2); font-size: var(--t-caption); }
+.sheet-body .patch pre span { display: block; }
+.sheet-body .patch pre .add { background: var(--green-soft); }
+.sheet-body .patch pre .del { background: var(--red-soft); }
+.sheet-body .patch pre .hunk { color: var(--dim); }
+
+/* ── a new job ───────────────────────────────────────────────────────────────────── */
+.sheet-body form.newjob, .sheet-body .fields.newjob { display: grid; gap: var(--s-4); }

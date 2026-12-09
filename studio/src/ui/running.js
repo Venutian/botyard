@@ -33,18 +33,37 @@ export function chipLevel(data) {
   return share >= 60 || memShare >= 0.6 ? 'hot' : share >= 25 || memShare >= 0.3 ? 'busy' : 'calm'
 }
 
-const who = (w) => (w.kind === 'helper' ? `Timetable: ${esc(w.helper)}` : esc(w.bot || 'A bot'))
-const what = (w) => (w.job ? `<span class="r-job">${esc(w.job.ref)}</span> ${esc(w.job.title)}` : w.kind === 'helper' ? 'a timetable helper' : 'no job named')
+const placeholder = '<span class="dim">Job not named</span>'
 
-function workHtml(w) {
-  const top = w.top.map((t) => `<li><span class="r-what">${esc(t.what)}${t.count > 1 ? ` <b>×${t.count}</b>` : ''}</span><small>${esc(cpu(t.cpu))} · ${esc(mem(t.memMB))}</small></li>`).join('')
+/** One piece of work under its bot: what it is for, how long, how heavy, and its heaviest programs. */
+function itemHtml(w, first) {
+  const named = w.job ? `<span class="r-job">${esc(w.job.ref)}</span> ${esc(w.job.title)}` : w.kind === 'helper' ? esc(w.helper) : w.top[0] ? esc(w.top[0].what) : ''
+  const title = named || (first ? placeholder : '<span class="dim">Another run</span>')
+  const spare = !w.job && w.kind !== 'helper' && w.top[0] ? 1 : 0
+  const top = w.top.slice(spare).map((t) => `<li><span class="r-what">${esc(t.what)}${t.count > 1 ? ` <b>×${t.count}</b>` : ''}</span><small>${esc(cpu(t.cpu))} · ${esc(mem(t.memMB))}</small></li>`).join('')
   const open = w.runId && /^[0-9a-f-]{36}$/.test(w.runId) ? ` data-act="running-run" data-run="${esc(w.runId)}"` : ''
-  return `<section class="u-row r-row${w.heavy ? ' is-heavy' : ''}">
-    <header><b>${who(w)}</b><small>${esc(age(w.ageS))}</small>${w.leftOver ? '<span class="u-tag r-left" title="Its run has ended; Botyard stops what it left running ten minutes after the run">Left over</span>' : w.heavy ? '<span class="u-tag r-heavy">Heavy</span>' : ''}</header>
-    <p class="r-for">${what(w)}</p>
-    <p class="r-sum">${esc(cpu(w.cpu))} · ${esc(mem(w.memMB))} · ${w.count} program${w.count === 1 ? '' : 's'}${open ? ` · <button type="button" class="link"${open}>Open the run</button>` : ''}</p>
-    <ul class="r-top">${top}</ul>
-  </section>`
+  const tag = w.leftOver ? '<span class="chip warn plain" title="Its run has ended; Botyard stops what it left running ten minutes after the run">Left over</span>' : w.heavy ? '<span class="chip bad plain">Heavy</span>' : ''
+  return `<li class="r-item${w.heavy ? ' is-heavy' : ''}">
+    <p class="r-for"><span>${title}</span><small>${esc(age(w.ageS))}</small></p>
+    <p class="r-sum">${esc(cpu(w.cpu))} · ${esc(mem(w.memMB))} · ${w.count} program${w.count === 1 ? '' : 's'}${tag ? ` ${tag}` : ''}${open ? ` <button type="button" class="link"${open}>Open the run</button>` : ''}</p>
+    ${top ? `<ul class="r-top">${top}</ul>` : ''}
+  </li>`
+}
+
+/** The crew's work grouped under the bot (or the timetable helpers) it belongs to, in the order it came. */
+function groupsHtml(work) {
+  const groups = new Map()
+  for (const w of work) {
+    const key = w.kind === 'helper' ? '#helpers' : w.bot || '#unnamed'
+    if (!groups.has(key)) groups.set(key, { name: w.kind === 'helper' ? 'Timetable helpers' : w.bot || 'A bot', items: [] })
+    groups.get(key).items.push(w)
+  }
+  return [...groups.values()].map((g) => {
+    const sum = g.items.reduce((t, w) => ({ cpu: t.cpu + w.cpu, mem: t.mem + w.memMB }), { cpu: 0, mem: 0 })
+    let n = 0
+    const items = g.items.map((w) => itemHtml(w, n++ === 0)).join('')
+    return `<section class="u-row r-row"><header><b>${esc(g.name)}</b><small>${esc(cpu(sum.cpu))} · ${esc(mem(sum.mem))}</small></header><ul class="r-items">${items}</ul></section>`
+  }).join('')
 }
 
 /** The list under the chip. */
@@ -53,7 +72,7 @@ export function runningHtml(data, now = Date.now()) {
   if (!data.readable) return `<p class="u-empty">${esc(data.why || 'What runs could not be read.')}</p>`
   const c = data.crew || {}
   const head = `<div class="u-head"><strong>Running now</strong><small>${c.count ? `The crew takes ${esc(cpu(c.cpu))} of ${data.cores} and ${esc(mem(c.memMB))} of ${esc(mem(data.totalMB))}. ${c.heavy} heavy.` : 'The crew is running nothing on this PC.'} Read at ${esc(new Date(data.at || now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}.</small></div>`
-  const work = (data.work || []).map(workHtml).join('')
+  const work = groupsHtml(data.work || [])
   const others = (data.others || []).filter((o) => !o.self)
   const rest = others.length
     ? `<section class="u-row r-others"><header><b>Other programs</b><small>not the crew's</small></header><ul class="r-top">${others.map((o) => `<li><span class="r-what">${esc(o.what)}</span><small>${esc(cpu(o.cpu))} · ${esc(mem(o.memMB))}</small></li>`).join('')}</ul></section>`

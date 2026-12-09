@@ -15,7 +15,7 @@ import { ask, tell } from '../ui/ask';
 import { Choice, leaving, MONO, Small, useAct, useLeaveGuard } from '../ui/form';
 import { DESCRIBE } from '../ui/describe';
 import { Button, Chips, Field, Group, Label, Row, Toggle, Txt, Words } from '../ui/kit';
-import { Line, Page, plural, Tag, useLoad } from '../ui/page';
+import { Line, None, Page, plural, Tag, useLoad } from '../ui/page';
 
 /** What the form holds while it is typed in: numbers stay text until they are sent. */
 export type Draft = {
@@ -233,7 +233,7 @@ function Variables({ connection, botId, variables, onChange }: { connection: Con
       {variables.length ? (
         <Group>
           {variables.map((v, index) => (
-            <View key={v.name} style={[styles.variable, index < variables.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+            <View key={v.name} style={[styles.variable, index < variables.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
               <View style={styles.variableHead}>
                 <Txt size={14} weight={600} style={[MONO, styles.grow]} numberOfLines={1} selectable>{v.name}</Txt>
                 <Tag text="Set" color={t.good} />
@@ -245,7 +245,7 @@ function Variables({ connection, botId, variables, onChange }: { connection: Con
             </View>
           ))}
         </Group>
-      ) : <Txt color={t.ink2}>It has none. Add one below when a job needs a key or an address.</Txt>}
+      ) : <Txt size={14} color={t.ink2}>It has none. Add one below when a job needs a key or an address.</Txt>}
       <View style={[styles.stack, styles.under]}>
         <Field label="Name" value={name} onChangeText={setName} maxLength={64} autoCapitalize="characters" autoCorrect={false} spellCheck={false} placeholder="SHOP_API_KEY" style={MONO} />
         <Field ref={valueBox} label={replacing ? `New value for ${name.trim()}` : 'Value'} value={value} onChangeText={setValue} maxLength={8000} secureTextEntry autoCapitalize="none" autoCorrect={false} spellCheck={false}
@@ -307,12 +307,12 @@ export function BotEditScreen({ botId, connection, nav }: { botId: string; conne
     <Page title={s ? `${s.name}: settings` : 'Settings'} note={s?.title || undefined} onBack={nav.back} onRefresh={dirty ? undefined : load} error={error} loading={!s}>
       {s && shown ? (
         <>
-          <View style={[styles.suit, { backgroundColor: color, borderColor: t.plates && t.dark ? '#05070a' : t.ink }]} accessibilityElementsHidden importantForAccessibility="no" />
+          <View style={[styles.suit, { backgroundColor: color }]} accessibilityElementsHidden importantForAccessibility="no" />
           {s.paused ? <Txt size={13} color={t.warn}>It is paused. Its settings can still be changed.</Txt> : null}
           <BotForm draft={shown} set={(next) => { setDraft(next); setSaved(false); }} choices={s.choices} was={s} ready={ready} kept={s.mayNotKept} />
 
           <View style={styles.saveBar}>
-            {dirty ? <Tag text="Changed since last save" color={t.warn} /> : saved ? <Tag text="Saved" color={t.good} /> : null}
+            {dirty ? <View style={styles.mark}><Tag text="Changed since last save" color={t.warn} /></View> : saved ? <View style={styles.mark}><Tag text="Saved" color={t.good} /></View> : null}
             {dirty && problem ? <Txt size={13} color={t.bad}>{problem}</Txt> : null}
             <Button label="Save changes" busy={busy === 'save'} disabled={!dirty || Boolean(problem) || Boolean(busy)} onPress={save} />
             {dirty ? <Button label="Put it back as it was" kind="quiet" hint={DESCRIBE.act['Put it back as it was']} disabled={Boolean(busy)} onPress={() => setDraft(null)} /> : null}
@@ -327,7 +327,7 @@ export function BotEditScreen({ botId, connection, nav }: { botId: string; conne
                   onPress={() => nav.push({ name: 'connector', id: c.id })} last={index === s.connectors.length - 1} />
               ))}
             </Group>
-          ) : <Txt color={t.ink2}>Nothing is connected yet. A service is added on the PC, under Connectors.</Txt>}
+          ) : <None>Nothing is connected yet. A service is added on the PC, under Connectors.</None>}
           <Button label="Open Connectors" kind="quiet" onPress={() => nav.push({ name: 'connectors' })} />
 
           <Variables connection={connection} botId={botId} variables={s.variables} onChange={(variables) => setData({ ...s, variables })} />
@@ -348,7 +348,8 @@ const styles = StyleSheet.create({
   does: { minHeight: 84 },
   two: { alignItems: 'flex-end', flexDirection: 'row', gap: 10 },
   half: { flex: 1 },
-  suit: { borderRadius: 3, borderWidth: 2, height: 10, marginTop: 2 },
+  suit: { borderRadius: 2, height: 3 },
+  mark: { alignItems: 'flex-start' },
   saveBar: { gap: 10, marginTop: 20 },
   variable: { gap: 8, paddingHorizontal: 14, paddingVertical: 11 },
   variableHead: { alignItems: 'center', flexDirection: 'row', gap: 10 },

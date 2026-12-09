@@ -148,6 +148,17 @@ test('the map\'s review sheet draws each line to comment on, the comments, and t
   assert.match(html, /A binary file: not shown/)
   assert.doesNotMatch(reviewScreen({ ...REVIEW, gate: null, can: { approve: false, back: false, stop: false } }), /Approve and land/)
   assert.deepEqual(unkey('a:b/c.js:old:12'), { path: 'a:b/c.js', side: 'old', line: 12 })
+  // The three answers stand outside the two panes that scroll, so they are always in reach; one of them is the main action.
+  const acts = html.slice(html.indexOf('<div class="review-acts"'))
+  assert.ok(html.indexOf('<div class="review-main">') < html.indexOf('<div class="review-acts"') && !acts.includes('review-main') && !acts.includes('review-context'))
+  assert.equal((html.match(/class="btn primary"/g) || []).length, 1)
+  assert.match(acts, /class="btn primary" type="button" data-act="review-do" data-do="approve"/)
+  assert.match(acts, /class="btn" type="button" data-act="review-do" data-do="back"/)
+  assert.match(html, /<span class="state yours">Waits for you<\/span>/)
+  // A commented line is marked "noted", never "said": that word is the system's own part for what was written.
+  assert.match(html, /<tr class="dl add noted" data-act="review-line"/)
+  assert.doesNotMatch(html, /<tr class="[^"]*\bsaid\b/)
+  assert.match(reviewScreen({ ...REVIEW, files: [], unreadable: true }), /<p class="none err">The change could not be read/)
 })
 
 test('a diff block on a PC sheet is drawn read-only', () => {
@@ -155,4 +166,8 @@ test('a diff block on a PC sheet is drawn read-only', () => {
   assert.match(html, /The change/)
   assert.match(html, /src\/lamp.js/)
   assert.doesNotMatch(html, /data-act="review-line"/)
+  // Read-only still shows the lines themselves: their numbers, their mark and their words.
+  assert.match(html, /<tr class="add"><td class="no"><\/td><td class="no">\d+<\/td><td class="mk">\+<\/td><td class="tx">/)
+  assert.match(html, /<span class="cs">&#39;amber&#39;<\/span>/)
+  assert.doesNotMatch(html, /tabindex=/)
 })

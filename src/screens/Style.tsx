@@ -25,7 +25,7 @@ function LookPreview() {
   const { p, t } = useLook();
   const lead = useMemo(() => portraitOf({ name: 'Lead', role: 'lead', status: 'idle' }), []);
   return (
-    <View style={[styles.preview, { backgroundColor: t.app, borderColor: t.outline ? t.ink : t.line, borderWidth: t.hair }]}>
+    <View style={[styles.preview, { backgroundColor: t.app, borderColor: t.line, borderRadius: t.r.card }]}>
       <Wallpaper id={p.wallpaper} />
       <Bubble message={SAMPLE[0]} first last bot={lead} />
       <Bubble message={SAMPLE[1]} first last bot={lead} />
@@ -34,18 +34,18 @@ function LookPreview() {
   );
 }
 
-/** One look to pick: a small board of plates in its colours. "Match phone" shows half of each. */
+/** One look to pick: a small screen in its colours, two cards and the main action. "Match phone" shows half of each. */
 function LookTile({ choice, name, active, onPress }: { choice: LookChoice; name: string; active: boolean; onPress: () => void }) {
   const { t } = useLook();
   const halves: Plates[] = choice === 'system' ? [DAY, NIGHT] : [choice === 'day' ? DAY : NIGHT];
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected: active }} onPress={onPress} style={styles.look}>
-      <View style={[styles.lookFace, { borderColor: active ? t.accent : t.line }]}>
+      <View style={[styles.lookFace, { borderColor: active ? t.accent : t.lineStrong }]}>
         {halves.map((plates) => (
           <View key={plates.id} style={[styles.lookHalf, { backgroundColor: plates.app }]}>
             <View style={[styles.miniPlate, { backgroundColor: plates.card, borderColor: plates.line }]} />
             <View style={[styles.miniPlate, styles.miniShort, { backgroundColor: plates.card, borderColor: plates.line }]} />
-            <View style={[styles.miniPaint, { backgroundColor: plates.accent }]} />
+            <View style={[styles.miniPaint, { backgroundColor: plates.go }]} />
           </View>
         ))}
       </View>
@@ -85,15 +85,15 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
   };
 
   return (
-    <ScrollView stickyHeaderIndices={[1]} contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 120 }}>
+    <ScrollView stickyHeaderIndices={[1]} contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 84 }}>
       <View style={styles.head}>
         <Title>Style</Title>
         <View style={styles.headActions}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Surprise me: a random look" accessibilityHint={DESCRIBE.style.surprise} onPress={() => { tap('done'); surprise(); }} style={({ pressed }) => [styles.surprise, { backgroundColor: t.accent, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }, pressed && kit.dim]}>
-            <Icon name="shuffle" size={17} color={t.accentInk} />
-            <Txt size={14} weight={700} color={t.accentInk}>Surprise me</Txt>
+          <Pressable accessibilityRole="button" accessibilityLabel="Surprise me: a random look" accessibilityHint={DESCRIBE.style.surprise} onPress={() => { tap('done'); surprise(); }} style={({ pressed }) => [styles.surprise, { backgroundColor: t.card, borderColor: t.lineStrong, borderRadius: t.r.button, boxShadow: t.shadow }, pressed && kit.pressed]}>
+            <Icon name="shuffle" size={17} color={t.ink} />
+            <Txt size={14} weight={600}>Surprise me</Txt>
           </Pressable>
-          {undo ? <GlassButton icon="reset" label="Undo the surprise" hint={DESCRIBE.icon.undo} onPress={undo} /> : null}
+          {undo ? <GlassButton icon="reset" label="Undo the surprise" hint={DESCRIBE.icon.undo} onPress={undo} size={42} /> : null}
         </View>
       </View>
 
@@ -109,8 +109,8 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
       <View style={styles.page}>
         <Label>Accent</Label>
         <Group>
-          <Row title="Accent colour" detail="Buttons, tabs and highlights" last>
-            <ColorPicker value={p.accent} palette={SUIT_COLOURS} inherit="Amber" onChange={(accent) => update({ accent })} />
+          <Row title="Accent colour" detail="The main button, links and what is picked" last>
+            <ColorPicker value={p.accent} palette={SUIT_COLOURS} inherit="Botyard's own" onChange={(accent) => update({ accent })} />
           </Row>
         </Group>
 
@@ -119,7 +119,7 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rail}>
         {WALLPAPERS.map((id: WallpaperId) => (
           <Pressable key={id} accessibilityRole="button" accessibilityLabel={WALLPAPER_NAMES[id]} accessibilityState={{ selected: p.wallpaper === id }} onPress={() => choose({ wallpaper: id })} style={styles.paper}>
-            <View style={[styles.paperFace, { backgroundColor: t.app, borderColor: p.wallpaper === id ? t.accent : t.line }]}>
+            <View style={[styles.paperFace, { backgroundColor: t.app, borderColor: p.wallpaper === id ? t.accent : t.lineStrong }]}>
               <Wallpaper id={id} strength={0.7} />
             </View>
             <Txt size={12} weight={p.wallpaper === id ? 700 : 600} color={p.wallpaper === id ? t.ink : t.ink2}>{p.wallpaper === id ? '\u2713 ' : ''}{WALLPAPER_NAMES[id]}</Txt>
@@ -151,7 +151,7 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
           <Row title="Your bubbles">
             <Chips<Prefs['mineFill']>
               value={p.mineFill}
-              options={[{ id: 'skin', name: 'Skin' }, { id: 'accent', name: 'Accent' }, { id: 'gradient', name: 'Gradient' }, { id: 'bot', name: "Bot's colour" }, { id: 'custom', name: 'Custom' }]}
+              options={[{ id: 'skin', name: 'Default' }, { id: 'accent', name: 'Accent' }, { id: 'gradient', name: 'Gradient' }, { id: 'bot', name: "Bot's colour" }, { id: 'custom', name: 'Custom' }]}
               onChange={(mineFill) => update({ mineFill })}
             />
             {p.mineFill === 'custom' ? <ColorPicker value={p.mineColor} palette={SUIT_COLOURS} onChange={(mineColor) => mineColor && update({ mineColor })} /> : null}
@@ -209,10 +209,10 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
         <Label>Saved prompts</Label>
         <Group>
           {p.prompts.map((words) => (
-            <Row key={words} title={words} right={<GlassButton icon="close" label={`Remove ${words}`} hint={DESCRIBE.icon.removeItem} size={32} onPress={() => update({ prompts: p.prompts.filter((w) => w !== words) })} />} />
+            <Row key={words} title={words} right={<GlassButton icon="close" kind="ghost" label={`Remove ${words}`} hint={DESCRIBE.icon.removeItem} size={32} onPress={() => update({ prompts: p.prompts.filter((w) => w !== words) })} />} />
           ))}
           <Row title="Add a prompt" detail="Type / in a chat to use these" last>
-            <Field value={prompt} onChangeText={setPrompt} onSubmitEditing={addPrompt} maxLength={200} accessibilityLabel="A new quick question" placeholder="Show me the latest build" style={{ backgroundColor: t.control }} />
+            <Field value={prompt} onChangeText={setPrompt} onSubmitEditing={addPrompt} maxLength={200} accessibilityLabel="A new quick question" placeholder="Show me the latest build" />
             <Button label="Add" kind="quiet" onPress={addPrompt} disabled={!prompt.trim()} />
           </Row>
         </Group>
@@ -221,7 +221,7 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
         <Group>
           <Row title="Your look as a code" detail={`${DESCRIBE.style.share}. Photos stay on this phone`} right={<Button label="Share" kind="quiet" icon="share" onPress={() => Share.share({ message: lookCode() }).catch(() => undefined)} />} />
           <Row title="Use a code" last>
-            <Field value={code} onChangeText={setCode} multiline autoCapitalize="none" autoCorrect={false} accessibilityLabel="Look code" placeholder="Paste a look code" style={{ backgroundColor: t.control }} />
+            <Field value={code} onChangeText={setCode} multiline autoCapitalize="none" autoCorrect={false} accessibilityLabel="Look code" placeholder="Paste a look code" />
             <Button label="Apply" kind="quiet" onPress={useCode} disabled={!code.trim()} />
           </Row>
         </Group>
@@ -248,24 +248,24 @@ export function StyleScreen({ crew, nav, onForget }: { crew: Crew; nav: Nav; onF
 }
 
 const styles = StyleSheet.create({
-  head: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 10, paddingHorizontal: 18 },
+  head: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 10, paddingHorizontal: 16 },
   headActions: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  surprise: { alignItems: 'center', borderRadius: 999, flexDirection: 'row', gap: 7, minHeight: 44, paddingHorizontal: 14 },
+  surprise: { alignItems: 'center', borderWidth: 1, flexDirection: 'row', gap: 8, minHeight: 42, paddingHorizontal: 14 },
   sticky: { paddingBottom: 6, paddingHorizontal: 16 },
-  preview: { borderRadius: 22, overflow: 'hidden', paddingBottom: 12, paddingHorizontal: 12, paddingTop: 2 },
+  preview: { borderWidth: 1, overflow: 'hidden', paddingBottom: 12, paddingHorizontal: 12, paddingTop: 2 },
   page: { paddingHorizontal: 16 },
   gapTop: { marginTop: 10 },
   rail: { gap: 10, paddingHorizontal: 16 },
   looks: { flexDirection: 'row', gap: 10 },
   look: { flex: 1 },
-  lookFace: { borderRadius: 10, borderWidth: 2, flexDirection: 'row', height: 92, overflow: 'hidden' },
+  lookFace: { borderRadius: 10, borderWidth: 2, flexDirection: 'row', height: 84, overflow: 'hidden' },
   lookHalf: { flex: 1, gap: 6, padding: 8 },
   miniPlate: { borderRadius: 4, borderWidth: 1, height: 16 },
   miniShort: { width: '62%' },
   miniPaint: { borderRadius: 3, bottom: 8, height: 10, left: 8, position: 'absolute', width: 22 },
   lookName: { alignItems: 'center', flexDirection: 'row', gap: 4, justifyContent: 'center', marginTop: 6 },
   paper: { alignItems: 'center', gap: 5, width: 76 },
-  paperFace: { borderRadius: 16, borderWidth: 2, height: 100, overflow: 'hidden', width: 76 },
+  paperFace: { borderRadius: 10, borderWidth: 2, height: 96, overflow: 'hidden', width: 76 },
   crewRight: { alignItems: 'center', flexDirection: 'row', gap: 4 },
   footer: { gap: 14, marginTop: 24 },
 });

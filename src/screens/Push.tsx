@@ -6,7 +6,8 @@ import { Nav } from '../crew';
 import { has } from '../door';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
-import { Button, Field, GlassButton, Group, Label, Row, Title, Toggle, Txt } from '../ui/kit';
+import { Button, Field, Group, Label, Row, Toggle, Txt } from '../ui/kit';
+import { PageHead } from '../ui/page';
 import { Note } from '../ui/form';
 
 const NTFY_APP = 'https://play.google.com/store/apps/details?id=io.heckel.ntfy';
@@ -73,9 +74,7 @@ export function PushScreen({ connection, nav }: { connection: Connection; nav: N
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
-      <GlassButton icon="back" label="Back" onPress={nav.back} />
-      <Title>Pushes through ntfy</Title>
-      <Txt color={t.ink2}>The free ntfy app gets a push for each card that waits, each job that finishes and each fault. You can approve or reject a card straight from its push.</Txt>
+      <PageHead title="Pushes through ntfy" onBack={nav.back} note="The free ntfy app gets a push for each card that waits, each job that finishes and each fault. You can approve or reject a card straight from its push." />
       {!supported ? <Note tone="warn">The Botyard on your PC is too old for pushes. Update it first.</Note> : null}
       {error ? <Txt color={t.bad}>{error}</Txt> : null}
       {supported && !state && !error ? <ActivityIndicator color={t.accent} /> : null}
@@ -108,8 +107,8 @@ export function PushScreen({ connection, nav }: { connection: Connection; nav: N
           <Label>Server</Label>
           <Group>
             <Row title="ntfy server" detail="ntfy.sh is free. A server of your own keeps pushes in your hands" last>
-              <Field value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" accessibilityLabel="ntfy server" placeholder="https://ntfy.sh" style={{ backgroundColor: t.control }} />
-              <Field value={token} onChangeText={setToken} autoCapitalize="none" autoCorrect={false} secureTextEntry accessibilityLabel="Access token" placeholder={state.hasToken ? 'Access token saved. Type to replace' : 'Access token, for a locked server (optional)'} style={{ backgroundColor: t.control }} />
+              <Field value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" accessibilityLabel="ntfy server" placeholder="https://ntfy.sh" />
+              <Field value={token} onChangeText={setToken} autoCapitalize="none" autoCorrect={false} secureTextEntry accessibilityLabel="Access token" placeholder={state.hasToken ? 'Access token saved. Type to replace' : 'Access token, for a locked server (optional)'} />
               <View style={styles.acts}>
                 <Button label="Save server" kind="quiet" busy={busy === 'server'} disabled={server.trim() === state.server && !token.trim()} onPress={() => save({ server: server.trim(), ...(token.trim() ? { token: token.trim() } : {}) }, 'server')} />
                 {state.hasToken ? <Button label="Remove token" kind="quiet" onPress={() => save({ token: '' }, 'token')} /> : null}

@@ -11,7 +11,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { crewStatus, healthBlocks, ownBlocks, ownStatusBlocks, plain, projectBlocks, startedBy, statusPhone, switchedOff, timerBlocks, unwatched, waited } from '../server/lib/status-crew.mjs'
 import { statusScreen } from '../src/ui/studio-status.js'
-import { drawBlock, drawBlocks } from '../src/ui/view-blocks.js'
+import { drawBlock, drawBlocks, scaleTop } from '../src/ui/view-blocks.js'
 
 const NOW = Date.parse('2026-12-01T17:00:00Z')
 const iso = (minAgo) => new Date(NOW - minAgo * 60e3).toISOString()
@@ -48,7 +48,7 @@ function store() {
 }
 
 const health = { rows: [{ id: 'engine', title: 'The engine', state: 'ready' }, { id: 'away', title: 'Away from home', state: 'not_checked', detail: 'Not checked yet', fix: 'Open Setup' }] }
-const timers = { last: { notes: { lastOk: true }, sync: { lastOk: false, failing: 3, lastError: 'Exit code 1 in /home/someone/x', lastStart: NOW - 600e3 } }, notices: [{ timer: 'sync', kind: 'switched-off', text: 'sync failed 10 times' }] }
+const timers = { last: { notes: { lastOk: true }, sync: { lastOk: false, failing: 3, lastError: 'Exit code 1 in /home/user/x', lastStart: NOW - 600e3 } }, notices: [{ timer: 'sync', kind: 'switched-off', text: 'sync failed 10 times' }] }
 const kinds = (blocks) => blocks.map((b) => (b.kind === 'heading' ? `# ${b.text}` : b.kind))
 
 test('the crew sections come in page order, with the projects marked after the numbers and own pages\' sections after them', async () => {
@@ -98,7 +98,7 @@ test('a timer switched off is named while it still fails; no timers, no section'
 })
 
 test('words for the screen hide paths, addresses and long numbers; waits read short', () => {
-  assert.equal(plain('see /home/someone/x and a@b.com 1234567'), 'see a folder and an address …')
+  assert.equal(plain('see /home/user/x and a@b.com 1234567'), 'see a folder and an address …')
   assert.equal(waited(NOW - 35 * 60e3, NOW), '35 min')
   assert.equal(waited(NOW - 52 * 3600e3, NOW), '2 d 4 h')
 })
@@ -140,7 +140,8 @@ test('the phone gets the same page, the projects as bars with each one folded un
 test('the PC draws the whole page once: projects where marked, each section once, and the old page\'s rows still there', () => {
   const blocks = [{ kind: 'hero', label: 'Botyard now', value: 'Working: 1 run', tone: 'good' }, { kind: 'projects' }, { kind: 'heading', text: 'Does everything work' }, { kind: 'rows', items: [{ title: 'Disk', detail: '<b>full</b>', tone: 'bad' }] }]
   const html = statusScreen({ ...view, blocks })
-  assert.ok(html.indexOf('Botyard now') < html.indexOf('Projects') && html.indexOf('Projects') < html.indexOf('Does everything work'))
+  // The crew's opening line is the page's first banner: what it says comes before the projects.
+  assert.ok(html.indexOf('Working: 1 run') > 0 && html.indexOf('Working: 1 run') < html.indexOf('Projects') && html.indexOf('Projects') < html.indexOf('Does everything work'))
   assert.equal(html.match(/data-act="status-check"/g).length, 1)
   assert.equal(html.match(/>Projects</g).length, 1)
   assert.match(html, /rows not met <b>19<\/b>/)
@@ -155,4 +156,62 @@ test('the PC draws every read-only block kind and nothing for the phone\'s butto
     { kind: 'alerts', items: [{ title: 'a', text: 'b', tone: 'bad' }] }, { kind: 'fold', title: 'f', blocks: [{ kind: 'text', text: 'in' }] }]) assert.ok(drawBlock(b).length > 10, b.kind)
   for (const kind of ['actions', 'form', 'choose', 'search', 'nope']) assert.equal(drawBlock({ kind }), '')
   assert.match(drawBlocks([{ kind: 'rows', items: [] }, { kind: 'list', items: [] }]), /vb-grid/)
+})
+
+test('the page opens on what needs a fix, with the way to Setup, or on one quiet line; what waits for the owner opens Needs you', () => {
+  const rows = { kind: 'rows', items: [{ title: 'Disk', detail: 'Nearly full.', note: 'Free some space.', tone: 'bad' }, { title: 'Keys', detail: 'Not tested.', tone: 'warn' }] }
+  const tiles = (n) => ({ kind: 'tiles', items: [{ label: 'Waiting for you', value: String(n), tone: n ? 'warn' : 'good' }, { label: 'Blocked', value: '0' }] })
+  const bad = statusScreen({ ...view, blocks: [{ kind: 'hero', label: 'Botyard now', value: '1 thing needs a fix', tone: 'bad', note: 'Disk' }, tiles(2), { kind: 'projects' }, rows] })
+  // The banner names the thing and says what to do, from the checklist's own row; its button opens Setup.
+  assert.match(bad, /class="banner bad st-health"[^]*?Needs a fix: Disk<\/b><p>Nearly full\. Free some space\.<\/p>[^]*?data-act="status-go" data-go="setup">Open Setup</)
+  assert.ok(bad.indexOf('st-health') < bad.indexOf('st-now') && bad.indexOf('st-now') < bad.indexOf('status-check'), 'the banner, the figures, then the projects')
+  assert.match(bad, /<button type="button" class="tile yours" data-act="status-go" data-go="needs"/)
+  // Two things to fix: the count, then each by name.
+  const two = statusScreen({ ...view, blocks: [{ kind: 'hero', value: '2 things need a fix', tone: 'bad', note: 'Disk' }, { kind: 'projects' }, { kind: 'rows', items: [...rows.items, { title: 'Door', detail: 'Shut.', tone: 'bad' }] }] })
+  assert.match(two, /<b>2 things need a fix<\/b><ul><li><b>Disk<\/b> Nearly full\.<\/li><li><b>Door<\/b> Shut\.<\/li><\/ul>/)
+  // Nothing to fix: one quiet line, and no way on that leads nowhere.
+  const good = statusScreen({ ...view, blocks: [{ kind: 'hero', value: 'Working: 2 runs', tone: 'good', note: 'Lead, Builder' }, tiles(0), { kind: 'projects' }] })
+  assert.match(good, /class="banner good st-health"/)
+  assert.doesNotMatch(good, /status-go/)
+})
+
+test('while the page reads again the last answer stays, and a read that failed says why and keeps it', () => {
+  const reading = statusScreen(view, { reading: true })
+  assert.match(reading, /Reading every project…/)
+  assert.match(reading, /data-act="status-check" disabled/)
+  assert.match(reading, /Lamp/)
+  const failed = statusScreen(view, { failed: 'no answer' })
+  assert.match(failed, /Could not read again: no answer\./)
+  assert.match(failed, /Lamp/)
+  assert.equal(failed.match(/data-act="status-check"/g).length, 1)
+})
+
+test('the work mix is one bar cut in its shares, with the limit on upkeep marked and each share named', () => {
+  const html = statusScreen({ ...view, mix: { days: 7, limit: 0.1, work: 60, hunt: 10, upkeep: 30, total: 100, over: true, top: [{ what: 'Doctor', n: 14 }] } })
+  assert.match(html, /role="img" aria-label="60% project work, 10% money hunting, 30% crew upkeep"/)
+  assert.match(html, /<i class="work" style="flex-grow:60"><\/i><i class="hunt" style="flex-grow:10"><\/i><i class="upkeep over" style="flex-grow:30"><\/i><u style="right:10%"/)
+  assert.match(html, /<b>30%<\/b><small>30 jobs, over its 10% limit<\/small>/)
+  assert.match(html, /Most of the upkeep: Doctor \(14\)/)
+  // No limit set, nothing hunted: two shares and no mark.
+  const plain = statusScreen({ ...view, mix: { days: 7, limit: 1, work: 3, hunt: 0, upkeep: 1, total: 4, over: false, top: [] } })
+  assert.doesNotMatch(plain, /Money hunting|<u style/)
+  assert.match(plain, /<b>25%<\/b><small>1 job<\/small>/)
+})
+
+test('a chart stands on a round scale that carries the values\' own unit, and no bar is taller than it', () => {
+  assert.equal(scaleTop(11, true), 12)
+  assert.equal(scaleTop(1, true), 2)
+  assert.equal(scaleTop(0.7), 0.8)
+  assert.equal(scaleTop(2400000), 2400000)
+  const runs = drawBlock({ kind: 'chart', title: 'Runs', mark: 5, items: [{ label: 'Mon', value: 3, shown: '3' }, { label: 'Tue', value: 11, shown: '11', on: true }] })
+  assert.match(runs, /<span>12<\/span><span>6<\/span><span>0<\/span>/)
+  assert.match(runs, /class="vb-col vb-on" style="--v:0.9167"/)
+  assert.match(runs, /class="vb-mark" style="--v:0.4167"/)
+  assert.match(drawBlock({ kind: 'chart', items: [{ label: 'a', value: 120, shown: '$120' }, { label: 'b', value: 1340, shown: '$1,340' }] }), /<span>\$1\.6k<\/span><span>\$800<\/span><span>\$0<\/span>/)
+  // A value shown in other words than its number gets the lines of a scale, and no numbers that would mislead.
+  assert.match(drawBlock({ kind: 'chart', items: [{ label: 'a', value: 180, shown: '3 h' }] }), /<div class="vb-axis" aria-hidden="true"><span><\/span><span><\/span><span><\/span><\/div>/)
+  // Many bars: every bar keeps its place, and only some carry their name.
+  const many = drawBlock({ kind: 'chart', items: [...Array(30)].map((_, i) => ({ label: `d${i + 1}`, value: i })) })
+  assert.equal(many.match(/class="vb-col[ "]/g).length, 30)
+  assert.ok(many.includes('>d30</span>') && !many.includes('>d29</span>'))
 })

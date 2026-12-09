@@ -41,7 +41,7 @@ export function dimColours(geometry) {
 export const LOOK_TINT = {
   build: null,
   watch: { light: 0.92, colour: 0.8 },
-  keep: { light: 0.62, colour: 0.55 },
+  keep: { light: 0.68, colour: 0.38 },
   frozen: { light: 0.9, colour: 0.3, toward: '#c9dceb', share: 0.45 },
   parked: { light: SHELF_LIGHT, colour: 0.12 },
 }

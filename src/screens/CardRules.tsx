@@ -5,7 +5,8 @@ import { CardRules, Connection, getCardRules, removeCardRule } from '../api';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
-import { Button, GlassButton, Group, Label, Row, Title, Txt } from '../ui/kit';
+import { Button, Group, Label, Row, Txt } from '../ui/kit';
+import { None, PageHead } from '../ui/page';
 
 /**
  * Standing rules: the answers given with "Always for this kind", each with the cards it is for, how often it
@@ -41,9 +42,7 @@ export function CardRulesScreen({ connection, nav }: { connection: Connection; n
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
-      <GlassButton icon="back" label="Back" onPress={nav.back} />
-      <Title>Standing rules</Title>
-      <Txt color={t.ink2}>Answers you gave with "Always for this kind". A card that matches a rule is answered at once and listed under Decided for you on the home screen, where you can take it back.</Txt>
+      <PageHead title="Standing rules" onBack={nav.back} note={'Answers you gave with "Always for this kind". A card that matches a rule is answered at once and listed under Decided for you on the home screen, where you can take it back.'} />
       {error ? <Txt color={t.bad}>{error}</Txt> : null}
       {!state && !error ? <ActivityIndicator color={t.accent} /> : null}
       {state ? (
@@ -61,8 +60,8 @@ export function CardRulesScreen({ connection, nav }: { connection: Connection; n
                 />
               ))}
             </Group>
-          ) : <Txt color={t.ink2}>No rule yet. Open a card and choose "Always for this kind" to make one.</Txt>}
-          {never ? <Txt size={14} color={t.ink2}>{`No rule can be made for: ${never}. You answer each of those yourself.`}</Txt> : null}
+          ) : <None>No rule yet. Open a card and choose "Always for this kind" to make one.</None>}
+          {never ? <Txt size={13} color={t.ink2}>{`No rule can be made for: ${never}. You answer each of those yourself.`}</Txt> : null}
         </>
       ) : null}
     </ScrollView>

@@ -56,7 +56,7 @@ function FileView({ file, open: startOpen, last, comments, picked, onLine }: { f
   const folder = file.path.slice(0, file.path.length - name.length);
   const says = file.status === 'added' ? 'New file' : file.status === 'removed' ? 'Removed' : '';
   return (
-    <View style={!last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+    <View style={!last && { borderBottomColor: t.line, borderBottomWidth: 1 }}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open, disabled: file.binary }} disabled={file.binary}
         accessibilityLabel={file.binary ? `${file.path}, a binary file` : `${file.path}, ${file.added} lines added, ${file.removed} taken out`}
         onPress={() => setOpen(!open)} style={styles.file}>
