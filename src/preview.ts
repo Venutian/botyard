@@ -715,6 +715,49 @@ function salesView(month: string, product = '', q = '') {
   };
 }
 
+// ── the Work list: every piece of work as one list, counted the way the door counts it ──
+
+/** Add ?old to the web address to see the app against a door from before the Work list and the job summary. */
+const asOlderDoor = () => typeof window !== 'undefined' && window.location.search.includes('old');
+
+const piece = (id: string, ref: string, title: string, project: string, bot: string, stage: string, tab: string, note: string, mins: number, more: object = {}) =>
+  ({ id, ref, title, project, projectId: project.toLowerCase(), bot, stage, pill: '', note, steps: [], fixes: 0, since: ago(mins), late: false, at: ago(mins), tab, said: '', ...more });
+const workPieces = [
+  piece('j1', 'LH-31', 'Fix the Lighthouse map loading crash', 'Lighthouse', 'Builder', 'build', 'running', 'Builder is building it', 3, { said: 'Found it in the tile cache. Fix is committed to the branch.' }),
+  piece('j2', 'LH-32', 'Check Harbour save files after the patch', 'Harbour', 'Checker', 'check', 'running', 'Builder: Checker is checking it', 5),
+  piece('j4', 'LH-30', 'Lighthouse timetable readability', 'Lighthouse', 'Reviewer', 'ruling', 'blocked', 'Waiting for you: you look at the two sizes', 12, { pill: 'waits' }),
+  piece('j6', 'LH-28', 'Jetty onboarding copy', 'Jetty', 'Reviewer', 'blocked', 'blocked', 'Blocked: Reviewer cannot go on', 31),
+  piece('j3', 'LH-33', 'Polish the Jetty settings page', 'Jetty', 'Builder', 'queued', 'next', 'Waiting for Builder, 95 minutes', 95, { late: true }),
+  piece('j9', 'LH-34', 'Harbour receipts by email', 'Harbour', '', 'queued', 'next', 'No bot is on it yet', 140),
+  piece('j10', 'LH-12', 'Jetty dark mode', 'Jetty', '', 'queued', 'backlog', 'Saved for later', 4_000),
+  piece('j11', 'LH-13', 'Lighthouse tides without a signal', 'Lighthouse', '', 'queued', 'backlog', 'Saved for later', 9_000),
+  piece('j5', 'LH-29', 'Write the Harbour store text', 'Harbour', 'Builder', 'pushed', 'done', 'Builder built it, Checker passed it', 300),
+  piece('j12', 'LH-27', 'Lighthouse tide table widget', 'Lighthouse', 'Builder', 'merged', 'done', 'Merged, not pushed yet', 1_500),
+  piece('j13', 'LH-21', 'Harbour checkout on one page', 'Harbour', 'Builder', 'kept', 'done', 'Kept on this computer', 6_000),
+  piece('j14', 'LH-19', 'Jetty first screen', 'Jetty', 'Builder', 'done', 'done', 'Builder built it', 60_000),
+  piece('j15', 'LH-18', 'Old Harbour banner', 'Harbour', '', 'stopped', 'cancelled', 'Called off', 20_000),
+];
+const workTabs = ['running', 'next', 'blocked', 'backlog', 'done', 'cancelled'];
+/** The manager's counts, in pieces of work: the same numbers the list's tabs show with no filter on. */
+const workTotals = () => {
+  const counts = Object.fromEntries(workTabs.map((tab) => [tab, workPieces.filter((w) => w.tab === tab).length]));
+  return { ...counts, open: counts.running + counts.next + counts.blocked, all: workPieces.length };
+};
+function workSample(ask: URLSearchParams) {
+  const tab = [...workTabs, 'all'].includes(ask.get('tab') ?? '') ? (ask.get('tab') as string) : 'running';
+  const period = ['today', 'week', 'ever'].includes(ask.get('period') ?? '') ? (ask.get('period') as string) : 'week';
+  const [project, bot, q] = [ask.get('project') ?? '', ask.get('bot') ?? '', (ask.get('q') ?? '').trim().toLowerCase()];
+  const limit = Number(ask.get('limit')) || 40;
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const within = (w: { at: number }, span: string) => span === 'ever' || w.at >= (span === 'today' ? midnight : Date.now() - 7 * 86_400_000);
+  const kept = workPieces.filter((w) => (!project || w.projectId === project) && (!bot || w.bot.toLowerCase() === bot) && (!q || `${w.title} ${w.said}`.toLowerCase().includes(q)));
+  const periods = Object.fromEntries(['today', 'week', 'ever'].map((span) => [span, kept.filter((w) => w.tab === 'done' && within(w, span)).length]));
+  const counts = { ...Object.fromEntries(workTabs.map((id) => [id, kept.filter((w) => w.tab === id).length])), done: periods[period], all: kept.length };
+  const mine = kept.filter((w) => tab === 'all' || (w.tab === tab && (tab !== 'done' || within(w, period)))).sort((a, b) => (tab === 'all' ? workTabs.indexOf(a.tab) - workTabs.indexOf(b.tab) : 0) || b.at - a.at);
+  const rows = mine.slice(0, limit).map(({ said, ...row }) => (q && said && !row.title.toLowerCase().includes(q) ? { ...row, snippet: said } : row));
+  return { tab, period, rows, shown: rows.length, total: mine.length, more: mine.length > rows.length, counts, periods, q, projects: named(['Harbour', 'Jetty', 'Lighthouse']), bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']) };
+}
+
 // ── launch and tracks: enough to draw both screens ───────────────────────────────────
 
 const cell = (state: string, tone: 'ok' | 'go' | 'look' | 'bad' | 'wait', how: 'read' | 'told' | 'none', detail = '', next = '') => ({ state, tone, how, version: '', detail, waits: '', next, checkedAt: Date.now() - 40 * 60_000 });
@@ -772,6 +815,11 @@ export function sample(path: string, method: string, _body?: unknown) {
   }
   if (route === '/launch') return launchSample;
   if (route === '/tracks') return tracksSample;
+  if (route === '/work') {
+    // Add ?old to the web address to see the app against a door from before the Work list: it answers 404.
+    if (asOlderDoor()) throw refuse('The studio answered 404', { status: 404 });
+    return workSample(new URLSearchParams(path.split('?')[1] ?? ''));
+  }
   if (route === '/marks/sources') return reviewSample;
   if (route === '/digest') return { cards: [], applied: [], waiting: 0, must: 0, folded: 0, more: 0, notes: '', at: new Date().toISOString() };
   if (route === '/tray' && method === 'GET') return { items: [] };
@@ -784,7 +832,7 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (route === '/runs') return { runs, total: runs.length, page: 0, pages: 1, bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']) };
   if (route.startsWith('/runs/')) {
     // Add ?old to the web address to see a run as an older door sends it: no steps, the end of its log.
-    const old = typeof window !== 'undefined' && window.location.search.includes('old');
+    const old = asOlderDoor();
     const run = runs.find((r) => r.id === route.slice('/runs/'.length)) ?? runs[1];
     const live = run.status === 'running';
     return {
@@ -811,7 +859,7 @@ export function sample(path: string, method: string, _body?: unknown) {
     const rows = pile === 'done' ? [jobRow('j5', 'LH-29', 'Write the Harbour store text', 'done', 'Done', 'Builder', 'Harbour', 300)] : pile === 'backlog' ? [] : jobRows;
     return { jobs: rows, page: 0, more: false, bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']), projects: named(['Lighthouse', 'Harbour', 'Jetty']) };
   }
-  if (route.endsWith('/more')) return typeof window !== 'undefined' && window.location.search.includes('old') ? { ...jobMore, summary: undefined } : jobMore;
+  if (route.endsWith('/more')) return asOlderDoor() ? { ...jobMore, summary: undefined } : jobMore;
   if (route === '/projects') return ranked;
   if (route.startsWith('/projects/')) return projectPage(route.slice('/projects/'.length));
   if (route === '/timers') return { timers };
@@ -833,7 +881,7 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (path === '/devices' && method === 'GET') return devices;
   if (path === '/guard') return summary.guard;
   if (path === '/summary') return summary;
-  if (path === '/manager') return manager;
+  if (path === '/manager') return asOlderDoor() ? manager : { ...manager, work: workTotals() };
   if (route === '/flow') return flow((/window=(now|24h|7d)/.exec(path)?.[1] as FlowWindow | undefined) ?? 'now');
   if (path === '/chats') return { bots: chats };
   if (/^\/chats\/[^/]+\/pictures/.test(path) && method === 'POST') return { id: `shot-${Date.now()}`, name: (_body as { name?: string })?.name || 'picture' };

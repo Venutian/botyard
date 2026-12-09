@@ -7,7 +7,7 @@ import { readView, viewPath } from './ownView';
 import { doorHeaders, doorPath, pairAnswer, pairAsk, refusalOf, signs, tooOld } from './door';
 import type { Held, Refusal } from './door';
 import { NOT_A_LINK, connectProblem, parsePairLink } from './pairLink';
-import { MANAGER_LISTS, SUMMARY_LISTS, readChat, readHello, readJobMore, readRun, withLists } from './read';
+import { SUMMARY_LISTS, readChat, readHello, readJobMore, readManager, readRun, readWork, withLists } from './read';
 import type { HelloAnswer, NeedsKind } from './read';
 import { fromBase64, sha256Hex } from './sign';
 
@@ -153,6 +153,8 @@ export type Manager = {
   lines: WorkLine[];
   /** Every pile of jobs with its count; an older door sends none. */
   piles?: Pile[];
+  /** How many pieces of work stand in each tab of the Work list, the same numbers its tabs show. Null from an older door. */
+  work: WorkTotals | null;
   bots: ManagerBot[];
   projects: ManagerProject[];
   feed: FeedItem[];
@@ -335,7 +337,7 @@ export const getSummary = async (c: Connection) => withLists<Summary>(await call
 export type BotNow = { bot: string; name: string; run: string; job: string; since: number; doing: string; files: string[]; steps: number };
 /** An older door has no such list: nothing is shown then. */
 export const getNow = (c: Connection) => call<{ runs: BotNow[]; at: number }>(c, '/now').then((n) => (Array.isArray(n?.runs) ? n.runs : []), () => [] as BotNow[]);
-export const getManager = async (c: Connection) => withLists<Manager>(await call(c, '/manager'), MANAGER_LISTS);
+export const getManager = async (c: Connection) => readManager<Manager>(await call(c, '/manager'));
 
 // ── pairing: from a link (scanned or pasted), or by hand on home Wi-Fi ───────────────────
 
@@ -711,6 +713,33 @@ export type JobPile = 'inhand' | 'waiting' | 'backlog' | 'blocked' | 'today' | '
 export type Pile = { id: JobPile; name: string; count: number };
 export type JobListRow = { id: string; ref: string; title: string; status: string; state: string; priority: string; bot: string; project: string; at: number | null; snippet?: string };
 export type JobListPage = { jobs: JobListRow[]; page: number; more: boolean; piles?: Pile[]; bots: (Looked & { id: string; name: string })[]; projects: { id: string; name: string }[] };
+
+// ── the Work list: every piece of work as one list, filtered in place (studio/server/lib/work-list.mjs) ──
+/** The tabs of the Work list. A piece of work stands in exactly one of the first six; `all` is every one. */
+export type WorkTab = 'running' | 'next' | 'blocked' | 'backlog' | 'done' | 'cancelled' | 'all';
+/** How far back the Done tab looks: today, the last 7 days, or all time. */
+export type DonePeriod = 'today' | 'week' | 'ever';
+/**
+ * One piece of work: a build with its checks, fixes and ruling is one row. `id` opens the job; `stage` is the
+ * step it is on and `pill` what its chip says when that differs ('waits' for the owner); `note` says who is on it
+ * and what they are doing; `at` is when it last moved (ms); `snippet` is what a search found outside the title.
+ */
+export type WorkRow = {
+  id: string; ref: string; title: string; project: string; projectId: string; bot: string; stage: string; pill: string; note: string;
+  steps: StepState[]; fixes: number; since: number; late: boolean; at: number; tab: WorkTab | ''; snippet: string;
+};
+/** How many rows each tab shows under the filters in force; `done` is for the period chosen. */
+export type WorkCounts = Record<WorkTab, number>;
+/** The manager's counts of work, in pieces of work: each tab's, what is still open, and all of it. */
+export type WorkTotals = Record<Exclude<WorkTab, 'all'>, number> & { open: number; all: number };
+export type WorkList = {
+  tab: WorkTab; period: DonePeriod; rows: WorkRow[]; shown: number; total: number; more: boolean;
+  counts: WorkCounts; periods: Record<DonePeriod, number>; q: string;
+  projects: { id: string; name: string }[]; bots: { id: string; name: string }[];
+};
+/** The Work list for one choice of tab and filters. An older door has no such list and answers 404. */
+export const getWork = async (c: Connection, p: { tab?: WorkTab; period?: DonePeriod; project?: string; bot?: string; q?: string; limit?: number }) =>
+  readWork<WorkList>(await call(c, `/work${query(p)}`));
 export type LinkedJob = JobLink & { status: string; state: string };
 /**
  * What was done on a job and where it stands, in one or two plain sentences (`text`, empty when nothing was

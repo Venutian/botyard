@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Connection, DayReport, decide, getOwnPages, getSummary, Guard, NeedsYou, OwnPage, Plans, setGuard, Summary } from '../api';
+import { Connection, DayReport, decide, getManager, getOwnPages, getSummary, Guard, NeedsYou, OwnPage, Plans, setGuard, Summary, WorkTotals } from '../api';
 import { isDecision, Nav, Route } from '../crew';
 import { useLook } from '../theme/prefs';
 import { ask, tell } from '../ui/ask';
@@ -180,7 +180,7 @@ export function NeedsYouCard({ item, connection, onDone, onOpen, onMark, who }: 
  */
 type Section = { title: string; short: string; detail: string; icon: IconName; route: Route };
 const MAIN: Section[] = [
-  { title: 'Jobs', short: 'In hand, waiting, done', detail: 'Any job: in hand, waiting, backlog, blocked, done today or cancelled, by project or bot, or searched', icon: 'jobs', route: { name: 'jobs' } },
+  { title: 'Jobs', short: 'Running, up next, blocked, done', detail: 'Every piece of work as one list: running now, up next, blocked, backlog, done or cancelled, by project or bot, or searched', icon: 'jobs', route: { name: 'jobs' } },
   { title: 'Projects', short: 'Ranking and goals', detail: 'Your ranking, the shelf, each project in full; add one', icon: 'folder', route: { name: 'projects' } },
   { title: 'Bots', short: 'Who works on what', detail: 'Who is working, resting or stuck and why; add a bot or change one', icon: 'bot', route: { name: 'bots' } },
   { title: 'Runs', short: 'Every run, and why one failed', detail: 'Every run and why one failed; who did what', icon: 'activity', route: { name: 'runs' } },
@@ -199,8 +199,13 @@ const MORE: Section[] = [
   { title: 'Setup', short: '', detail: 'What the studio needs to run: free models, your AI sign-ins, keys', icon: 'sliders', route: { name: 'setup' } },
 ];
 
-/** How a main section stands now, from the studio's summary; nothing when there is nothing to say. */
-function tileStatus(title: string, s: Summary) {
+/**
+ * How a main section stands now, from the studio's summary; nothing when there is nothing to say. Jobs says the
+ * numbers its own list shows on its tabs (`work`, in pieces of work) when the door counts them, so the row and
+ * the list never disagree.
+ */
+function tileStatus(title: string, s: Summary, work: WorkTotals | null) {
+  if (title === 'Jobs' && work) return `${work.running} running, ${work.next} up next${work.blocked ? `, ${work.blocked} blocked` : ''}`;
   if (title === 'Jobs') return `${s.running.length} running, ${s.queued.length} queued${s.stalled ? `, ${s.stalled} stuck` : ''}`;
   if (title === 'Bots') {
     const working = s.bots.filter((b) => b.status === 'running').length;
@@ -241,6 +246,7 @@ export function StudioScreen({ connection, nav }: { connection: Connection; nav:
   const { t } = useLook();
   const insets = useSafeAreaInsets();
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [work, setWork] = useState<WorkTotals | null>(null);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   // The owner's own pages with a phone view (server/lib/own-pages.mjs): none from an older door.
@@ -255,6 +261,8 @@ export function StudioScreen({ connection, nav }: { connection: Connection; nav:
     try {
       const next = await getSummary(connection);
       setSummary(next);
+      // The counts of work, as the list of jobs counts them; an older door has none and the summary's own stand.
+      getManager(connection).then((manager) => setWork(manager.work ?? null)).catch(() => undefined);
       // The door keeps the last answer it had when the engine is down, and says so.
       setError(next.error || '');
     } catch (err) {
@@ -296,7 +304,7 @@ export function StudioScreen({ connection, nav }: { connection: Connection; nav:
           <Group>
             {main.map((section, index) => (
               <SectionRow key={section.title} section={section} last={index === main.length - 1} onPress={() => nav.push(section.route)}
-                status={summary ? tileStatus(section.title, summary) : undefined} />
+                status={summary ? tileStatus(section.title, summary, work) : undefined} />
             ))}
           </Group>
         </View>

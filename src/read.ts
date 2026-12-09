@@ -128,3 +128,60 @@ export function readJobMore<T>(raw: unknown): T {
   m.summary = readJobSummary(m.summary);
   return m as T;
 }
+
+export const WORK_TAB_IDS = ['running', 'next', 'blocked', 'backlog', 'done', 'cancelled', 'all'] as const;
+export const DONE_PERIOD_IDS = ['today', 'week', 'ever'] as const;
+
+/** A count as the door sent it: a whole number that is not below nothing, else 0. */
+const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+const named = (v: unknown) => list(v).flatMap((item) => {
+  const n = obj(item);
+  return n && text(n.id) ? [{ id: text(n.id), name: text(n.name) || text(n.id) }] : [];
+});
+
+/**
+ * The Work list: every piece of work as one list. A tab or a period the app has no word for is the door's own
+ * default (Running now, 7 days); a row keeps every field a screen reads, and a row with no id (nothing to open)
+ * is left out; a count that is missing is 0.
+ */
+export function readWork<T>(raw: unknown): T {
+  const w = obj(raw) ?? {};
+  const tab = known(w.tab, WORK_TAB_IDS);
+  const period = known(w.period, DONE_PERIOD_IDS);
+  const rows = list(w.rows).flatMap((item) => {
+    const r = obj(item);
+    if (!r || !text(r.id)) return [];
+    const at = known(r.tab, WORK_TAB_IDS);
+    return [{
+      id: text(r.id), ref: text(r.ref), title: text(r.title), project: text(r.project), projectId: text(r.projectId), bot: text(r.bot),
+      stage: text(r.stage), pill: text(r.pill), note: text(r.note), steps: list(r.steps).filter((s): s is string => typeof s === 'string'),
+      fixes: count(r.fixes), since: count(r.since), late: r.late === true, at: count(r.at), tab: at === 'other' || at === 'all' ? ('' as const) : at, snippet: text(r.snippet),
+    }];
+  });
+  const counts = obj(w.counts) ?? {};
+  const periods = obj(w.periods) ?? {};
+  const total = Math.max(count(w.total), rows.length);
+  return {
+    tab: tab === 'other' ? 'running' : tab, period: period === 'other' ? 'week' : period, rows, shown: rows.length, total, more: w.more === true && total > rows.length,
+    counts: Object.fromEntries(WORK_TAB_IDS.map((id) => [id, count(counts[id])])),
+    periods: Object.fromEntries(DONE_PERIOD_IDS.map((id) => [id, count(periods[id])])),
+    q: text(w.q), projects: named(w.projects), bots: named(w.bots),
+  } as T;
+}
+
+/** The manager's counts of work, in pieces of work. Null when the door sent none (an older door). */
+export function readWorkTotals(raw: unknown) {
+  const w = obj(raw);
+  if (!w) return null;
+  return {
+    running: count(w.running), next: count(w.next), blocked: count(w.blocked), backlog: count(w.backlog), done: count(w.done), cancelled: count(w.cancelled),
+    open: count(w.open), all: count(w.all),
+  };
+}
+
+/** The manager's view: its lists always there, and its counts of work read as above. */
+export function readManager<T>(raw: unknown): T {
+  const m = withLists<Raw>(raw, MANAGER_LISTS);
+  m.work = readWorkTotals(m.work);
+  return m as T;
+}

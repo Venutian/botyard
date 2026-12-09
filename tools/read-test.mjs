@@ -3,7 +3,7 @@
  * The app's readers (src/read.ts, src/ownView.ts) ignore what they do not know and never throw.
  */
 import assert from 'node:assert/strict'
-import { MANAGER_LISTS, SUMMARY_LISTS, known, readChat, readFeed, readHello, readJobMore, readJobSummary, readNeeds, readRun, withLists } from '../src/read.ts'
+import { MANAGER_LISTS, SUMMARY_LISTS, known, readChat, readFeed, readHello, readJobMore, readJobSummary, readManager, readNeeds, readRun, readWork, withLists } from '../src/read.ts'
 import { readView } from '../src/ownView.ts'
 
 // Anything at all, where an answer should be: a reader gives its empty shape, never an error.
@@ -62,6 +62,51 @@ assert.deepEqual(
   { text: '', from: '', at: null, written: false, outcome: '', waiting: 'Waiting on your answer: which size?' },
 )
 for (const outcome of ['met', 'not met', 'report only', 'pass', 'fail']) assert.equal(readJobSummary({ outcome }).outcome, outcome)
+
+// The Work list: whatever is missing, the screen gets every tab's count, a known tab and period, and rows it can draw.
+for (const odd of ODD) assert.doesNotThrow(() => readWork(odd))
+const noWork = readWork(null)
+assert.equal(noWork.tab, 'running')
+assert.equal(noWork.period, 'week')
+assert.deepEqual(noWork.rows, [])
+assert.deepEqual(noWork.counts, { running: 0, next: 0, blocked: 0, backlog: 0, done: 0, cancelled: 0, all: 0 })
+assert.deepEqual(noWork.periods, { today: 0, week: 0, ever: 0 })
+assert.deepEqual([noWork.shown, noWork.total, noWork.more, noWork.q], [0, 0, false, ''])
+assert.deepEqual([noWork.projects, noWork.bots], [[], []])
+const someWork = readWork({
+  tab: 'done', period: 'ever', total: 5, more: true, q: 'cache', lane: 'fast',
+  rows: [
+    { id: 'j1', ref: 'LH-31', title: 'Fix the map', project: 'Lighthouse', projectId: 'p1', bot: 'Builder', stage: 'build', note: 'Builder is building it', steps: ['done', 'now', 7], fixes: 2, since: 5, late: true, at: 1700000000000, tab: 'running', snippet: 'in the tile cache', mood: 'good' },
+    { id: 'j2', tab: 'archive', at: 'yesterday', late: 'yes', fixes: -1 },
+    { ref: 'LH-33', title: 'A row with nothing to open' },
+    'junk', null,
+  ],
+  counts: { running: 2, next: '3', blocked: 1.9, done: -4, parked: 6 },
+  periods: { today: 1, week: 2 },
+  projects: [{ id: 'p1', name: 'Lighthouse' }, { name: 'No id' }, 4],
+  bots: [{ id: 'b1' }],
+})
+assert.equal(someWork.tab, 'done')
+assert.equal(someWork.period, 'ever')
+assert.deepEqual(someWork.rows, [
+  { id: 'j1', ref: 'LH-31', title: 'Fix the map', project: 'Lighthouse', projectId: 'p1', bot: 'Builder', stage: 'build', pill: '', note: 'Builder is building it', steps: ['done', 'now'], fixes: 2, since: 5, late: true, at: 1700000000000, tab: 'running', snippet: 'in the tile cache' },
+  { id: 'j2', ref: '', title: '', project: '', projectId: '', bot: '', stage: '', pill: '', note: '', steps: [], fixes: 0, since: 0, late: false, at: 0, tab: '', snippet: '' },
+])
+assert.deepEqual(someWork.counts, { running: 2, next: 0, blocked: 1, backlog: 0, done: 0, cancelled: 0, all: 0 }, 'a count is a whole number the door sent, never a guess')
+assert.deepEqual(someWork.periods, { today: 1, week: 2, ever: 0 })
+assert.deepEqual([someWork.shown, someWork.total, someWork.more, someWork.q], [2, 5, true, 'cache'])
+assert.equal(readWork({ rows: [{ id: 'j1' }], total: 1, more: true }).more, false, 'there is no more when every row is here')
+assert.deepEqual(someWork.projects, [{ id: 'p1', name: 'Lighthouse' }])
+assert.deepEqual(someWork.bots, [{ id: 'b1', name: 'b1' }])
+assert.equal(readWork({ tab: 'parked', period: 'decade' }).tab, 'running')
+assert.equal(readWork({ tab: 'parked', period: 'decade' }).period, 'week')
+
+// The manager's counts of work: null from an older door, so Home shows what it showed before.
+for (const odd of ODD) assert.doesNotThrow(() => readManager(odd))
+assert.equal(readManager({ lines: [] }).work, null)
+assert.deepEqual(readManager({}).lines, [])
+assert.deepEqual(readManager({ work: { running: 2, next: 1, blocked: 0, backlog: 4, done: 30, cancelled: 2, open: 3, all: 39, paused: 1 } }).work, { running: 2, next: 1, blocked: 0, backlog: 4, done: 30, cancelled: 2, open: 3, all: 39 })
+assert.deepEqual(readManager({ work: { running: 'two' } }).work, { running: 0, next: 0, blocked: 0, backlog: 0, done: 0, cancelled: 0, open: 0, all: 0 })
 
 // hello: an older door sends two fields, a newer one more than this app knows.
 assert.deepEqual(readHello({ away: null }), { away: null, tailnet: null, edge: null, version: '', features: [] })

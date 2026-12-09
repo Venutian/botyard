@@ -2,11 +2,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BotNow, Connection, Digest, DigestCard, FeedItem, Flow, FlowWindow, getDigest, getFlow, getManager, getNow, getOwnPages, OwnPage, getTray, JobPile, Manager, markCards, ManagerProject, NeedsYou, StepState, TrayItem, WorkLine } from '../api';
+import { BotNow, Connection, Digest, DigestCard, FeedItem, Flow, FlowWindow, getDigest, getFlow, getManager, getNow, getOwnPages, OwnPage, getTray, JobPile, Manager, markCards, ManagerProject, NeedsYou, StepState, TrayItem, WorkLine, WorkTab } from '../api';
 import { BotBadge } from '../mascot/BotBadge';
 import { Portrait, portraitOf } from '../mascot/look';
 import { readable } from '../theme/color';
-import { Crew, isDecision, leadOf, Nav, waitingCount } from '../crew';
+import { Crew, isDecision, leadOf, Nav, Route, waitingCount } from '../crew';
 import { Theme, useLook } from '../theme/prefs';
 import { ConnectionBadge } from '../ui/ConnectionBadge';
 import { CrewTree } from '../ui/CrewTree';
@@ -20,6 +20,7 @@ import { clock } from '../ui/time';
 import { NeedsYouCard } from './Studio';
 import { checkForUpdate, UpdateOffer } from './Update';
 import { TrayBar } from './Tray';
+import { WORK_TABS } from '../workList';
 
 const REFRESH_MS = 15_000;
 /** The last answer, kept on the phone so the screen is full the moment the app opens. */
@@ -30,6 +31,8 @@ const SHOWN_WAITING = 3;
 const SHOWN_PROJECTS = 6;
 /** Open work with nothing done for this many hours is folded away as not moving. */
 const STALL_HOURS = 3;
+/** The tabs of the Work list that hold work still in hand: the ones Home counts. */
+const OPEN_TABS: WorkTab[] = ['running', 'next', 'blocked', 'backlog'];
 
 /** The top line, short: who is working and what needs a look, without the list of jobs ("7 bots are working: Fred on ...  and more."). */
 export const headline = (state: string) => state.replace(/:[^.]*(?:\.\.\.|…)?[^.]*\./, '.').replace(/\s+/g, ' ').trim();
@@ -332,6 +335,11 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
   const waiting = waitingCount(cards);
   const calm = !decisions.length;
   const unreadDecisions = unread.filter(isDecision);
+  // How much work stands where. A door with the Work list counts pieces of work, and each number is the number of
+  // rows its tab shows there; an older door sends its piles of jobs, and each opens that pile as before.
+  const tiles: { id: string; name: string; count: number; route: Route }[] = view.work
+    ? WORK_TABS.filter(([id]) => OPEN_TABS.includes(id)).map(([id, name]) => ({ id, name, count: view.work![id as Exclude<WorkTab, 'all'>], route: { name: 'jobs', tab: id } }))
+    : (view.piles ?? []).map((pile) => ({ id: pile.id, name: pile.name, count: pile.count, route: { name: 'jobs', pile: pile.id } }));
 
   return (
     <ScrollView
@@ -422,16 +430,16 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
       ) : null}
 
       <Label>Work in hand</Label>
-      {/* The piles in one row that scrolls sideways: each opens its jobs. */}
-      {view.piles?.length ? (
+      {/* How much work stands where, in one row that scrolls sideways: each number opens the list on its tab, and is the number of rows that tab shows. */}
+      {tiles.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.piles} style={styles.bleed}>
-          {view.piles.map((pile) => {
-            const bad = pile.id === 'blocked' && pile.count > 0;
+          {tiles.map((tile) => {
+            const bad = tile.id === 'blocked' && tile.count > 0;
             return (
-              <Pressable key={pile.id} accessibilityRole="button" accessibilityLabel={`${pile.name}: ${pile.count}`} onPress={() => nav.push({ name: 'jobs', pile: pile.id })}
+              <Pressable key={tile.id} accessibilityRole="button" accessibilityLabel={`${tile.name}: ${tile.count}`} onPress={() => nav.push(tile.route)}
                 style={({ pressed }) => [cardOf(t), styles.pile, pressed && { backgroundColor: t.control }]}>
-                <Txt size={12} color={t.ink2} numberOfLines={1}>{pile.name}</Txt>
-                <Sign size={24} color={bad ? t.bad : t.ink}>{pile.count}</Sign>
+                <Txt size={12} color={t.ink2} numberOfLines={1}>{tile.name}</Txt>
+                <Sign size={24} color={bad ? t.bad : t.ink}>{tile.count}</Sign>
               </Pressable>
             );
           })}
@@ -471,7 +479,9 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
         </View>
       ) : null}
       {showStalled ? <View style={[styles.stack, styles.foldGap]}>{stalled.map((line) => <LineRow key={line.id} line={line} who={faces.get(line.bot) ?? null} stalled onOpen={openJob} />)}</View> : null}
-      {view.piles?.length ? <Words title="What the piles and dots mean" from={{ ...DESCRIBE.pile, Dots: DESCRIBE.home.dots }} words={[...view.piles.map((pile) => pile.name), ...(open.length ? ['Dots'] : [])]} /> : null}
+      {view.work
+        ? <Words title="What the dots mean" from={{ Dots: DESCRIBE.home.dots }} words={open.length ? ['Dots'] : []} />
+        : view.piles?.length ? <Words title="What the piles and dots mean" from={{ ...DESCRIBE.pile, Dots: DESCRIBE.home.dots }} words={[...view.piles.map((pile) => pile.name), ...(open.length ? ['Dots'] : [])]} /> : null}
 
       {/* The crew: the pace, and who works on what. The tree is long, so it waits to be opened. */}
       <PcLoadCard connection={connection} />

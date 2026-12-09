@@ -295,7 +295,7 @@ export function ProjectScreen({ id, connection, nav }: { id: string; connection:
             </Group>
           ) : <None>Nothing open.</None>}
           <Group>
-            <Line title="Every job in this project" onPress={() => nav.push({ name: 'jobs', project: id })} />
+            <Line title="Every job in this project" onPress={() => nav.push({ name: 'jobs', project: id, tab: 'all' })} />
             <Line title="Reviews kept" detail="Every piece approved or sent back, with its marks" onPress={() => nav.push({ name: 'reviews', project: id, title: p.name })} last />
           </Group>
           {p.plan ? <PlanCard plan={p.plan} onOpen={() => nav.push({ name: 'job', id: p.plan!.id })} /> : null}
