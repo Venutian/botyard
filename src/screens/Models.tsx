@@ -5,8 +5,8 @@ import { Connection, FreeModel, getModels, getSpend, ModelBot, Models, SpendLine
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { DESCRIBE } from '../ui/describe';
-import { Button, GlassButton, Group, Label, Row, Segmented, styles as kit, Title, Txt, Words } from '../ui/kit';
-import { tokens } from '../ui/page';
+import { Button, Group, Label, Row, Segmented, styles as kit, Txt, Words } from '../ui/kit';
+import { Banner, PageHead, Tag, tokens } from '../ui/page';
 
 const REFRESH_MS = 30_000;
 const STATUS_WORDS: Record<string, string> = { running: 'Working', idle: 'Ready', paused: 'Resting', error: 'In trouble' };
@@ -47,11 +47,11 @@ function HealthCard({ health, now }: { health: Models['health']; now: number }) 
   const { t } = useLook();
   const tone = health.tone === 'bad' ? t.bad : health.tone === 'warn' ? t.warn : t.good;
   return (
-    <View style={[styles.card, { backgroundColor: t.card, borderColor: t.outline ? t.ink : tone, borderLeftWidth: 5, borderWidth: t.outline ? 2 : 0, borderRadius: t.r.card, boxShadow: t.shadow }]}>
-      <Txt size={12} weight={700} color={tone}>{health.tone === 'bad' ? 'Stuck' : health.tone === 'warn' ? 'Watch' : 'All good'}</Txt>
-      <Txt size={16} weight={600}>{health.text}</Txt>
-      <Txt size={12} color={t.ink3}>Checked {ago(health.at, now)}</Txt>
-    </View>
+    <Banner tone={health.tone === 'bad' ? 'bad' : health.tone === 'warn' ? 'warn' : 'good'}>
+      <Txt size={13} weight={700} color={tone}>{health.tone === 'bad' ? 'Stuck' : health.tone === 'warn' ? 'Watch' : 'All good'}</Txt>
+      <Txt size={15}>{health.text}</Txt>
+      <Txt size={12} color={t.ink2}>Checked {ago(health.at, now)}</Txt>
+    </Banner>
   );
 }
 
@@ -65,7 +65,7 @@ function BotRow({ bot, last, onOpen }: { bot: ModelBot; last: boolean; onOpen: (
       detail={bot.free ? bot.label : `${bot.label} on ${bot.where}`}
       last={last}
       onPress={onOpen}
-      right={<Txt size={13} weight={600} color={busy ? t.accentText : trouble ? t.bad : t.ink3}>{STATUS_WORDS[bot.status] ?? bot.status}</Txt>}
+      right={<Tag text={STATUS_WORDS[bot.status] ?? bot.status} color={busy ? t.good : trouble ? t.bad : bot.status === 'paused' ? t.warn : t.ink3} />}
     />
   );
 }
@@ -77,7 +77,7 @@ function Meter({ name, share, note }: { name: string; share: number; note: strin
       <View style={styles.meterRow}>
         <Txt size={14} weight={600} style={styles.meterName}>{name}</Txt>
         <View style={[styles.meter, { backgroundColor: t.control }]}>
-          <View style={{ backgroundColor: share >= 0.9 ? t.bad : share >= 0.8 ? t.warn : t.accent, height: '100%', width: `${Math.min(100, share * 100)}%` }} />
+          <View style={[styles.meterFill, { backgroundColor: share >= 0.9 ? t.badPaint : share >= 0.8 ? t.warnPaint : t.goodPaint, width: `${Math.min(100, share * 100)}%` }]} />
         </View>
         <Txt size={14} color={t.ink2} style={styles.meterCount}>{Math.round(share * 100)}%</Txt>
       </View>
@@ -118,7 +118,7 @@ function Subscriptions({ subs, now }: { subs: Models['subscriptions']; now: numb
 
 function FreeRow({ model, now, last }: { model: FreeModel; now: number; last: boolean }) {
   const { t } = useLook();
-  const tone = model.state === 'answering' ? t.good : model.state === 'aside' ? t.warn : t.ink3;
+  const tone = model.state === 'answering' ? t.goodPaint : model.state === 'aside' ? t.warnPaint : t.greyPaint;
   const tier = `${TIER_WORDS[model.tier]}${model.demoted ? ' after failed checks' : ''}${model.found ? ', found by the scout' : ''}`;
   const state = model.state === 'answering' && model.checkedAt
     ? `Answered ${ago(model.checkedAt, now)}`
@@ -127,7 +127,7 @@ function FreeRow({ model, now, last }: { model: FreeModel; now: number; last: bo
       : 'Not checked yet';
   const record = model.pass != null || model.fail != null ? `The checker's tests: ${model.pass ?? 0} passed, ${model.fail ?? 0} failed` : null;
   return (
-    <View style={[kit.row, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+    <View style={[kit.row, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
       <View style={styles.freeHead}>
         <View style={[styles.dot, { backgroundColor: tone }]} />
         <View style={kit.flex}>
@@ -146,7 +146,7 @@ function FreeRow({ model, now, last }: { model: FreeModel; now: number; last: bo
 function SwitchRow({ line, now, last }: { line: Switch; now: number; last: boolean }) {
   const { t } = useLook();
   return (
-    <View style={[kit.row, styles.switchRow, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+    <View style={[kit.row, styles.switchRow, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
       <Txt size={13} color={t.ink3} style={styles.when}>{line.at ? at(line.at, now) : ''}</Txt>
       <Txt size={14} style={kit.flex}>{line.text}</Txt>
     </View>
@@ -163,7 +163,7 @@ function SpendBar({ line, top, note, warn }: { line: SpendLine; top: number; not
       <View style={styles.meterRow}>
         <Txt size={14} weight={600} numberOfLines={1} style={styles.spendName}>{line.name}</Txt>
         <View style={[styles.meter, { backgroundColor: t.control }]}>
-          <View style={{ backgroundColor: warn ? t.bad : t.accent, height: '100%', width: `${top ? Math.max(2, (line.tokens / top) * 100) : 0}%` }} />
+          <View style={[styles.meterFill, { backgroundColor: warn ? t.badPaint : t.accent, width: `${top ? Math.max(2, (line.tokens / top) * 100) : 0}%` }]} />
         </View>
         <Txt size={13} color={t.ink2} style={styles.meterCount}>{tokens(line.tokens)}</Txt>
       </View>
@@ -234,12 +234,10 @@ export function ModelsScreen({ connection, nav }: { connection: Connection; nav:
       contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.accent} colors={[t.accent]} progressBackgroundColor={t.card} />}
     >
-      <GlassButton icon="back" label="Back" onPress={nav.back} />
-      <Title>Models and spend</Title>
-      <Txt color={t.ink2}>Who runs on what right now, and what the week used. Refreshes every half minute, or pull down.</Txt>
+      <PageHead title="Models and spend" onBack={nav.back} note="Who runs on what right now, and what the week used. Refreshes every half minute, or pull down." />
       {error ? <Txt size={14} color={t.bad}>{models ? 'Showing the last update. ' : ''}{error}</Txt> : null}
       {!models && !error ? <ActivityIndicator color={t.accent} style={styles.spinner} /> : null}
-      {!models && error ? <Button label="Try again" onPress={load} /> : null}
+      {!models && error ? <Button label="Try again" kind="quiet" onPress={load} /> : null}
       {models ? (
         <>
           <HealthCard health={models.health} now={now} />
@@ -291,37 +289,34 @@ export function ModelsScreen({ connection, nav }: { connection: Connection; nav:
   );
 }
 
-const CHIP_FILL: Record<string, string> = { below: '#5d6676', haiku: '#1f62d6', sonnet: '#7a3fd1', opus: '#c99400' };
-
-/** A free model's chip against Claude: bold, its tier's colour, the meaning read out and shown on a long press. */
+/** A free model's chip against Claude: the tier in a word, the meaning read out. */
 function ClaudeChipTag({ claude }: { claude: NonNullable<FreeModel['claude']> }) {
   const { t } = useLook();
-  const fill = CHIP_FILL[claude.tier];
   const name = claude.chip.replace(/^[+-]/, '');
   const meaning = claude.chip === 'unrated' ? 'Not rated yet: fewer than three of its jobs have been checked' : claude.chip.startsWith('-') ? `Weaker than Claude ${name}` : `About as good as Claude ${name}${claude.chip.startsWith('+') ? ', a bit better' : ''}${claude.from === 'benchmark' ? ` (${claude.benchmark} ${claude.score})` : claude.from === 'checks' ? ", from the crew's own checks" : ''}`;
   return (
-    <View accessible accessibilityLabel={meaning} style={[styles.chip, fill ? { backgroundColor: fill } : { borderWidth: 1.5, borderColor: t.ink3 }]}>
-      <Txt size={12} weight={700} color={fill ? (claude.tier === 'opus' ? '#1d1304' : '#ffffff') : t.ink3}>{claude.chip}</Txt>
+    <View accessible accessibilityLabel={meaning} style={[styles.chip, { backgroundColor: t.control }]}>
+      <Txt size={12} weight={600} color={t.ink2}>{claude.chip}</Txt>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   nameRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  chip: { paddingHorizontal: 7, paddingVertical: 1, borderRadius: 5 },
-  page: { gap: 8, paddingHorizontal: 18 },
+  chip: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
+  page: { gap: 8, paddingHorizontal: 16 },
   spinner: { marginTop: 24 },
-  card: { borderRadius: 18, gap: 4, marginTop: 14, padding: 14 },
   inner: { gap: 12, padding: 14 },
-  note: { marginBottom: 8, marginLeft: 4 },
+  note: { marginBottom: 8, marginLeft: 2 },
   meterBlock: { gap: 2 },
   meterRow: { alignItems: 'center', flexDirection: 'row', gap: 10 },
   meterName: { width: 72 },
   spendName: { width: 104 },
   meterCount: { textAlign: 'right', width: 48 },
-  meter: { borderRadius: 6, flex: 1, height: 12, overflow: 'hidden' },
+  meter: { borderRadius: 3, flex: 1, height: 6, overflow: 'hidden' },
+  meterFill: { borderRadius: 3, height: '100%' },
   freeHead: { flexDirection: 'row', gap: 10 },
-  dot: { borderRadius: 5, height: 10, marginTop: 6, width: 10 },
+  dot: { borderRadius: 4, height: 8, marginTop: 7, width: 8 },
   switchRow: { flexDirection: 'row', gap: 10 },
   when: { minWidth: 72 },
 });

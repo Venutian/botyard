@@ -6,8 +6,8 @@ import { decidedLine, historyLine, STATUS_NAMES } from '../improvementText';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Chips, Field, GlassButton, Title, Txt, Words } from '../ui/kit';
-import { Tag } from '../ui/page';
+import { Button, Chips, Field, Txt, Words } from '../ui/kit';
+import { Banner, None, PageHead, Tag } from '../ui/page';
 import { Notes, RecordCard } from '../ui/record';
 
 type Filter = 'open' | 'all' | ImprovementState;
@@ -48,7 +48,7 @@ function Decide({ item, lead, busy, onDecide }: { item: Improvement; lead: strin
 function Finding({ item, lead, open, onToggle, busy, onDecide, onJob }: { item: Improvement; lead: string; open: boolean; onToggle: () => void; busy: boolean; onDecide: (action: ImprovementAction, reason?: string) => void; onJob: (ref: string) => void }) {
   const { t } = useLook();
   const waiting = OPEN.includes(item.status);
-  const tone = item.status === 'done' ? t.good : waiting ? t.warn : t.ink3;
+  const tone = item.status === 'done' ? t.good : waiting ? t.go : item.status === 'accepted' ? t.info : t.ink3;
   const decided = decidedLine(item, lead);
   const story = historyLine(item, lead);
   return (
@@ -79,7 +79,7 @@ function Finding({ item, lead, open, onToggle, busy, onDecide, onJob }: { item: 
           ].filter((n): n is { label: string; text: string } => Boolean(n))} />
           {waiting ? null : (
             <>
-              <Txt size={13} weight={700} color={t.ink2}>Change your decision</Txt>
+              <Txt size={13} weight={600} color={t.ink2}>Change your decision</Txt>
               <Decide item={item} lead={lead} busy={busy} onDecide={onDecide} />
             </>
           )}
@@ -137,23 +137,21 @@ export function ImprovementsScreen({ connection, nav }: { connection: Connection
       contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.accent} colors={[t.accent]} progressBackgroundColor={t.card} />}
     >
-      <GlassButton icon="back" label="Back" onPress={nav.back} />
-      <Title>Improvements</Title>
-      <Txt color={t.ink2}>What the crew's audits found worth improving, who decided and why, and the job that carries each. Your decision always wins. Pull down to refresh.</Txt>
+      <PageHead title="Improvements" onBack={nav.back} note="What the crew's audits found worth improving, who decided and why, and the job that carries each. Your decision always wins. Pull down to refresh." />
       {error ? <Txt size={14} color={t.bad}>{data ? 'Showing the last update. ' : ''}{error}</Txt> : null}
       {!data && !error ? <ActivityIndicator color={t.accent} style={styles.spinner} /> : null}
-      {!data && error ? <Button label="Try again" onPress={load} /> : null}
+      {!data && error ? <Button label="Try again" kind="quiet" onPress={load} /> : null}
       {data ? (
         <>
           {waitingCount ? (
-            <Txt size={15}><Txt size={15} weight={700}>{`${waitingCount} waiting for you. `}</Txt>{`Accept, reject, ask to be asked again, or hand it to ${data.lead || 'the lead'}.`}</Txt>
-          ) : data.items.length ? <Txt size={15}><Txt size={15} weight={700}>Nothing waits for you. </Txt>Open a finding to change a decision.</Txt> : null}
+            <Banner tone="yours"><Txt size={14} color={t.yoursInk}><Txt size={14} weight={700} color={t.yoursInk}>{`${waitingCount} waiting for you. `}</Txt>{`Accept, reject, ask to be asked again, or hand it to ${data.lead || 'the lead'}.`}</Txt></Banner>
+          ) : data.items.length ? <Txt size={14} color={t.ink2}>Nothing waits for you. Open a finding to change a decision.</Txt> : null}
           <Chips<Filter> value={filter} options={FILTERS.map((f) => ({ id: f.id, name: `${f.name} ${count(f.id)}` }))} onChange={setFilter} hints={Object.fromEntries(FILTERS.map((f) => [f.id, (DESCRIBE.finding as Record<string, string>)[f.name]]).filter(([, text]) => text))} />
           {shown.length ? <Words from={DESCRIBE.finding} words={shown.map((i) => STATUS_NAMES[i.status] ?? i.status)} /> : null}
           {shown.length ? (
             <View style={styles.list}>{shown.map((item) => <Finding key={item.id} item={item} lead={data.lead ?? ''} open={Boolean(opened[item.id])} onToggle={() => setOpened((o) => ({ ...o, [item.id]: !o[item.id] }))} busy={busy} onDecide={(action, reason) => decide(item.id, action, reason)} onJob={(ref) => nav.push({ name: 'job', id: ref })} />)}</View>
           ) : (
-            <Txt color={t.ink2}>{data.items.length ? 'Nothing in this state.' : 'No improvements listed yet.'}</Txt>
+            <None>{data.items.length ? 'Nothing in this state.' : 'No improvements listed yet.'}</None>
           )}
         </>
       ) : null}
@@ -162,10 +160,10 @@ export function ImprovementsScreen({ connection, nav }: { connection: Connection
 }
 
 const styles = StyleSheet.create({
-  page: { gap: 12, paddingHorizontal: 16 },
+  page: { gap: 10, paddingHorizontal: 16 },
   spinner: { marginTop: 24 },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   cell: { flexGrow: 1, flexBasis: '45%' },
   reject: { gap: 8 },
-  list: { gap: 12 },
+  list: { gap: 10 },
 });

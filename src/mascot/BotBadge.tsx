@@ -1,15 +1,15 @@
 import { memo } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, Path, Rect } from 'react-native-svg';
-import { inkOn, mix } from '../theme/color';
+import { mix, readable } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { BotState, Build, Hat, Portrait, STATE_WORDS } from './look';
 
 /**
- * A bot's badge: a yard robot on a plate painted in its suit colour. The robot is a screen for a
+ * A bot's badge: a yard robot on a soft ground of its suit colour. The robot is a screen for a
  * head, a hat that says its job, shoulders that say its build, and one piece of gear. Its eyes and a
- * painted tag at the corner say where its work stands. It never moves: it is redrawn when something
- * changes, as the map is.
+ * small light at the corner say where its work stands. It never moves: it is redrawn when something
+ * changes.
  *
  * Everything is drawn in a 100 by 100 box: the hat above y 28, the head from 26 to 66, the body below 68.
  */
@@ -165,27 +165,18 @@ function Eyes({ state, ink }: { state: BotState; ink: string }) {
   );
 }
 
-/** The painted tag at the corner: green at work, amber waiting, hazard stripes when blocked, grey when off. */
+/** The light at the corner: green at work, yellow waiting, red when blocked, grey when off, each with its own sign so it is not told by colour alone. */
 function Tag({ state, good, warn, bad, off, edge }: { state: BotState; good: string; warn: string; bad: string; off: string; edge: string }) {
   if (state === 'free') return null;
-  const paint = state === 'working' ? good : state === 'waiting' ? warn : state === 'blocked' ? '#f2c14e' : off;
-  const mark = inkOn(paint);
+  const paint = state === 'working' ? good : state === 'waiting' ? warn : state === 'blocked' ? bad : off;
+  const mark = state === 'waiting' ? '#1c1600' : '#ffffff';
   return (
     <G>
-      <Defs>
-        <ClipPath id="tag"><Rect x={62} y={66} width={36} height={32} rx={8} /></ClipPath>
-      </Defs>
-      <Rect x={62} y={66} width={36} height={32} rx={8} fill={paint} />
-      {state === 'blocked' ? (
-        <G clipPath="url(#tag)">
-          {[58, 72, 86, 100].map((x) => <Path key={x} d={`M${x} 100 L${x + 16} 64 L${x + 23} 64 L${x + 7} 100 Z`} fill="#15191f" />)}
-        </G>
-      ) : null}
-      <Rect x={62} y={66} width={36} height={32} rx={8} fill="none" stroke={edge} strokeWidth={3} />
-      {state === 'working' ? <Path d="M75 74 L88 82 L75 90 Z" fill={mark} /> : null}
-      {state === 'waiting' ? <G fill={mark}><Rect x={73} y={74} width={5} height={16} rx={2} /><Rect x={82} y={74} width={5} height={16} rx={2} /></G> : null}
-      {state === 'blocked' ? <G><Circle cx={80} cy={82} r={9} fill="#15191f" /><Rect x={78.4} y={75.5} width={3.2} height={8.5} rx={1.6} fill={bad} /><Circle cx={80} cy={87.6} r={1.9} fill={bad} /></G> : null}
-      {state === 'off' ? <Rect x={72} y={80} width={16} height={4} rx={2} fill={mark} /> : null}
+      <Circle cx={82} cy={82} r={17} fill={paint} stroke={edge} strokeWidth={4} />
+      {state === 'working' ? <Path d="M77.5 74 L90 82 L77.5 90 Z" fill={mark} /> : null}
+      {state === 'waiting' ? <G fill={mark}><Rect x={75} y={74.5} width={5} height={15} rx={2} /><Rect x={84} y={74.5} width={5} height={15} rx={2} /></G> : null}
+      {state === 'blocked' ? <G fill={mark}><Rect x={80} y={72.5} width={4} height={11.5} rx={2} /><Circle cx={82} cy={89.5} r={2.4} /></G> : null}
+      {state === 'off' ? <Rect x={74} y={80} width={16} height={4} rx={2} fill={mark} /> : null}
     </G>
   );
 }
@@ -195,7 +186,7 @@ type Props = {
   size: number;
   /** Shows this state in place of the bot's own, for a moment the screen knows better (it is answering now). */
   state?: BotState;
-  /** The corner tag. On by default from 30 points up; a row that already says the state in words turns it off. */
+  /** The corner light. On by default from 30 points up; a row that already says the state in words turns it off. */
   tag?: boolean;
 };
 
@@ -203,8 +194,12 @@ export const BotBadge = memo(function BotBadge({ who, size, state, tag }: Props)
   const { t } = useLook();
   const now = state ?? who.state;
   const showTag = (tag ?? size >= 30) && now !== 'free';
-  // The plate is the suit colour, deepened by night and lightened by day; the robot is the colour itself.
-  const plate = mix(who.colour, t.dark ? '#05070a' : '#ffffff', t.dark ? 0.62 : 0.68);
+  // The ground is the suit colour, soft: deepened by night and lightened by day, with a faint edge of the same
+  // colour so it holds on a card. The robot is the colour itself.
+  // A suit as dark as the night's cards (or as pale as the day's) is moved just far enough to stand off one.
+  const soft = mix(who.colour, t.dark ? t.app : '#ffffff', t.dark ? 0.66 : 0.76);
+  const plate = t.dark ? readable(soft, [t.card], 1.3, '#ffffff') : soft;
+  const rim = readable(mix(who.colour, plate, 0.6), [t.card], 1.25, t.dark ? '#ffffff' : '#000000');
   const trim = mix(who.colour, '#05070a', 0.62);
   const light = mix(who.colour, '#ffffff', 0.55);
   const lit = who.screen === 'light';
@@ -216,14 +211,14 @@ export const BotBadge = memo(function BotBadge({ who, size, state, tag }: Props)
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={label} style={{ width: size, height: size, opacity: now === 'off' ? 0.62 : 1 }}>
       {who.photo ? (
-        <Image source={{ uri: who.photo, headers: who.photoHeaders }} style={[StyleSheet.absoluteFill, { borderColor: trim, borderRadius: round ? size / 2 : size * 0.16, borderWidth: Math.max(1, size * 0.03) }]} resizeMode="cover" />
+        <Image source={{ uri: who.photo, headers: who.photoHeaders }} style={[StyleSheet.absoluteFill, { borderColor: t.line, borderRadius: round ? size / 2 : size * 0.22, borderWidth: 1 }]} resizeMode="cover" />
       ) : null}
       <Svg width={size} height={size} viewBox="0 0 100 100" style={StyleSheet.absoluteFill}>
         {who.photo ? null : (
           <G>
-            <Rect x={1.5} y={1.5} width={97} height={97} rx={16} fill={plate} stroke={trim} strokeWidth={3} />
+            <Rect x={1} y={1} width={98} height={98} rx={22} fill={plate} stroke={rim} strokeWidth={2} />
             <Defs>
-              <ClipPath id="plate"><Rect x={3} y={3} width={94} height={94} rx={14.5} /></ClipPath>
+              <ClipPath id="plate"><Rect x={2} y={2} width={96} height={96} rx={21} /></ClipPath>
             </Defs>
             <G clipPath="url(#plate)">
               <Path d={BODY[who.build]} fill={who.colour} stroke={trim} strokeWidth={2.2} strokeLinejoin="round" />
@@ -236,7 +231,7 @@ export const BotBadge = memo(function BotBadge({ who, size, state, tag }: Props)
             <Eyes state={now} ink={eyes} />
           </G>
         )}
-        {showTag ? <Tag state={now} good={t.good} warn={t.warn} bad={t.bad} off={t.ink3} edge={t.app} /> : null}
+        {showTag ? <Tag state={now} good={t.goodPaint} warn={t.warnPaint} bad={t.badPaint} off={t.greyPaint} edge={t.card} /> : null}
       </Svg>
     </View>
   );

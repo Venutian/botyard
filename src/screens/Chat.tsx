@@ -12,7 +12,8 @@ import { Bubble, TypingBubble } from '../ui/Bubble';
 import { ChatPictures } from '../ui/Proof';
 import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
-import { Button, GlassButton, plainField, Txt, useTap } from '../ui/kit';
+import { Button, cardOf, GlassButton, plainField, Sign, Txt, useTap } from '../ui/kit';
+import { Tag } from '../ui/page';
 import { Wallpaper } from '../ui/Wallpaper';
 import { ChoiceCard, ConfirmCard } from './Job';
 import { AlwaysFor } from '../ui/Always';
@@ -21,7 +22,9 @@ import { CAN_TALK, speak, stopSpeaking, useDictation } from '../voice';
 /** A bot usually answers within seconds, so a conversation checks far more often than the rest. */
 const CHAT_WORKING_MS = 2_500;
 const CHAT_IDLE_MS = 8_000;
-const HEADER = 112;
+const HEADER = 60;
+/** The strip that says an answer waits, folded: the newest messages start under it, not behind it. */
+const WAITING_HEAD = 44;
 /** Within this distance of the newest message, a new one scrolls into view by itself. */
 const NEAR_BOTTOM = 120;
 type Item = ChatMessage | ChatCard;
@@ -40,9 +43,9 @@ function CardRow({ card, busy, onAnswer, onConnect, always }: { card: ChatCard; 
   const pending = card.state === 'pending';
   const asksService = pending && card.kind === 'connect';
   return (
-    <View style={[styles.card, styles.cardBox, { backgroundColor: t.card, borderColor: pending ? (t.plates ? t.ink : t.accent) : t.line, borderWidth: t.hair, borderRadius: t.r.card }]}>
-      <Txt size={12} weight={700} color={pending ? t.accentText : t.ink3}>{pending ? 'Needs you' : card.state === 'done' ? (card.byRule ? 'Answered by your rule' : 'Answered') : 'Withdrawn'}</Txt>
-      <Txt size={15} weight={600}>{card.title}</Txt>
+    <View style={[styles.card, styles.cardBox, pending ? [cardOf(t), { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 }] : { borderColor: t.lineStrong, borderRadius: t.r.card, borderStyle: 'dashed', borderWidth: 1 }]}>
+      {pending ? <View style={styles.kicker}><Tag text="Needs you" color={t.go} /></View> : <Txt size={12} weight={600} color={t.ink3}>{card.state === 'done' ? (card.byRule ? 'Answered by your rule' : 'Answered') : 'Withdrawn'}</Txt>}
+      {pending ? <Sign size={17}>{card.title}</Sign> : <Txt size={14} weight={600} color={t.ink2}>{card.title}</Txt>}
       {card.detail ? <Txt size={14} color={t.ink2}>{card.detail}</Txt> : null}
       {card.byRule ? <Txt size={13} color={t.ink3}>{card.byRule}</Txt> : null}
       {asksService ? <Txt size={13} color={t.ink2}>Connect it under Connectors (a new service is added on the PC) and choose who may use it. Then say so here, and the bot carries on.</Txt> : null}
@@ -223,11 +226,11 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
         keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: NEAR_BOTTOM }}
         // The list is flipped, so its top padding sits under the composer and its bottom padding under the header.
-        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.top + HEADER, paddingHorizontal: 12 }}
+        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.top + HEADER + (waiting.length ? WAITING_HEAD : 0), paddingHorizontal: 12 }}
         renderItem={({ item, index }) => {
           if (isCard(item) && item.state === 'pending') {
             return (
-              <Pressable accessibilityRole="button" onPress={() => setFolded(false)} style={({ pressed }) => [styles.askedHere, { borderColor: t.ink3 }, pressed && styles.pressed]}>
+              <Pressable accessibilityRole="button" onPress={() => setFolded(false)} style={({ pressed }) => [styles.askedHere, { borderColor: t.lineStrong }, pressed && styles.pressed]}>
                 <Txt size={13} color={t.ink2}>{`Asked here: ${item.title}. It waits at the top.`}</Txt>
               </Pressable>
             );
@@ -263,24 +266,25 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
         }
       />
 
-      <View pointerEvents="box-none" style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <GlassButton icon="back" label="Back" onPress={nav.back} />
-        <Pressable accessibilityRole="button" accessibilityLabel={`Open ${who.name}'s profile`} onPress={() => nav.push({ name: 'bot', botId })} style={styles.who}>
-          <BotBadge who={who} size={54} />
-          <View style={[styles.namePill, { backgroundColor: t.glass, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }]}>
-            <Txt size={14} weight={700} numberOfLines={1}>{who.name}</Txt>
-            {subtitle ? <Txt size={11} color={thread?.working ? t.accentText : t.ink2} numberOfLines={1}>{subtitle}</Txt> : null}
+      {/* The bar over the conversation: the way back, who it is with and what it is doing, and its two actions. */}
+      <View style={[styles.header, { backgroundColor: t.panel, borderBottomColor: t.line, paddingTop: insets.top + 8 }]}>
+        <GlassButton icon="back" label="Back" kind="ghost" size={40} onPress={nav.back} />
+        <Pressable accessibilityRole="button" accessibilityLabel={`Open ${who.name}'s profile`} onPress={() => nav.push({ name: 'bot', botId })} style={({ pressed }) => [styles.who, pressed && styles.pressed]}>
+          <BotBadge who={who} size={38} tag={false} />
+          <View style={styles.whoText}>
+            <Sign size={18} numberOfLines={1}>{who.name}</Sign>
+            {subtitle ? <Txt size={12} color={thread?.working ? t.good : t.ink2} numberOfLines={1}>{subtitle}</Txt> : null}
           </View>
         </Pressable>
-        <GlassButton icon="pin" label={`Review what ${who.name} said: mark what to change`} hint={DESCRIBE.icon.review} onPress={() => nav.push({ name: 'review', bot: botId })} />
-        <GlassButton icon="more" label={`Customize ${who.name}`} hint={DESCRIBE.icon.customize} onPress={() => nav.push({ name: 'bot', botId })} />
+        <GlassButton icon="pin" kind="ghost" size={40} label={`Review what ${who.name} said: mark what to change`} hint={DESCRIBE.icon.review} onPress={() => nav.push({ name: 'review', bot: botId })} />
+        <GlassButton icon="more" kind="ghost" size={40} label={`Customize ${who.name}`} hint={DESCRIBE.icon.customize} onPress={() => nav.push({ name: 'bot', botId })} />
       </View>
 
       {waiting.length ? (
-        <View style={[styles.waiting, { top: insets.top + HEADER - 8 }]}>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded }} onPress={() => setFolded(!folded)} style={({ pressed }) => [styles.waitingHead, { backgroundColor: t.accent }, pressed && styles.pressed]}>
-            <Txt size={13} weight={700} color={t.accentInk}>{`Waiting for your answer${waiting.length > 1 ? ` (${waiting.length})` : ''}`}</Txt>
-            <Icon name={folded ? 'down' : 'up'} size={16} color={t.accentInk} />
+        <View style={[styles.waiting, { backgroundColor: t.yours, borderBottomColor: t.yoursLine, top: insets.top + HEADER }]}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded }} onPress={() => setFolded(!folded)} style={({ pressed }) => [styles.waitingHead, pressed && styles.pressed]}>
+            <Txt size={13} weight={700} color={t.yoursInk} style={styles.fill}>{`Waiting for your answer${waiting.length > 1 ? ` (${waiting.length})` : ''}`}</Txt>
+            <Icon name={folded ? 'down' : 'up'} size={16} color={t.yoursInk} />
           </Pressable>
           {!folded ? (
             <ScrollView style={styles.waitingList} keyboardShouldPersistTaps="handled">
@@ -293,12 +297,13 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
       {quick ? (
         <View style={styles.quick}>
           {p.prompts.map((words) => (
-            <Pressable key={words} accessibilityRole="button" onPress={() => send(words)} style={({ pressed }) => [styles.quickItem, { backgroundColor: t.glass, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }, pressed && styles.pressed]}>
+            <Pressable key={words} accessibilityRole="button" onPress={() => send(words)} style={({ pressed }) => [styles.quickItem, { backgroundColor: t.card, borderColor: t.lineStrong, boxShadow: t.shadow }, pressed && styles.pressed]}>
               <Txt size={14} weight={600}>{words}</Txt>
             </Pressable>
           ))}
-          <Pressable accessibilityRole="button" onPress={() => { setQuick(false); nav.push({ name: 'new' }); }} style={({ pressed }) => [styles.quickItem, { backgroundColor: t.accent }, pressed && styles.pressed]}>
-            <Txt size={14} weight={700} color={t.accentInk}>Add a new job</Txt>
+          <Pressable accessibilityRole="button" onPress={() => { setQuick(false); nav.push({ name: 'new' }); }} style={({ pressed }) => [styles.quickItem, { backgroundColor: t.card, borderColor: t.lineStrong, boxShadow: t.shadow }, pressed && styles.pressed]}>
+            <Icon name="plus" size={16} color={t.ink2} />
+            <Txt size={14} weight={600}>Add a new job</Txt>
           </Pressable>
         </View>
       ) : null}
@@ -306,7 +311,7 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
       {matches.length ? (
         <View style={styles.quick}>
           {matches.map((words) => (
-            <Pressable key={words} accessibilityRole="button" onPress={() => send(words)} style={({ pressed }) => [styles.quickItem, { backgroundColor: t.glass, borderColor: t.ink, borderWidth: t.outline ? 2 : 0 }, pressed && styles.pressed]}>
+            <Pressable key={words} accessibilityRole="button" onPress={() => send(words)} style={({ pressed }) => [styles.quickItem, { backgroundColor: t.card, borderColor: t.lineStrong, boxShadow: t.shadow }, pressed && styles.pressed]}>
               <Txt size={14} weight={600}>{words}</Txt>
             </Pressable>
           ))}
@@ -316,7 +321,7 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
       {pictures.length ? (
         <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} style={styles.trayRow} contentContainerStyle={styles.tray} accessibilityLabel="Pictures to send">
           {pictures.map((pic, n) => (
-            <View key={`${pic.uri}-${n}`} style={[styles.trayItem, { borderColor: t.outline ? t.ink : t.line, borderWidth: t.outline ? 2 : 1 }]}>
+            <View key={`${pic.uri}-${n}`} style={[styles.trayItem, { borderColor: t.line, borderWidth: 1 }]}>
               <Image source={{ uri: pic.uri }} style={styles.trayImage} resizeMode="cover" accessibilityLabel={pic.name} />
               <Pressable accessibilityRole="button" accessibilityLabel={`Take ${pic.name} out`} accessibilityHint={DESCRIBE.icon.takeOut} hitSlop={8} onPress={() => setPictures((now) => now.filter((_, i) => i !== n))} style={styles.trayDrop}>
                 <Icon name="close" size={14} color="#ffffff" weight={2.6} />
@@ -326,10 +331,10 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
         </ScrollView>
       ) : null}
 
-      <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+      <View style={[styles.composer, { backgroundColor: t.panel, borderTopColor: t.line, paddingBottom: Math.max(insets.bottom, 8) }]}>
         <GlassButton icon={quick ? 'close' : 'plus'} label={quick ? 'Close quick messages' : 'Open quick messages'} hint={quick ? DESCRIBE.icon.quickClose : DESCRIBE.icon.quick} onPress={() => setQuick(!quick)} size={42} />
         <GlassButton icon="image" label="Add a picture" hint={DESCRIBE.icon.picture} onPress={pick} size={42} />
-        <View style={[styles.pill, { backgroundColor: t.composer, borderColor: t.outline ? t.ink : t.line, borderWidth: t.hair }]}>
+        <View style={[styles.pill, { backgroundColor: t.composer, borderColor: t.edge, borderRadius: t.r.field }]}>
           <TextInput
             value={text}
             onChangeText={setText}
@@ -349,12 +354,12 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
             style={[styles.input, font(400), plainField, { color: t.ink }]}
           />
           {text.trim() || pictures.length ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Send" accessibilityHint={DESCRIBE.icon.send} disabled={Boolean(pending)} onPress={() => send(text)} style={({ pressed }) => [styles.send, { backgroundColor: t.accent }, pressed && styles.pressed]}>
-              <Icon name="send" size={19} color={t.accentInk} weight={2.6} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Send" accessibilityHint={DESCRIBE.icon.send} disabled={Boolean(pending)} onPress={() => send(text)} style={({ pressed }) => [styles.send, { backgroundColor: t.go, borderRadius: t.r.button - 2 }, pressed && styles.pressed]}>
+              <Icon name="send" size={18} color={t.goInk} weight={2.4} />
             </Pressable>
           ) : CAN_TALK ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={listening ? 'Stop listening' : 'Talk'} accessibilityHint={listening ? DESCRIBE.icon.stopTalk : DESCRIBE.icon.talk} onPress={toggle} style={({ pressed }) => [styles.send, listening && { backgroundColor: t.bad }, pressed && styles.pressed]}>
-              <Icon name="mic" size={20} color={listening ? '#ffffff' : t.ink2} />
+            <Pressable accessibilityRole="button" accessibilityLabel={listening ? 'Stop listening' : 'Talk'} accessibilityHint={listening ? DESCRIBE.icon.stopTalk : DESCRIBE.icon.talk} onPress={toggle} style={({ pressed }) => [styles.send, { borderRadius: t.r.button - 2 }, listening && { backgroundColor: t.badPaint }, pressed && styles.pressed]}>
+              <Icon name="mic" size={19} color={listening ? '#ffffff' : t.ink2} />
             </Pressable>
           ) : null}
         </View>
@@ -364,32 +369,33 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
 }
 
 const styles = StyleSheet.create({
-  waiting: { position: 'absolute', left: 10, right: 10, maxHeight: '58%', gap: 6 },
-  waitingHead: { alignItems: 'center', alignSelf: 'flex-start', borderRadius: 16, flexDirection: 'row', gap: 6, paddingHorizontal: 12, paddingVertical: 7 },
-  waitingList: { flexGrow: 0 },
-  askedHere: { borderRadius: 12, borderStyle: 'dashed', borderWidth: 1, marginVertical: 6, paddingHorizontal: 12, paddingVertical: 8 },
+  waiting: { borderBottomWidth: 1, left: 0, maxHeight: '62%', paddingHorizontal: 12, position: 'absolute', right: 0 },
+  waitingHead: { alignItems: 'center', flexDirection: 'row', gap: 6, minHeight: 40 },
+  waitingList: { flexGrow: 0, marginBottom: 6 },
+  askedHere: { borderRadius: 8, borderStyle: 'dashed', borderWidth: 1, marginVertical: 6, paddingHorizontal: 12, paddingVertical: 8 },
   fill: { flex: 1 },
   card: { marginVertical: 6 },
-  cardBox: { borderRadius: 18, gap: 6, padding: 14 },
+  cardBox: { gap: 6, padding: 14 },
+  kicker: { alignItems: 'flex-start' },
   connectRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   cardButton: { alignItems: 'center', alignSelf: 'flex-start', borderRadius: 12, marginTop: 4, minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
   spinner: { marginTop: 40 },
   empty: { paddingHorizontal: 32, paddingVertical: 40 },
   centerText: { textAlign: 'center' },
   error: { marginTop: 12, textAlign: 'center' },
-  header: { alignItems: 'flex-start', flexDirection: 'row', gap: 10, justifyContent: 'space-between', left: 0, paddingHorizontal: 14, position: 'absolute', right: 0, top: 0 },
-  who: { alignItems: 'center', flex: 1, gap: 2 },
-  namePill: { alignItems: 'center', borderRadius: 16, maxWidth: 220, paddingHorizontal: 14, paddingVertical: 3 },
-  quick: { alignItems: 'flex-start', gap: 8, paddingBottom: 8, paddingHorizontal: 14 },
-  quickItem: { borderRadius: 18, justifyContent: 'center', minHeight: 44, paddingHorizontal: 15 },
+  header: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', gap: 4, left: 0, paddingBottom: 8, paddingHorizontal: 6, position: 'absolute', right: 0, top: 0 },
+  who: { alignItems: 'center', flex: 1, flexDirection: 'row', gap: 10, minHeight: 44, minWidth: 0 },
+  whoText: { flex: 1, minWidth: 0 },
+  quick: { alignItems: 'flex-start', gap: 8, paddingBottom: 8, paddingHorizontal: 12 },
+  quickItem: { alignItems: 'center', borderRadius: 999, borderWidth: 1, flexDirection: 'row', gap: 6, justifyContent: 'center', minHeight: 40, paddingHorizontal: 14 },
   pressed: { opacity: 0.7 },
-  composer: { alignItems: 'flex-end', flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 6 },
-  pill: { alignItems: 'flex-end', borderRadius: 22, flex: 1, flexDirection: 'row', minHeight: 44, paddingLeft: 16, paddingRight: 4, paddingVertical: 3 },
-  input: { flex: 1, fontSize: 16, maxHeight: 130, paddingVertical: 7 },
-  send: { alignItems: 'center', borderRadius: 22, height: 44, justifyContent: 'center', width: 44 },
+  composer: { alignItems: 'flex-end', borderTopWidth: 1, flexDirection: 'row', gap: 8, paddingHorizontal: 10, paddingTop: 8 },
+  pill: { alignItems: 'flex-end', borderWidth: 1, flex: 1, flexDirection: 'row', minHeight: 42, paddingLeft: 12, paddingRight: 3, paddingVertical: 2 },
+  input: { flex: 1, fontSize: 15, maxHeight: 130, paddingVertical: 8 },
+  send: { alignItems: 'center', height: 36, justifyContent: 'center', width: 36 },
   trayRow: { flexGrow: 0, flexShrink: 0 },
   tray: { gap: 8, paddingHorizontal: 14, paddingTop: 6 },
-  trayItem: { borderRadius: 12, height: 72, overflow: 'hidden', width: 72 },
+  trayItem: { borderRadius: 8, height: 72, overflow: 'hidden', width: 72 },
   trayImage: { height: '100%', width: '100%' },
   trayDrop: { alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 11, height: 22, justifyContent: 'center', position: 'absolute', right: 4, top: 4, width: 22 },
 });

@@ -3,7 +3,7 @@ import * as SystemUI from 'expo-system-ui';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, TextStyle, useColorScheme } from 'react-native';
 import { OwnLook } from '../mascot/look';
-import { alpha, contrast, inkOn, mix, readable, shiftHue } from './color';
+import { contrast, inkOn, mix, readable, shiftHue } from './color';
 import { FontChoice, FONT_CHOICES, FontId, fontStyle, loadFont, loadSign, signStyle, Weight } from './fonts';
 import { LookChoice, Plates, platesFor } from './plates';
 
@@ -51,7 +51,7 @@ export type Prefs = {
   bots: Record<string, BotLook>;
   /** The newest message read in each chat, so a newer one can show as unread. */
   seen: Record<string, string>;
-  /** Which of the app's own looks these settings were last moved to: 3 is Plates by day and night only. */
+  /** Which of the app's own looks these settings were last moved to: 3 is one look, by day and by night; 4 is the web page's design system. */
   lookVersion: number;
 };
 
@@ -61,7 +61,7 @@ export const DEFAULT_PREFS: Prefs = {
   wallpaper: 'none',
   wallpaperStrength: 0.5,
   wallpaperEverywhere: false,
-  bubbleShape: 'tail',
+  bubbleShape: 'corner',
   bubbleRadius: 12,
   mineFill: 'skin',
   mineColor: '#8057c8',
@@ -79,41 +79,40 @@ export const DEFAULT_PREFS: Prefs = {
   rooms: [],
   bots: {},
   seen: {},
-  lookVersion: 3,
+  lookVersion: 4,
 };
 
-/** Corner sizes of a plate and of what sits on one. */
+/** Corner sizes: a card or a sheet, a button, a chip (a pill), a field. The web page's, a step up for a thumb. */
 export type Corners = { card: number; button: number; chip: number; field: number };
 /**
- * What a screen paints with: the plates' colours, plus what is worked out from them. `plates` and
- * `outline` are always true and false now that Plates is the only look; screens still ask.
+ * What a screen paints with: the look's colours, plus what is worked out from them. `shadow` is the soft
+ * one under a card and a button; every edge is one point wide.
  */
-export type Theme = Plates & { glass: string; hair: number; shadow?: string; r: Corners; plates: true; outline: false };
+export type Theme = Plates & { shadow: string; r: Corners };
 
 function themeFor(plates: Plates, accent: string | null): Theme {
   const base: Theme = {
     ...plates,
-    plates: true,
-    outline: false,
-    glass: alpha(plates.raised, 0.94),
-    hair: 1,
-    // A soft lift under a plate: near and tight, then wide and faint, so it reads as depth, not an outline.
-    shadow: plates.dark ? '0px 1px 2px rgba(0,0,0,0.45), 0px 8px 24px rgba(0,0,0,0.35)' : `0px 1px 2px ${alpha(plates.ink, 0.08)}, 0px 8px 24px ${alpha(plates.ink, 0.08)}`,
-    r: { card: 18, button: 14, chip: 12, field: 12 },
+    shadow: plates.dark ? '0px 1px 2px rgba(0,0,0,0.4)' : '0px 1px 2px rgba(22,27,34,0.06)',
+    r: { card: 12, button: 8, chip: 999, field: 8 },
   };
   if (!accent) return base;
-  // Your own paint: what can be pressed and your own messages follow it. A colour that would leave a
-  // button's word or a link hard to read is moved just far enough to read, so any colour is safe to pick.
+  // Your own paint: the main action, what is picked and your own messages follow it. A colour that would
+  // leave a button's word or a link hard to read is moved just far enough to read, so any colour is safe to pick.
   const surfaces = [plates.app, plates.panel, plates.card, plates.raised, plates.control];
   const ink = inkOn(accent);
   const fill = contrast(accent, ink) >= 4.5 ? accent : readable(accent, [ink], 4.5, ink === '#ffffff' ? '#000000' : '#ffffff');
+  const soft = mix(plates.card, fill, plates.dark ? 0.22 : 0.14);
   return {
     ...base,
+    go: fill,
+    goInk: ink,
     accent: fill,
-    accentText: readable(accent, surfaces, 4.5, plates.dark ? '#ffffff' : '#000000'),
+    accentText: readable(accent, [...surfaces, soft], 4.5, plates.dark ? '#ffffff' : '#000000'),
     accentInk: ink,
-    mine: fill,
-    mineInk: ink,
+    accentSoft: soft,
+    mine: soft,
+    mineInk: plates.ink,
   };
 }
 
@@ -164,12 +163,15 @@ export function LookProvider({ children }: { children: ReactNode }) {
         if (saved) {
           const kept = JSON.parse(saved);
           loaded = { ...DEFAULT_PREFS, ...kept };
-          // Settings from before Plates was the only look move to it once, so the phone and the PC share
+          // Settings from before there was one look move to it once, so the phone and the PC share
           // one look. Each bot's own changes and everything else stay.
           if (!(kept.lookVersion >= 2)) loaded = { ...loaded, accent: null, font: 'skin', bubbleRadius: 12 };
           if (!['system', 'day', 'night'].includes(loaded.skin)) loaded = { ...loaded, skin: 'system' };
           if ((loaded.wallpaper as string) === 'mascots') loaded = { ...loaded, wallpaper: 'none' };
-          loaded = { ...loaded, lookVersion: 3 };
+          // The look the web page has too: a message is a card with one tucked corner. The hook it had
+          // before stays a choice on the Style screen.
+          if (!(kept.lookVersion >= 4) && loaded.bubbleShape === 'tail') loaded = { ...loaded, bubbleShape: 'corner' };
+          loaded = { ...loaded, lookVersion: 4 };
         }
       } catch {
         // Damaged settings fall back to the defaults instead of blocking the app.

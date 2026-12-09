@@ -43,7 +43,7 @@ function Shot({ connection, proof, onOpen }: { connection: Connection; proof: Pr
   const spoken = failed ? `${proof.name}, did not load` : source ? `Open ${proof.name}` : `${proof.name}, loading`;
   return (
     <Pressable accessibilityRole="imagebutton" accessibilityLabel={spoken} accessibilityState={{ disabled: !source || failed, busy: !source && !failed }} disabled={!source || failed} onPress={() => source && onOpen(source, proof.name)}
-      style={[styles.shot, { backgroundColor: t.card, borderColor: t.line, borderWidth: StyleSheet.hairlineWidth }]}>
+      style={[styles.shot, { backgroundColor: t.control, borderColor: t.line, borderWidth: 1 }]}>
       {source && !failed ? <Image source={source} style={styles.fill} resizeMode="cover" onError={() => setFailed(true)} /> : (
         // While it loads, and when it will not, the tile says so instead of standing empty.
         <View style={styles.empty}>
@@ -90,7 +90,7 @@ function ChatShot({ connection, picture, big, onOpen }: { connection: Connection
       accessibilityLabel={`Open ${picture.name} full size`}
       disabled={!source}
       onPress={() => source && onOpen(source, picture.name)}
-      style={[big ? styles.chatBig : styles.chatSmall, { backgroundColor: t.card, borderColor: t.outline ? t.ink : t.line, borderWidth: t.outline ? 2 : 1 }]}
+      style={[big ? styles.chatBig : styles.chatSmall, { backgroundColor: t.control, borderColor: t.line, borderWidth: 1 }]}
     >
       {source ? <Image source={source} style={styles.fill} resizeMode="cover" /> : null}
     </Pressable>
@@ -115,13 +115,13 @@ const styles = StyleSheet.create({
   chatRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8, maxWidth: '86%' },
   chatMine: { alignSelf: 'flex-end', justifyContent: 'flex-end' },
   chatBot: { alignSelf: 'flex-start', marginLeft: 36 },
-  chatSmall: { borderRadius: 12, height: 96, overflow: 'hidden', width: 128 },
-  chatBig: { borderRadius: 14, height: 160, overflow: 'hidden', width: 220 },
+  chatSmall: { borderRadius: 8, height: 96, overflow: 'hidden', width: 128 },
+  chatBig: { borderRadius: 10, height: 160, overflow: 'hidden', width: 220 },
   fill: { height: '100%', width: '100%' },
   empty: { alignItems: 'center', flex: 1, gap: 8, justifyContent: 'center', padding: 12 },
   emptyText: { textAlign: 'center' },
   row: { gap: 8 },
-  shot: { borderRadius: 14, height: 120, overflow: 'hidden', width: 214 },
+  shot: { borderRadius: 10, height: 120, overflow: 'hidden', width: 214 },
   viewer: { backgroundColor: 'rgba(0,0,0,0.94)', flex: 1, padding: 12 },
   caption: { alignItems: 'center', bottom: 30, left: 0, position: 'absolute', right: 0 },
 });

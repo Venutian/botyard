@@ -7,9 +7,9 @@ import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
 import { Icon } from '../ui/Icon';
 import { DiffView } from '../ui/Diff';
-import { Button, Chips, Field, Group, Label, styles as kit, Txt, useTap } from '../ui/kit';
+import { Button, cardOf, Chips, Field, Group, Label, Sign, styles as kit, Txt, useTap } from '../ui/kit';
 import { Markdown } from '../ui/Markdown';
-import { Line, Page, useLoad } from '../ui/page';
+import { Line, None, Page, useLoad } from '../ui/page';
 
 type Choose = (param: string, value: string) => void;
 type OnOpen = (opened: Open) => void;
@@ -52,14 +52,13 @@ export function OwnPageScreen({ connection, nav, page, title, read }: { connecti
     const sub = BackHandler.addEventListener('hardwareBackPress', back);
     return () => sub.remove();
   }, [back, depth]);
-  const { t } = useLook();
   const empty = data && !data.blocks.length;
   // Each view that comes back is drawn afresh (folds shut, boxes filled from it), not the one before it reused.
   const drawn = useRef(0);
   const version = useMemo(() => (drawn.current += 1), [data]);
   return (
     <Page title={data?.title || title} note={data?.note} onBack={() => { if (!back()) nav.back(); }} onRefresh={load} error={error} loading={!data} top={`${viewPath(choices)}#${depth}`}>
-      {empty ? <Txt color={t.ink2}>This page sent nothing to show on a phone.</Txt> : null}
+      {empty ? <None>This page sent nothing to show on a phone.</None> : null}
       {data?.blocks.map((block, i) => <BlockView key={`${version}-${block.kind}-${i}`} block={block} choose={choose} onOpen={onOpen} connection={connection} page={page} reload={load} />)}
     </Page>
   );
@@ -88,6 +87,12 @@ function useTone() {
   return (tone: Tone, fallback = t.ink) => (tone === 'good' ? t.good : tone === 'bad' ? t.bad : tone === 'warn' ? t.warn : fallback);
 }
 
+/** A tone as paint: a bar's fill, a dot. */
+function usePaint() {
+  const { t } = useLook();
+  return (tone: Tone, fallback = t.greyPaint) => (tone === 'good' ? t.goodPaint : tone === 'bad' ? t.badPaint : tone === 'warn' ? t.warnPaint : fallback);
+}
+
 /** A tap that opens a view, or nothing when the item opens none. */
 function Tappable({ opened, onOpen, label, style, children }: { opened: Open | null; onOpen: OnOpen; label: string; style?: object; children: ReactNode }) {
   const tap = useTap();
@@ -98,18 +103,19 @@ function Tappable({ opened, onOpen, label, style, children }: { opened: Open | n
   );
 }
 
-/** Colours for shares, apart from one another on a light and a dark plate. */
+/** Colours for shares, apart from one another on a light and a dark ground. */
 const SHARES = ['#4f7fe8', '#e0913a', '#3fae84', '#c75a9c', '#8a6be0', '#d4b33c', '#3aa7c4', '#d0604f', '#7c9a3c', '#8c8f96'];
 
 export function BlockView({ block, choose, onOpen, connection, page, reload }: { block: Block; choose: Choose; onOpen: OnOpen; connection: Connection; page: string; reload: () => Promise<void> }) {
   const { t } = useLook();
   const ink = useTone();
+  const paint = usePaint();
   switch (block.kind) {
     case 'heading':
       return <Label>{block.text}</Label>;
     case 'text':
       return (
-        <View style={[styles.text, block.tone && { borderLeftColor: ink(block.tone), borderLeftWidth: 4, paddingLeft: 12 }]}>
+        <View style={[styles.text, block.tone && { borderLeftColor: paint(block.tone), borderLeftWidth: 3, paddingLeft: 12 }]}>
           <Markdown text={block.text} ink={block.quiet ? t.ink3 : t.ink} size={block.quiet ? 12 : 15} />
         </View>
       );
@@ -118,7 +124,7 @@ export function BlockView({ block, choose, onOpen, connection, page, reload }: {
         <Tappable opened={block.open} onOpen={onOpen} label={[block.label, block.value, block.note].filter(Boolean).join('. ')} style={styles.hero}>
           <Txt size={13} weight={600} color={t.ink2}>{block.label}</Txt>
           <View style={styles.heroLine}>
-            <Txt size={block.value.length > 12 ? 30 : 38} weight={700} color={ink(block.tone)} numberOfLines={1} adjustsFontSizeToFit style={kit.flex}>{block.value}</Txt>
+            <Sign size={block.value.length > 12 ? 28 : 34} color={ink(block.tone)} numberOfLines={1} adjustsFontSizeToFit style={kit.flex}>{block.value}</Sign>
             {block.open ? <Icon name="chevron" size={18} color={t.ink3} /> : null}
           </View>
           {block.note ? <Txt size={13} color={t.ink2}>{block.note}</Txt> : null}
@@ -131,12 +137,12 @@ export function BlockView({ block, choose, onOpen, connection, page, reload }: {
         <View style={styles.tiles}>
           {block.items.map((tile) => (
             <Tappable key={tile.label} opened={tile.open} onOpen={onOpen} label={[tile.label, tile.value, tile.note].filter(Boolean).join('. ')}
-              style={[styles.tile, { backgroundColor: t.card, borderRadius: t.r.card, borderColor: t.outline ? t.ink : t.line, borderWidth: t.outline ? 2 : StyleSheet.hairlineWidth }]}>
+              style={[cardOf(t), styles.tile]}>
               <View style={styles.tileHead}>
                 <Txt size={12} weight={600} color={t.ink2} numberOfLines={2} style={kit.flex}>{tile.label}</Txt>
                 {tile.open ? <Icon name="chevron" size={12} color={t.ink3} /> : null}
               </View>
-              <Txt size={tile.value.length > 11 ? 16 : 20} weight={700} color={ink(tile.tone)} numberOfLines={2}>{tile.value}</Txt>
+              <Sign size={tile.value.length > 11 ? 18 : 24} color={ink(tile.tone)} numberOfLines={2}>{tile.value}</Sign>
               {tile.note ? <Txt size={12} color={t.ink3} numberOfLines={2}>{tile.note}</Txt> : null}
             </Tappable>
           ))}
@@ -152,14 +158,14 @@ export function BlockView({ block, choose, onOpen, connection, page, reload }: {
           <Group>
             {block.items.map((bar, i) => (
               <Tappable key={`${bar.label}-${i}`} opened={bar.open} onOpen={onOpen} label={[bar.label, bar.shown, bar.note].filter(Boolean).join('. ')}
-                style={[styles.bar, i < block.items.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                style={[styles.bar, i < block.items.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
                 <View style={styles.barHead}>
                   <Txt size={14} weight={600} style={kit.flex} numberOfLines={1}>{bar.label}</Txt>
-                  <Txt size={14} weight={700} color={ink(bar.tone)}>{bar.shown}</Txt>
+                  <Txt size={14} weight={600} color={ink(bar.tone)}>{bar.shown}</Txt>
                   {bar.open ? <Icon name="chevron" size={14} color={t.ink3} /> : null}
                 </View>
                 <View style={[styles.track, { backgroundColor: t.control }]}>
-                  <View style={[styles.fill, { width: `${(bar.value / top) * 100}%`, backgroundColor: ink(bar.tone, t.accent) }]} />
+                  <View style={[styles.fill, { width: `${(bar.value / top) * 100}%`, backgroundColor: paint(bar.tone, t.accent) }]} />
                   {bar.mark !== null ? <View style={[styles.mark, { left: `${(bar.mark / top) * 100}%`, backgroundColor: t.ink }]} /> : null}
                 </View>
                 {bar.note ? <Txt size={12} color={t.ink3}>{bar.note}</Txt> : null}
@@ -177,7 +183,7 @@ export function BlockView({ block, choose, onOpen, connection, page, reload }: {
             {block.items.map((row, i) => (
               <Line key={`${row.title}-${i}`} title={row.title} detail={row.detail} note={row.note} tone={row.tone ? ink(row.tone) : undefined} last={i === block.items.length - 1}
                 onPress={row.open ? () => onOpen(row.open as Open) : undefined}
-                right={row.right ? <Txt size={14} weight={700} color={row.tone ? ink(row.tone) : t.ink} style={styles.right}>{row.right}</Txt> : undefined} />
+                right={row.right ? <Txt size={14} weight={600} color={row.tone ? ink(row.tone) : t.ink} style={styles.right}>{row.right}</Txt> : undefined} />
             ))}
           </Group>
         </View>
@@ -186,7 +192,7 @@ export function BlockView({ block, choose, onOpen, connection, page, reload }: {
       return (
         <View style={styles.gap}>
           {block.title ? <Label>{block.title}</Label> : null}
-          <View style={[styles.listBox, { backgroundColor: t.card, borderRadius: t.r.card }]}>
+          <View style={[cardOf(t), styles.listBox]}>
             {block.items.map((item, i) => (
               <View key={i} style={styles.listItem}>
                 <Txt size={15} color={t.ink3}>{'•'}</Txt>
@@ -220,14 +226,14 @@ export function BlockView({ block, choose, onOpen, connection, page, reload }: {
 /** Bars up from a line, one per label; the chosen one in full paint, a tap on another opens it. `mark` is a line across. */
 function Chart({ block, choose, onOpen }: { block: Extract<Block, { kind: 'chart' }>; choose: Choose; onOpen: OnOpen }) {
   const { t } = useLook();
-  const ink = useTone();
+  const paint = usePaint();
   const tap = useTap();
   const top = Math.max(1, block.mark ?? 0, ...block.items.map((b) => b.value));
   const picked = block.items.find((b) => b.on);
   return (
     <View style={styles.gap}>
       {block.title ? <Label>{block.title}</Label> : null}
-      <View style={[styles.chart, { backgroundColor: t.card, borderRadius: t.r.card }]}>
+      <View style={[cardOf(t), styles.chart]}>
         <View style={styles.columns}>
           {block.mark !== null ? (
             <View pointerEvents="none" style={styles.markLayer}>
@@ -235,11 +241,11 @@ function Chart({ block, choose, onOpen }: { block: Extract<Block, { kind: 'chart
             </View>
           ) : null}
           {block.items.map((bar, i) => {
-            const paint = bar.tone ? ink(bar.tone) : bar.on ? t.accent : t.edge;
+            const fill = bar.tone ? paint(bar.tone) : bar.on ? t.accent : t.greyPaint;
             const body = (
               <View style={styles.column}>
                 <View style={styles.columnSpace}>
-                  <View style={[styles.columnFill, { height: `${Math.max(2, (bar.value / top) * 100)}%`, backgroundColor: paint, opacity: bar.on || !picked ? 1 : 0.55 }]} />
+                  <View style={[styles.columnFill, { height: `${Math.max(2, (bar.value / top) * 100)}%`, backgroundColor: fill, opacity: bar.on || !picked ? 1 : 0.55 }]} />
                 </View>
                 <Txt size={11} weight={bar.on ? 700 : 400} color={bar.on ? t.ink : t.ink2} numberOfLines={1}>{bar.label}</Txt>
               </View>
@@ -276,7 +282,7 @@ function TabRow({ block, choose }: { block: Extract<Block, { kind: 'choose' }>; 
           <Pressable key={o.id} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => { tap(); choose(block.param, o.id); }}
             onLayout={on ? (e) => row.current?.scrollTo({ x: Math.max(0, e.nativeEvent.layout.x - 24), animated: false }) : undefined}
             style={({ pressed }) => [styles.tab, { borderBottomColor: on ? t.accent : 'transparent' }, pressed && kit.dim]}>
-            <Txt size={14} weight={on ? 700 : 400} color={on ? t.ink : t.ink2}>{o.name}</Txt>
+            <Txt size={14} weight={on ? 700 : 600} color={on ? t.ink : t.ink2}>{o.name}</Txt>
           </Pressable>
         );
       })}
@@ -287,7 +293,7 @@ function TabRow({ block, choose }: { block: Extract<Block, { kind: 'choose' }>; 
 /** Things worth a look, a line each: a coloured mark and a title; a tap shows the words under it. */
 function Alerts({ block }: { block: Extract<Block, { kind: 'alerts' }> }) {
   const { t } = useLook();
-  const ink = useTone();
+  const paint = usePaint();
   const [open, setOpen] = useState(-1);
   return (
     <View style={styles.gap}>
@@ -296,9 +302,9 @@ function Alerts({ block }: { block: Extract<Block, { kind: 'alerts' }> }) {
         {block.items.map((a, i) => (
           <Pressable key={`${a.title}-${i}`} disabled={!a.text} accessibilityRole="button" accessibilityState={{ expanded: open === i }} accessibilityLabel={[a.title, open === i ? a.text : ''].filter(Boolean).join('. ')}
             onPress={() => setOpen(open === i ? -1 : i)}
-            style={({ pressed }) => [styles.alert, i < block.items.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }, pressed && kit.dim]}>
+            style={({ pressed }) => [styles.alert, i < block.items.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && { backgroundColor: t.control }]}>
             <View style={styles.alertHead}>
-              <View style={[styles.alertMark, { backgroundColor: ink(a.tone, t.ink3) }]} />
+              <View style={[styles.alertMark, { backgroundColor: paint(a.tone) }]} />
               <Txt size={14} weight={600} style={kit.flex} numberOfLines={open === i ? 3 : 1}>{a.title}</Txt>
               {a.text ? <View style={{ transform: [{ rotate: open === i ? '90deg' : '0deg' }] }}><Icon name="chevron" size={14} color={t.ink3} /></View> : null}
             </View>
@@ -317,7 +323,7 @@ function Split({ block, onOpen }: { block: Extract<Block, { kind: 'split' }>; on
   return (
     <View style={styles.gap}>
       {block.title ? <Label>{block.title}</Label> : null}
-      <View style={[styles.chart, { backgroundColor: t.card, borderRadius: t.r.card }]}>
+      <View style={[cardOf(t), styles.chart]}>
         <View style={[styles.splitBar, { backgroundColor: t.control }]} accessible accessibilityLabel={block.items.map((x) => `${x.label} ${Math.round((x.value / total) * 100)}%`).join(', ')}>
           {block.items.map((x, i) => <View key={`${x.label}-${i}`} style={{ flex: x.value, backgroundColor: SHARES[i % SHARES.length] }} />)}
         </View>
@@ -326,7 +332,7 @@ function Split({ block, onOpen }: { block: Extract<Block, { kind: 'split' }>; on
             <View style={[styles.swatch, { backgroundColor: SHARES[i % SHARES.length] }]} />
             <Txt size={14} style={kit.flex} numberOfLines={1}>{x.label}</Txt>
             <Txt size={13} color={t.ink2}>{Math.round((x.value / total) * 100)}%</Txt>
-            {x.shown ? <Txt size={14} weight={700} style={styles.shareSum}>{x.shown}</Txt> : null}
+            {x.shown ? <Txt size={14} weight={600} style={styles.shareSum}>{x.shown}</Txt> : null}
             {x.open ? <Icon name="chevron" size={14} color={t.ink3} /> : null}
           </Tappable>
         ))}
@@ -340,11 +346,11 @@ function Table({ block, onOpen }: { block: Extract<Block, { kind: 'table' }>; on
   const { t } = useLook();
   const ink = useTone();
   const tap = useTap();
-  const rule = { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth };
+  const rule = { borderBottomColor: t.line, borderBottomWidth: 1 };
   return (
     <View style={styles.gap}>
       {block.title ? <Label>{block.title}</Label> : null}
-      <View style={[styles.table, { backgroundColor: t.card, borderRadius: t.r.card }]}>
+      <View style={[cardOf(t), styles.table]}>
         <View style={styles.tableLabels}>
           <View style={[styles.cell, styles.labelCell, rule]}><Txt size={12} weight={600} color={t.ink3}> </Txt></View>
           {block.rows.map((row, i) => {
@@ -367,7 +373,7 @@ function Table({ block, onOpen }: { block: Extract<Block, { kind: 'table' }>; on
             </View>
             {block.rows.map((row, i) => (
               <View key={`${row.label}-${i}`} style={[styles.tableRow, i < block.rows.length - 1 && rule]} importantForAccessibility="no-hide-descendants">
-                {row.cells.map((cell, k) => <View key={k} style={styles.cell}><Txt size={13} weight={row.tones[k] ? 700 : 400} color={row.tones[k] ? ink(row.tones[k]) : t.ink} numberOfLines={1}>{cell || '–'}</Txt></View>)}
+                {row.cells.map((cell, k) => <View key={k} style={styles.cell}><Txt size={13} weight={row.tones[k] ? 600 : 400} color={row.tones[k] ? ink(row.tones[k]) : t.ink} numberOfLines={1}>{cell || '–'}</Txt></View>)}
               </View>
             ))}
           </View>
@@ -389,7 +395,7 @@ function Search({ block, choose }: { block: Extract<Block, { kind: 'search' }>; 
         onSubmitEditing={() => choose(block.param, words.trim())} style={kit.flex} accessibilityLabel={block.placeholder || 'Search'} />
       {block.value || words ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Clear the search" onPress={() => { setWords(''); choose(block.param, ''); }}
-          style={({ pressed }) => [styles.clear, { backgroundColor: t.control, borderRadius: t.r.card }, pressed && kit.dim]}>
+          style={({ pressed }) => [styles.clear, { borderRadius: t.r.button }, pressed && { backgroundColor: t.control }]}>
           <Txt size={14} weight={600} color={t.ink2}>Clear</Txt>
         </Pressable>
       ) : null}
@@ -439,13 +445,13 @@ function Form({ block, connection, page, reload }: { block: Extract<Block, { kin
     }
   };
   return (
-    <View style={[styles.form, { backgroundColor: t.card, borderRadius: t.r.card, borderColor: t.line }]}>
-      {block.title ? <Txt size={14} weight={700}>{block.title}</Txt> : null}
+    <View style={[cardOf(t), styles.form]}>
+      {block.title ? <Sign size={17}>{block.title}</Sign> : null}
       {block.fields.map((f) => (
         <View key={f.name} style={styles.gap}>
           {f.kind === 'choice' ? (
             <>
-              <Txt size={12} weight={600} color={t.ink2}>{f.label}</Txt>
+              <Txt size={13} weight={600} color={t.ink2}>{f.label}</Txt>
               <Chips value={values[f.name] ?? ''} options={f.options} onChange={(id) => set(f.name, id)} />
             </>
           ) : (
@@ -465,8 +471,8 @@ function Fold({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={styles.gap}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((v) => !v)} style={({ pressed }) => [styles.fold, { borderColor: t.line }, pressed && kit.dim]}>
-        <Txt size={14} weight={600} color={t.accentText} style={kit.flex}>{title}</Txt>
-        <View style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}><Icon name="chevron" size={16} color={t.accentText} /></View>
+        <View style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}><Icon name="chevron" size={14} color={t.ink3} /></View>
+        <Txt size={14} weight={600} style={kit.flex}>{title}</Txt>
       </Pressable>
       {open ? <View style={styles.gap}>{children}</View> : null}
     </View>
@@ -483,18 +489,18 @@ const styles = StyleSheet.create({
   // The row runs to the screen's edges, past the page's own 16 px, so it reads as tabs and scrolls under them.
   tabRow: { flexGrow: 0, marginHorizontal: -16 },
   tabRowIn: { gap: 4, paddingHorizontal: 12 },
-  tab: { borderBottomWidth: 3, justifyContent: 'center', minHeight: 44, paddingHorizontal: 10 },
+  tab: { borderBottomWidth: 2, justifyContent: 'center', minHeight: 44, paddingHorizontal: 10 },
   alert: { gap: 6, minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 10 },
   alertHead: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  alertMark: { borderRadius: 5, height: 10, width: 10 },
-  alertText: { marginLeft: 20 },
+  alertMark: { borderRadius: 4, height: 8, width: 8 },
+  alertText: { marginLeft: 18 },
   tile: { flexBasis: '40%', flexGrow: 1, gap: 2, minWidth: 140, paddingHorizontal: 12, paddingVertical: 10 },
   tileHead: { alignItems: 'center', flexDirection: 'row', gap: 4 },
   bar: { gap: 6, paddingHorizontal: 14, paddingVertical: 11 },
   barHead: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  track: { borderRadius: 4, height: 8, overflow: 'visible' },
-  fill: { borderRadius: 4, height: 8 },
-  mark: { height: 14, marginLeft: -1, position: 'absolute', top: -3, width: 2 },
+  track: { borderRadius: 3, height: 6, overflow: 'visible' },
+  fill: { borderRadius: 3, height: 6 },
+  mark: { height: 12, marginLeft: -1, position: 'absolute', top: -3, width: 2 },
   right: { marginLeft: 8 },
   listBox: { gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
   listItem: { flexDirection: 'row', gap: 8 },
@@ -503,11 +509,11 @@ const styles = StyleSheet.create({
   column: { alignItems: 'center', flex: 1, gap: 4 },
   slot: { flex: 1 },
   columnSpace: { flex: 1, justifyContent: 'flex-end', width: '70%' },
-  columnFill: { borderTopLeftRadius: 4, borderTopRightRadius: 4, width: '100%' },
+  columnFill: { borderTopLeftRadius: 3, borderTopRightRadius: 3, width: '100%' },
   // The label under a column is about 19 px, so the line across sits in the space above it.
   markLayer: { bottom: 19, left: 0, position: 'absolute', right: 0, top: 0, zIndex: 1 },
   markLine: { borderStyle: 'dashed', borderWidth: 1, height: 0, left: 0, opacity: 0.7, position: 'absolute', right: 0 },
-  splitBar: { borderRadius: 6, flexDirection: 'row', gap: 2, height: 16, overflow: 'hidden' },
+  splitBar: { borderRadius: 4, flexDirection: 'row', gap: 2, height: 12, overflow: 'hidden' },
   share: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 36 },
   swatch: { borderRadius: 3, height: 12, width: 12 },
   shareSum: { minWidth: 72, textAlign: 'right' },
@@ -521,6 +527,6 @@ const styles = StyleSheet.create({
   search: { alignItems: 'center', flexDirection: 'row', gap: 8 },
   clear: { justifyContent: 'center', minHeight: 44, paddingHorizontal: 14 },
   actions: { gap: 8 },
-  form: { borderWidth: StyleSheet.hairlineWidth, gap: 12, padding: 14 },
-  fold: { alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', minHeight: 44 },
+  form: { gap: 12, padding: 14 },
+  fold: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', gap: 8, minHeight: 44 },
 });

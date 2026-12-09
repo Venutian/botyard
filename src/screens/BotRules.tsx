@@ -12,8 +12,8 @@ import { portraitOf } from '../mascot/look';
 import { useLook } from '../theme/prefs';
 import { ask } from '../ui/ask';
 import { MONO, Note, Small, useAct, useLeaveGuard } from '../ui/form';
-import { Button, GlassButton, Group, plainField, Segmented, Sign, styles as kit, Txt } from '../ui/kit';
-import { ago, Tag, useLoad } from '../ui/page';
+import { Button, cardOf, Group, plainField, Segmented, styles as kit, Txt } from '../ui/kit';
+import { ago, None, PageHead, Tag, useLoad } from '../ui/page';
 
 const MAX = 200_000;
 const size = (bytes: number) => (bytes ? (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`) : '');
@@ -54,23 +54,17 @@ export function BotRulesScreen({ botId, botName, connection, crew, nav }: { botI
     }, 'That version was not taken back'),
   );
 
-  const edge = t.plates && t.dark ? '#05070a' : t.ink;
-  const plate = { backgroundColor: t.card, borderColor: t.outline ? edge : 'transparent', borderRadius: t.r.card, borderWidth: t.outline ? 2 : 0 };
+  const plate = cardOf(t);
   const history = ins?.history ?? [];
 
   return (
     <KeyboardAvoidingView behavior="padding" style={kit.flex}>
       <View style={[styles.page, { paddingTop: insets.top + 8, paddingBottom: Math.max(insets.bottom, 12) }]}>
-        <View style={styles.head}>
-          <GlassButton icon="back" label="Back" onPress={nav.back} />
-          {dirty ? <Tag text="Changed since last save" color={t.warn} /> : saved ? <Tag text="Saved" color={t.good} /> : null}
-        </View>
-        <View style={styles.name}>
-          {who ? <View style={[styles.suit, { backgroundColor: who.colour, borderColor: edge }]} /> : null}
-          <Sign size={28} numberOfLines={1} accessibilityRole="header" style={kit.flex}>{who ? `${who.name}: instructions` : 'Instructions'}</Sign>
-        </View>
+        <PageHead title={who ? `${who.name}: instructions` : 'Instructions'} onBack={nav.back}>
+          {dirty || saved ? <View style={styles.mark}>{dirty ? <Tag text="Changed since last save" color={t.warn} /> : <Tag text="Saved" color={t.good} />}</View> : null}
+        </PageHead>
 
-        {!ins ? (error ? <><Txt color={t.bad} accessibilityLiveRegion="polite">{error}</Txt><Button label="Try again" onPress={load} /></> : <ActivityIndicator color={t.accent} style={styles.wait} />) : !ins.managed ? (
+        {!ins ? (error ? <><Txt color={t.bad} accessibilityLiveRegion="polite">{error}</Txt><Button label="Try again" kind="quiet" onPress={load} /></> : <ActivityIndicator color={t.accent} style={styles.wait} />) : !ins.managed ? (
           ins.content ? (
             <>
               <Note tone="warn">These instructions cannot be changed in Botyard on this engine yet. They are shown as the bot reads them.</Note>
@@ -78,7 +72,7 @@ export function BotRulesScreen({ botId, botName, connection, crew, nav }: { botI
                 <Txt size={13} selectable style={MONO}>{ins.content}</Txt>
               </ScrollView>
             </>
-          ) : <Txt color={t.ink2}>This bot has no instructions yet. They are written on the PC, where its engine keeps them.</Txt>
+          ) : <None>This bot has no instructions yet. They are written on the PC, where its engine keeps them.</None>
         ) : (
           <>
             <Segmented value={tab} options={[{ id: 'text', name: 'Instructions' }, { id: 'versions', name: `Versions (${history.length})` }]} onChange={setTab} />
@@ -97,7 +91,7 @@ export function BotRulesScreen({ botId, botName, connection, crew, nav }: { botI
                   accessibilityLabel={`${who?.name ?? 'The bot'}'s instructions`}
                   placeholder="Write what this bot should know and do before every run."
                   placeholderTextColor={t.ink3}
-                  style={[styles.editor, plainField, MONO, plate, { color: t.ink }]}
+                  style={[styles.editor, plainField, MONO, plate, { borderColor: t.edge, color: t.ink }]}
                 />
                 <View style={styles.bar}>
                   <Txt size={12} color={t.ink3} style={kit.flex}>{`${text.length.toLocaleString()} characters. A save takes effect on its next run.`}</Txt>
@@ -111,7 +105,7 @@ export function BotRulesScreen({ botId, botName, connection, crew, nav }: { botI
                 {history.length ? (
                   <Group>
                     {history.map((h, index) => (
-                      <View key={h.id} style={[styles.version, index < history.length - 1 && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+                      <View key={h.id} style={[styles.version, index < history.length - 1 && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
                         <View style={kit.flex}>
                           <Txt size={15} weight={600}>{stamp(h.at)}</Txt>
                           <Txt size={12} color={t.ink3}>{[h.by, size(h.bytes), ago(h.at)].filter(Boolean).join(', ')}</Txt>
@@ -120,7 +114,7 @@ export function BotRulesScreen({ botId, botName, connection, crew, nav }: { botI
                       </View>
                     ))}
                   </Group>
-                ) : <Txt color={t.ink2}>No earlier versions yet. Save once and the version before it is kept here.</Txt>}
+                ) : <None>No earlier versions yet. Save once and the version before it is kept here.</None>}
               </ScrollView>
             )}
           </>
@@ -132,9 +126,7 @@ export function BotRulesScreen({ botId, botName, connection, crew, nav }: { botI
 
 const styles = StyleSheet.create({
   page: { flex: 1, gap: 10, paddingHorizontal: 16 },
-  head: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  name: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  suit: { borderRadius: 3, borderWidth: 2, height: 26, width: 10 },
+  mark: { alignItems: 'flex-start', marginTop: 2 },
   wait: { marginTop: 24 },
   read: { padding: 12 },
   editor: { flex: 1, fontSize: 14, lineHeight: 20, padding: 12 },

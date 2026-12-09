@@ -7,7 +7,7 @@ import { readable } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { busyWords, copySentence, copyTag } from './copies';
 import { DESCRIBE } from './describe';
-import { Label, Segmented, Sign, styles as kit, Txt, Words } from './kit';
+import { cardOf, Label, Segmented, Sign, styles as kit, Txt, Words } from './kit';
 
 const WINDOWS: { id: FlowWindow; name: string }[] = [
   { id: 'now', name: 'Now' },
@@ -85,7 +85,7 @@ function linesOf(node: FlowNode, edges: FlowEdge[], names: Map<string, string>, 
 
 function Lamp({ status }: { status: FlowStatus }) {
   const { t } = useLook();
-  const colour = status === 'working' ? t.good : status === 'error' ? t.bad : status === 'waiting' || status === 'paused' ? t.warn : t.ink3;
+  const colour = status === 'working' ? t.goodPaint : status === 'error' ? t.badPaint : status === 'waiting' || status === 'paused' ? t.warnPaint : t.greyPaint;
   // The word beside it carries the meaning; the lamp is only a quick glance.
   return <View style={[styles.lamp, { backgroundColor: colour }]} />;
 }
@@ -96,7 +96,7 @@ function Chips({ chips }: { chips: Chip[] }) {
   return (
     <View style={styles.chips}>
       {chips.map((chip) => (
-        <View key={chip.text} style={[styles.chip, { borderColor: chip.failed ? t.bad : t.line, backgroundColor: chip.failed ? 'transparent' : t.control }]}>
+        <View key={chip.text} style={[styles.chip, { backgroundColor: chip.failed ? t.badSoft : t.control }]}>
           <Txt size={12} color={chip.failed ? t.bad : t.ink2}>{chip.text}{chip.failed ? ' (failed)' : ''}</Txt>
         </View>
       ))}
@@ -131,26 +131,26 @@ const BotNode = memo(function BotNode({ bot, depth, parentName, chips, ins, outs
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={() => onOpen(bot.id)}
-      style={({ pressed }) => [styles.node, { backgroundColor: t.card, borderColor: t.line, borderLeftColor: readable(who.colour, [t.card], 3, t.ink), marginLeft: depth * 12 }, pressed && kit.dim]}
+      style={({ pressed }) => [cardOf(t), styles.node, { borderLeftColor: readable(who.colour, [t.card], 3, t.ink), marginLeft: depth * 12 }, pressed && kit.dim]}
     >
       <BotBadge who={who} size={40} tag={false} />
       <View style={kit.flex}>
         <View style={styles.nodeHead}>
-          {t.plates ? <Sign size={19} numberOfLines={1} style={styles.shrink}>{who.name}</Sign> : <Txt size={15} weight={600} numberOfLines={1} style={styles.shrink}>{who.name}</Txt>}
+          <Sign size={17} numberOfLines={1} style={styles.shrink}>{who.name}</Sign>
           <Txt size={12} color={t.ink2} numberOfLines={1}>{bot.roleName}</Txt>
-          {tag ? <View style={[styles.copyTag, { borderColor: t.line }]}><Txt size={11} weight={700} color={t.ink2}>{tag}</Txt></View> : null}
+          {tag ? <View style={[styles.copyTag, { backgroundColor: t.control }]}><Txt size={11} weight={600} color={t.ink2}>{tag}</Txt></View> : null}
         </View>
         <View style={styles.statusLine}>
           <Lamp status={bot.status} />
-          <Txt size={12} weight={700} color={tone}>{status[0].toUpperCase() + status.slice(1)}</Txt>
+          <Txt size={12} weight={600} color={tone}>{status[0].toUpperCase() + status.slice(1)}</Txt>
           <Txt size={12} color={t.ink3} numberOfLines={1} style={styles.shrink}>{bot.model}</Txt>
         </View>
         {many ? (
-          <Txt size={13} color={t.ink} numberOfLines={2}>{many}<Txt size={13} weight={700} color={t.ink2}>{'  '}{bot.jobs!.map((j) => j.ref).join(', ')}</Txt></Txt>
+          <Txt size={13} color={t.ink} numberOfLines={2}>{many}<Txt size={13} weight={600} color={t.ink2}>{'  '}{bot.jobs!.map((j) => j.ref).join(', ')}</Txt></Txt>
         ) : job ? (
           <Txt size={13} color={bot.job ? t.ink : t.ink2} numberOfLines={2}>
             {bot.job ? bot.job.title : bot.why}
-            {bot.job ? <Txt size={13} weight={700} color={t.ink2}>{'  '}{bot.job.ref}</Txt> : null}
+            {bot.job ? <Txt size={13} weight={600} color={t.ink2}>{'  '}{bot.job.ref}</Txt> : null}
           </Txt>
         ) : null}
         {stats ? <Txt size={12} color={t.ink2}>{stats}</Txt> : null}
@@ -164,7 +164,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   const { t } = useLook();
   return (
     <View style={styles.group}>
-      <Txt accessibilityRole="header" size={12} weight={700} color={t.ink2} style={styles.groupTitle}>{title.toUpperCase()}</Txt>
+      <Txt accessibilityRole="header" size={13} weight={600} color={t.ink2} style={styles.groupTitle}>{title}</Txt>
       {children}
     </View>
   );
@@ -214,11 +214,11 @@ export function CrewTree({ flow, fallback, waiting, window, onWindow, onOpenBot,
       </View>
       <Txt size={13} color={t.ink2}>{DESCRIBE.map[window]}</Txt>
       <Words title="How to read the crew" from={LEGEND} words={[...bots.map((b) => (STATUS_WORDS[b.status] ?? b.status).replace(/^./, (c) => c.toUpperCase())), 'Lines', ...(bots.some((b) => b.met || b.notMet) ? ['Met'] : [])]} />
-      <Pressable accessibilityRole="button" accessibilityLabel={ownerLabel} onPress={onOwner} style={({ pressed }) => [styles.node, styles.owner, { backgroundColor: t.card, borderColor: waiting ? t.warn : t.line }, pressed && kit.dim]}>
-        <View style={[styles.ownerMark, { backgroundColor: t.control }]}><Txt size={15} weight={700}>You</Txt></View>
+      <Pressable accessibilityRole="button" accessibilityLabel={ownerLabel} onPress={onOwner} style={({ pressed }) => [cardOf(t), styles.node, waiting ? { backgroundColor: t.yours, borderColor: t.yoursLine, borderLeftColor: t.go } : { borderLeftColor: t.lineStrong }, pressed && kit.dim]}>
+        <View style={[styles.ownerMark, { backgroundColor: waiting ? t.go : t.control }]}><Txt size={13} weight={700} color={waiting ? t.goInk : t.ink}>You</Txt></View>
         <View style={kit.flex}>
-          <Txt size={15} weight={600}>You, owner</Txt>
-          <Txt size={13} weight={700} color={waiting ? t.warn : t.ink2}>{waiting} {waiting === 1 ? 'decision waits' : 'decisions wait'} for you</Txt>
+          <Sign size={17}>You, owner</Sign>
+          <Txt size={13} weight={600} color={waiting ? t.yoursInk : t.ink2}>{waiting} {waiting === 1 ? 'decision waits' : 'decisions wait'} for you</Txt>
           <Chips chips={ownerLines.chips} />
         </View>
       </Pressable>
@@ -232,7 +232,7 @@ export function CrewTree({ flow, fallback, waiting, window, onWindow, onOpenBot,
           {scripts.map((s) => {
             const { chips } = linesOf(s, edges, names, null);
             return (
-              <View key={s.id} accessible accessibilityLabel={`${s.name}, script, ${count(s.notices, s.notices === 1 ? 'notice' : 'notices')}.`} style={[styles.node, { backgroundColor: t.card, borderColor: t.line }]}>
+              <View key={s.id} accessible accessibilityLabel={`${s.name}, script, ${count(s.notices, s.notices === 1 ? 'notice' : 'notices')}.`} style={[cardOf(t), styles.node, { borderLeftColor: t.lineStrong }]}>
                 <View style={kit.flex}>
                   <Txt size={14} weight={600} numberOfLines={1}>{s.name}</Txt>
                   <Txt size={12} color={t.ink2}>Script, {count(s.notices, s.notices === 1 ? 'notice' : 'notices')}</Txt>
@@ -252,15 +252,14 @@ const styles = StyleSheet.create({
   switchLabel: { flexShrink: 1 },
   switch: { width: 190 },
   group: { gap: 8, marginTop: 14 },
-  groupTitle: { letterSpacing: 0.6, marginLeft: 4 },
-  node: { alignItems: 'flex-start', borderLeftWidth: 6, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 10, minHeight: 64, padding: 10 },
-  owner: { borderLeftWidth: 6 },
-  ownerMark: { alignItems: 'center', borderRadius: 20, height: 40, justifyContent: 'center', width: 40 },
+  groupTitle: { marginLeft: 2 },
+  node: { alignItems: 'flex-start', borderLeftWidth: 3, flexDirection: 'row', gap: 10, minHeight: 64, padding: 12 },
+  ownerMark: { alignItems: 'center', borderRadius: 8, height: 40, justifyContent: 'center', width: 40 },
   nodeHead: { alignItems: 'baseline', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
   statusLine: { alignItems: 'center', flexDirection: 'row', gap: 6 },
-  lamp: { borderRadius: 5, height: 10, width: 10 },
+  lamp: { borderRadius: 4, height: 8, width: 8 },
   shrink: { flexShrink: 1 },
-  copyTag: { borderRadius: 8, borderWidth: 1, paddingHorizontal: 6 },
+  copyTag: { borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
-  chip: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 2 },
+  chip: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2 },
 });
