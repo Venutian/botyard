@@ -3,19 +3,8 @@
  * and the form that gives the crew a new job.
  */
 
-/* ── piles: the kinds of job, as tabs with counts ────────────────────────────────── */
+/* ── piles: the kinds of job, as pills with counts ───────────────────────────────── */
 .sheet-body .piles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s-3); }
-.sheet-body .pile {
-  display: inline-flex; align-items: center; gap: 6px;
-  min-height: var(--h-sm); padding: 0 10px;
-  border: 1px solid var(--line); border-radius: var(--r-full); background: var(--raise); color: var(--muted);
-  font: 500 var(--t-caption)/1 var(--font-body); white-space: nowrap; cursor: pointer;
-  transition: border-color 0.12s, background-color 0.12s, color 0.12s;
-}
-.sheet-body .pile:hover { border-color: var(--line-strong); color: var(--text); }
-.sheet-body .pile b { color: var(--dim); font-weight: 500; font-variant-numeric: tabular-nums; }
-.sheet-body .pile:is(.on, [aria-pressed='true']) { background: var(--text); border-color: var(--text); color: var(--surface); font-weight: 600; }
-.sheet-body .pile:is(.on, [aria-pressed='true']) b { color: inherit; opacity: 0.7; }
 .sheet-body .piles + .find { margin-bottom: var(--s-3); }
 
 /* ── every job: filters over one table ───────────────────────────────────────────── */

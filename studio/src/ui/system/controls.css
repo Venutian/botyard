@@ -152,6 +152,8 @@
   overflow: hidden;
 }
 .hud .face.empty { background: var(--sunk); border: 1px dashed var(--line-strong); }
+/* A dark face on a dark sheet (and a pale one on a pale sheet) keeps an edge of its own. */
+.hud i.face:not(.empty) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bot-ink) 16%, transparent); }
 .hud .face img, .hud .face svg { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* ── fields ──────────────────────────────────────────────────────────────────────── */

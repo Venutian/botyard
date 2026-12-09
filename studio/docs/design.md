@@ -78,7 +78,11 @@ Edges are 1px. Shadows are three steps (`--shadow-1` a card, `-2` a popover, `-3
 | Job row | `.line` in `.row` | A job in a list |
 | Table | `table.grid` in `.grid-wrap`; cells `.n` number, `.t` time; rows `tr.go-row` | Anything with columns |
 | Facts | `dl.facts` | A name and its value |
-| Figure | `.tile` | One number that matters, and what it counts |
+| Figure | `.tile`, in a `.tiles` row | One number that matters, and what it counts |
+| Pills | `.pills` > `button.pill` with `aria-pressed` | Filters that can be on or off, each with a count |
+| Banner | `.banner` + `yours`, `bad`, `warn`, `good` | One thing the page must say before anything else |
+| Page bar | `.page-bar` | Top of a body: what was read and when on the left, the page's own actions on the right |
+| Meta | `.meta` | Small facts about one thing, side by side |
 | Bar | `.bar-track` > `.bar-fill` | How far along |
 | Said | `.said` | Text a bot or the owner wrote (markdown) |
 | Empty | `p.none` | Nothing here: one plain line, and what to do if there is something to do |
