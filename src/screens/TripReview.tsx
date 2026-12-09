@@ -12,7 +12,7 @@ import { useLook } from '../theme/prefs';
 import { ask } from '../ui/ask';
 import { DiffView, LineRef, lineKey } from '../ui/Diff';
 import { useAct } from '../ui/form';
-import { Button, Field, Group, Label, Txt } from '../ui/kit';
+import { Button, cardOf, Field, Group, Label, Sign, Txt } from '../ui/kit';
 import { Line, Page, useLoad } from '../ui/page';
 import { BlockView } from './OwnPage';
 
@@ -49,7 +49,7 @@ export function TripReviewScreen({ id, connection, nav }: { id: string; connecti
   }, 'That did not reach the trip');
 
   const composer = picked ? (
-    <View style={[styles.box, { borderColor: t.accent, backgroundColor: t.card }]}>
+    <View style={[cardOf(t), styles.box, { borderColor: t.accent }]}>
       <Txt size={14} weight={600}>{`Comment on ${where(picked)}`}</Txt>
       <Field value={words} onChangeText={setWords} multiline maxLength={2000} placeholder="What to change on this line" autoFocus />
       <View style={styles.row}>
@@ -71,8 +71,8 @@ export function TripReviewScreen({ id, connection, nav }: { id: string; connecti
             : <BlockView key={i} block={b} choose={() => {}} onOpen={() => {}} connection={connection} page="" reload={load} />))}
 
           {can?.approve ? (
-            <View style={[styles.box, { borderColor: t.warn, backgroundColor: t.card }]}>
-              <Txt size={16} weight={700}>Your answer</Txt>
+            <View style={[cardOf(t), styles.box, { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 }]}>
+              <Sign size={18}>Your answer</Sign>
               {comments.length ? (
                 <>
                   <Label>{`Your comments (${comments.length})`}</Label>
@@ -98,6 +98,6 @@ export function TripReviewScreen({ id, connection, nav }: { id: string; connecti
 
 const styles = StyleSheet.create({
   gap: { gap: 8 },
-  box: { borderWidth: 2, borderRadius: 12, padding: 12, gap: 10 },
+  box: { gap: 10, padding: 14 },
   row: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
 });

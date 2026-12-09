@@ -48,7 +48,14 @@ export function throttleLayerHtml(state, ui = {}) {
   const confirm = ui.confirming
     ? `<div class="ld-confirm panel" role="alertdialog" aria-label="Stop: pause heavy work"><p>${CONFIRM}</p><div class="ld-acts"><button type="button" class="btn primary" data-act="load-full-yes">Pause all</button><button type="button" class="btn ghost" data-act="load-full-no">Cancel</button></div></div>`
     : ''
-  return `<div class="ld-pop panel" id="ld-pop" role="dialog" aria-label="Day and night load"${ui.more ? '' : ' hidden'}><p>${split}</p><fieldset><legend>A press sets</legend>${scopes}</fieldset></div>${confirm}`
+  // Every pace with what it means, for a bar too narrow to show all six and for anyone who wants the words.
+  const now = state?.now || ''
+  const levels = LEVELS.map((id) => {
+    const a = (state?.about || []).find((x) => x.id === id)
+    const what = a ? [a.says, a.numbers].filter(Boolean).join('. ') : ''
+    return `<button type="button" class="ld-opt ld-${id}${id === now ? ' on' : ''}" data-level="${id}" aria-pressed="${id === now}"${ui.busy ? ' aria-disabled="true"' : ''}><b>${id === 'stop' ? STOP : ''}${NAMES[id]}</b>${what ? `<small>${esc(what.replace(new RegExp(`^${NAMES[id]}: `), ''))}</small>` : ''}</button>`
+  }).join('')
+  return `<div class="ld-pop panel" id="ld-pop" role="dialog" aria-label="Day and night load"${ui.more ? '' : ' hidden'}><div class="ld-opts" role="group" aria-label="Pace">${levels}</div><p>${split}</p><fieldset><legend>A press sets</legend>${scopes}</fieldset></div>${confirm}`
 }
 
 /** Wire the control into `host`. `call(url, payload)` talks to the server. Returns `{ refresh, destroy }`. */
@@ -84,8 +91,14 @@ export function mountThrottle(host, { call, layer = host, every = 30_000 } = {})
     host.querySelector('.ld-seg.on')?.focus()
   }
   const onClick = (e) => {
-    const level = e.target.closest('.ld-seg[data-level]')?.dataset.level
-    if (level) return level === 'stop' && state?.now !== 'stop' ? (ui.confirming = true, draw()) : set(level)
+    // A pace is pressed in the bar (a segment) or in the list under it (an option); nothing else names a level.
+    const seg = e.target.closest('.ld-seg[data-level]')
+    const opt = e.target.closest('.ld-opt[data-level]')
+    const level = (seg || opt)?.dataset.level
+    // The pace in force, pressed again in the bar: it changes nothing, so it opens the list of paces instead.
+    if (seg && level === state?.now && level !== 'stop') { ui.more = !ui.more; return draw() }
+    if (opt && level === state?.now) return
+    if (level) { ui.more = false; return level === 'stop' && state?.now !== 'stop' ? (ui.confirming = true, draw()) : set(level) }
     const act = e.target.closest('[data-act]')?.dataset.act
     if (act === 'load-full-yes') return set('stop')
     if (act === 'load-full-no') { ui.confirming = false; draw() }

@@ -27,10 +27,16 @@ A job only ends when its status changes. Posting a report does not end it.
 
 ```sh
 bash scripts/job-update.sh --status done <<'MD'
+Summary: <one or two plain sentences: what changed, and where it stands>
+
 What changed, how you checked it, what is not done.
 MD
 ```
 
+- The first line is always `Summary:` and one or two plain sentences. The owner reads it at the top of the
+  job's page, before anything else and often instead of everything else: say what is different now and where
+  the job stands, in words that need no brief to follow. No headings, no lists, no job codes alone.
+  Blocked or waiting: say what on. Then a blank line, then the report itself.
 - `--status blocked` with exactly what you need, when you cannot finish.
 - `--status in_review` when you put a card to the owner and wait for the answer.
 - `--issue-id ID` for another job than the one you were woken for.

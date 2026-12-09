@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import {
   CORE, aiProbe, awayProbe, createHealth, diskProbe, doorProbe, edgeProbe, engineProbe, freeProbe, memoryProbe, readMeminfo, storeProbe, timetableProbe,
 } from '../server/lib/health.mjs'
-import { healthList, setupScreen } from '../src/ui/studio-shape.js'
+import { setupScreen } from '../src/ui/studio-shape.js'
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'studio-health-'))
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
@@ -196,22 +196,28 @@ test('disk space, memory and swap are read from the computer, and only on Linux 
   assert.deepEqual((await memoryProbe({ platform: 'darwin' }).run()).map((r) => r.state), ['not_checked', 'not_checked'])
 })
 
-test('the Setup page shows the checklist first, in three plain states, with the fix and "Check again"', () => {
+test('the Setup page leads with what needs a fix, then every part in one list, in three plain states', () => {
   const h = { ready: false, checkedAt: Date.now(), rows: [
     { id: 'engine', title: 'The engine', state: 'ready', detail: 'It answers.', fix: '', checkedAt: 1 },
     { id: 'door', title: 'The phone\'s door', state: 'needs_setup', detail: 'Nothing answers on port 5288.', fix: 'Restart Botyard.', checkedAt: 1 },
     { id: 'ai-x', title: 'X', state: 'not_checked', detail: 'Cannot tell.', fix: 'Run a bot on it once.', checkedAt: null },
   ] }
-  const html = healthList(h)
-  assert.match(html, /<h3>What works now<\/h3>/)
-  assert.match(html, /<span class="state go">Works<\/span>/)
-  assert.match(html, /<span class="state warn">Needs a fix<\/span>/)
-  assert.match(html, /<span class="state dim">Not checked<\/span>/)
-  assert.match(html, /<small class="fix">Restart Botyard\.<\/small>/)
-  assert.match(html, /1 needs a fix/)
-  assert.match(html, /data-act="health-check">Check again</)
-  assert.match(healthList(null), /Checking…/)
-  const page = setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, { health: h })
-  assert.ok(page.indexOf('What works now') < page.indexOf('Ready.'), 'the checklist is at the top')
-  assert.doesNotMatch(setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, {}), /What works now/)
+  const setup = { available: true, ready: true, summary: 'Ready.', rows: [{ id: 'x', name: 'X tool', kind: 'ai', needed: false, state: 'unknown', stateWords: 'Installed', what: 'Runs bots on X.', detail: 'Found.', action: null, forget: false }] }
+  const page = setupScreen(setup, null, { health: h })
+  // What needs a fix comes first, with what to do, and is not said again in the list under it.
+  assert.match(page, /<div class="banner (bad|yours) fixes"/)
+  assert.match(page, /1 thing needs a fix/)
+  assert.ok(page.indexOf('class="banner') < page.indexOf('class="part-group"'), 'the fix is above the list')
+  assert.equal((page.match(/Restart Botyard\./g) || []).length, 1)
+  assert.match(page, /<span class="state go">Works<\/span>/)
+  assert.match(page, /<span class="state warn">Needs a fix<\/span>/)
+  assert.match(page, /<span class="state dim">Not checked<\/span>/)
+  assert.match(page, /<small class="fix">Run a bot on it once\.<\/small>/)
+  assert.match(page, /data-act="setup-check">Check again</)
+  // A tool the probes and the setup rows both know is one part.
+  assert.equal((page.match(/data-health="ai-x"/g) || []).length, 1)
+  assert.match(page, /data-setup="x" data-health="ai-x"/)
+  assert.match(page, /<h3>Your phone<\/h3>/)
+  assert.doesNotMatch(setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, {}), /Works|data-health/)
+  assert.match(setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, { health: { rows: [] } }), /class="banner good"/)
 })

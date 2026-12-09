@@ -858,6 +858,31 @@ test('a request whose own job was cancelled stops its trip', async () => {
   assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', step).status, 'cancelled', 'the step it held is closed')
 })
 
+test('a stuck trip whose job was closed since ends there, so it is no longer shown as held up', async () => {
+  const { store, dataDir } = yard()
+  saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })
+  const job = (id) => store.object('SELECT raw FROM jobs WHERE id = ?', id)
+  const stuckOne = async (title, closedAs, n) => {
+    const request = startRequest(store, 'co', { track: 'crew', title, projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+    await tickTracks(store, { dataDir, io: fakeIo(), now: T0 + n * 10_000 })
+    const trip = store.objects('SELECT raw FROM trips WHERE request_id = ?', request.id)[0]
+    store.put('trips', { ...trip, status: 'stuck', reason: '"build" was tried 5 times and "check" still failed' })
+    await tickTracks(store, { dataDir, io: fakeIo(), now: T0 + n * 10_000 + 1000 })
+    assert.equal(job(request.jobId).status, 'blocked', 'the stuck trip blocks its job, as before')
+    // A ruling or the owner closes the job: the trip, stuck until now, ends on the next turn and says why.
+    store.put('jobs', { ...job(request.jobId), status: closedAs })
+    const turn = await tickTracks(store, { dataDir, io: fakeIo(), now: T0 + n * 10_000 + 2000 })
+    assert.ok(turn.settled.includes(job(request.jobId).identifier))
+    const ended = tripView(store, trip.id)
+    assert.equal(ended.status, 'stopped')
+    assert.match(ended.reason, new RegExp(`was ${closedAs === 'done' ? 'closed as done' : 'cancelled'} while the track was stuck`))
+    assert.equal(getRequest(store, request.id).status, 'stopped')
+    assert.equal(job(request.jobId).status, closedAs, 'the job keeps the state it was given')
+  }
+  await stuckOne('Lamp: the shade', 'done', 1)
+  await stuckOne('Lamp: the base', 'cancelled', 2)
+})
+
 test('a check that says FAIL and proves none of its findings is read as notes: the work goes on, the notes are kept', async () => {
   const { store, dataDir } = yard()
   saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })

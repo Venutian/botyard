@@ -8,7 +8,8 @@ import { alpha } from '../theme/color';
 import { useLook } from '../theme/prefs';
 import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
-import { Button, Chips, Field, GlassButton, Label, plainField, Title, Txt } from '../ui/kit';
+import { Button, cardOf, Chips, Field, Label, plainField, Txt } from '../ui/kit';
+import { None, PageHead } from '../ui/page';
 
 type Box = { x: number; y: number; w: number; h: number };
 type Pending = { kind: 'text'; quote: string; line: number; lineEnd: number } | { kind: 'picture'; box: Box };
@@ -39,12 +40,12 @@ function PictureMarker({ connection, attachmentId, marks, pending, onMark }: {
   const spot = (box: Box, label: string, key: string, dashed = false) => {
     const point = !(box.w || box.h);
     return point ? (
-      <View key={key} pointerEvents="none" style={[styles.point, { left: box.x * size.width - 10, top: box.y * size.height - 10, backgroundColor: dashed ? t.card : '#ffc61a', borderColor: t.ink }]}>
-        {label ? <Txt size={11} weight={700} color="#15181d">{label}</Txt> : null}
+      <View key={key} pointerEvents="none" style={[styles.point, { left: box.x * size.width - 10, top: box.y * size.height - 10, backgroundColor: dashed ? t.card : t.go, borderColor: t.goInk }]}>
+        {label ? <Txt size={11} weight={700} color={t.goInk}>{label}</Txt> : null}
       </View>
     ) : (
-      <View key={key} pointerEvents="none" style={[styles.box, { left: box.x * size.width, top: box.y * size.height, width: box.w * size.width, height: box.h * size.height, borderColor: '#ffc61a', borderStyle: dashed ? 'dashed' : 'solid', backgroundColor: alpha('#ffc61a', 0.16) }]}>
-        {label ? <View style={[styles.boxTag, { borderColor: t.ink }]}><Txt size={11} weight={700} color="#15181d">{label}</Txt></View> : null}
+      <View key={key} pointerEvents="none" style={[styles.box, { left: box.x * size.width, top: box.y * size.height, width: box.w * size.width, height: box.h * size.height, borderColor: t.go, borderStyle: dashed ? 'dashed' : 'solid', backgroundColor: alpha(t.go, 0.16) }]}>
+        {label ? <View style={[styles.boxTag, { backgroundColor: t.go }]}><Txt size={11} weight={700} color={t.goInk}>{label}</Txt></View> : null}
       </View>
     );
   };
@@ -61,7 +62,7 @@ function PictureMarker({ connection, attachmentId, marks, pending, onMark }: {
       onResponderGrant={(e) => { start.current = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY }; setDrag(null); }}
       onResponderMove={(e) => setDrag(boxOf(start.current, { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY }, size))}
       onResponderRelease={(e) => { setDrag(null); onMark(boxOf(start.current, { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY }, size)); }}
-      style={[styles.stage, { aspectRatio: ratio, borderColor: t.ink, backgroundColor: t.control }]}
+      style={[styles.stage, { aspectRatio: ratio, borderColor: t.line, backgroundColor: t.control }]}
     >
       {source ? <Image source={source} style={StyleSheet.absoluteFill} resizeMode="contain" /> : <ActivityIndicator color={t.accent} style={styles.center} />}
       {marks.map((m) => (m.kind === 'picture' ? spot(m.box, String(m.n), `m${m.n}`) : null))}
@@ -142,11 +143,10 @@ export function ReviewScreen({ job, bot, connection, nav }: { job?: string; bot?
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 28 }]}>
-        <GlassButton icon="back" label="Back" onPress={nav.back} />
-        <Title>Review</Title>
+        <PageHead title="Review" onBack={nav.back} />
         {!src ? (error ? <Txt color={t.bad} accessibilityLiveRegion="polite">{error}</Txt> : <ActivityIndicator color={t.accent} accessibilityLabel="Loading" />) : (
           <>
-            <Txt size={14} color={t.ink2}>
+            <Txt size={13} color={t.ink2}>
               {[src.ref, src.chat ? `Chat with ${src.bot}` : src.title].filter(Boolean).join(' ')}
               {src.gate ? `. Waiting at "${src.gate.title}": your marks are the answer.` : src.bot ? `. Marks go to ${src.bot} as one message.` : ''}
             </Txt>
@@ -157,7 +157,7 @@ export function ReviewScreen({ job, bot, connection, nav }: { job?: string; bot?
                 options={src.pieces.map((p) => ({ id: p.id, name: `${p.title.length > 34 ? `${p.title.slice(0, 33)}…` : p.title}${counts.get(p.id) ? ` · ${counts.get(p.id)}` : ''}` }))}
                 onChange={(id) => { setCurrent(id); setPending(null); setSelection({ start: 0, end: 0 }); }}
               />
-            ) : <Txt color={t.ink2}>Nothing to review on this job yet.</Txt>}
+            ) : <None>Nothing to review on this job yet.</None>}
 
             {piece?.kind === 'picture' ? (
               <>
@@ -169,7 +169,7 @@ export function ReviewScreen({ job, bot, connection, nav }: { job?: string; bot?
             ) : piece ? (
               <>
                 <Txt size={13} color={t.ink2}>Hold on a word, drag the handles over what to mark, then press Mark these words.</Txt>
-                <View style={[styles.reader, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : StyleSheet.hairlineWidth }]}>
+                <View style={[cardOf(t), styles.reader]}>
                   <TextInput
                     value={text}
                     onChangeText={() => undefined}
@@ -178,7 +178,7 @@ export function ReviewScreen({ job, bot, connection, nav }: { job?: string; bot?
                     showSoftInputOnFocus={false}
                     caretHidden
                     contextMenuHidden
-                    selectionColor={alpha('#ffc61a', 0.6)}
+                    selectionColor={alpha(t.go, 0.6)}
                     onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
                     accessibilityLabel={`${piece.title}. Select words to mark them.`}
                     style={[styles.text, plainField, { color: t.ink }]}
@@ -192,9 +192,9 @@ export function ReviewScreen({ job, bot, connection, nav }: { job?: string; bot?
             ) : null}
 
             {pending ? (
-              <View style={[styles.ask, { backgroundColor: t.raised, borderColor: t.ink }]}>
+              <View style={[cardOf(t), styles.ask, { borderColor: t.accent }]}>
                 <Txt size={14} weight={700}>Mark {next.current}: {pending.kind === 'text' ? (pending.lineEnd !== pending.line ? `lines ${pending.line}–${pending.lineEnd}` : `line ${pending.line}`) : pending.box.w || pending.box.h ? 'a box on the picture' : 'a point on the picture'}</Txt>
-                {pending.kind === 'text' ? <View style={[styles.quote, { borderLeftColor: '#ffc61a', backgroundColor: t.control }]}><Txt size={13}>{pending.quote.length > 200 ? `${pending.quote.slice(0, 199)}…` : pending.quote}</Txt></View> : null}
+                {pending.kind === 'text' ? <View style={[styles.quote, { borderLeftColor: t.go, backgroundColor: t.control }]}><Txt size={13}>{pending.quote.length > 200 ? `${pending.quote.slice(0, 199)}…` : pending.quote}</Txt></View> : null}
                 <Field label="What should change here?" value={comment} onChangeText={setComment} multiline autoFocus maxLength={2000} placeholder="Say what is wrong and what you want instead" />
                 <View style={styles.pair}>
                   <View style={styles.flex}><Button label="Cancel" kind="quiet" onPress={() => setPending(null)} /></View>
@@ -205,9 +205,9 @@ export function ReviewScreen({ job, bot, connection, nav }: { job?: string; bot?
 
             <Label>Your marks · {marks.length}</Label>
             {marks.length ? marks.map((m) => (
-              <View key={m.n} style={[styles.mark, { backgroundColor: t.card, borderColor: t.ink, borderWidth: t.outline ? 2 : StyleSheet.hairlineWidth }]}>
+              <View key={m.n} style={[cardOf(t), styles.mark]}>
                 <View style={styles.markHead}>
-                  <View style={[styles.num, { borderColor: t.ink }]}><Txt size={12} weight={700} color="#15181d">{m.n}</Txt></View>
+                  <View style={[styles.num, { backgroundColor: t.go }]}><Txt size={12} weight={700} color={t.goInk}>{m.n}</Txt></View>
                   <Txt size={13} color={t.ink2} style={styles.flex} numberOfLines={1}>{whereOf(m)} · {src.pieces.find((p) => p.id === m.pieceId)?.title}</Txt>
                   <Pressable accessibilityRole="button" accessibilityLabel={`Remove mark ${m.n}`} accessibilityHint={DESCRIBE.icon.removeMark} hitSlop={10} onPress={() => setMarks((all) => all.filter((x) => x.n !== m.n))}>
                     <Icon name="close" size={18} color={t.ink2} />
@@ -250,16 +250,17 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   page: { gap: 10, paddingHorizontal: 16 },
   center: { flex: 1 },
-  reader: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
-  text: { fontSize: 16, lineHeight: 24, padding: 0, textAlignVertical: 'top' },
-  stage: { width: '100%', borderRadius: 10, borderWidth: 2, overflow: 'hidden' },
-  point: { position: 'absolute', width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  box: { position: 'absolute', borderWidth: 3, borderRadius: 3 },
-  boxTag: { position: 'absolute', left: -10, top: -10, minWidth: 20, height: 20, paddingHorizontal: 4, borderRadius: 10, borderWidth: 2, backgroundColor: '#ffc61a', alignItems: 'center', justifyContent: 'center' },
-  ask: { gap: 8, padding: 12, borderRadius: 12, borderWidth: 2 },
-  quote: { borderLeftWidth: 4, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 },
+  reader: { paddingHorizontal: 12, paddingVertical: 8 },
+  text: { fontSize: 15, lineHeight: 23, padding: 0, textAlignVertical: 'top' },
+  stage: { width: '100%', borderRadius: 10, borderWidth: 1, overflow: 'hidden' },
+  // A mark sits on any picture, so it keeps a dark edge of its own to read on a pale one.
+  point: { position: 'absolute', width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  box: { position: 'absolute', borderWidth: 2, borderRadius: 3 },
+  boxTag: { position: 'absolute', left: -10, top: -10, minWidth: 20, height: 20, paddingHorizontal: 4, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  ask: { gap: 8, padding: 14 },
+  quote: { borderLeftWidth: 3, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 },
   pair: { flexDirection: 'row', gap: 8 },
-  mark: { gap: 4, padding: 10, borderRadius: 12 },
+  mark: { gap: 4, padding: 12 },
   markHead: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  num: { minWidth: 22, height: 22, paddingHorizontal: 5, borderRadius: 11, borderWidth: 2, backgroundColor: '#ffc61a', alignItems: 'center', justifyContent: 'center' },
+  num: { minWidth: 22, height: 22, paddingHorizontal: 5, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
 });

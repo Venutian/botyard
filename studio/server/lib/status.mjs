@@ -21,6 +21,7 @@ import { readGoal, shipStanding } from './goal.mjs'
 import { call, companyId } from './engine.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
 import { readWatch, standingOf } from './standing.mjs'
+import { mixOf, mixSettings } from './work-mix.mjs'
 
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]))
 
@@ -79,8 +80,14 @@ const WAITS = new Set(['crew', 'owner', 'ruling', 'nobody'])
 // ── what the engine itself says about a project: its jobs, its pace, where it stands ─────────────────────────
 
 const DAY = 86_400_000
+/** The engine's word for "every job" in a list (it pages at 1,000 otherwise, which cut a busy week short). */
+const ALL = 100000
 /** How far back the page reads finished jobs: the pace is a week's, the newest finished ones are shown. */
 const PACE_DAYS = 7
+/** How far back the page reads finished jobs, so a project's newest plan and its jobs are found. */
+const PLAN_DAYS = 120
+/** Jobs that are not a plan's own pieces of work: the plan, its checks, reviews and fixes of a check, rulings. */
+const NOT_PLANNED = /^(Plan|Check|Review|Second read|Fix \d+ of|Ruling|Rule on|Idea|Doctor|Improve|Answer a bot|Unblock|Decide next step)\b/i
 const SHOWN = 4
 const OPEN_STATES = ['in_progress', 'in_review', 'blocked', 'todo']
 const stampOf = (i) => Date.parse(i.completedAt || i.lastActivityAt || i.updatedAt || i.createdAt || '') || 0
@@ -101,7 +108,7 @@ export function jobsOf(issues, projectId, { bots = new Map(), now = Date.now() }
   const plans = top.filter((i) => /^Plan:/i.test(i.title || '')).sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
   const plan = plans[0]
   // The newest plan's jobs: the ones opened since it, in this project, that are not plans themselves.
-  const planned = plan ? top.filter((i) => i !== plan && !/^Plan:/i.test(i.title || '') && Date.parse(i.createdAt || '') >= Date.parse(plan.createdAt || '')) : []
+  const planned = plan ? top.filter((i) => i !== plan && !NOT_PLANNED.test(i.title || '') && Date.parse(i.createdAt || '') >= Date.parse(plan.createdAt || '')) : []
   const last = mine.reduce((m, i) => Math.max(m, Date.parse(i.lastActivityAt || i.updatedAt || '') || 0), 0)
   return {
     working: open('in_progress').length,
@@ -187,6 +194,15 @@ export function statusRow({ name = '', rank = 0, description = '', project = {},
   return row
 }
 
+/** The projects in the owner's ranking (guard.json "ranked"), the ones it does not name after them as the engine lists them. */
+export function rankedProjects(projects, ranked = []) {
+  const at = new Map((Array.isArray(ranked) ? ranked : []).map((name, i) => [name, i]))
+  return (Array.isArray(projects) ? projects : [])
+    .map((p, i) => ({ p, r: at.has(p?.name) ? at.get(p.name) : at.size + i }))
+    .sort((a, b) => a.r - b.r)
+    .map((x) => x.p)
+}
+
 /** Every project's row, in the order given (the owner's ranking), each with its reader run once. */
 export async function statusRows(projects, { dir = readersDir(), now = Date.now(), issues = null, bots = new Map(), shelved = [], watch = {} } = {}) {
   const live = (Array.isArray(projects) ? projects : []).filter((p) => p?.name && !p.archivedAt)
@@ -200,13 +216,16 @@ export async function statusRows(projects, { dir = readersDir(), now = Date.now(
 
 /** The jobs the rows are read from: every open one, and the ones finished in the pace's week. */
 async function engineJobs(id, now) {
-  const since = new Date(now - PACE_DAYS * DAY).toISOString()
-  const [open, done, agents] = await Promise.all([
-    call(`/companies/${id}/issues?view=compact&status=${OPEN_STATES.join(',')}&limit=5000`),
-    call(`/companies/${id}/issues?view=compact&status=done&settledSince=${encodeURIComponent(since)}&limit=5000`),
+  // Far enough back to find each project's newest plan and its jobs; the pace still counts only its own week.
+  const since = new Date(now - PLAN_DAYS * DAY).toISOString()
+  const [open, done, dropped, agents] = await Promise.all([
+    call(`/companies/${id}/issues?view=compact&status=${OPEN_STATES.join(',')}&limit=${ALL}`),
+    call(`/companies/${id}/issues?view=compact&status=done&settledSince=${encodeURIComponent(since)}&limit=${ALL}`),
+    // Cancelled ones too, for the work mix: what was opened counts, however it ended.
+    call(`/companies/${id}/issues?view=compact&status=cancelled&settledSince=${encodeURIComponent(since)}&limit=${ALL}`).catch(() => []),
     call(`/companies/${id}/agents`).catch(() => []),
   ])
-  return { issues: [...(open || []), ...(done || [])], bots: new Map((agents || []).map((a) => [a.id, a.name])) }
+  return { issues: [...(open || []), ...(done || [])], dropped: dropped || [], bots: new Map((agents || []).map((a) => [a.id, a.name])) }
 }
 
 let cached = { at: 0, view: null }
@@ -218,8 +237,12 @@ export async function statusView({ force = false, now = Date.now() } = {}) {
   const projects = id ? await call(`/companies/${id}/projects`).catch(() => []) : []
   // The rows still come when the job lists do not answer: each then says its jobs were not read.
   const read = id ? await engineJobs(id, now).catch(() => null) : null
-  const rows = await statusRows(projects, { now, issues: read?.issues || null, bots: read?.bots, shelved: readGuard(guardFolder()).shelved, watch: readWatch() })
-  const view = { rows, readers: process.env.BOTYARD_DEMO ? 'status' : readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
+  const guard = readGuard(guardFolder())
+  const rows = await statusRows(rankedProjects(projects, guard.ranked), { now, issues: read?.issues || null, bots: read?.bots, shelved: guard.shelved, watch: readWatch() })
+  // How much of what the crew opened was project work (lib/work-mix.mjs), with the yard's limit on its own upkeep.
+  const live = (projects || []).filter((p) => !p.archivedAt).map((p) => p.name)
+  const mix = read ? mixOf([...read.issues, ...read.dropped], { now, settings: mixSettings(), projects: live }) : null
+  const view = { rows, mix, readers: process.env.BOTYARD_DEMO ? 'status' : readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
   // A yard with no project yet (or an engine not answering) is not remembered: the next ask reads again.
   if (rows.length) cached = { at: now, view }
   return view

@@ -1,17 +1,21 @@
 import * as THREE from 'three'
+import { PAINT } from '../robots/kit.js'
 import { BAY_RADIUS } from './layout.js'
 
 /**
- * The yard's small lights and weather, each one draw call:
+ * The yard's small lights and weather, each one draw call or none:
  * - sparks: a pool of points thrown up where a bot's hammer lands, falling and fading;
- * - rings: a soft band of light on the ground round each bay where a bot is at work, breathing slowly;
- * - clouds: soft shadows drifting over the yard by day;
+ * - rings: a band of the bay's paint on the ground round each bay where a bot is at work, breathing slowly;
+ * - halos: a soft glow round each bot's lamp, so its state reads from across the yard, most of all by night;
+ * - clouds: soft shadows drifting over the yard by day (worked out by the paint itself, so they cost no drawing);
  * - fireflies: a few warm points wandering over the yard by night.
- * Nothing here casts a shadow or is picked. With the clock stopped they are hidden (`rest`).
+ * Nothing here casts a shadow or is picked. With the clock stopped nothing hangs in the air (`rest`); the rings
+ * and halos stay, held still, because they say what is going on.
  */
 
 const SPARKS = 160
 const FLIES = 90
+const HALOS = 64
 
 /** A round soft dot, drawn once, for the points. */
 function dotTexture() {
@@ -20,7 +24,8 @@ function dotTexture() {
   const g = c.getContext('2d')
   const r = g.createRadialGradient(32, 32, 0, 32, 32, 32)
   r.addColorStop(0, 'rgba(255,255,255,1)')
-  r.addColorStop(0.35, 'rgba(255,255,255,0.55)')
+  r.addColorStop(0.3, 'rgba(255,255,255,0.5)')
+  r.addColorStop(0.65, 'rgba(255,255,255,0.12)')
   r.addColorStop(1, 'rgba(255,255,255,0)')
   g.fillStyle = r
   g.fillRect(0, 0, 64, 64)
@@ -29,26 +34,40 @@ function dotTexture() {
   return tex
 }
 
-/** Soft cloud shadows: a few dark blurred blobs on a clear tile that wraps. */
-function cloudTexture() {
-  const c = document.createElement('canvas')
-  c.width = c.height = 256
-  const g = c.getContext('2d')
-  let seed = 11
-  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-  for (let n = 0; n < 9; n++) {
-    const x = rand() * 256, y = rand() * 256, rad = 30 + rand() * 50
-    for (const [dx, dy] of [[0, 0], [256, 0], [-256, 0], [0, 256], [0, -256]]) {
-      const r = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad)
-      r.addColorStop(0, 'rgba(0,0,0,0.9)')
-      r.addColorStop(1, 'rgba(0,0,0,0)')
-      g.fillStyle = r
-      g.fillRect(x + dx - rad, y + dy - rad, rad * 2, rad * 2)
+/**
+ * The ring round a worked bay: a six-sided band hugging the pad, solid for a little way and then fading out, so it
+ * reads as light thrown on the ground and not as a second kerb.
+ */
+function ringShape() {
+  const rings = [[BAY_RADIUS + 0.24, 0], [BAY_RADIUS + 0.3, 1], [BAY_RADIUS + 0.62, 0.8], [BAY_RADIUS + 1.9, 0]]
+  const position = [], colour = [], index = []
+  for (const [r, a] of rings) {
+    for (let k = 0; k < 6; k++) {
+      position.push(r * Math.sin((k * Math.PI) / 3), 0, r * Math.cos((k * Math.PI) / 3))
+      colour.push(1, 1, 1, a)
     }
   }
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  return tex
+  for (let ring = 0; ring < rings.length - 1; ring++) {
+    for (let k = 0; k < 6; k++) {
+      const a = ring * 6 + k, b = ring * 6 + ((k + 1) % 6), c = a + 6, d = b + 6
+      index.push(a, c, b, b, c, d)
+    }
+  }
+  const shape = new THREE.BufferGeometry()
+  shape.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+  shape.setAttribute('color', new THREE.Float32BufferAttribute(colour, 4))
+  shape.setIndex(index)
+  return shape
+}
+
+const points = (count, size, map) => {
+  const pos = new Float32Array(count * 3), col = new Float32Array(count * 3)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage))
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage))
+  const mesh = new THREE.Points(g, new THREE.PointsMaterial({ size, map, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }))
+  mesh.frustumCulled = false
+  return { mesh, pos, col }
 }
 
 export class Effects {
@@ -56,46 +75,37 @@ export class Effects {
   constructor(scene) {
     this.scene = scene
     this.dot = dotTexture()
+    this.night = false
     // ── sparks ──
-    this.spark = { pos: new Float32Array(SPARKS * 3), col: new Float32Array(SPARKS * 3), vel: new Float32Array(SPARKS * 3), life: new Float32Array(SPARKS), next: 0 }
-    const sg = new THREE.BufferGeometry()
-    sg.setAttribute('position', new THREE.BufferAttribute(this.spark.pos, 3).setUsage(THREE.DynamicDrawUsage))
-    sg.setAttribute('color', new THREE.BufferAttribute(this.spark.col, 3).setUsage(THREE.DynamicDrawUsage))
-    this.sparks = new THREE.Points(sg, new THREE.PointsMaterial({ size: 0.32, map: this.dot, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
-    this.sparks.frustumCulled = false
+    const sparks = points(SPARKS, 0.36, this.dot)
+    this.spark = { pos: sparks.pos, col: sparks.col, vel: new Float32Array(SPARKS * 3), life: new Float32Array(SPARKS), next: 0 }
+    this.sparks = sparks.mesh
     scene.add(this.sparks)
     // ── rings, by bay ──
     this.rings = new Map()
-    this.ringShape = new THREE.RingGeometry(BAY_RADIUS + 0.4, BAY_RADIUS + 0.95, 6, 1, 0)
-    this.ringShape.rotateX(-Math.PI / 2)
-    // ── clouds ──
-    const cloudTex = cloudTexture()
-    this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#1d2430', alphaMap: cloudTex, transparent: true, opacity: 0.2, depthWrite: false }))
-    this.clouds.position.y = 0.36
-    this.clouds.renderOrder = 2
-    scene.add(this.clouds)
+    this.ringShape = ringShape()
+    // ── halos, one for each bot's lamp ──
+    const halos = points(HALOS, 3.4, this.dot)
+    this.halo = { pos: halos.pos, col: halos.col, count: 0 }
+    this.halos = halos.mesh
+    this.halos.geometry.setDrawRange(0, 0)
+    scene.add(this.halos)
     // ── fireflies ──
-    this.fly = { pos: new Float32Array(FLIES * 3), col: new Float32Array(FLIES * 3), home: new Float32Array(FLIES * 3), phase: new Float32Array(FLIES) }
-    const fg = new THREE.BufferGeometry()
-    fg.setAttribute('position', new THREE.BufferAttribute(this.fly.pos, 3).setUsage(THREE.DynamicDrawUsage))
-    fg.setAttribute('color', new THREE.BufferAttribute(this.fly.col, 3).setUsage(THREE.DynamicDrawUsage))
-    this.flies = new THREE.Points(fg, new THREE.PointsMaterial({ size: 0.45, map: this.dot, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
-    this.flies.frustumCulled = false
+    const flies = points(FLIES, 0.45, this.dot)
+    this.fly = { pos: flies.pos, col: flies.col, home: new Float32Array(FLIES * 3), phase: new Float32Array(FLIES) }
+    this.flies = flies.mesh
     scene.add(this.flies)
     this.span = { x: 0, z: 0, r: 40 }
     this.rest()
   }
 
-  /** How far the yard reaches: clouds cover it and fireflies wander in it. */
+  /** How far the yard reaches: fireflies wander in it. */
   reach(points) {
     if (!points.length) return
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
     for (const p of points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z) }
     const r = Math.max(x1 - x0, z1 - z0) / 2 + 12
     this.span = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, r }
-    this.clouds.position.set(this.span.x, this.clouds.position.y, this.span.z)
-    this.clouds.scale.set(r * 2.4, 1, r * 2.4)
-    this.clouds.material.alphaMap.repeat.set(r / 40, r / 40)
     let seed = 7
     const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
     for (let i = 0; i < FLIES; i++) {
@@ -114,7 +124,7 @@ export class Effects {
       keep.add(b.key)
       let ring = this.rings.get(b.key)
       if (!ring) {
-        ring = new THREE.Mesh(this.ringShape, new THREE.MeshBasicMaterial({ color: b.paint, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }))
+        ring = new THREE.Mesh(this.ringShape, new THREE.MeshBasicMaterial({ color: b.paint, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }))
         ring.renderOrder = 1
         this.scene.add(ring)
         this.rings.set(b.key, ring)
@@ -129,6 +139,38 @@ export class Effects {
       ring.material.dispose()
       this.rings.delete(key)
     }
+    this._rings(null)
+  }
+
+  /** The rings as the hour draws them: paint on the ground by day, light by night; breathing when `t` is given. */
+  _rings(t) {
+    for (const ring of this.rings.values()) {
+      const m = ring.material
+      const blending = this.night ? THREE.AdditiveBlending : THREE.NormalBlending
+      if (m.blending !== blending) m.blending = blending
+      const swing = t === null ? 0 : Math.sin(t * 1.6 + ring.userData.phase)
+      m.opacity = (this.night ? 0.44 : 0.54) + swing * 0.18
+      ring.visible = true
+    }
+  }
+
+  /**
+   * Where each bot's lamp is and what it shows: `{ x, y, z, colour }` each (colour a THREE.Color). The glow is light
+   * added to the picture, so by day it is kept faint.
+   */
+  lamps(list, hour = this.night ? 'night' : 'day') {
+    this.night = hour === 'night'
+    const h = this.halo
+    const k = this.night ? 0.95 : 0.32
+    const n = Math.min(list.length, HALOS)
+    for (let i = 0; i < n; i++) {
+      const it = list[i]
+      h.pos[i * 3] = it.x; h.pos[i * 3 + 1] = it.y; h.pos[i * 3 + 2] = it.z
+      h.col[i * 3] = it.colour.r * k; h.col[i * 3 + 1] = it.colour.g * k; h.col[i * 3 + 2] = it.colour.b * k
+    }
+    this.halos.geometry.setDrawRange(0, n)
+    this.halos.geometry.attributes.position.needsUpdate = true
+    this.halos.geometry.attributes.color.needsUpdate = true
   }
 
   /** Throw a few sparks up from a point. */
@@ -151,7 +193,7 @@ export class Effects {
    * @param {'day'|'night'} hour
    */
   step(t, dt, hour) {
-    const night = hour === 'night'
+    const night = this.night = hour === 'night'
     // Sparks fall and fade; a dead one is black, which adds nothing to the picture.
     const s = this.spark
     for (let i = 0; i < SPARKS; i++) {
@@ -162,23 +204,14 @@ export class Effects {
       s.pos[i * 3 + 1] = Math.max(0.32, s.pos[i * 3 + 1] + s.vel[i * 3 + 1] * dt)
       s.pos[i * 3 + 2] += s.vel[i * 3 + 2] * dt
       const k = Math.max(0, s.life[i] / 0.8)
-      s.col[i * 3] = 1.0 * k; s.col[i * 3 + 1] = 0.62 * k * k; s.col[i * 3 + 2] = 0.18 * k * k * k
+      s.col[i * 3] = 1.0 * k; s.col[i * 3 + 1] = 0.66 * k * k; s.col[i * 3 + 2] = 0.2 * k * k * k
     }
     this.sparks.visible = true
     this.sparks.geometry.attributes.position.needsUpdate = true
     this.sparks.geometry.attributes.color.needsUpdate = true
-    // Rings breathe, a little brighter at night.
-    for (const ring of this.rings.values()) {
-      ring.visible = true
-      ring.material.opacity = (night ? 0.32 : 0.2) + Math.sin(t * 1.6 + ring.userData.phase) * (night ? 0.16 : 0.1)
-    }
-    // Clouds pass slowly by day.
-    this.clouds.visible = !night
-    if (!night) {
-      const m = this.clouds.material.alphaMap
-      m.offset.x = (t * 0.006) % 1
-      m.offset.y = (t * 0.0025) % 1
-    }
+    this._rings(t)
+    // Clouds pass slowly by day: their shadows are laid on by the paint and the ground themselves.
+    PAINT.uCloud.value.set((t * 0.0042) % 1, (t * 0.0019) % 1, night ? 0 : 0.17)
     // Fireflies wander round their homes and glow on and off.
     this.flies.visible = night
     if (night) {
@@ -196,12 +229,13 @@ export class Effects {
     }
   }
 
-  /** The clock stopped: nothing hangs in the air, no ring is lit, the sky is clear. */
-  rest() {
+  /** The clock stopped: nothing hangs in the air and the sky is clear; the rings round worked bays stay, held still. */
+  rest(hour = this.night ? 'night' : 'day') {
+    this.night = hour === 'night'
     this.spark.life.fill(0)
     this.sparks.visible = false
     this.flies.visible = false
-    this.clouds.visible = false
-    for (const ring of this.rings.values()) ring.visible = false
+    PAINT.uCloud.value.z = 0
+    this._rings(null)
   }
 }

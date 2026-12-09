@@ -8,16 +8,21 @@
  * lines and leaves a comment; on a picture they tap a point or drag a box. Marks from several pieces
  * gather on the right and go with one press, as one message to the bot (or as the answer to the gate
  * a trip waits at). Marks not yet sent are kept in this browser until they are.
+ *
+ * It is a dialog over the whole window: the pieces, the piece being read, the marks, and under the
+ * marks a bar that holds the one main action (send) in reach however long the list grows.
  */
 import './marks.css'
-import { boxFrom, esc, linesHtml, markWhere, payloadOf, selectionIn } from './marks-core.js'
+import { CLOSE_ICON, WAIT, boxFrom, esc, keepFocus, linesHtml, markKind, markWhere, payloadOf, selectionIn, sentence, toast } from './marks-core.js'
 export { esc }
 
 const ICON = {
-  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>',
+  close: CLOSE_ICON,
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>',
 }
 const KEEP = 'botyard.marks.'
+/** Under this width the pieces are a strip along the top (marks.css). */
+const STRIP = '(max-width: 1100px)'
 
 async function call(url, payload) {
   const res = await fetch(url, payload === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -52,9 +57,10 @@ function build() {
     <header class="mk-head"><div><span class="mk-kicker">Review</span><h2 id="mk-title"></h2><p class="mk-sub"></p></div>
       <button type="button" class="btn icon ghost" data-mk="close" title="Close (Esc)" aria-label="Close">${ICON.close}</button></header>
     <nav class="mk-pieces" aria-label="What to review"></nav>
-    <main class="mk-piece" tabindex="-1"></main>
+    <section class="mk-piece" aria-label="The piece being read" tabindex="-1"></section>
     <aside class="mk-tray" aria-label="Your marks"></aside>
-    <div class="mk-ask" hidden></div>
+    <footer class="mk-send-bar"></footer>
+    <div class="mk-ask" role="group" aria-label="A new mark" hidden></div>
   </div>`
   sheet.addEventListener('click', onClick)
   sheet.addEventListener('input', onInput)
@@ -71,13 +77,21 @@ export async function open({ job = '', bot = '', piece = '', onSend = null } = {
   if (!sheet) build()
   if (!sheet.isConnected) (document.querySelector('.hud.studio') || document.body).append(sheet)
   host = document.activeElement
+  // Opened from the answer sheet, which steps aside: the focus goes back to what opened that sheet.
+  if (host?.closest?.('.tray-sheet')) host = window.botyardTray?.opener?.() || host
+  // Whatever the sheet showed before is put away first: its marks are kept, and its half-made mark's plate goes.
+  save()
+  state = null
+  drawAsk()
   sheet.hidden = false
   document.documentElement.classList.add('mk-open')
   sheet.querySelector('#mk-title').textContent = 'Opening…'
   sheet.querySelector('.mk-sub').textContent = ''
   sheet.querySelector('.mk-pieces').innerHTML = ''
   sheet.querySelector('.mk-tray').innerHTML = ''
-  sheet.querySelector('.mk-piece').innerHTML = '<p class="mk-none">Reading the job…</p>'
+  sheet.querySelector('.mk-send-bar').innerHTML = ''
+  sheet.querySelector('.mk-piece').innerHTML = WAIT
+  sheet.querySelector('[data-mk="close"]').focus({ preventScroll: true })
   try {
     const src = await call(`/api/studio/marks/sources?${bot ? `bot=${encodeURIComponent(bot)}` : `job=${encodeURIComponent(job)}`}`)
     const draft = kept.read(src.jobId) || {}
@@ -89,7 +103,7 @@ export async function open({ job = '', bot = '', piece = '', onSend = null } = {
     sheet.querySelector('.mk-piece').focus({ preventScroll: true })
   } catch (err) {
     sheet.querySelector('#mk-title').textContent = 'Review'
-    sheet.querySelector('.mk-piece').innerHTML = `<p class="mk-none">${esc(err.message)}</p>`
+    sheet.querySelector('.mk-piece').innerHTML = `<p class="none err">This could not be opened for review: ${esc(sentence(err.message))} Close this and try again.</p>`
   }
 }
 
@@ -122,18 +136,18 @@ function drawPieces() {
       const head = g !== last ? `<p class="mk-group">${g}</p>` : ''
       last = g
       const n = counts.get(p.id)
-      return `${head}<button type="button" class="mk-pick${p.id === state.current ? ' on' : ''}" data-mk="piece" data-id="${esc(p.id)}" aria-current="${p.id === state.current}"><span>${esc(p.title)}</span>${n ? `<b class="mk-count" aria-label="${n} marks">${n}</b>` : ''}</button>`
+      return `${head}<button type="button" class="mk-pick${p.id === state.current ? ' on' : ''}" data-mk="piece" data-id="${esc(p.id)}" aria-current="${p.id === state.current}"><span>${esc(p.title)}</span>${n ? `<b class="count yours mk-count" aria-label="${n} mark${n === 1 ? '' : 's'}">${n}</b>` : ''}</button>`
     }).join('')
-    : '<p class="mk-none">Nothing to review on this job yet.</p>'
-  // On a narrow screen the pieces are a strip: the one being read is brought into view.
+    : '<p class="none">Nothing to review on this job yet.</p>'
+  // In a narrower window the pieces are a strip: the one being read is brought into view.
   const on = sheet.querySelector('.mk-pick.on')
-  if (on && window.matchMedia('(max-width: 760px)').matches) on.scrollIntoView({ inline: 'center', block: 'nearest' })
+  if (on && window.matchMedia(STRIP).matches) on.scrollIntoView({ inline: 'center', block: 'nearest' })
 }
 
 function drawPiece() {
   const box = sheet.querySelector('.mk-piece')
   const p = state.pieces.find((x) => x.id === state.current)
-  if (!p) { box.innerHTML = '<p class="mk-none">Nothing here yet: once the bot has said or made something, it can be marked.</p>'; return }
+  if (!p) { box.innerHTML = '<p class="none">Nothing here yet. Once the bot has said or made something, it can be marked.</p>'; return }
   const mine = state.marks.filter((m) => m.pieceId === p.id)
   if (renderers[p.kind]) return renderers[p.kind].draw(box, p, mine, api)
   if (p.kind === 'picture') {
@@ -203,13 +217,12 @@ function drawAsk(rect = null) {
   if (!p) { ask.hidden = true; ask.innerHTML = ''; return }
   ask.innerHTML = `<p class="mk-ask-where">${ICON.pin}<span>Mark ${state.next}: ${esc(p.where)}</span></p>
     ${p.quote ? `<blockquote>${esc(p.quote.length > 220 ? `${p.quote.slice(0, 219)}…` : p.quote)}</blockquote>` : ''}
-    <label class="mk-label" for="mk-new">What should change here?</label>
-    <textarea id="mk-new" rows="3" placeholder="Say what is wrong and what you want instead"></textarea>
-    <div class="mk-acts"><button type="button" class="btn ghost" data-mk="ask-cancel">Cancel</button><button type="button" class="btn primary" data-mk="ask-add">Add mark</button></div>`
+    <label class="stack" for="mk-new">What should change here?<textarea id="mk-new" rows="3" placeholder="Say what is wrong and what you want instead"></textarea></label>
+    <div class="acts mk-acts"><button type="button" class="btn ghost" data-mk="ask-cancel">Cancel</button><button type="button" class="btn primary" data-mk="ask-add">Add mark</button></div>`
   ask.hidden = false
   const frame = sheet.querySelector('.mk-frame').getBoundingClientRect()
   if (rect && window.innerWidth > 760) {
-    const top = Math.min(frame.bottom - 230, Math.max(frame.top + 70, rect.bottom + 8))
+    const top = Math.min(frame.bottom - 250, Math.max(frame.top + 70, rect.bottom + 8))
     const left = Math.min(frame.right - 380, Math.max(frame.left + 12, rect.left))
     Object.assign(ask.style, { top: `${top - frame.top}px`, left: `${left - frame.left}px` })
   } else Object.assign(ask.style, { top: '', left: '' })
@@ -234,29 +247,30 @@ function addPending() {
   draw()
 }
 
+/** The marks made so far, each with its kind, its place and its comment; and under them, in a bar of its own, the send. */
 function drawTray() {
   const gate = state.gate
   const marks = state.marks
   const pieceTitle = (id) => state.pieces.find((p) => p.id === id)?.title || ''
   const items = marks.map((m) => `<li class="mk-mark" data-n="${m.n}">
-      <div class="mk-mark-head"><b class="mk-num">${m.n}</b><button type="button" class="mk-goto" data-mk="goto" data-n="${m.n}"><b>${esc(markWhere(m))}</b> · ${esc(pieceTitle(m.pieceId))}</button>
+      <div class="mk-mark-head"><b class="mk-num">${m.n}</b><span class="chip plain">${markKind(m)}</span><button type="button" class="mk-goto" data-mk="goto" data-n="${m.n}" title="Show this place"><b>${esc(markWhere(m))}</b> <span>${esc(pieceTitle(m.pieceId))}</span></button>
       <button type="button" class="btn icon ghost small" data-mk="drop" data-n="${m.n}" title="Remove this mark" aria-label="Remove mark ${m.n}">${ICON.close}</button></div>
       ${m.quote ? `<blockquote>${esc(m.quote.length > 160 ? `${m.quote.slice(0, 159)}…` : m.quote)}</blockquote>` : ''}
       <textarea rows="2" data-mk="comment" data-n="${m.n}" aria-label="Comment on mark ${m.n}">${esc(m.comment)}</textarea></li>`).join('')
   const backTo = gate?.before?.length > 1
-    ? `<label class="mk-label" for="mk-to">Send the work back to</label><select id="mk-to">${gate.before.map((s, i) => `<option value="${esc(s.id)}" ${i === gate.before.length - 1 ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>`
+    ? `<label class="stack" for="mk-to">Send the work back to<select id="mk-to">${gate.before.map((s, i) => `<option value="${esc(s.id)}" ${i === gate.before.length - 1 ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select></label>`
     : ''
-  sheet.querySelector('.mk-tray').innerHTML = `<h3>Your marks <span>${marks.length}</span></h3>
-    ${marks.length ? `<ol class="mk-marks">${items}</ol>` : '<p class="mk-none small">No marks yet. Select words, or tap a picture, to leave one.</p>'}
-    <label class="mk-label" for="mk-note">Anything else</label>
-    <textarea id="mk-note" rows="3" data-mk="note" placeholder="A word about the whole piece (optional)">${esc(state.note)}</textarea>
-    ${backTo}
-    <div class="mk-send">
-      <button type="button" class="btn primary" data-mk="send" data-verdict="back" ${marks.length || state.note.trim() ? '' : 'disabled'}>${gate ? 'Send back with marks' : `Send to ${esc(state.bot || 'the bot')}`}</button>
-      <button type="button" class="btn ghost" data-mk="send" data-verdict="approve">${gate ? 'Approve' : 'Approve and keep'}</button>
-      ${gate ? '' : `<button type="button" class="btn ghost" data-mk="hold" ${marks.length || state.note.trim() ? '' : 'disabled'} title="Keep it in the tray in Needs you, to send with your other answers">Hold in the tray</button>`}
+  const idle = marks.length || state.note.trim() ? '' : 'disabled'
+  sheet.querySelector('.mk-tray').innerHTML = `<h3>Your marks <span class="count">${marks.length}</span></h3>
+    ${marks.length ? `<ol class="mk-marks">${items}</ol>` : '<p class="none">No marks yet. Select words, or tap a picture, to leave one.</p>'}
+    <label class="stack" for="mk-note">Anything else<textarea id="mk-note" rows="3" data-mk="note" placeholder="A word about the whole piece (optional)">${esc(state.note)}</textarea></label>
+    ${backTo}`
+  sheet.querySelector('.mk-send-bar').innerHTML = `<div class="mk-send">
+      <button type="button" class="btn primary" data-mk="send" data-verdict="back" ${idle}>${gate ? 'Send back with marks' : `Send to ${esc(state.bot || 'the bot')}`}</button>
+      <button type="button" class="btn" data-mk="send" data-verdict="approve">${gate ? 'Approve' : 'Approve and keep'}</button>
+      ${gate ? '' : `<button type="button" class="btn ghost" data-mk="hold" ${idle} title="Keep it in the tray in Needs you, to send with your other answers">Hold in the tray</button>`}
     </div>
-    <p class="mk-foot">${marks.length ? `${marks.length} mark${marks.length === 1 ? '' : 's'} ${marks.length === 1 ? 'goes' : 'go'} as one message.` : ''} Ctrl+Enter sends.</p>`
+    <p class="mk-foot">${marks.length ? `${marks.length} mark${marks.length === 1 ? '' : 's'} ${marks.length === 1 ? 'goes' : 'go'} as one message. ` : ''}<kbd>Ctrl</kbd> <kbd>Enter</kbd> sends.</p>`
 }
 
 async function send(verdict) {
@@ -297,20 +311,12 @@ async function holdReview() {
   } catch (err) { toast(err.message, true) }
 }
 
-function toast(text, bad = false) {
-  const el = document.createElement('div')
-  el.className = `mk-toast${bad ? ' bad' : ''}`
-  el.setAttribute('role', 'status')
-  el.textContent = text
-  ;(document.querySelector('.hud.studio') || document.body).append(el)
-  setTimeout(() => el.remove(), 4200)
-}
-
 function onClick(e) {
   const el = e.target.closest('[data-mk]')
   if (!el) return
   const act = el.dataset.mk
   if (act === 'close') return close({ force: true })
+  if (!state) return
   if (act === 'piece') { state.current = el.dataset.id; state.pending = null; draw(); return }
   if (act === 'ask-cancel') { state.pending = null; window.getSelection()?.removeAllRanges(); drawPiece(); drawAsk(); return }
   if (act === 'ask-add') return addPending()
@@ -329,6 +335,7 @@ function onClick(e) {
 
 function onInput(e) {
   const el = e.target
+  if (!state) return
   if (el.dataset.mk === 'comment') {
     const m = state.marks.find((x) => x.n === Number(el.dataset.n))
     if (m) { m.comment = el.value; save() }
@@ -336,13 +343,15 @@ function onInput(e) {
   if (el.dataset.mk === 'note') {
     state.note = el.value
     save()
-    const b = sheet.querySelector('[data-mk="send"][data-verdict="back"]')
-    if (b) b.disabled = !(state.marks.length || state.note.trim())
+    for (const b of sheet.querySelectorAll('[data-mk="send"][data-verdict="back"], [data-mk="hold"]')) b.disabled = !(state.marks.length || state.note.trim())
   }
 }
 
 function onKey(e) {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return }
+  // The page under the sheet has keys of its own (R, A, H…): none of them fires while the sheet is open.
+  e.stopPropagation()
+  if (keepFocus(sheet, e)) return
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (state?.pending) addPending(); else if (state && (state.marks.length || state.note.trim())) send('back'); return }
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'mk-new') { e.preventDefault(); addPending() }
 }

@@ -894,7 +894,7 @@ const helperRow = (j) => ({
   // A check looks and reports: what its last run found, which is not a failure.
   check: Boolean(j.check), found: String(j.found || '').slice(0, 300),
 })
-const noticeRow = (n) => ({ at: Number(n?.at) || null, timer: String(n?.timer || ''), kind: ['switched-off', 'found'].includes(n?.kind) ? n.kind : 'first-failure', text: String(n?.text || '').slice(0, 600) })
+const noticeRow = (n) => ({ at: Number(n?.at) || null, timer: String(n?.timer || ''), kind: ['switched-off', 'healed', 'found'].includes(n?.kind) ? n.kind : 'first-failure', text: String(n?.text || '').slice(0, 600) })
 const helperView = (state) => ({
   available: true, state: state?.state === 'on' ? 'on' : 'off', why: String(state?.why || ''), jobs: (Array.isArray(state?.jobs) ? state.jobs : []).map(helperRow).filter((j) => j.name),
   notices: (Array.isArray(state?.notices) ? state.notices : []).slice(-10).map(noticeRow).filter((n) => n.timer),

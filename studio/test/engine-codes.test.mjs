@@ -101,7 +101,7 @@ test('the screens read the displayed code; the engine code stays in the text onl
 
 test('the owner\'s screens render the project code in the list, the detail and a card, with the engine code only small in the detail', async () => {
   const { jobList, jobPage } = await import('../server/lib/work.mjs')
-  const { jobsScreen, jobScreen } = await import('../src/ui/studio-work.js')
+  const { workRow, jobScreen } = await import('../src/ui/studio-work.js')
   const { jobLink } = await import('../src/ui/studio-crew.js')
   const s = await yard()
   await s.call('POST', `/api/issues/${s.mine.id}/interactions`, { kind: 'request_confirmation', title: 'Ship it?' })
@@ -111,9 +111,10 @@ test('the owner\'s screens render the project code in the list, the detail and a
   }
   const n = s.mine.identifier.split('-')[1]
   const list = await jobList({ pile: '', fetcher })
-  const html = jobsScreen({ filter: { pile: '', project: '', bot: '', q: '' }, data: list })
-  assert.ok(html.includes(`<b>QRY-${n}</b>`), 'the list row reads QRY')
-  assert.ok(html.includes(`<b>CREW-${s.loose.identifier.split('-')[1]}</b>`), 'a job with no project reads CREW')
+  // The list's rows are drawn from the same refs: a row reads QRY, never the engine's own code.
+  const html = list.jobs.map((j) => workRow({ ...j, stage: 'queued', pill: 'queued', note: '', steps: [], tab: 'next' })).join('')
+  assert.ok(html.includes(`<span class="ref">QRY-${n}</span>`), 'the list row reads QRY')
+  assert.ok(html.includes(`<span class="ref">CREW-${s.loose.identifier.split('-')[1]}</span>`), 'a job with no project reads CREW')
   assert.ok(!html.includes(s.mine.identifier), 'the list never shows the engine code')
   const detail = await jobPage(`QRY-${n}`, { fetcher, previews: os.tmpdir() })
   assert.equal(detail.ref, `QRY-${n}`)

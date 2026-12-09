@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { DESCRIBE } from '../src/ui/describe.js'
 import { describeControls, labelOf, tipFor } from '../src/ui/describe-controls.js'
-import { flowHtml, legendHtml } from '../src/ui/crew-map.js'
+import { flowHtml, layoutFlow, legendHtml } from '../src/ui/crew-map.js'
 
 const phone = fs.readFileSync(new URL('../../src/ui/describe.ts', import.meta.url), 'utf8')
 
@@ -76,16 +76,18 @@ const flow = {
     { id: 'lead', kind: 'bot', name: 'Lead', role: 'lead', roleName: 'Lead', model: 'Model', status: 'waiting', look: {}, under: 'owner', runsToday: 1, job: { stage: 'Checking', title: 'A job', ref: 'J-1' } },
     { id: 'script', kind: 'script', name: 'Timer', role: 'script', notices: 3 },
   ],
-  edges: [{ id: 'owner>lead:order', from: 'owner', to: 'lead', kind: 'order', count: 2, failed: 0, last: 1 }],
+  edges: [{ id: 'owner>lead:order', from: 'owner', to: 'lead', kind: 'order', count: 2, failed: 1, last: 1, lastFailed: true }],
   lanes: [],
 }
 
 test('the crew map says what its status words, counters and legend mean', () => {
-  const layout = { width: 900, height: 500, chartW: 700, laneW: 0, laneX: 0, laneTop: 0, laneH: 0, bandY: null, bandH: 0, box: new Map([['owner', { x: 0, y: 0, w: 268, h: 62 }], ['lead', { x: 0, y: 100, w: 236, h: 122 }], ['script', { x: 0, y: 300, w: 156, h: 36 }]]), lanes: [], lines: [] }
-  const html = flowHtml(flow, layout)
+  const html = flowHtml(flow, layoutFlow(flow, { width: 900 }))
   assert.ok(html.includes(`title="${DESCRIBE.botStatus.Waiting}"`))
   assert.ok(html.includes(`title="${DESCRIBE.status.Checking}"`))
   assert.ok(html.includes(`title="${DESCRIBE.map.owner}"`))
   assert.ok(html.includes(`title="${DESCRIBE.map.script}"`))
+  assert.ok(html.includes(`title="${DESCRIBE.map.failed}"`), 'the red mark on a card says what red means')
+  // The legend holds only what the picture shows: red when a line ended badly, and nothing about red when none did.
   assert.ok(legendHtml(flow).includes(`title="${DESCRIBE.map.failed}"`))
+  assert.ok(!legendHtml({ ...flow, edges: flow.edges.map((e) => ({ ...e, lastFailed: false })) }).includes(DESCRIBE.map.failed))
 })

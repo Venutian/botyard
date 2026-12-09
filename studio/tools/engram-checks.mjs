@@ -11,7 +11,7 @@
  *   - reduced motion: with prefers-reduced-motion the field does not turn and its signals are still;
  *   - no-preference: with motion allowed the field turns on its own again;
  *   - bokeh: depth of field is off by day, on by night while zoomed in, off again far out;
- *   - day contrast: every day area ink is at least 3:1 on the pale #b9c2ce window (also a unit test).
+ *   - day contrast: every day area ink is at least 3:1 on the day sheet it stands on (a unit test, not run here).
  */
 import path from 'node:path'
 import { findBrowser, openPage, settled, startBrowser, startDemo } from './shots.mjs'

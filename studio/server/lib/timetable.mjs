@@ -11,8 +11,13 @@
  *   - a timer that fails tells once, then stops: the first failure after a good run raises a notice,
  *     and after `offAfter` failures in a row (10 unless the job says, 0 for never) the timer is
  *     switched off with the last error as the reason, and one last notice is raised. Turning it on
- *     again starts the count over. A keeper is never switched off: its restarts wait longer each
+ *     again starts the count over. A timer switched off by its failures is not left off for good: it
+ *     is tried once an hour later, then after 2, 4 and at most 8 hours, and the first good try turns it
+ *     back on with a notice. (On 6 Dec 2026 the helper that lands passed work was switched off after a
+ *     slow night, its fix landed the next day, and it stayed off for three days with nothing landing.) A keeper is never switched off: its restarts wait longer each
  *     time, and it raises one notice when it keeps falling over.
+ *   - a run that stops because it was told to wait (a 429: one of the engine's guards, or a service's rate limit) is
+ *     not a failure: its time comes round again;
  *   - a timer marked `"check": true` is a script that looks and reports: exit code 1 means it ran
  *     and found something, which is not a failure. Its last line is kept as what it found, one
  *     notice is raised when a finding first appears, and it goes on running; it is never switched
@@ -48,6 +53,11 @@ const KEEPER_SETTLED_MS = 60_000
 const DEFAULT_LIMIT_MS = 10 * 60_000
 /** Failures in a row after which a timer is switched off, unless its entry says `offAfter`. */
 export const DEFAULT_OFF_AFTER = 10
+/** A timer switched off by its failures is tried again after this, doubling each time it fails, up to RETRY_MAX_MS. */
+export const RETRY_FIRST_MS = 60 * 60_000
+export const RETRY_MAX_MS = 8 * 60 * 60_000
+/** When a timer switched off by failures is next tried: an hour after, then 2, 4 and at most 8 hours after each failed try. */
+export const retryAt = (choice = {}) => (Number(choice.since) || 0) + Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.max(0, Number(choice.tries) || 0))
 /** Falls in a row, each within a minute of its start, after which a keeper raises its notice. */
 const KEEPER_NOTICE_FALLS = 3
 /** How many notices the state file keeps. */
@@ -245,7 +255,7 @@ function stillOurs(pid, mark) {
  * @param {object} [options.env]       what a job is told, on top of the service's own environment
  * @param {'on'|'off'|''} [options.force]  a state that overrides the saved one (for the service's own flag)
  * @param {string} [options.locked]  why nothing may run here (the sample yard): every helper is listed with its times and its last run, none is started, and no choice is changed
- * @param {(notice: { timer: string, kind: 'first-failure' | 'switched-off' | 'found', text: string }) => void} [options.onNotice]  told of each notice as it is raised
+ * @param {(notice: { timer: string, kind: 'first-failure' | 'switched-off' | 'healed' | 'found', text: string }) => void} [options.onNotice]  told of each notice as it is raised
  */
 export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = {}, env = {}, force = '', locked = '', now = Date.now, spawn = nodeSpawn, log = console.log, onNotice = null, tickMs = TICK_MS } = {}) {
   let jobs = []
@@ -297,6 +307,19 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     if (job.kind === 'keeper') {
       s.failing = ok ? 0 : s.quick
       if (s.quick === KEEPER_NOTICE_FALLS) raise(job, 'first-failure', `The helper ${job.name} keeps stopping: it stopped ${KEEPER_NOTICE_FALLS} times in a row within a minute of starting. It is started again, each time after a longer wait. Last: ${error}`)
+      return
+    }
+    const off = saved.jobs[job.name]
+    if (off?.on === false && off.by === 'failures') {
+      // A try of a timer its failures switched off: a good one turns it back on, a bad one waits longer.
+      if (ok) {
+        delete saved.jobs[job.name]
+        s.failing = 0
+        s.failingSince = null
+        raise(job, 'healed', `The helper ${job.name} works again after it was switched off, so it is back on.`)
+      } else {
+        saved.jobs[job.name] = { ...off, since: ended, tries: (Number(off.tries) || 0) + 1, why: error }
+      }
       return
     }
     if (ok) { s.failing = 0; s.failingSince = null; return }
@@ -434,6 +457,8 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
       if (s.stopping) return finish(job, s, true, '')
       if (job.kind === 'keeper') return finish(job, s, false, `It stopped${code ? ` with exit code ${code}` : signal ? ` on ${signal}` : ''}${lastLine(job)}`)
       if (code === 0) return finish(job, s, true, '')
+      // Told to wait (a 429: the engine's guards, or a service's rate limit) is not a broken helper: it runs again on its times.
+      if (job.kind === 'timer' && toldToWait(job)) return finish(job, s, true, '')
       // Exit code 1 is also how a script that crashed ends: a run that printed a crash's trace did not look, it broke.
       if (job.check && code === 1 && !crashed(job)) return finish(job, s, true, '', lastLine(job).replace(/^: /, '') || 'it printed nothing')
       finish(job, s, false, `${signal ? `Ended by ${signal}` : `Exit code ${code}`}${lastLine(job)}`)
@@ -450,6 +475,14 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     return line ? `: ${line.slice(0, 300)}` : ''
   }
 
+  /** Whether the run that just ended stopped on a 429: refused by a guard of the engine (too many jobs, the work mix, a
+   *  repeat) or a service's rate limit. Its time comes round again; counting it as a failure switched helpers off. */
+  function toldToWait(job) {
+    const text = tail(logFile(job), 16_384)
+    const run = text.slice(text.lastIndexOf(' started\n') + 1)
+    return /HTTP Error 429\b|\b429\b[^\n]*(Runaway|Mix|Repeat) guard|(Runaway|Mix|Repeat) guard:/.test(run)
+  }
+
   /** Whether the run that just ended printed the trace of a crash (Python's, or Node's). */
   function crashed(job) {
     const text = tail(logFile(job), 16_384)
@@ -464,8 +497,10 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
       const s = live.get(job.name)
       if (s.foreign && !stillOurs(s.pid, '')) finish(job, s, true, '')
       if (s.running) continue
-      if (state !== 'on' || !isOn(job)) continue
-      if (s.nextAt === null || now() < s.nextAt) continue
+      if (state !== 'on') continue
+      const choice = saved.jobs[job.name]
+      const retry = job.kind === 'timer' && choice?.on === false && choice.by === 'failures'
+      if (retry ? now() < retryAt(choice) : !isOn(job) || s.nextAt === null || now() < s.nextAt) continue
       const why = run(job, s)
       // Not ready (a script that is not there): look again later without filling the log.
       if (why && !s.running) s.nextAt = now() + Math.max(tickMs, 60_000)

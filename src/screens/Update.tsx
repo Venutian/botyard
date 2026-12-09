@@ -13,7 +13,7 @@ import { APP_VERSION } from '../door';
 import { BotBadge } from '../mascot/BotBadge';
 import { portraitOf } from '../mascot/look';
 import { useLook } from '../theme/prefs';
-import { Button, Title, Txt } from '../ui/kit';
+import { Button, cardOf, Title, Txt } from '../ui/kit';
 import { Apk, newerApk } from '../update';
 
 const HOST = portraitOf({ name: 'Lead', role: 'lead' });
@@ -99,7 +99,7 @@ export function UpdateOffer() {
   const [later, setLater] = useState('');
   if (!s.apk || later === s.apk.version) return null;
   return (
-    <View style={[styles.offer, { backgroundColor: t.card, borderRadius: t.r.button }]}>
+    <View style={[cardOf(t), styles.offer]}>
       <Txt size={14} weight={600}>A newer Botyard app is out ({s.apk.version})</Txt>
       <Txt size={13} color={t.ink2}>Android asks you to confirm the install. Your pairing is kept.</Txt>
       {s.problem ? <Txt size={13} color={t.bad} accessibilityLiveRegion="polite">{s.problem}</Txt> : null}
@@ -132,10 +132,10 @@ export function UpdateScreen({ onAgain }: { onAgain: () => void }) {
   return (
     <View style={[styles.page, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 32 }]}>
       <View style={styles.hero}>
-        <BotBadge who={HOST} size={132} state="waiting" />
+        <BotBadge who={HOST} size={96} state="waiting" />
       </View>
       <Title>Update the app</Title>
-      <Txt color={t.ink2}>This app (version {APP_VERSION}) is too old for the Botyard on your PC. Install the newest app, then open it again. Your pairing is kept.</Txt>
+      <Txt size={14} color={t.ink2}>This app (version {APP_VERSION}) is too old for the Botyard on your PC. Install the newest app, then open it again. Your pairing is kept.</Txt>
       {s.problem ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">{s.problem}</Txt> : null}
       {s.apk ? <Button label={label(s)} disabled={s.busy} onPress={install} /> : null}
       <Button label="Open the release page" kind={s.apk ? 'quiet' : 'primary'} onPress={() => { Linking.openURL(APP_PAGE).catch(() => undefined); }} />

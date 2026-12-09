@@ -1,6 +1,7 @@
 /**
  * The review sheet's own reckoning, apart from the page so the tests can read it: numbered lines, a
- * selection's place, a box from a drag, and what the engine is sent.
+ * selection's place, a box from a drag, and what the engine is sent. Also what the review sheet, the
+ * answer sheet and the kept record share as dialogs: Tab kept inside, a passing note, the waiting shape.
  */
 export const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
@@ -55,6 +56,49 @@ export function markWhere(m) {
   const lines = m.lineEnd && m.lineEnd !== m.line ? `lines ${m.line}–${m.lineEnd}` : `line ${m.line}`
   return m.file ? `${m.file}, ${lines}` : lines
 }
+
+/** What kind of place a mark is on, in a word, for the chip beside it. */
+export function markKind(m) {
+  if (m.kind === 'picture') return 'Picture'
+  if (m.kind === 'page') return 'Page'
+  return m.file ? 'Change' : 'Text'
+}
+
+const CAN_FOCUS = 'a[href], button, input, textarea, select, summary, [tabindex]:not([tabindex="-1"])'
+/**
+ * Keep Tab inside a dialog while it is open: from its last control round to its first, and back.
+ * @returns {boolean} whether the key was taken
+ */
+export function keepFocus(root, e, doc = document) {
+  if (e.key !== 'Tab') return false
+  const all = [...root.querySelectorAll(CAN_FOCUS)].filter((el) => !el.disabled && el.getClientRects().length)
+  const at = doc.activeElement
+  const edge = e.shiftKey ? all[0] : all.at(-1)
+  if (all.length && at !== edge && root.contains(at)) return false
+  e.preventDefault()
+  ;(e.shiftKey ? all.at(-1) : all[0])?.focus()
+  return true
+}
+
+/** A passing note, on the page's own toasts when the page is there. */
+export function toast(text, bad = false) {
+  if (window.botyard?.shell?.toast) return void window.botyard.shell.toast(text, bad ? 'err' : '')
+  const el = document.createElement('div')
+  el.className = `toast${bad ? ' err' : ''}`
+  el.setAttribute('role', 'status')
+  el.textContent = text
+  ;(document.querySelector('.hud .toasts') || document.body).append(el)
+  setTimeout(() => el.remove(), bad ? 6000 : 4200)
+}
+
+/** What went wrong as a sentence with its full stop, so the next sentence (what to try) can follow it. */
+export const sentence = (text) => { const said = String(text || 'no answer').trim(); return /[.!?]$/.test(said) ? said : `${said}.` }
+
+/** The shape of something still being read, as the sheets draw it. */
+export const WAIT = '<div class="skeleton" role="status" aria-label="Reading"><i></i><i></i><i></i><b></b><i></i><i></i></div>'
+
+/** The cross every dialog's close button wears. */
+export const CLOSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 
 /** What the engine is sent: each mark with its own piece. */
 export function payloadOf(state, verdict, gateTo) {

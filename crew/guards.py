@@ -26,7 +26,8 @@ RETRY_WAITS = (20, 60, 180)
 
 # A provider message that is the network or the provider's burst limit, gone in a minute or two.
 TRANSIENT = ('too many requests', '429', 'tls handshake', 'eproto', 'econnreset', 'etimedout', 'econnrefused',
-             'socket hang up', 'network error', 'fetch failed', 'overloaded', 'temporarily unavailable', 'rate limit')
+             'socket hang up', 'network error', 'fetch failed', 'overloaded', 'temporarily unavailable', 'rate limit',
+             'sse read timed out', 'stream read timed out', 'read timed out')
 # ...unless it is a daily cap or a model that is gone: those never clear by waiting.
 NOT_TRANSIENT = ('per-day', 'per day', 'daily limit', 'not available in your region', 'model is unavailable',
                  'model not found', 'unknown model', 'no endpoints found', 'not a valid model', 'model does not exist')

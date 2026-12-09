@@ -5,7 +5,7 @@
  * the lines and the chapter, and goes with the review's other marks.
  */
 import { addPieceKind } from './marks.js'
-import { esc, selectionIn } from './marks-core.js'
+import { WAIT, esc, selectionIn, sentence } from './marks-core.js'
 
 const read = new Map()
 
@@ -41,7 +41,7 @@ function chapterHtml(c, startRow, marked) {
       const pins = marked.get(`${f.path}:${r.at}`) || []
       return `<div class="mk-line ${r.kind}${pins.length ? ' marked' : ''}" data-n="${n}" data-at="${r.at}" data-file="${esc(f.path)}" data-ch="${esc(c.id)}"><span class="mk-text">${esc(r.text) || '&#8203;'}</span>${pins.length ? `<span class="mk-pins">${pins.map((p) => `<b>${p}</b>`).join('')}</span>` : ''}</div>`
     }).join('')
-    return `<details class="mk-file" open><summary><b>${esc(f.path)}</b> <span class="add">+${f.added}</span> <span class="del">−${f.removed}</span></summary>${f.binary ? '<p class="mk-none small">A binary file: not shown.</p>' : `<div class="mk-diff">${body}</div>`}</details>`
+    return `<details class="mk-file" open><summary><b>${esc(f.path)}</b><span class="nums"><span class="add" aria-label="${f.added} added">+${f.added}</span> <span class="del" aria-label="${f.removed} removed">−${f.removed}</span></span></summary>${f.binary ? '<p class="hint">A binary file: not shown.</p>' : `<div class="mk-diff">${body}</div>`}</details>`
   }).join('')
   return { html: `<section class="mk-chapter ${esc(c.kind)}"><h3>${esc(c.title)}</h3><p class="mk-overview ${c.by === 'model' ? 'model' : ''}">${esc(c.overview).replace(/\n/g, '<br>')}</p>${files}</section>`, rows: n }
 }
@@ -55,19 +55,19 @@ addPieceKind('change', {
       let row = 0
       const parts = data.chapters.map((c) => { const out = chapterHtml(c, row, marked); row = out.rows; return out.html })
       const asked = data.chapters.some((c) => c.by === 'model')
-      box.innerHTML = `<p class="mk-hint">Read it in chapters, the heart first. Select lines to mark them; each mark says the file, the lines and the chapter.
+      box.innerHTML = `<p class="mk-hint still">Read it in chapters, the heart first. Select lines to mark them; each mark says the file, the lines and the chapter.
         ${asked ? '' : '<button type="button" class="link" data-plain>Overviews in plain words</button>'}</p>
-        <p class="mk-branch"><code>${esc(data.branch)}</code> against <code>${esc(data.base)}</code>${data.commits?.length ? ` · ${data.commits.length} commit${data.commits.length === 1 ? '' : 's'}: ${esc(data.commits.slice(0, 3).map((c) => c.subject).join('; '))}` : ''}</p>
-        <nav class="mk-toc">${data.chapters.map((c, i) => `<a href="#" data-ch="${i}">${esc(c.title)} <span>${c.files.length}</span></a>`).join('')}</nav>
-        <div class="mk-text-body mk-change">${parts.join('')}</div>
-        ${data.cut ? '<p class="mk-none small">Some of this was too long to show here: read the rest in the job\'s folder.</p>' : ''}`
+        <p class="mk-branch"><code>${esc(data.branch)}</code> against <code>${esc(data.base)}</code>${data.commits?.length ? `, ${data.commits.length} commit${data.commits.length === 1 ? '' : 's'}: ${esc(data.commits.slice(0, 3).map((c) => c.subject).join('; '))}` : ''}</p>
+        ${data.chapters.length ? `<nav class="mk-toc pills" aria-label="Chapters">${data.chapters.map((c, i) => `<button type="button" class="pill" data-ch="${i}">${esc(c.title)} <b>${c.files.length}</b></button>`).join('')}</nav>` : ''}
+        ${data.chapters.length ? `<div class="mk-text-body mk-change">${parts.join('')}</div>` : '<p class="none">This branch changes nothing yet.</p><div class="mk-text-body mk-change" hidden></div>'}
+        ${data.cut ? '<p class="hint">Some of this was too long to show here. Read the rest in the job\'s folder.</p>' : ''}`
       box.querySelector('[data-plain]')?.addEventListener('click', async (e) => {
         e.target.textContent = 'Asking a small model…'
         e.target.disabled = true
         try { read.set(job, await call(`/api/studio/marks/change?job=${encodeURIComponent(job)}&overview=1`)) } catch { /* the script's words stay */ }
         if (api.state?.current === piece.id) paint(read.get(job))
       })
-      box.querySelectorAll('.mk-toc a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); box.querySelectorAll('.mk-chapter')[Number(a.dataset.ch)]?.scrollIntoView({ block: 'start' }) }))
+      box.querySelectorAll('.mk-toc [data-ch]').forEach((a) => a.addEventListener('click', () => box.querySelectorAll('.mk-chapter')[Number(a.dataset.ch)]?.scrollIntoView({ block: 'start' })))
       const body = box.querySelector('.mk-change')
       const offer = () => {
         const found = selectionIn(body)
@@ -85,12 +85,12 @@ addPieceKind('change', {
       body.addEventListener('touchend', () => setTimeout(offer, 350))
     }
     if (read.has(job)) return paint(read.get(job))
-    box.innerHTML = '<p class="mk-none">Reading the change…</p>'
+    box.innerHTML = WAIT
     try {
       read.set(job, await call(`/api/studio/marks/change?job=${encodeURIComponent(job)}`))
       if (api.state?.current === piece.id) paint(read.get(job))
     } catch (err) {
-      box.innerHTML = `<p class="mk-none">${esc(err.message)}</p>`
+      if (api.state?.current === piece.id) box.innerHTML = `<p class="none err">The change could not be read: ${esc(sentence(err.message))} Pick it again on the left to try once more.</p>`
     }
   },
 })

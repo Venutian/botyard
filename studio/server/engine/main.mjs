@@ -10,6 +10,8 @@
  * given), Botyard's home folder (the store, the run logs, the runs' folders; `~/.botyard` unless
  * given), and runs "off" to answer calls but start nothing.
  */
+import { useMixFile } from './guard.mjs'
+import { mixFile } from '../lib/work-mix.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -56,6 +58,8 @@ const MAX_BODY = 12 * 1024 * 1024
 export async function startEngine({ dataDir, port = null, runs = true, tracks = runs, log = console.log, apiUrl = '', tickMs = TICK_MS, keysDir = '', keyMode = modeFromEnv() } = {}) {
   if (!dataDir) throw new Error('The engine needs its data folder')
   const dir = path.resolve(dataDir)
+  // The yard's limits on the crew's own upkeep and on repeated work (lib/work-mix.mjs), read by the job guard.
+  useMixFile(mixFile())
   const store = openStore(storeFile(dir))
   const made = ensureStudio(store)
   const converted = convertBookedRuns(store)
