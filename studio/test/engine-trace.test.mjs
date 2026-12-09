@@ -265,6 +265,31 @@ test('the Trace view gives the phone\'s blocks: a run\'s timeline, a trip\'s ste
   assert.deepEqual(week.blocks.at(-1).items[0].open, { run: 'r1' })
   assert.match(valid(weekBlocks(weekRollup(store, 'co', { now: T0, back: 3 }))).blocks[1].text, /No bot run/)
 
+  // The page draws the same blocks on its own parts: figures, tables with bars, and a timeline of slim bars.
+  const page = await import('../src/ui/trace-view.js')
+  for (const ms of [950, 4200, 61_000, 190_000, 3_600_000, 7_500_000]) {
+    assert.equal(page.took(ms), took(ms), 'the page says a time as the server does')
+    assert.equal(took(page.msOf(took(ms))), took(ms), 'and reads the server\'s words back')
+  }
+  assert.ok(Number.isNaN(page.msOf('still going')) && Number.isNaN(page.msOf('12')) && Number.isNaN(page.msOf('')))
+  assert.deepEqual([page.usdOf('$0'), page.usdOf('$1.24'), page.usdOf('<$0.01')], [0, 1.24, 0.005])
+  const runPage = page.traceHtml(run)
+  assert.match(runPage, /<div class="tiles"><div class="tile"><span>Time<\/span><b>21 s<\/b>/)
+  assert.equal((runPage.match(/class="lane-bar/g) || []).length, timeline.items.length, 'every call is a bar on the timeline')
+  assert.match(runPage, /<div class="lane failed">[\s\S]*?Read[\s\S]*?, failed/, 'a failed call says so in words, not by colour alone')
+  assert.match(runPage, /Model call<\/li>.*Tool call<\/li>.*Failed<\/li>/, 'the timeline has a legend')
+  assert.match(runPage, /<button type="button" class="trace-row " data-trace-open="\{&quot;trip&quot;/, 'a row that opens something is a button')
+  const tripPage = page.traceHtml(trip, { head: false })
+  assert.doesNotMatch(tripPage, /<h3>Trip/)
+  assert.match(tripPage, /<code class="trace-id">build<\/code> <span class="dim">bot<\/span>/, 'a step\'s id is in the mono face, its kind beside it')
+  assert.match(tripPage, /<button type="button" class="trace-row under" data-trace-open="\{&quot;run&quot;:&quot;r1&quot;/)
+  const weekPage = page.traceHtml(week, { head: false })
+  assert.match(weekPage, /<div class="seg trace-seg"[^>]*><button type="button" aria-pressed="true" data-trace-open="\{&quot;back&quot;:&quot;0&quot;\}">This week/)
+  assert.match(weekPage, /<h3>By bot<\/h3><div class="grid-wrap"><table class="grid trace-table"><thead><tr><th>Bot<\/th><th class="n">Cost<\/th><th class="n">Time<\/th><th>Runs<\/th>/, 'cost by bot and time by bot are one table')
+  assert.match(weekPage, /<h3>By step<\/h3>[\s\S]*<span class="bar-track"><span class="bar-fill/)
+  assert.doesNotMatch(runPage + tripPage + weekPage, /vb-/, 'every block is drawn on the page\'s own parts')
+  assert.match(page.traceHtml(weekBlocks(weekRollup(store, 'co', { now: T0, back: 3 })), { head: false }), /<p class="none">No bot run was traced in this week\.<\/p>/)
+
   // The view asks the engine: a run, a trip, else the week of the studio.
   const asked = []
   const fetcher = async (url) => { asked.push(String(url)); const at = new URL(url); const out = answer(store, { url: at.pathname + at.search }, { dataDir, actor: OWNER }); return { ok: true, status: 200, json: async () => out.body, text: async () => JSON.stringify(out.body) } }

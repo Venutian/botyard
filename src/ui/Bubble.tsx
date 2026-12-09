@@ -4,7 +4,7 @@ import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { ChatMessage, SYSTEM } from '../api';
 import { BotBadge } from '../mascot/BotBadge';
 import { Portrait } from '../mascot/look';
-import { alpha, inkOn, mix, shiftHue } from '../theme/color';
+import { inkOn, mix, shiftHue } from '../theme/color';
 import { Prefs, Theme, useLook } from '../theme/prefs';
 import { Markdown } from './Markdown';
 import { clock } from './time';
@@ -91,15 +91,15 @@ function BubbleView({ message, first, last, bot, fresh, named }: Props) {
   // middle, under the script's name, so it is neither read as the bot's words nor as the owner's.
   if (message.note) {
     return (
-      <View style={[styles.scriptNote, { borderColor: t.line }]}>
-        <Txt size={11} weight={700} color={t.ink3}>{`${message.from}${message.at ? `  ${clock(message.at)}` : ''}`}</Txt>
+      <View style={[styles.scriptNote, { borderColor: t.lineStrong }]}>
+        <Txt size={12} weight={600} color={t.ink3}>{`${message.from}${message.at ? `  ${clock(message.at)}` : ''}`}</Txt>
         <Markdown text={message.text} ink={t.ink2} size={13} />
       </View>
     );
   }
 
   const space = SPACING[p.spacing];
-  const size = Math.round(16 * p.textScale);
+  const size = Math.round(15 * p.textScale);
   const mine = message.mine;
   const fill = mine ? mineFill(p, t, bot.colour) : botFill(p, t, bot.colour);
   const ink = fill?.ink ?? t.ink;
@@ -112,7 +112,8 @@ function BubbleView({ message, first, last, bot, fresh, named }: Props) {
     borderBottomLeftRadius: !mine && tuck ? 5 : radius,
     borderBottomRightRadius: mine && tuck ? 5 : radius,
   };
-  const outlined = t.outline && fill ? { borderColor: t.ink, borderWidth: 2 } : null;
+  // A bot's message on a card's ground keeps a card's hairline edge; the hook cannot carry one.
+  const edged = fill && !mine && p.botFill === 'card' && !hook ? { borderColor: t.line, borderWidth: 1 } : null;
   const time = p.showTimes && last && message.at ? clock(message.at) : '';
 
   return (
@@ -122,12 +123,12 @@ function BubbleView({ message, first, last, bot, fresh, named }: Props) {
         { transformOrigin: mine ? 'right bottom' : 'left bottom' },
       ]}
     >
-      {named && first && !mine ? <Txt size={12} weight={700} color={bot.colour} style={styles.named}>{bot.name}</Txt> : null}
+      {named && first && !mine ? <Txt size={12} weight={600} color={t.ink2} style={styles.named}>{bot.name}</Txt> : null}
       <View style={[styles.line, mine && styles.lineMine]}>
         {!mine ? <View style={styles.avatar}>{last ? <BotBadge who={bot} size={AVATAR} /> : null}</View> : null}
         <View style={[styles.bubbleWrap, !mine && styles.bubbleWrapBot]}>
           {hook && fill ? <Tail color={fill.color} left={!mine} /> : null}
-          <View style={[shape, styles.bubble, fill ? { backgroundColor: fill.color } : null, outlined, { paddingHorizontal: fill ? space.x : 2, paddingVertical: fill ? space.y : 2 }]}>
+          <View style={[shape, styles.bubble, fill ? { backgroundColor: fill.color } : null, edged, { paddingHorizontal: fill ? space.x : 2, paddingVertical: fill ? space.y : 2 }]}>
             {fill ? <BubbleFill fill={fill} id={`b${message.id}`} /> : null}
             {mine ? <Text selectable style={[textStyle(size, ink), font(400)]}>{message.text}</Text> : <Markdown text={message.text} ink={ink} size={size} />}
           </View>
@@ -160,7 +161,7 @@ export function TypingBubble({ bot }: { bot: Portrait }) {
   return (
     <View style={[styles.line, styles.typing]}>
       <View style={styles.avatar}><BotBadge who={bot} size={AVATAR} state="working" /></View>
-      <View style={[styles.typingBubble, { backgroundColor: alpha(bot.colour, t.dark ? 0.2 : 0.14) }]}>
+      <View style={[styles.typingBubble, { backgroundColor: t.card, borderColor: t.line }]}>
         <Dot color={bot.colour} delay={0} />
         <Dot color={bot.colour} delay={140} />
         <Dot color={bot.colour} delay={280} />
@@ -185,9 +186,9 @@ const styles = StyleSheet.create({
   timeMine: { marginRight: 4, textAlign: 'right' },
   timeBot: { marginLeft: AVATAR + 10 },
   system: { alignItems: 'center', marginVertical: 8, paddingHorizontal: 24 },
-  scriptNote: { borderRadius: 12, borderStyle: 'dashed', borderWidth: 1, gap: 4, marginHorizontal: 18, marginVertical: 8, paddingHorizontal: 12, paddingVertical: 9 },
+  scriptNote: { borderRadius: 8, borderStyle: 'dashed', borderWidth: 1, gap: 4, marginHorizontal: 18, marginVertical: 8, paddingHorizontal: 12, paddingVertical: 9 },
   systemText: { textAlign: 'center' },
   typing: { marginTop: 12 },
-  typingBubble: { alignItems: 'center', borderRadius: 18, flexDirection: 'row', gap: 5, height: 36, paddingHorizontal: 14 },
+  typingBubble: { alignItems: 'center', borderRadius: 12, borderWidth: 1, flexDirection: 'row', gap: 5, height: 36, paddingHorizontal: 14 },
   dot: { borderRadius: 4, height: 8, width: 8 },
 });

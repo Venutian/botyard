@@ -1,0 +1,30 @@
+/*
+ * Settings: the limits the crew stops at, the projects on the shelf, pausing a bot, the phones and
+ * computers that hold a key, pushes to the phone, and the company.
+ */
+.sheet-body form.settings-limits { margin-bottom: var(--s-2); }
+.sheet-body .set-card { padding: 0 var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); margin-bottom: var(--s-3); }
+.sheet-body .set-card > label { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: 52px; border-top: 1px solid var(--line); font-size: var(--t-body); }
+.sheet-body .set-card > label:first-child { border-top: 0; }
+.sheet-body .set-card > label.check { justify-content: flex-start; }
+.sheet-body .set-card .num { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); font-size: var(--t-small); white-space: nowrap; }
+.sheet-body .set-card .num input { width: 88px; text-align: right; font-variant-numeric: tabular-nums; }
+.sheet-body form.settings-limits > .acts { justify-content: flex-end; margin-bottom: var(--s-2); }
+
+/* A row in a short list: a name, what is said of it, and one thing to do. */
+.sheet-body .crew-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'face name act' 'face said act'; column-gap: var(--s-3); row-gap: 1px; align-items: center; padding: var(--s-2) 0; border-top: 1px solid var(--line); }
+.sheet-body .crew-row:first-child, .sheet-body .hint + .crew-row { border-top: 0; }
+.sheet-body .crew-row .face { grid-area: face; width: 32px; height: 32px; }
+.sheet-body .crew-row:is(.project, .plain) { grid-template-areas: 'name act' 'said act'; grid-template-columns: minmax(0, 1fr) auto; }
+.sheet-body .crew-row .name { grid-area: name; font-weight: 600; font-size: var(--t-body); }
+.sheet-body .crew-row .said { grid-area: said; color: var(--muted); font-size: var(--t-small); }
+.sheet-body .crew-row .btn { grid-area: act; }
+.sheet-body .crew-row.paused .name { color: var(--muted); }
+.sheet-body details.flags { margin-top: var(--s-3); }
+.sheet-body details.flags > summary { color: var(--muted); font-size: var(--t-small); }
+.sheet-body details.flags .hint { margin-top: var(--s-2); }
+
+/* ── a new job ───────────────────────────────────────────────────────────────────── */
+.sheet-body form.newjob .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+.sheet-body form.newjob > .acts { justify-content: flex-end; }
+@container sheet (max-width: 420px) { .sheet-body form.newjob .pair { grid-template-columns: 1fr; } }

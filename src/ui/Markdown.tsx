@@ -100,7 +100,7 @@ function Charted({ chart, grid, size, ink }: { chart: TableChart; grid: ReactNod
         <View key={n} accessible accessibilityLabel={`${item.label}: ${item.shown}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text numberOfLines={1} style={[small, { width: '34%' }]}>{item.label}</Text>
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <View style={{ backgroundColor: t.accent, borderRadius: 4, height: size * 0.8, width: `${Math.max(2, (item.value / most) * 78)}%` }} />
+            <View style={{ backgroundColor: t.accent, borderRadius: 3, height: size * 0.6, width: `${Math.max(2, (item.value / most) * 78)}%` }} />
             <Text style={small}>{item.shown}</Text>
           </View>
         </View>
@@ -124,7 +124,7 @@ export function Markdown({ text, ink, size }: { text: string; ink: string; size:
         return <Text key={index} selectable style={[body, font(700), { fontSize: size + 1 }]}><Inline text={block.text} ink={ink} size={size} /></Text>;
       case 'code':
         return (
-          <ScrollView key={index} horizontal showsHorizontalScrollIndicator={false} style={{ backgroundColor: t.control, borderRadius: 10 }}>
+          <ScrollView key={index} horizontal showsHorizontalScrollIndicator={false} style={{ backgroundColor: t.control, borderRadius: 8 }}>
             <Text selectable style={{ color: ink, fontFamily: 'monospace', fontSize: size * 0.82, lineHeight: size * 1.25, padding: 10 }}>{block.text}</Text>
           </ScrollView>
         );
@@ -151,7 +151,7 @@ export function Markdown({ text, ink, size }: { text: string; ink: string; size:
         });
         const grid = (
           <ScrollView key={index} horizontal showsHorizontalScrollIndicator={false}>
-            <View style={{ borderColor: t.line, borderRadius: 10, borderWidth: 1, overflow: 'hidden' }}>
+            <View style={{ borderColor: t.line, borderRadius: 8, borderWidth: 1, overflow: 'hidden' }}>
               {block.rows.map((row, r) => (
                 <View key={r} style={{ backgroundColor: r === 0 ? t.control : 'transparent', borderTopColor: t.line, borderTopWidth: r ? 1 : 0, flexDirection: 'row' }}>
                   {Array.from({ length: columns }, (_, c) => (

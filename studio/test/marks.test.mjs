@@ -228,6 +228,25 @@ test('the sheet\'s reckoning: numbered lines, a box from a drag, a tap as a poin
   assert.deepEqual(payloadOf({ ...state, gate: { tripId: 't' } }, 'back', 'draft').gate, { tripId: 't', to: 'draft' })
 })
 
+test('what the dialogs share: a mark\'s kind in a word, an error as a sentence, and Tab kept inside while one is open', async () => {
+  const { keepFocus, markKind, sentence } = await import('../src/ui/marks-core.js')
+  assert.deepEqual([{ kind: 'text' }, { kind: 'text', file: 'src/lamp.js' }, { kind: 'picture' }, { kind: 'page' }].map(markKind), ['Text', 'Change', 'Picture', 'Page'])
+  assert.deepEqual([sentence('Job not found'), sentence('It is gone.'), sentence('')], ['Job not found.', 'It is gone.', 'no answer.'])
+  // A dialog with three controls, one of them hidden: Tab goes round the two that can be seen.
+  const focused = []
+  const control = (name, shown = true) => ({ name, disabled: false, getClientRects: () => (shown ? [{}] : []), focus() { focused.push(name) } })
+  const [first, hidden, last] = [control('close'), control('previous', false), control('send')]
+  const root = { querySelectorAll: () => [first, hidden, last], contains: (el) => [first, hidden, last].includes(el) }
+  const key = (shiftKey = false) => ({ key: 'Tab', shiftKey, prevented: false, preventDefault() { this.prevented = true } })
+  const tab = (at, shift) => { const e = key(shift); return [keepFocus(root, e, { activeElement: at }), e.prevented] }
+  assert.deepEqual(tab(last, false), [true, true], 'from the last control, Tab goes to the first')
+  assert.deepEqual(tab(first, true), [true, true], 'from the first, Shift+Tab goes to the last')
+  assert.deepEqual(tab(first, false), [false, false], 'in between, the browser moves the focus itself')
+  assert.deepEqual(tab({ name: 'the page behind' }, false), [true, true], 'a focus that got out is brought back in')
+  assert.deepEqual(focused, ['close', 'send', 'close'])
+  assert.equal(keepFocus(root, { key: 'Enter' }, { activeElement: last }), false)
+})
+
 test('the bot\'s next run is shown the marks: the review in its news, the cut copy beside it as a picture to open', async () => {
   const { wakePrompt } = await import('../server/engine/prompt.mjs')
   const { filesForRun } = await import('../server/engine/runner.mjs')

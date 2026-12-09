@@ -160,7 +160,7 @@ function story(bot, project) {
     // Being ruled on by the lead right now.
     { key: 'search', project: project.shop, title: 'Search: find a product by any word in its name', by: bot.rook, status: 'done', made: 9 * 60, started: 8 * 60 + 30, ended: 6 * 60 + 40,
       body: 'The search box finds a product by any word in its name or its code, and forgives one wrong letter.\n\nDone when: "anchr chain" finds the anchor chain.',
-      said: [[bot.rook, 6 * 60 + 40, 'Built on `shop-search`. Words are matched in any order; one wrong letter is forgiven for words of five letters or more. 22 tests, all pass. The search is a plain index in the shop\'s own database: no new service to run.\n\nOUTCOME: MET']],
+      said: [[bot.rook, 6 * 60 + 40, 'Summary: Search now finds a product by any word in its name, in any order, and forgives one wrong letter. It is built and waits for its final check.\n\nBuilt on `shop-search`. Words are matched in any order; one wrong letter is forgiven for words of five letters or more. 22 tests, all pass. The search is a plain index in the shop\'s own database: no new service to run.\n\nOUTCOME: MET']],
       runs: [{ by: bot.rook, at: 8 * 60 + 30, took: 106 * 60, tokens: [505_000, 44_000, 3_300_000], ok: true }] },
     { check: 'search', project: project.shop, by: bot.sable, status: 'done', made: 6 * 60 + 40, started: 6 * 60 + 35, ended: 5 * 60 + 55,
       said: [[bot.sable, 5 * 60 + 55, '## OUTCOME: PASS\n\n"anchr chain", "chain anchor" and the product code all find it. A search of one letter answers in 40 ms with 2,000 products.']],

@@ -14,9 +14,10 @@ The code is in the folder above this one (`App.tsx`, `app.json`) and in this fol
 - `api.ts`, `connection.ts`: every call to the door, and the ways to reach it
 - `pairLink.ts`, `sign.ts`, `door.ts`: reading a pairing link, signing a request on a way that is not HTTPS, and what every request carries
 - `read.ts`, `ownView.ts`: reading the door's answers so that a newer door cannot break the app
+- `runFeed.ts`, `workList.ts`: the words for a run's steps and for the list of work (its tabs, a row's state), the same as the PC page says them
 - `screens/`: one file per screen
-- `ui/`, `theme/`, `mascot/`: the shared parts, the Plates look by day and night, and each bot's badge, drawn from its role and look
-- `preview.ts`: made-up sample data, used only by the web preview
+- `ui/`, `theme/`, `mascot/`: the shared parts, the look by day and night (the web page's design tokens, see `studio/docs/design.md`), and each bot's badge, drawn from its role and look
+- `preview.ts`: made-up sample data, used only by the web preview (add `?old` to its address to see the app against an older door, `?pair` for the pairing screen)
 
 ## Run it
 

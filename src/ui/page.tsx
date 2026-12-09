@@ -3,9 +3,9 @@ import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { alpha } from '../theme/color';
-import { useLook } from '../theme/prefs';
+import { Theme, useLook } from '../theme/prefs';
 import { Icon } from './Icon';
-import { Button, GlassButton, styles as kit, Title, Txt } from './kit';
+import { Button, GlassButton, Sign, styles as kit, Txt } from './kit';
 
 /**
  * Loads once, again every `every` ms while the app is in front (0: only when asked), and keeps the
@@ -63,17 +63,28 @@ export function Page({ title, note, onBack, onRefresh, error, loading, right, ch
       contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 28 }]}
       refreshControl={refresh ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.accent} colors={[t.accent]} progressBackgroundColor={t.card} /> : undefined}
     >
-      <View style={styles.head}>
-        <GlassButton icon="back" label="Back" onPress={onBack} />
-        {right}
-      </View>
-      <Title>{title}</Title>
-      {note ? <Txt color={t.ink2}>{note}</Txt> : null}
+      <PageHead title={title} note={note} onBack={onBack} right={right} />
       {error ? <Txt size={14} color={t.bad} accessibilityLiveRegion="polite">{loading ? '' : 'Showing the last update. '}{error}</Txt> : null}
       {loading && !error ? <ActivityIndicator color={t.accent} style={styles.spinner} accessibilityLabel="Loading" /> : null}
-      {loading && error && onRefresh ? <Button label="Try again" onPress={onRefresh} /> : null}
+      {loading && error && onRefresh ? <Button label="Try again" kind="quiet" onPress={onRefresh} /> : null}
       {children}
     </ScrollView>
+  );
+}
+
+/** The top of a screen: the way back, what the screen is and one line under it, and the screen's own action on the right. */
+export function PageHead({ title, note, onBack, right, children }: { title: string; note?: string; onBack: () => void; right?: ReactNode; /** Under the title, in its column: who it is about, where it stands. */ children?: ReactNode }) {
+  const { t } = useLook();
+  return (
+    <View style={styles.head}>
+      <View style={styles.back}><GlassButton icon="back" label="Back" kind="ghost" size={40} onPress={onBack} /></View>
+      <View style={styles.headText}>
+        <Sign accessibilityRole="header" size={26}>{title}</Sign>
+        {note ? <Txt size={13} color={t.ink2}>{note}</Txt> : null}
+        {children}
+      </View>
+      {right ? <View style={styles.headRight}>{right}</View> : null}
+    </View>
   );
 }
 
@@ -83,21 +94,16 @@ export function Line({ title, detail, note, alert, right, tone, onPress, last, d
   /** A small coloured dot before the title: unread. */ dot?: string;
   /** Under the text, inside the row: small buttons. */ extra?: ReactNode;
   /** How many lines of the note show. */ noteLines?: number;
-  /** The bot this row belongs to: its colour down the left edge, a soft tint of it under the row, its face by the title. */ edge?: string;
+  /** The bot this row belongs to: its colour as a rule down the left side. */ edge?: string;
   /** The bot's face beside the title. */ face?: ReactNode;
 }) {
   const { t } = useLook();
-  const body = (
-    <View style={[styles.line, !last && { borderBottomColor: t.line, borderBottomWidth: StyleSheet.hairlineWidth }, edge ? { borderLeftWidth: 4, borderLeftColor: edge, backgroundColor: alpha(edge, 0.07) } : null]}>
-      <View style={kit.flex}>
-        {face ? (
-          <View style={styles.withFace}>
-            {face}
-            <Txt size={15} weight={600} numberOfLines={2} style={kit.flex}>{dot ? <Txt size={15} color={dot}>{'\u25CF '}</Txt> : null}{title}</Txt>
-          </View>
-        ) : (
-          <Txt size={15} weight={600} numberOfLines={2}>{dot ? <Txt size={15} color={dot}>{'\u25CF '}</Txt> : null}{title}</Txt>
-        )}
+  const name = <Txt size={15} weight={600} numberOfLines={2} style={face ? kit.flex : undefined}>{dot ? <Txt size={15} color={dot}>{'● '}</Txt> : null}{title}</Txt>;
+  const body = (pressed: boolean) => (
+    <View style={[styles.line, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }, edge ? styles.ruled : null, pressed && { backgroundColor: t.control }]}>
+      {edge ? <View style={[styles.rule, { backgroundColor: edge }]} /> : null}
+      <View style={styles.lineText}>
+        {face ? <View style={styles.withFace}>{face}{name}</View> : name}
         {detail ? <Txt size={13} color={tone ?? t.ink2} numberOfLines={3}>{detail}</Txt> : null}
         {note ? <Txt size={12} color={t.ink3} numberOfLines={noteLines}>{note}</Txt> : null}
         {alert ? <Txt size={12} weight={600} color={t.bad} numberOfLines={2}>{alert}</Txt> : null}
@@ -108,24 +114,59 @@ export function Line({ title, detail, note, alert, right, tone, onPress, last, d
     </View>
   );
   const spoken = [dot ? 'New' : '', title, detail, note, alert].filter(Boolean).join('. ');
-  return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={spoken} onPress={onPress} style={({ pressed }) => pressed && kit.dim}>{body}</Pressable> : body;
+  return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={spoken} onPress={onPress}>{({ pressed }) => body(pressed)}</Pressable> : body(false);
 }
 
-/** A small word in colour: a state, a verdict, a flag. */
+/** The ground, the ink and the dot of a state's chip, from the colour a screen names the state by. */
+function chipOf(t: Theme, color: string): { ground: string; ink: string; dot: string | null; strong?: boolean } {
+  if (color === t.go) return { ground: t.go, ink: t.goInk, dot: null, strong: true };
+  if (color === t.good) return { ground: t.goodSoft, ink: t.good, dot: t.goodPaint };
+  if (color === t.bad) return { ground: t.badSoft, ink: t.bad, dot: t.badPaint };
+  if (color === t.warn) return { ground: t.warnSoft, ink: t.warn, dot: t.warnPaint };
+  if (color === t.info || color === t.accentText || color === t.accent) return { ground: t.infoSoft, ink: t.info, dot: t.infoPaint };
+  return { ground: t.control, ink: t.ink2, dot: t.greyPaint };
+}
+
+/**
+ * A state in a word: a pill on a soft ground with a dot. The colour says the kind (`t.good` working or done,
+ * `t.info` being checked, `t.warn` waits, `t.bad` stopped, `t.go` waits for the owner, anything else grey);
+ * the word says the state.
+ */
 export function Tag({ text, color }: { text: string; color: string }) {
   const { t } = useLook();
-  // On a plate a state is painted: the colour is the fill, the word is always in ink.
-  if (t.plates) {
-    const paint = color === t.good ? '#35d07f' : color === t.bad ? '#ff5b4d' : color === t.warn ? '#ffc61a' : color === t.accentText || color === t.accent ? '#9db8ff' : '#dfe3e8';
-    return (
-      <View style={[styles.tag, styles.painted, { backgroundColor: paint, borderColor: t.dark ? '#05070a' : t.ink }]}>
-        <Txt size={12} weight={700} color="#15181d">{text}</Txt>
-      </View>
-    );
-  }
+  const chip = chipOf(t, color);
   return (
-    <View style={[styles.tag, { borderColor: color }]}>
-      <Txt size={12} weight={700} color={color}>{text}</Txt>
+    <View style={[styles.tag, { backgroundColor: chip.ground }]}>
+      {chip.dot ? <View style={[styles.tagDot, { backgroundColor: chip.dot }]} /> : null}
+      <Txt size={12} weight={chip.strong ? 700 : 600} color={chip.ink} numberOfLines={1}>{text}</Txt>
+    </View>
+  );
+}
+
+/** How many, beside a name. `yours` is the owner's yellow: that many wait for you. */
+export function Count({ n, yours }: { n: number | string; yours?: boolean }) {
+  const { t } = useLook();
+  return (
+    <View style={[styles.count, { backgroundColor: yours ? t.go : t.control }]}>
+      <Txt size={11} weight={700} color={yours ? t.goInk : t.ink2}>{n}</Txt>
+    </View>
+  );
+}
+
+/** One thing the screen must say before anything else, on the soft ground of its state. */
+export function Banner({ tone = 'plain', children }: { tone?: 'plain' | 'yours' | 'good' | 'warn' | 'bad'; children: ReactNode }) {
+  const { t } = useLook();
+  const ground = tone === 'yours' ? t.yours : tone === 'good' ? t.goodSoft : tone === 'warn' ? t.warnSoft : tone === 'bad' ? t.badSoft : t.card;
+  const edge = tone === 'yours' ? t.yoursLine : tone === 'good' ? alpha(t.good, 0.4) : tone === 'warn' ? alpha(t.warn, 0.4) : tone === 'bad' ? alpha(t.bad, 0.4) : t.line;
+  return <View style={[styles.banner, { backgroundColor: ground, borderColor: edge, borderRadius: t.r.card }]}>{children}</View>;
+}
+
+/** Nothing here: one plain line that says so, and what to do if there is something to do. `bad`: it could not be read. */
+export function None({ children, bad }: { children: ReactNode; bad?: boolean }) {
+  const { t } = useLook();
+  return (
+    <View style={[styles.none, { borderColor: bad ? alpha(t.bad, 0.4) : t.lineStrong, borderRadius: t.r.card, borderStyle: bad ? 'solid' : 'dashed', backgroundColor: bad ? t.badSoft : 'transparent' }]}>
+      <Txt size={13} color={bad ? t.bad : t.ink2}>{children}</Txt>
     </View>
   );
 }
@@ -134,7 +175,7 @@ export function Tag({ text, color }: { text: string; color: string }) {
 export function More({ label = 'Show more', onPress, busy }: { label?: string; onPress: () => void; busy?: boolean }) {
   const { t } = useLook();
   return (
-    <Pressable accessibilityRole="button" disabled={busy} onPress={onPress} style={styles.more}>
+    <Pressable accessibilityRole="button" disabled={busy} onPress={onPress} style={({ pressed }) => [styles.more, pressed && kit.dim]}>
       {busy ? <ActivityIndicator color={t.accent} /> : <Txt size={14} weight={600} color={t.accentText}>{label}</Txt>}
     </Pressable>
   );
@@ -162,11 +203,20 @@ export const seconds = (s: number | null) => (s == null ? '' : s < 60 ? `${s} s`
 
 const styles = StyleSheet.create({
   page: { gap: 10, paddingHorizontal: 16 },
-  head: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  head: { alignItems: 'flex-start', flexDirection: 'row', gap: 4, marginBottom: 6 },
+  back: { marginLeft: -10 },
+  headText: { flex: 1, gap: 3, minWidth: 0, paddingTop: 4 },
+  headRight: { alignItems: 'center', flexDirection: 'row', gap: 8 },
   spinner: { marginTop: 24 },
   line: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 },
+  lineText: { flex: 1, gap: 1, minWidth: 0 },
+  ruled: { paddingLeft: 17 },
+  rule: { borderRadius: 2, bottom: 11, left: 6, position: 'absolute', top: 11, width: 3 },
   withFace: { alignItems: 'center', flexDirection: 'row', gap: 8, minWidth: 0 },
-  tag: { borderRadius: 8, borderWidth: 1.5, paddingHorizontal: 6, paddingVertical: 1 },
-  painted: { borderRadius: 5, borderWidth: 2, paddingHorizontal: 7, paddingVertical: 1 },
-  more: { alignItems: 'center', justifyContent: 'center', minHeight: 48 },
+  tag: { alignItems: 'center', borderRadius: 999, flexDirection: 'row', gap: 6, minHeight: 22, paddingHorizontal: 9 },
+  tagDot: { borderRadius: 3, height: 6, width: 6 },
+  count: { alignItems: 'center', borderRadius: 10, height: 20, justifyContent: 'center', minWidth: 20, paddingHorizontal: 6 },
+  banner: { borderWidth: 1, gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  none: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 14 },
+  more: { alignItems: 'center', justifyContent: 'center', minHeight: 44 },
 });

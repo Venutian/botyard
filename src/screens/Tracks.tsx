@@ -4,8 +4,8 @@ import { Connection, getTracks } from '../api';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { DESCRIBE } from '../ui/describe';
-import { Group, Label, Txt, Words } from '../ui/kit';
-import { ago, Line, Page, Tag, useLoad } from '../ui/page';
+import { cardOf, Group, Label, Sign, Txt, Words } from '../ui/kit';
+import { ago, Line, None, Page, Tag, useLoad } from '../ui/page';
 import { TrackDrawing } from '../ui/track';
 
 export function TracksScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
@@ -13,12 +13,12 @@ export function TracksScreen({ connection, nav }: { connection: Connection; nav:
   const { data, error, load } = useLoad(() => getTracks(connection), [connection]);
   const requests = data ? [...data.requests].sort((a, b) => Number(b.waitsForOwner) - Number(a.waitsForOwner)) : [];
   const waiting = requests.filter((r) => r.waitsForOwner).length;
-  const tone = (r: (typeof requests)[number]) => (r.waitsForOwner ? t.warn : r.tripStatus === 'stuck' ? t.bad : r.status === 'done' ? t.good : t.ink3);
+  const tone = (r: (typeof requests)[number]) => (r.waitsForOwner ? t.go : r.tripStatus === 'stuck' ? t.bad : r.status === 'done' || r.status === 'working' ? t.good : t.ink3);
   return (
     <Page title="Tracks" note={waiting ? `${waiting} wait${waiting === 1 ? 's' : ''} for you` : 'How each request moves, step by step'} onBack={nav.back} onRefresh={load} error={error} loading={!data}>
       {data ? (
         <>
-          <Txt size={14} color={t.ink2}>A request moves along its track; a failed check goes back with its findings; it is finished only when its change is in main.</Txt>
+          <Txt size={13} color={t.ink2}>A request moves along its track; a failed check goes back with its findings; it is finished only when its change is in main.</Txt>
           <Label>Requests</Label>
           {requests.length ? <Words words={requests.map((r) => (r.waitsForOwner ? 'Waits for you' : r.state))} /> : null}
           {requests.length ? (
@@ -30,12 +30,12 @@ export function TracksScreen({ connection, nav }: { connection: Connection; nav:
                   onPress={r.tripId ? () => nav.push({ name: 'trip', id: r.tripId }) : undefined} last={index === requests.length - 1} />
               ))}
             </Group>
-          ) : <Txt color={t.ink2}>No request has moved along a track yet.</Txt>}
+          ) : <None>No request has moved along a track yet.</None>}
           <Label>Tracks</Label>
           <Txt size={13} color={t.ink3}>Read-only for now: a track is saved through the engine.</Txt>
           {data.tracks.map((track) => (
-            <View key={track.id} style={[styles.card, { backgroundColor: t.card, borderColor: t.line }]}>
-              <Txt size={16} weight={700}>{track.title}</Txt>
+            <View key={track.id} style={[cardOf(t), styles.card]}>
+              <Sign size={17}>{track.title}</Sign>
               <Txt size={13} color={t.ink3}>{`${track.key} · version ${track.version}${track.builtIn ? ' · built in' : ''} · ${track.delivers === 'nothing' ? 'delivers no change' : 'finished when in main'}`}</Txt>
               {track.description ? <Txt size={14} color={t.ink2}>{track.description}</Txt> : null}
               <TrackDrawing steps={track.steps} lines={track.lines} title={track.title} />
@@ -48,5 +48,5 @@ export function TracksScreen({ connection, nav }: { connection: Connection; nav:
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 6, marginBottom: 10 },
+  card: { gap: 6, padding: 14 },
 });

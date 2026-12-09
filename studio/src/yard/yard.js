@@ -1,9 +1,8 @@
 import * as THREE from 'three'
 import { Ground, LIGHTS } from './ground.js'
 import { BAY_PAINTS, BEACON, DEPOT_PAINT, DECK_TOP, buildBay, buildGate } from './bays.js'
-import { Kit, lit, painted } from '../robots/kit.js'
 import { MINI_SCALE, miniAt, planMinis } from './minis.js'
-import { BAY_RADIUS, BAY_STEP, centreOf, cornersOf, gateAt, lotCentreOf, places, planYard, standAt } from './layout.js'
+import { BAY_RADIUS, BAY_STEP, centreOf, cornersOf, gateAt, lotCentreOf, lotMiddle, places, planYard, standAt } from './layout.js'
 import { buildRobot } from '../robots/robot.js'
 import { specOf, stateOf } from '../robots/look.js'
 import { Effects } from './effects.js'
@@ -19,15 +18,21 @@ import { phaseOf, poseOf, stepOf, walkOf } from './life.js'
 const KEPT = 'botyard.bays.v2'
 const KEPT_V1 = 'botyard.bays.v1'
 /** Robots are drawn a size up from their own units, so a bot reads at a glance across a bay. */
-const ROBOT_SCALE = 1.6
+const ROBOT_SCALE = 1.75
 /** How long a bay takes to glide to its new place when its project changes zones, in seconds. */
 const GLIDE = 0.9
 /** How often the watch lights turn a step: a slow sweep needs no more, and the rest of the time nothing is drawn. */
 const SWEEP_MS = 90
 const SWEEP_TURN = (Math.PI * 2) / 7
+/** A place of the honeycomb, middle to corner: a bay and half the lane round it. */
+const CELL = BAY_STEP / Math.sqrt(3)
+const SIXTH = Math.PI / 3
+/** The ring a bay's few bots stand on, middle to bot. */
+const STAND = 2.7
 const stored = (key) => { try { return JSON.parse(localStorage.getItem(key) || 'null') } catch { return null } }
 const keep = (kept) => { try { localStorage.setItem(KEPT, JSON.stringify(kept)) } catch { /* kept for this visit only */ } }
 const stillPlease = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+const atWork = (state) => state === 'building' || state === 'checking'
 
 /**
  * What the view says about each project, in the work order: from the server's standing list (lib/standing.mjs), or,
@@ -51,6 +56,58 @@ function readKept(list) {
   return { build, quiet: {} }
 }
 
+/**
+ * Where up to six bots stand round a bay's charging plate, in degrees round from the south: 0 is toward the viewer's
+ * left as the yard is first seen, 45 straight toward the viewer, 135 to the right, 225 away, 315 to the left. One
+ * bot stands to the left of the plate and a second across from it, so each is seen from the side, facing its
+ * work; more fill in on the viewer's side. The far side is left free while it can be: the bay's sign stands there.
+ */
+const STANDS = [[315], [315, 135], [315, 135, 45], [300, 150, 15, 75], [285, 165, 345, 45, 105], [255, 195, 315, 15, 75, 135]]
+
+/**
+ * Where bot number `n` of `count` stands in a bay, bay-local, and which way out from the middle it is. Up to six
+ * stand on one ring round the charging plate (see STANDS). The layout's own ring is drawn for a bot of its own
+ * size and the yard draws its bots a size up, so this ring is wider and each bot's outline stands clear of the
+ * next. More than six keep the layout's rings, spread a little while there is room.
+ */
+export function standFor(n, count) {
+  if (count > 6) {
+    const spot = standAt(n, count)
+    const spread = count <= 18 ? 1.3 : 1
+    return { x: spot.x * spread, z: spot.z * spread, facing: spot.facing }
+  }
+  const angle = (STANDS[Math.max(count, 1) - 1][n] * Math.PI) / 180
+  const r = count > 4 ? STAND + 0.25 : STAND
+  return { x: r * Math.sin(angle), z: r * Math.cos(angle), facing: angle }
+}
+
+/**
+ * Where the light masts stand: at the notches in the edge of the build rings, where a lane runs out between two
+ * bays' places, six round the yard however many rings it has. The lane in from the gate is left clear.
+ */
+export function mastsFor(rings) {
+  const corners = new Map()
+  for (const place of places(rings)) {
+    const c = centreOf(place)
+    for (let k = 0; k < 6; k++) {
+      const x = c.x + CELL * Math.sin(k * SIXTH), z = c.z + CELL * Math.cos(k * SIXTH)
+      const key = `${Math.round(x * 4)},${Math.round(z * 4)}`
+      const corner = corners.get(key) || { x, z, shared: 0 }
+      corner.shared++
+      corners.set(key, corner)
+    }
+  }
+  // A corner that two of the yard's places share, and no third, is a notch in its edge.
+  return [...corners.values()].filter((c) => c.shared === 2)
+    .sort((a, b) => Math.atan2(a.x, a.z) - Math.atan2(b.x, b.z))
+    .filter((c, i) => i % rings === 0 && !(Math.abs(c.x) < 2 && c.z < 0))
+    .map((c) => ({ x: c.x, z: c.z, turn: Math.atan2(c.x, c.z) }))
+}
+
+const _v = new THREE.Vector3()
+const _warm = new THREE.Color('#ffe6c4')
+const _mix = new THREE.Color()
+
 export class Yard {
   /** @param {import('./stage.js').Stage} stage */
   constructor(stage) {
@@ -65,6 +122,8 @@ export class Yard {
     this.effects = typeof document === 'undefined' ? null : new Effects(stage.scene)
     /** The clock that moves the yard (motion.js), when there is one: without it every bot just stands where it is put. */
     this.motion = null
+    this._spots = []
+    this._lamps = []
     this.shiftTo('day')
   }
 
@@ -72,12 +131,13 @@ export class Yard {
     if (this.hour === hour) return
     this.hour = hour
     this.ground.light(hour)
-    this.stage.grade?.(hour)
-    // Concrete is painted per hour, so the bays and the gate are built again in the new light.
+    this.stage.grade?.(hour, LIGHTS[hour].exposure, LIGHTS[hour].sky)
+    // Concrete is painted per hour and a bay's lights are lit by night, so the bays and the gate are built again.
     for (const bay of this.bays.values()) this._drop(bay.group)
     this.bays.clear()
     if (this.gate) { this._drop(this.gate); this.gate = null }
     if (this._last) this.show(this._last)
+    if (!this.motion?.on) this.effects?.rest(hour)
     this._reshade()
   }
 
@@ -108,6 +168,7 @@ export class Yard {
     // An empty project list is a failed read, not a yard with nothing in it: the places are not wiped.
     if (list.length) keep(plan.kept)
     this.plan = plan
+    const night = this.hour === 'night'
     const concrete = LIGHTS[this.hour].concrete
     // name -> where it stands and how it looks; the Depot first.
     const wanted = new Map([[this.depot, { key: this.depot, zone: 'depot', at: 0, look: 'build', red: false, centre: centreOf(0) }]])
@@ -132,12 +193,13 @@ export class Yard {
       this.bays.delete(name)
       moved = true
     }
+    const gliding = []
     for (const [name, w] of wanted) {
       if (this.bays.has(name)) continue
       const depot = name === this.depot
       // A bay's paint is its own: from its place in the build rings, or from its key in the lot.
       const paint = depot ? DEPOT_PAINT : BAY_PAINTS[(w.zone === 'build' ? w.at - 1 : hashOf(w.key)) % BAY_PAINTS.length]
-      const group = buildBay({ name, paint, concrete, depot, look: w.look, red: w.red })
+      const group = buildBay({ name, paint, concrete, depot, look: w.look, red: w.red, night })
       group.position.set(w.centre.x, 0, w.centre.z)
       this.stage.scene.add(group)
       const bay = {
@@ -152,11 +214,11 @@ export class Yard {
       }
       this.bays.set(name, bay)
       const was = from.get(name)
-      if (was && (was.x !== w.centre.x || was.z !== w.centre.z) && !stillPlease()) this._glide(bay, was)
+      if (was && (was.x !== w.centre.x || was.z !== w.centre.z) && !stillPlease()) gliding.push([bay, was])
       moved = true
     }
 
-    // The gate beyond the last ring, the quiet lot's ground, and the things standing about between the bays.
+    // The gate beyond the last ring, the quiet lot's ground, and the things standing about round the bays.
     const rings = plan.rings
     if (moved || !this.gate) {
       if (this.gate) this._drop(this.gate)
@@ -165,9 +227,17 @@ export class Yard {
       this.gate.position.set(g.x, 0, g.z)
       this.stage.scene.add(this.gate)
       this.gateAnchor = this.gate.userData.plate.clone().add(this.gate.position)
-      this._lot(plan, concrete)
       this._dress(new Set(Object.values(plan.build)), rings, plan)
+      // The shade round every pad, and by night a pool of light on each bay that is lit: a worked bay's own lamp, warm
+      // with a little of its paint in it (a watch bay's in its beacon's colour, the Depot's plain); a kept, frozen or
+      // parked bay stays dark.
+      const all = [...this.bays.values()]
+      all.forEach((b, i) => { b.shade = i })
+      this.ground.bays(all.map((b) => b.home), all.filter((b) => b.look === 'build' || b.look === 'watch')
+        .map((b) => ({ x: b.home.x, z: b.home.z, paint: `#${_mix.set(b.depot ? '#dfe6f2' : b.look === 'watch' ? (b.red ? BEACON.red : BEACON.ok) : b.paint).lerp(_warm, b.look === 'watch' ? 0.2 : 0.6).getHexString()}` })))
+      this._sweeps()
     }
+    for (const [bay, was] of gliding) this._glide(bay, was)
 
     // The crew: each in the bay of its job, the rest at the Depot. Nobody walks to a quiet bay unless a job of its
     // there is running.
@@ -176,7 +246,7 @@ export class Yard {
       if (!bot.crew) continue
       const bay = this.bays.get(bot.project)
       const state = stateOf(bot.crew)
-      const home = bay && (!bay.quiet || state === 'building' || state === 'checking') ? bot.project : this.depot
+      const home = bay && (!bay.quiet || atWork(state)) ? bot.project : this.depot
       if (!byBay.has(home)) byBay.set(home, [])
       byBay.get(home).push(bot)
     }
@@ -201,10 +271,10 @@ export class Yard {
           robot = { id: bot.id, key, group, state, phase: phaseOf(bot.id), base: new THREE.Vector3(), beat: -1 }
           this.robots.set(bot.id, robot)
         }
-        const spot = standAt(n, bots.length)
+        const spot = standFor(n, bots.length)
         const to = { x: bay.home.x + spot.x, z: bay.home.z + spot.z }
         // A bot at work faces the bay's middle; one with nothing to do faces out toward the viewer's side.
-        robot.facing = state === 'building' || state === 'checking' ? spot.facing + Math.PI : spot.facing * 0.25
+        robot.facing = atWork(state) ? spot.facing + Math.PI : spot.facing * 0.25
         if (was && Math.hypot(was.x - to.x, was.z - to.z) > 1.5 && this.motion?.on) {
           robot.walk = walkOf(was, to)
           robot.walked = 0
@@ -228,28 +298,54 @@ export class Yard {
       this.robots.delete(id)
     }
     this._showMinis(view, new Set([...this.bays.values()].filter((b) => b.quiet).map((b) => b.name)))
-    // At night each worked bay glows in its paint (a watch bay in its beacon's), the Depot in plain white light; a
-    // kept, frozen or parked bay stays dark.
-    if (moved) {
-      this.ground.glows([...this.bays.values()].filter((b) => b.look === 'build' || b.look === 'watch')
-        .map((b) => ({ x: b.home.x, z: b.home.z, paint: b.depot ? '#c9d2e0' : b.look === 'watch' ? (b.red ? BEACON.red : BEACON.ok) : b.paint })))
-      this._sweeps()
-    }
-    // Where a bot is at work, its bay's ground glows softly while the yard moves.
+    // Where a bot is at work, its bay is ringed in its paint.
     if (this.effects) {
-      const worked = new Set([...this.robots.values()].filter((r) => r.state === 'building' || r.state === 'checking').map((r) => r.thread?.project))
+      const worked = new Set([...this.robots.values()].filter((r) => atWork(r.state)).map((r) => r.thread?.project))
       this.effects.glowAt([...this.bays.values()].filter((b) => worked.has(b.name) && !b.depot).map((b) => ({ key: b.name, x: b.home.x, z: b.home.z, paint: b.paint || '#ffffff' })))
       this.effects.reach(this.extent())
     }
+    this._marks(true)
     this._reshade()
     this.motion?.start()
     return moved
   }
 
-  /** How high the ground is at a point: a bay's deck, or the asphalt between them. */
+  /** How high the ground is at a point: a bay's deck, or the paving between them. */
   _floor(x, z) {
     for (const bay of this.bays.values()) if (Math.hypot(x - bay.home.x, z - bay.home.z) < BAY_RADIUS - 0.2) return DECK_TOP
     return 0.02
+  }
+
+  /**
+   * What follows the bots about: the soft spot under each (told to the ground when one has moved) and the glow
+   * round each lamp. Nothing is made here from tick to tick: the lists are kept and written over.
+   */
+  _marks(moved) {
+    if (!this.effects) return
+    let n = 0, s = 0
+    const mark = (group, size, floor) => {
+      const lamp = group.userData.lamp
+      if (lamp) {
+        group.updateMatrix()
+        _v.copy(lamp).applyMatrix4(group.matrix)
+        const it = this._lamps[n] ||= { x: 0, y: 0, z: 0, colour: null }
+        it.x = _v.x; it.y = _v.y; it.z = _v.z; it.colour = group.userData.lampColour
+        n++
+      }
+      if (moved) {
+        const it = this._spots[s] ||= { x: 0, y: 0, z: 0, r: 0 }
+        it.x = group.position.x; it.y = floor; it.z = group.position.z; it.r = size
+        s++
+      }
+    }
+    for (const r of this.robots.values()) mark(r.group, ROBOT_SCALE * 0.62, r.walk ? this._floor(r.group.position.x, r.group.position.z) : DECK_TOP)
+    for (const m of this.minis.values()) mark(m.group, ROBOT_SCALE * MINI_SCALE * 0.62, DECK_TOP)
+    this._lamps.length = n
+    this.effects.lamps(this._lamps, this.hour)
+    if (moved) {
+      this._spots.length = s
+      this.ground.spots(this._spots)
+    }
   }
 
   /** One tick of the clock: every bot walks or does what its state does, and the lights and weather move. */
@@ -275,11 +371,13 @@ export class Yard {
       g.rotation.set(pose.tip, r.facing + pose.turn, pose.roll)
       // A blow lands each time the hammer's count goes up: sparks where it strikes, in front of the bot.
       if (pose.beat >= 0 && pose.beat !== r.beat) {
-        if (r.beat >= 0 && this.effects) this.effects.burst(r.base.x + Math.sin(r.facing) * 1.1, DECK_TOP + 0.45, r.base.z + Math.cos(r.facing) * 1.1)
+        if (r.beat >= 0 && this.effects) this.effects.burst(r.base.x + Math.sin(r.facing) * 1.6, DECK_TOP + 1.5, r.base.z + Math.cos(r.facing) * 1.6)
         r.beat = pose.beat
       }
     }
     this.effects?.step(t, dt, this.hour)
+    this._marks(walking || this._walked)
+    this._walked = walking
     // Shadows are kept, not drawn each picture; a walking bot's shadow follows it a few times a second.
     if (walking && this.stage.renderer && (this._shade = (this._shade || 0) + dt) > 0.12) {
       this._shade = 0
@@ -294,15 +392,17 @@ export class Yard {
       r.group.position.copy(r.base)
       r.group.rotation.set(0, r.facing, 0)
     }
-    this.effects?.rest()
+    this.effects?.rest(this.hour)
+    this._marks(true)
     this._reshade()
   }
 
-  /** A bay that changed zones glides from its old place to its new one, once; its signs follow it. */
+  /** A bay that changed zones glides from its old place to its new one, once; its signs and the shade round it follow it. */
   _glide(bay, was) {
     const to = new THREE.Vector3(bay.home.x, 0, bay.home.z)
     const start = was.clone()
     bay.group.position.copy(start)
+    this.ground.shadeAt(bay.shade, start.x, start.z)
     let t = 0
     const offsets = bay.corners.map((c) => c.clone().sub(to))
     const step = (dt) => {
@@ -312,6 +412,7 @@ export class Yard {
       bay.group.position.lerpVectors(start, to, k)
       bay.middle.copy(bay.group.position)
       bay.corners.forEach((c, i) => c.copy(bay.group.position).add(offsets[i]).setY(DECK_TOP))
+      this.ground.shadeAt(bay.shade, bay.group.position.x, bay.group.position.z)
       if (t >= 1) { this.stage.steps.delete(step); this._reshade(); return false }
       if (this.stage.renderer) this.stage.renderer.shadowMap.needsUpdate = true
       return true
@@ -339,36 +440,32 @@ export class Yard {
     }, SWEEP_MS)
   }
 
-  /** The quiet lot's ground: a darker pad under its bays, its edge painted, and its name on a sign (drawn on the page). */
-  _lot(plan, concrete) {
-    if (this.lot) { this._drop(this.lot); this.lot = null }
+  /**
+   * The quiet lot: its places are the ground's own paving a shade darker (drawn by the ground), its edge is painted
+   * in dashes, and its name stands on a sign (drawn on the page). Returns the dashes of its edge.
+   */
+  _lot(plan) {
     this.lotAnchor = null
-    if (!plan.lot.centre) return
+    if (!plan.lot.centre) return []
     const c = plan.lot.centre
-    const r = plan.lot.reach + 3.2
-    const kit = new Kit()
-    kit.rod(r, r, 0.04, '#4b5058', [0, 0.02, 0], [0, Math.PI / 6, 0], 6)
-    // The painted kerb: a dashed line round its edge.
-    // Its corners point east and west, as the lot's honeycomb does, so the bays at its ends sit in its corners.
-    const corners = Array.from({ length: 6 }, (_, k) => ({ x: (r - 0.5) * Math.cos((k * Math.PI) / 3), z: (r - 0.5) * Math.sin((k * Math.PI) / 3) }))
-    for (let k = 0; k < 6; k++) {
-      const a = corners[k], b = corners[(k + 1) % 6]
-      for (let d = 0; d < 8; d += 2) {
-        const p = (d + 0.5) / 8, q = (d + 1.5) / 8
-        const x0 = a.x + (b.x - a.x) * p, z0 = a.z + (b.z - a.z) * p, x1 = a.x + (b.x - a.x) * q, z1 = a.z + (b.z - a.z) * q
-        kit.box(Math.hypot(x1 - x0, z1 - z0), 0.02, 0.28, '#d8d2bf', [(x0 + x1) / 2, 0.05, (z0 + z1) / 2], [0, Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2, 0])
+    const mid = lotMiddle(plan.rings, plan.lot.rings)
+    const cells = places(plan.lot.rings).map((p) => centreOf({ a: mid.a + p.a, b: mid.b + p.b }))
+    const inLot = new Set(cells.map((p) => `${Math.round(p.x)},${Math.round(p.z)}`))
+    const kerb = []
+    for (const cell of cells) {
+      for (let k = 0; k < 6; k++) {
+        // The neighbour across this side; where it is not the lot's, the side is the lot's edge.
+        const dx = Math.cos(k * SIXTH), dz = Math.sin(k * SIXTH)
+        if (inLot.has(`${Math.round(cell.x + dx * BAY_STEP)},${Math.round(cell.z + dz * BAY_STEP)}`)) continue
+        const mx = cell.x + dx * (BAY_STEP / 2 - 0.6), mz = cell.z + dz * (BAY_STEP / 2 - 0.6)
+        const half = CELL / 2 - 0.35
+        kerb.push({ x0: mx - dz * half, z0: mz + dx * half, x1: mx + dz * half, z1: mz - dx * half })
       }
     }
-    const mesh = new THREE.Mesh(kit.weld(), painted())
-    mesh.receiveShadow = true
-    const group = new THREE.Group()
-    group.add(mesh)
-    group.position.set(c.x, 0, c.z)
-    group.userData.dispose = () => mesh.geometry.dispose()
-    this.stage.scene.add(group)
-    this.lot = group
     // The sign stands at the lot's corner nearest the viewer, on the lane toward the Depot, clear of the bays' own signs.
+    const r = plan.lot.reach + 3.2
     this.lotAnchor = new THREE.Vector3(c.x + (r + 1) * 0.5, 0.4, c.z + (r + 1) * 0.866)
+    return kerb
   }
 
   /**
@@ -390,13 +487,8 @@ export class Yard {
       let mini = this.minis.get(name)
       if (mini && mini.key !== key) { this._drop(mini.group); mini = null }
       if (!mini) {
-        const robot = buildRobot(spec, state)
-        robot.scale.setScalar(ROBOT_SCALE * MINI_SCALE)
-        const ring = new Kit().ring(0.62, 0.035, '#f2f4f6', [0, 0.04, 0])
-        const band = new THREE.Mesh(ring.weld(), lit())
-        const group = new THREE.Group()
-        group.add(robot, band)
-        group.userData.dispose = () => { robot.userData.dispose?.(); band.geometry.dispose() }
+        const group = buildRobot(spec, state, { copy: true })
+        group.scale.setScalar(ROBOT_SCALE * MINI_SCALE)
         this.stage.scene.add(group)
         mini = { id, project, key, group }
         this.minis.set(name, mini)
@@ -404,7 +496,7 @@ export class Yard {
       const spot = miniAt(n)
       mini.group.position.set(bay.middle.x + spot.x, DECK_TOP, bay.middle.z + spot.z)
       // A mini at work faces the bay's middle.
-      mini.group.rotation.y = state === 'building' || state === 'checking' ? Math.atan2(-spot.x, -spot.z) : 0
+      mini.group.rotation.y = atWork(state) ? Math.atan2(-spot.x, -spot.z) : 0
     }
     for (const [name, mini] of this.minis) {
       if (seen.has(name)) continue
@@ -413,25 +505,45 @@ export class Yard {
     }
   }
 
-  /** Free ground round the bays gets something standing on it; the lane to the gate stays clear. */
+  /**
+   * What stands round the bays and what is painted on the ground. The yard is framed, not filled: a row of containers
+   * and stores along its far side (behind the bays as the yard is first seen, so nothing stands in front of a bot),
+   * a low thing here and there along its near side, a light mast where each lane runs out, and every free place
+   * among the bays left clear and marked out for the next project. Each place's thing is chosen by its place, so it
+   * is the same on every visit; the lane to the gate and the quiet lot stay clear.
+   */
   _dress(taken, rings, plan) {
-    const spots = []
+    const things = [], free = []
     const lot = plan?.lot?.centre
     const all = places(rings + 1)
     const used = new Set([...taken].map((at) => `${all[at]?.a},${all[at]?.b}`))
     const gate = gateAt(rings)
+    let ring = 0, i = 0
     for (const p of all) {
-      if (used.has(`${p.a},${p.b}`) || p.ring === 0) continue
+      // How far round its ring this place is.
+      if (p.ring !== ring) { ring = p.ring; i = 0 } else i++
+      if (p.ring === 0 || used.has(`${p.a},${p.b}`)) continue
       const c = centreOf(p)
       if (Math.abs(c.x - gate.x) < BAY_STEP * 0.6 && c.z < 0) continue
       // The quiet lot stays clear: nothing stands about in it.
       if (lot && Math.hypot(c.x - lot.x, c.z - lot.z) < plan.lot.reach + BAY_STEP * 0.6) continue
-      // A free place gets two things, off its middle, so they sit in the lanes between bays.
-      spots.push({ x: c.x - 3.2, z: c.z + 2.2, key: `${p.a},${p.b},1` }, { x: c.x + 3.6, z: c.z - 2.6, key: `${p.a},${p.b},2` })
+      if (p.ring <= rings) { free.push(c); continue }
+      // The yard is first seen from the south-east: what is far from there is behind the bays.
+      const behind = -(c.x + c.z) / BAY_STEP
+      const turn = Math.round(Math.atan2(c.x, c.z) / SIXTH) * SIXTH
+      const pick = hashOf(`${p.a},${p.b}`)
+      if (behind > 0.4) things.push({ x: c.x, z: c.z, turn, pick, kind: i % 2 === 0 ? 'stack' : i % 4 === 1 ? 'pallets' : 'reel' })
+      else if (behind < -0.4 && i % 3 === 0) things.push({ x: c.x, z: c.z, turn, pick, kind: (i / 3) % 2 ? 'reel' : 'pallets' })
     }
-    // The ground is dressed and lit as far as the yard reaches, the quiet lot included.
-    const lotFar = lot ? Math.hypot(lot.x, lot.z) + plan.lot.reach : 0
-    this.ground.dress(spots, Math.max((rings + 1.5) * BAY_STEP, lotFar + BAY_STEP * 0.5))
+    // The walk in from the gate runs to the first bay that could stand in its way.
+    const stop = (rings % 2 ? rings - 1 : rings) * BAY_STEP * (Math.sqrt(3) / 2) + BAY_RADIUS + 1.4
+    const lane = { x: gate.x, z0: gate.z + 4.2, z1: -stop }
+    const kerb = this._lot(plan)
+    // The ground is clear as far as the yard reaches, the quiet lot included, and fades into the air beyond.
+    this.ground.dress({ things, masts: mastsFor(rings), free, lane, kerb }, {
+      build: { x: 0, z: 0, r: (rings + 1.3) * BAY_STEP },
+      lot: lot ? { x: lot.x, z: lot.z, r: plan.lot.reach + BAY_STEP * 0.55, rings: plan.lot.rings } : null,
+    })
   }
 
   /** Every point the whole yard should show: the bays' corners and the gate. */

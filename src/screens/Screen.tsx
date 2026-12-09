@@ -50,17 +50,17 @@ export function ScreenScreen({ connection, nav }: { connection: Connection; nav:
     <Page title="PC screen" note="View only, about one picture a second" onBack={nav.back} error={error}>
       {allowed === false ? (
         <View style={styles.gap}>
-          <Txt color={t.ink2}>The screen opens after your fingerprint. A phone with no screen lock cannot open it.</Txt>
-          <Button label="Try again" onPress={ask} />
+          <Txt size={14} color={t.ink2}>The screen opens after your fingerprint. A phone with no screen lock cannot open it.</Txt>
+          <Button label="Try again" kind="quiet" onPress={ask} />
         </View>
       ) : null}
       {allowed && frame ? <Image source={{ uri: frame.uri }} fadeDuration={0} resizeMode="contain" accessibilityLabel="The PC's screen" style={[styles.shot, { aspectRatio: frame.w / frame.h, borderColor: t.line }]} /> : null}
-      {allowed && !frame && !error ? <Txt color={t.ink2}>Waking the PC's screen…</Txt> : null}
+      {allowed && !frame && !error ? <Txt size={14} color={t.ink2}>Waking the PC's screen…</Txt> : null}
     </Page>
   );
 }
 
 const styles = StyleSheet.create({
   gap: { gap: 12 },
-  shot: { width: '100%', borderWidth: StyleSheet.hairlineWidth, borderRadius: 6 },
+  shot: { width: '100%', borderWidth: 1, borderRadius: 8 },
 });

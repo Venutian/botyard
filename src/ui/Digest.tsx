@@ -32,7 +32,7 @@ export function DigestCards({ digest, connection, onOpen, onChange }: { digest: 
         <Group>
           {digest.cards.map((card, index) => (
             <Row key={card.id} title={card.title} detail={card.line} last={index === digest.cards.length - 1} onPress={() => onOpen(card)}
-              right={<Tag text={card.kind === 'must' ? 'Only you' : card.count > 1 ? `Default, ${card.count}x` : 'Default'} color={card.kind === 'must' ? t.warn : t.ink2} />} />
+              right={<Tag text={card.kind === 'must' ? 'Only you' : card.count > 1 ? `Default, ${card.count}x` : 'Default'} color={card.kind === 'must' ? t.go : t.ink2} />} />
           ))}
         </Group>
       ) : null}

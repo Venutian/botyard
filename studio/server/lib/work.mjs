@@ -21,6 +21,7 @@ import { crewLooks, leadOf } from './looks.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot } from './previews.mjs'
 import { pcSkill, pcSkillFile, pcSkillRow, pcSkills } from './pc-skills.mjs'
 import { crewFolder } from './models.mjs'
+import { jobSummary } from './job-summary.mjs'
 import { PILES as PILE_KINDS, PILE_ORDER, pilesOf, startOfToday } from './piles.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -189,13 +190,16 @@ export async function jobPage(key, { previews = previewRoot(), previewHost = '12
     .map((w) => ({ id: w.id, title: w.title || w.type, type: w.type, url: /^https?:\/\//.test(w.url || '') ? w.url : '', status: w.status, summary: cut(w.summary || '', 200) }))
   const runNames = new Map([...n.bots])
   const changes = workspace ? await changeCounts(workspace) : null
+  const blockedBy = (issue.blockedBy || []).map(linked).filter(Boolean)
   return {
     ...detail,
+    // What was done and where it stands, in the bot's own words, and what the job waits on (lib/job-summary.mjs).
+    summary: jobSummary({ comments: detail.comments, status: issue.status, questions: detail.questions, blockedBy }),
     projectId: issue.projectId || '',
     botId: issue.assigneeAgentId || '',
     parent: parent ? linked({ ...parent, projectId: issue.projectId }) : null,
     children: children.filter((c) => !n.chats.has(c.id)).map(linked),
-    blockedBy: (issue.blockedBy || []).map(linked).filter(Boolean),
+    blockedBy,
     blocks: (issue.blocks || []).map(linked).filter(Boolean),
     documents: documents.map((d) => ({
       key: d.key,

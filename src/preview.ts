@@ -333,7 +333,33 @@ const jobRows = [
   jobRow('j4', 'LH-30', 'Lighthouse timetable readability', 'in_review', 'To review', 'Reviewer', 'Lighthouse', 12),
 ];
 const named = (list: string[]) => list.map((name) => ({ id: name.toLowerCase(), name }));
+
+// A run step by step, as the door sends it: what the bot said, its thinking, each tool with what went in and came back.
+const ranTool = (name: string, summary: string, input: string, output: string, state = 'done', depth = 0) => ({ kind: 'tool', name, summary, input, output, state, depth });
+const readFirst = ['src/map/load.ts', 'src/map/tiles.ts', 'src/map/cache.ts', 'src/save/read.ts', 'src/save/format.ts', 'test/map.test.ts', 'test/save.test.ts', 'package.json']
+  .map((path) => ranTool('Read', path, path, `(${path}, 120 lines)`));
+const runFeed = (live: boolean) => [
+  { kind: 'said', text: 'I will start with the crash log, then read how a saved map is loaded.' },
+  ranTool('Read', 'crash-log.txt', 'crash-log.txt', 'RangeError: Maximum call stack size exceeded\n    at fillTile (src/map/tiles.ts:88)\n    at fillTile (src/map/tiles.ts:102)\n    at fillTile (src/map/tiles.ts:102)'),
+  { kind: 'thinking', text: 'The stack repeats in fillTile, so the fill calls itself once per tile.\nA 200 by 200 map is 40,000 tiles deep, far past what the stack holds.' },
+  ranTool('Grep', 'fillTile', 'fillTile in src/', 'src/map/tiles.ts:88\nsrc/map/tiles.ts:102\nsrc/map/load.ts:41'),
+  ...readFirst, ...readFirst.map((step) => ({ ...step, summary: step.summary.replace('src/', 'src/old/'), input: step.input.replace('src/', 'src/old/') })), ...readFirst.slice(0, 6).map((step) => ({ ...step, name: 'Glob', summary: `${step.summary}*` })),
+  { kind: 'said', text: 'Found it. `fillTile` calls itself for every neighbour, so a large map runs out of stack.\n\n- Replace the fill with a queue\n- Keep the order tiles are filled in, so saves still match' },
+  ranTool('Edit', 'src/map/tiles.ts', '- function fillTile(x, y) {\n-   fillTile(x + 1, y)\n+ function fillTiles(start) {\n+   const queue = [start]', 'Edited src/map/tiles.ts, +24 -11'),
+  ranTool('TodoWrite', '', '', ''),
+  ranTool('Bash', 'npm test -- map', 'npm test -- map', '✗ loads a 200 by 200 map\n  expected 40000 tiles, got 39999\n1 failed, 21 passed', 'failed'),
+  { kind: 'error', text: 'Test failed: loads a 200 by 200 map (expected 40000 tiles, got 39999)' },
+  { kind: 'said', text: 'One tile short: the start tile was never filled. Fixing that and running the tests again.' },
+  ranTool('Edit', 'src/map/tiles.ts', '+   fill(start)', 'Edited src/map/tiles.ts, +1 -0'),
+  ranTool('Task', 'check that old saves still read', 'Read three old save files with the new fill and compare the tiles.', 'All three saves read the same as before.'),
+  ranTool('Read', 'test/saves/old-1.json', 'test/saves/old-1.json', '(a save from version 1.2)', 'done', 1),
+  { kind: 'note', text: 'Work kept on the branch lh-31-map-crash.' },
+  ranTool('Bash', 'npm test', 'npm test', live ? '' : '22 passed', live ? 'running' : 'done'),
+  ...(live ? [] : [{ kind: 'said', text: 'All 22 tests pass. The fix is on the branch and ready for its check.' }]),
+];
+
 const jobMore = {
+  summary: { text: 'The crash is a fill that calls itself once for every tile, so a large map runs out of stack. The fix is written and its tests are running.', from: 'Builder', at: minutes(4), written: true, outcome: '', waiting: 'Waiting on your answer: Which map size should ship?' },
   parent: { ...link('j0', 'LH-20', 'Lighthouse first release'), status: 'in_progress', state: 'Working' },
   children: [{ ...link('j7', 'LH-35', 'Add a loading test for large maps'), status: 'done', state: 'Done' }, { ...link('j8', 'LH-36', 'Clear the tile cache on load'), status: 'in_progress', state: 'Working' }],
   blockedBy: [], blocks: [{ ...link('j4', 'LH-30', 'Lighthouse timetable readability'), status: 'in_review', state: 'To review' }],
@@ -689,10 +715,111 @@ function salesView(month: string, product = '', q = '') {
   };
 }
 
+// ── the Work list: every piece of work as one list, counted the way the door counts it ──
+
+/** Add ?old to the web address to see the app against a door from before the Work list and the job summary. */
+const asOlderDoor = () => typeof window !== 'undefined' && window.location.search.includes('old');
+
+const piece = (id: string, ref: string, title: string, project: string, bot: string, stage: string, tab: string, note: string, mins: number, more: object = {}) =>
+  ({ id, ref, title, project, projectId: project.toLowerCase(), bot, stage, pill: '', note, steps: [], fixes: 0, since: ago(mins), late: false, at: ago(mins), tab, said: '', ...more });
+const workPieces = [
+  piece('j1', 'LH-31', 'Fix the Lighthouse map loading crash', 'Lighthouse', 'Builder', 'build', 'running', 'Builder is building it', 3, { said: 'Found it in the tile cache. Fix is committed to the branch.' }),
+  piece('j2', 'LH-32', 'Check Harbour save files after the patch', 'Harbour', 'Checker', 'check', 'running', 'Builder: Checker is checking it', 5),
+  piece('j4', 'LH-30', 'Lighthouse timetable readability', 'Lighthouse', 'Reviewer', 'ruling', 'blocked', 'Waiting for you: you look at the two sizes', 12, { pill: 'waits' }),
+  piece('j6', 'LH-28', 'Jetty onboarding copy', 'Jetty', 'Reviewer', 'blocked', 'blocked', 'Blocked: Reviewer cannot go on', 31),
+  piece('j3', 'LH-33', 'Polish the Jetty settings page', 'Jetty', 'Builder', 'queued', 'next', 'Waiting for Builder, 95 minutes', 95, { late: true }),
+  piece('j9', 'LH-34', 'Harbour receipts by email', 'Harbour', '', 'queued', 'next', 'No bot is on it yet', 140),
+  piece('j10', 'LH-12', 'Jetty dark mode', 'Jetty', '', 'queued', 'backlog', 'Saved for later', 4_000),
+  piece('j11', 'LH-13', 'Lighthouse tides without a signal', 'Lighthouse', '', 'queued', 'backlog', 'Saved for later', 9_000),
+  piece('j5', 'LH-29', 'Write the Harbour store text', 'Harbour', 'Builder', 'pushed', 'done', 'Builder built it, Checker passed it', 300),
+  piece('j12', 'LH-27', 'Lighthouse tide table widget', 'Lighthouse', 'Builder', 'merged', 'done', 'Merged, not pushed yet', 1_500),
+  piece('j13', 'LH-21', 'Harbour checkout on one page', 'Harbour', 'Builder', 'kept', 'done', 'Kept on this computer', 6_000),
+  piece('j14', 'LH-19', 'Jetty first screen', 'Jetty', 'Builder', 'done', 'done', 'Builder built it', 60_000),
+  piece('j15', 'LH-18', 'Old Harbour banner', 'Harbour', '', 'stopped', 'cancelled', 'Called off', 20_000),
+];
+const workTabs = ['running', 'next', 'blocked', 'backlog', 'done', 'cancelled'];
+/** The manager's counts, in pieces of work: the same numbers the list's tabs show with no filter on. */
+const workTotals = () => {
+  const counts = Object.fromEntries(workTabs.map((tab) => [tab, workPieces.filter((w) => w.tab === tab).length]));
+  return { ...counts, open: counts.running + counts.next + counts.blocked, all: workPieces.length };
+};
+function workSample(ask: URLSearchParams) {
+  const tab = [...workTabs, 'all'].includes(ask.get('tab') ?? '') ? (ask.get('tab') as string) : 'running';
+  const period = ['today', 'week', 'ever'].includes(ask.get('period') ?? '') ? (ask.get('period') as string) : 'week';
+  const [project, bot, q] = [ask.get('project') ?? '', ask.get('bot') ?? '', (ask.get('q') ?? '').trim().toLowerCase()];
+  const limit = Number(ask.get('limit')) || 40;
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const within = (w: { at: number }, span: string) => span === 'ever' || w.at >= (span === 'today' ? midnight : Date.now() - 7 * 86_400_000);
+  const kept = workPieces.filter((w) => (!project || w.projectId === project) && (!bot || w.bot.toLowerCase() === bot) && (!q || `${w.title} ${w.said}`.toLowerCase().includes(q)));
+  const periods = Object.fromEntries(['today', 'week', 'ever'].map((span) => [span, kept.filter((w) => w.tab === 'done' && within(w, span)).length]));
+  const counts = { ...Object.fromEntries(workTabs.map((id) => [id, kept.filter((w) => w.tab === id).length])), done: periods[period], all: kept.length };
+  const mine = kept.filter((w) => tab === 'all' || (w.tab === tab && (tab !== 'done' || within(w, period)))).sort((a, b) => (tab === 'all' ? workTabs.indexOf(a.tab) - workTabs.indexOf(b.tab) : 0) || b.at - a.at);
+  const rows = mine.slice(0, limit).map(({ said, ...row }) => (q && said && !row.title.toLowerCase().includes(q) ? { ...row, snippet: said } : row));
+  return { tab, period, rows, shown: rows.length, total: mine.length, more: mine.length > rows.length, counts, periods, q, projects: named(['Harbour', 'Jetty', 'Lighthouse']), bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']) };
+}
+
+// ── launch and tracks: enough to draw both screens ───────────────────────────────────
+
+const cell = (state: string, tone: 'ok' | 'go' | 'look' | 'bad' | 'wait', how: 'read' | 'told' | 'none', detail = '', next = '') => ({ state, tone, how, version: '', detail, waits: '', next, checkedAt: Date.now() - 40 * 60_000 });
+const launchSample = {
+  channels: [{ id: 'play', name: 'Google Play' }, { id: 'web', name: 'Website' }],
+  all: [{ id: 'play', name: 'Google Play' }, { id: 'web', name: 'Website' }, { id: 'itch', name: 'itch.io' }],
+  fields: { itch: { page: { label: 'Page address', hint: 'studio.itch.io/lighthouse' } } },
+  checkedAt: Date.now() - 40 * 60_000, stale: false, planFound: true, planFile: 'launch.json',
+  rows: [
+    {
+      name: 'Lighthouse', project: 'Lighthouse', kind: 'app', note: 'The tide and timetable app.', first: true, canRelease: true, release: null, releaseTo: ['play'],
+      cells: { play: cell('In testing', 'look', 'read', 'Version 1.4 is in the closed test.', 'Send it for review'), web: cell('Live', 'ok', 'read') },
+      plan: [{ id: 'play', name: 'Google Play', ids: {}, problem: null }, { id: 'web', name: 'Website', ids: {}, problem: null }],
+      next: { channel: 'play', text: 'send version 1.4 for review', waits: 'you' },
+      readiness: [
+        { group: 'Build', text: 'The release build passes its checks', state: 'pass', detail: '' },
+        { group: 'Listing', text: 'Store text in English', state: 'pass', detail: '' },
+        { group: 'Listing', text: 'Eight screenshots', state: 'fail', detail: 'Six of eight are made.' },
+        { group: 'You', text: 'Your yes to send it for review', state: 'yours', detail: '' },
+      ],
+      history: [{ at: Date.now() - 26 * 3600_000, channel: 'play', from: 'Draft', to: 'In testing', how: 'read' }],
+    },
+    {
+      name: 'Harbour', project: 'Harbour', kind: 'site', note: '', first: false, canRelease: false, release: null, releaseTo: [],
+      cells: { play: null, web: cell('Not known', 'wait', 'none') },
+      plan: [{ id: 'web', name: 'Website', ids: {}, problem: null }],
+      next: null, readiness: [], history: [],
+    },
+  ],
+};
+
+const trackStep = (id: string, kind: 'bot' | 'script' | 'gate', title: string) => ({ id, kind, title, needs: [], leaves: [] });
+const tracksSample = {
+  tracks: [{
+    id: 't1', key: 'build', title: 'Build, check, land', description: 'A bot builds, a script runs the tests, another bot checks, you say yes, it lands in main.', version: 3, builtIn: true, delivers: 'main',
+    steps: [trackStep('build', 'bot', 'Build'), trackStep('tests', 'script', 'Run the tests'), trackStep('check', 'bot', 'Check'), trackStep('yes', 'gate', 'Your yes'), trackStep('land', 'script', 'Land in main')],
+    lines: [{ from: 'build', to: 'tests', on: 'pass' }, { from: 'tests', to: 'check', on: 'pass' }, { from: 'check', to: 'yes', on: 'pass' }, { from: 'yes', to: 'land', on: 'pass' }, { from: 'check', to: 'build', on: 'fail', rounds: 3 }],
+  }],
+  requests: [
+    { id: 'r1', job: 'LH-30', jobId: 'j4', title: 'Lighthouse timetable readability', track: 'build', status: 'waiting', state: 'Waits for you', at: 'Your yes', tripId: '', tripStatus: 'waiting', waitsForOwner: true, reason: '', costUsd: 0.4, cost: '$0.40', updatedAt: minutes(12) },
+    { id: 'r2', job: 'LH-31', jobId: 'j1', title: 'Fix the Lighthouse map loading crash', track: 'build', status: 'working', state: 'Building', at: 'Build', tripId: '', tripStatus: 'working', waitsForOwner: false, reason: '', costUsd: 0.1, cost: '$0.10', updatedAt: minutes(3) },
+    { id: 'r3', job: 'LH-28', jobId: 'j3', title: 'Jetty onboarding copy', track: 'build', status: 'working', state: 'Blocked', at: 'Check', tripId: '', tripStatus: 'stuck', waitsForOwner: false, reason: 'The check failed three times.', costUsd: 0.9, cost: '$0.90', updatedAt: minutes(31) },
+  ],
+};
+
 export function sample(path: string, method: string, _body?: unknown) {
   const [route] = path.split('?');
   const shaped = shaping(route, method, (_body ?? {}) as Record<string, any>);
   if (shaped !== undefined) return shaped;
+  if (route === '/card-rules') {
+    return {
+      rules: method === 'POST' ? [] : [{ id: 'rule1', kind: 'merge', kindWords: 'Merge into main', botId: 'lead', bot: 'Lead', projectId: null, project: '', answer: { type: 'accept' }, answerWords: 'Yes', line: 'Merge into main: yes, from Lead, in any project', uses: 4, lastUsedAt: minutes(200), createdAt: minutes(9000), used: 'Used 4 times, last 3 h ago' }],
+      kinds: [{ id: 'merge', words: 'Merge into main', rule: true }, { id: 'money', words: 'Money', rule: false }, { id: 'release', words: 'A store release', rule: false }, { id: 'signin', words: 'A sign-in', rule: false }],
+    };
+  }
+  if (route === '/launch') return launchSample;
+  if (route === '/tracks') return tracksSample;
+  if (route === '/work') {
+    // Add ?old to the web address to see the app against a door from before the Work list: it answers 404.
+    if (asOlderDoor()) throw refuse('The studio answered 404', { status: 404 });
+    return workSample(new URLSearchParams(path.split('?')[1] ?? ''));
+  }
   if (route === '/marks/sources') return reviewSample;
   if (route === '/digest') return { cards: [], applied: [], waiting: 0, must: 0, folded: 0, more: 0, notes: '', at: new Date().toISOString() };
   if (route === '/tray' && method === 'GET') return { items: [] };
@@ -703,7 +830,17 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (route === '/bots') return crewBots;
   if (route.startsWith('/bots/') && method === 'GET') return botPage(route.slice('/bots/'.length));
   if (route === '/runs') return { runs, total: runs.length, page: 0, pages: 1, bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']) };
-  if (route.startsWith('/runs/')) return { ...runs[1], model: 'DeepSeek V4.1 Flash, free', started: 'Given a job', trimmed: true, log: [{ kind: 'said', text: 'Reading the save loader first.' }, { kind: 'tool', text: 'bash: npm test -- saves' }, { kind: 'error', text: 'Rate limit exceeded: free-models-per-day' }] };
+  if (route.startsWith('/runs/')) {
+    // Add ?old to the web address to see a run as an older door sends it: no steps, the end of its log.
+    const old = asOlderDoor();
+    const run = runs.find((r) => r.id === route.slice('/runs/'.length)) ?? runs[1];
+    const live = run.status === 'running';
+    return {
+      ...run, model: 'DeepSeek V4.1 Flash, free', started: 'Given a job', trimmed: true,
+      log: [{ kind: 'said', text: 'Reading the save loader first.' }, { kind: 'tool', text: 'bash: npm test -- saves' }, { kind: 'error', text: 'Rate limit exceeded: free-models-per-day' }],
+      ...(old ? {} : { live, feedTrimmed: false, feed: run.failed ? [...runFeed(false).slice(0, 5), { kind: 'error', text: 'Rate limit exceeded: free-models-per-day' }] : runFeed(live) }),
+    };
+  }
   if (route === '/activity') return { items: [{ at: ago(4), who: 'Reviewer', what: 'commented on', to: '', job: map, kind: 'commented', times: 3 }, { at: ago(18), who: 'Builder', what: 'had a run fail on', to: '', job: saves, kind: 'failed', run: 'u2', times: 1 }, { at: ago(40), who: 'Lead', what: 'handed on', to: 'Builder', job: map, kind: 'delegated', times: 1 }], total: 3, page: 0, pages: 1, since: null };
   if (route === '/spend') return spend;
   if (route === '/improvements') return improvements;
@@ -722,7 +859,7 @@ export function sample(path: string, method: string, _body?: unknown) {
     const rows = pile === 'done' ? [jobRow('j5', 'LH-29', 'Write the Harbour store text', 'done', 'Done', 'Builder', 'Harbour', 300)] : pile === 'backlog' ? [] : jobRows;
     return { jobs: rows, page: 0, more: false, bots: named(['Lead', 'Builder', 'Checker', 'Reviewer']), projects: named(['Lighthouse', 'Harbour', 'Jetty']) };
   }
-  if (route.endsWith('/more')) return jobMore;
+  if (route.endsWith('/more')) return asOlderDoor() ? { ...jobMore, summary: undefined } : jobMore;
   if (route === '/projects') return ranked;
   if (route.startsWith('/projects/')) return projectPage(route.slice('/projects/'.length));
   if (route === '/timers') return { timers };
@@ -744,7 +881,7 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (path === '/devices' && method === 'GET') return devices;
   if (path === '/guard') return summary.guard;
   if (path === '/summary') return summary;
-  if (path === '/manager') return manager;
+  if (path === '/manager') return asOlderDoor() ? manager : { ...manager, work: workTotals() };
   if (route === '/flow') return flow((/window=(now|24h|7d)/.exec(path)?.[1] as FlowWindow | undefined) ?? 'now');
   if (path === '/chats') return { bots: chats };
   if (/^\/chats\/[^/]+\/pictures/.test(path) && method === 'POST') return { id: `shot-${Date.now()}`, name: (_body as { name?: string })?.name || 'picture' };

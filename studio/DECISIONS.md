@@ -88,11 +88,26 @@ short, and with a failure shown on the map.
 
 Why: a rule that must hold every minute should cost nothing and behave the same every time.
 
-## The map stands still
+## The yard moves within a budget
 
-The map draws when something changes and otherwise does nothing. There is no idle motion.
+The yard has a little life: bots walk and work, worked bays glow, clouds and fireflies drift. All of
+it hangs on one clock (`src/yard/motion.js`) that is capped at 30 frames a second, slows down when
+nobody touches the page, and stops when the yard cannot be seen: under the crew map or Engram, under
+a page that fills the window, in a hidden tab, and in a window as narrow as a phone. Motion can be
+set to Calm or Still in the yard's settings.
 
-Why: it is open all day beside other work. It should read at a glance and take no power to do so.
+Why: it is open all day beside other work. It should read at a glance, feel alive, and still cost
+next to nothing when nobody is looking.
+
+## One design system, and every page uses it
+
+Colours, type, spacing, corners and shadows are tokens in `src/ui/system/tokens.css`; buttons, chips,
+tables, cards and the rest are in `controls.css` and `patterns.css`; the frame is `shell.css`. A page
+has its own stylesheet only for what no other page has, and names no colour and no font of its own.
+`docs/design.md` says what each part is for and the rules a new page follows.
+
+Why: pages that are each styled by hand drift apart, and a page that looks unlike its neighbours has
+to be learnt again. One set of parts is also the only way a fix to a button fixes every button.
 
 ## The page keeps one document, and it is the page's
 

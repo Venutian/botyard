@@ -6,7 +6,7 @@ export type FontId = 'system' | 'serif' | 'plex' | 'geist' | 'inter' | 'poppins'
 export type FontChoice = FontId | 'skin';
 
 export const FONT_CHOICES: { id: FontChoice; name: string }[] = [
-  { id: 'skin', name: 'Plates default' },
+  { id: 'skin', name: 'Botyard default' },
   { id: 'system', name: 'System' },
   { id: 'plex', name: 'IBM Plex Sans' },
   { id: 'geist', name: 'Geist' },
@@ -21,10 +21,13 @@ export const FONT_CHOICES: { id: FontChoice; name: string }[] = [
 
 // Each file is required by name so the build keeps only these three weights.
 const FILES: Partial<Record<FontId, Record<Weight, number>>> = {
+  // Botyard's own body face is drawn in the web page's three weights: regular, medium and semibold. What a
+  // screen asks for as 600 (a row's title, a quiet button) is the medium, and 700 (a main action, a figure)
+  // is the semibold, so the phone reads as calmly as the page does.
   plex: {
     400: require('@expo-google-fonts/ibm-plex-sans/400Regular/IBMPlexSans_400Regular.ttf'),
-    600: require('@expo-google-fonts/ibm-plex-sans/600SemiBold/IBMPlexSans_600SemiBold.ttf'),
-    700: require('@expo-google-fonts/ibm-plex-sans/700Bold/IBMPlexSans_700Bold.ttf'),
+    600: require('@expo-google-fonts/ibm-plex-sans/500Medium/IBMPlexSans_500Medium.ttf'),
+    700: require('@expo-google-fonts/ibm-plex-sans/600SemiBold/IBMPlexSans_600SemiBold.ttf'),
   },
   geist: {
     400: require('@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf'),
@@ -78,11 +81,11 @@ export function fontStyle(id: FontId, weight: Weight): TextStyle {
   return { fontWeight: String(weight) as TextStyle['fontWeight'] };
 }
 
-/** The tall sign face of the Plates look: names, codes and titles. One weight. */
-const SIGN = 'sign-800';
+/** The sign face, the web page's heading face: screen titles, names, job codes and big numbers. One weight. */
+const SIGN = 'sign-600';
 export async function loadSign() {
   if (Font.isLoaded(SIGN)) return;
-  await Font.loadAsync({ [SIGN]: require('@expo-google-fonts/big-shoulders-display/BigShouldersDisplay_800ExtraBold.ttf') });
+  await Font.loadAsync({ [SIGN]: require('@expo-google-fonts/barlow-semi-condensed/600SemiBold/BarlowSemiCondensed_600SemiBold.ttf') });
 }
 /** The sign face when it has loaded, else the heaviest weight of the body font. */
-export const signStyle = (fallback: TextStyle): TextStyle => (Font.isLoaded(SIGN) ? { fontFamily: SIGN, letterSpacing: 0.3 } : fallback);
+export const signStyle = (fallback: TextStyle): TextStyle => (Font.isLoaded(SIGN) ? { fontFamily: SIGN } : fallback);

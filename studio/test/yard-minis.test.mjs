@@ -49,8 +49,11 @@ test('the yard draws a bot in three projects once and its minis small, ringed, i
   assert.ok(Math.hypot(main.pos.x - yard.bays.get('Quarry').middle.x, main.pos.z - yard.bays.get('Quarry').middle.z) < 8, 'the main bot stays in its own bay')
   const mini = yard.minis.get('a@Harbour')
   assert.ok(Math.hypot(mini.group.position.x - yard.bays.get('Harbour').middle.x, mini.group.position.z - yard.bays.get('Harbour').middle.z) < 8)
-  assert.equal(mini.group.children.length, 2, 'the small robot and its ring')
-  assert.ok(Math.abs(mini.group.children[0].scale.x / main.group.scale.x - MINI_SCALE) < 1e-9)
+  assert.ok(Math.abs(mini.group.scale.x / main.group.scale.x - MINI_SCALE) < 1e-9, 'the copy is small')
+  // Its ring is welded into its own lights, so a copy costs no drawing more than a bot does.
+  const lights = (group) => group.children.find((m) => m.material.isMeshBasicMaterial).geometry.attributes.position.count
+  assert.equal(mini.group.children.length, main.group.children.length)
+  assert.ok(lights(mini.group) > lights(main.group), 'and has its ring on the ground round it')
   const same = mini.group
   yard.show(view)
   assert.equal(yard.minis.get('a@Harbour').group, same, 'an unchanged yard builds nothing again')

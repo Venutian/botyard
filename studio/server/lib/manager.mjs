@@ -196,13 +196,46 @@ export function requestLine(r, issue, projectNames, now, names = new Map()) {
   const at = Date.parse(r.updatedAt) || now
   const at2 = idle || (trip.currentKind === 'bot' && !who) ? 'queued' : 'now'
   const state = (name) => ({ build: stage === 'build' ? at2 : 'done', check: stage === 'check' ? at2 : ['merged', 'passed'].includes(stage) ? 'done' : 'wait', ruling: 'skipped', merged: stage === 'merged' ? 'done' : 'wait', pushed: 'wait' })[name]
+  // Which tab of the Work list it stands in: stopped, held up (stuck, paused, or the owner's own step), done, waiting
+  // for a bot to take its step, or moving.
+  const tab = stage === 'stopped' ? 'cancelled'
+    : stage === 'blocked' || trip.status === 'paused' || pill === 'waits' ? 'blocked'
+    : ['merged', 'passed'].includes(stage) ? 'done'
+    : at2 === 'queued' ? 'next' : 'running'
   return {
+    tab,
     id: issue?.id || r.jobId, ref: issue ? refOf(issue, projectNames) : r.jobCode, title: short(plainTitle(withRefs(r.title))), project: projectNames.get(r.projectId) || '', projectId: r.projectId || '',
     bot: who, stage, pill: pill || stage, note: `${note}${cost > 0 ? `, ${usd(cost)} so far` : ''}`, steps: STEPS.map(state), fixes: rounds, since: at, late: false,
     open: !['merged', 'stopped'].includes(stage), at, track: { tripId: trip.id || '', cost, costText: usd(cost), status: r.status },
   }
 }
 
+/**
+ * Which tab of the Work list a piece of work stands in. Every line is in exactly one, so each tab's count is the
+ * number of rows it shows: moving now, waiting to start, held up, in the backlog, done, or cancelled.
+ */
+export function tabOf(line, { backlog = false, recent = true } = {}) {
+  if (line.stage === 'stopped') return 'cancelled'
+  // Work that failed its check and was never fixed is held up while it is news (a day); after that every job of it
+  // is closed and nobody is on it, so it is history: it stands with the finished work, saying it failed.
+  if (line.stage === 'fix' && !recent) return 'done'
+  if (line.pill === 'waits' || line.stage === 'blocked' || line.stage === 'fix') return 'blocked'
+  if (['build', 'check', 'ruling'].includes(line.stage)) return 'running'
+  if (line.stage === 'queued') return backlog ? 'backlog' : 'next'
+  return 'done'
+}
+
+/** The tabs of the Work list that hold work still open, and how many pieces of work stand in each. */
+export function workCounts(lines) {
+  const counts = { running: 0, next: 0, blocked: 0, backlog: 0, done: 0, cancelled: 0 }
+  for (const line of lines) if (Object.hasOwn(counts, line.tab)) counts[line.tab] += 1
+  return { ...counts, open: counts.running + counts.next + counts.blocked, all: lines.length }
+}
+
+/**
+ * Every piece of work as one line, newest stage first. `recent` marks the ones the board shows: touched in the
+ * last day or still open (the yard, the crew bar and the project pages read those). The Work list reads them all.
+ */
 function workLines({ issues, names, roles = new Map(), projectNames, verdicts, mergedAt, repos, now, requests = [], liveJobs = null }) {
   // With the live runs known, "now" means a run is going on that job; without them (an older caller), the job's own word stands.
   const isLive = (issue) => !liveJobs || liveJobs.has(issue.id) || liveJobs.has(`bot:${issue.assigneeAgentId}`)
@@ -223,14 +256,17 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
     groups.set(key, [...(groups.get(key) || []), issue])
   }
   const lines = []
+  // The checks that belong to a piece of work: the rest are jobs of their own.
+  const claimed = new Set()
   for (const rounds of groups.values()) {
     rounds.sort((a, b) => a.issueNumber - b.issueNumber)
     const kept = rounds.filter((r) => r.status !== 'cancelled')
     const work = kept[kept.length - 1] || rounds[rounds.length - 1]
     const mine = (checks.get(work.identifier) || []).sort((a, b) => a.issueNumber - b.issueNumber)
     const all = [...rounds, ...rounds.flatMap((r) => checks.get(r.identifier) || [])]
+    for (const r of rounds) claimed.add(r.identifier)
     const touched = Math.max(...all.map(movedAt), mergedAt.get(work.identifier) || 0)
-    if (now - touched > DAY_MS && !all.some((i) => OPEN.has(i.status))) continue
+    const recent = !(now - touched > DAY_MS && !all.some((i) => OPEN.has(i.status)))
 
     const latest = (ruling) => mine.filter((c) => c.ruling === ruling && c.status !== 'cancelled').pop()
     const build = work.status === 'in_progress' ? stepOf(isLive(work) ? 'now' : 'queued', { since: stamp(work.startedAt) || lastTouched(work) })
@@ -276,6 +312,9 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
     } else if (state === 'queued') {
       stage = 'queued'
       note = at === 'build' ? `Waiting for ${who.build} to start` : `Waiting for ${who[at]} to check it`
+      // A job put to the owner on a card waits for the answer, not for its bot; one in the backlog waits to be picked.
+      if (at === 'build' && work.status === 'in_review') note = 'Waiting for your answer'
+      else if (at === 'build' && work.status === 'backlog') note = 'In the backlog'
     } else if (steps.pushed.state === 'done') {
       stage = 'pushed'
       note = 'Merged and pushed'
@@ -291,7 +330,12 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
     }
     const since = at ? steps[at].since || touched : touched
     const waitingOn = state === 'now' || state === 'queued'
+    const asked = stage === 'queued' && at === 'build' && work.status === 'in_review'
     lines.push({
+      recent,
+      tab: tabOf({ stage, pill: asked ? 'waits' : stage }, { backlog: at === 'build' && work.status === 'backlog', recent }),
+      jobIds: all.map((i) => i.id),
+      botIds: [...new Set(all.map((i) => i.assigneeAgentId).filter(Boolean))],
       id: work.id,
       ref: refOf(work, projectNames),
       title: short(plainTitle(withRefs(workName(work.title)))),
@@ -300,7 +344,7 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
       bot: who.build,
       stage,
       // The pill: "Checking" while the lead checks, "Ruling" only when a bot whose role is ruler is on it.
-      pill: stage === 'ruling' && roles.get(latest(true)?.assigneeAgentId) === 'ruler' ? 'ruled' : stage,
+      pill: asked ? 'waits' : stage === 'ruling' && roles.get(latest(true)?.assigneeAgentId) === 'ruler' ? 'ruled' : stage,
       note,
       steps: STEPS.map((name) => steps[name].state),
       fixes,
@@ -310,14 +354,53 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
       at: touched,
     })
   }
+  // A job with no piece of work to belong to is a row of its own: a ruling the lead asked for, a check whose
+  // work is gone. The board never showed these; the Work list does.
+  const solo = (issue, kind) => {
+    const who = names.get(issue.assigneeAgentId) || (kind === 'ruling' ? 'The ruler' : 'A checker')
+    const doing = kind === 'ruling' ? 'ruling on it' : 'checking it'
+    let stage = 'done'
+    let pill = ''
+    let note = kind === 'ruling' ? 'Ruled' : 'Checked'
+    if (issue.status === 'in_progress' && isLive(issue)) { stage = kind === 'ruling' ? 'ruling' : 'check'; note = `${who} is ${doing}` }
+    else if (issue.status === 'in_progress' || WAITING.has(issue.status)) { stage = 'queued'; note = issue.status === 'backlog' ? 'In the backlog' : `Waiting for ${who} to start` }
+    else if (issue.status === 'in_review') { stage = 'queued'; pill = 'waits'; note = 'Waiting for your answer' }
+    else if (issue.status === 'blocked') { stage = 'blocked'; note = `Blocked: ${who} cannot go on` }
+    else if (issue.status === 'cancelled') { stage = 'stopped'; note = 'Cancelled' }
+    const at = movedAt(issue)
+    return {
+      recent: false, tab: tabOf({ stage, pill: pill || stage }, { backlog: issue.status === 'backlog' }),
+      jobIds: [issue.id], botIds: issue.assigneeAgentId ? [issue.assigneeAgentId] : [],
+      id: issue.id, ref: refOf(issue, projectNames), title: short(plainTitle(withRefs(issue.title.replace(CHECK, 'Check: ')))),
+      project: projectNames.get(issue.projectId) || '', projectId: issue.projectId || '', bot: names.get(issue.assigneeAgentId) || '',
+      stage, pill: pill || stage, note, steps: [], fixes: 0, since: at, late: false, open: OPEN.has(issue.status), at,
+    }
+  }
+  for (const issue of issues) {
+    if (onTrack.has(issue.id) || onTrack.has(issue.parentId)) continue
+    const what = kindOf(issue.title)
+    if (what.kind === 'ruling') lines.push(solo(issue, 'ruling'))
+    else if (what.kind === 'check' && !claimed.has(what.of)) lines.push(solo(issue, 'check'))
+  }
+  // The jobs a request's steps made are its own: a search for their words finds the request.
+  const stepJobs = new Map()
+  for (const issue of issues) if (onTrack.has(issue.parentId)) stepJobs.set(issue.parentId, [...(stepJobs.get(issue.parentId) || []), issue])
   for (const r of requests) {
     const at = Date.parse(r.updatedAt) || 0
-    if (['done', 'stopped'].includes(r.status) && now - at > DAY_MS) continue
-    lines.push(requestLine(r, byId.get(r.jobId), projectNames, now, names))
+    const mine = stepJobs.get(r.jobId) || []
+    lines.push({
+      recent: !(['done', 'stopped'].includes(r.status) && now - at > DAY_MS),
+      jobIds: [r.jobId, ...mine.map((i) => i.id)].filter(Boolean),
+      botIds: [...new Set([r.trip?.currentBotId, ...mine.map((i) => i.assigneeAgentId)].filter(Boolean))],
+      ...requestLine(r, byId.get(r.jobId), projectNames, now, names),
+    })
   }
-  const rank = { build: 0, check: 0, ruling: 0, fix: 1, blocked: 1, queued: 2, passed: 3, built: 3, merged: 4, kept: 6, replaced: 6, stopped: 6, pushed: 6 }
-  return lines.sort((a, b) => rank[a.stage] - rank[b.stage] || b.at - a.at).slice(0, SHOWN_LINES)
+  const rank = { build: 0, check: 0, ruling: 0, fix: 1, blocked: 1, queued: 2, passed: 3, built: 3, merged: 4, done: 5, kept: 6, replaced: 6, stopped: 6, pushed: 6 }
+  return lines.sort((a, b) => rank[a.stage] - rank[b.stage] || b.at - a.at)
 }
+
+/** A line as the board sends it: without the marks the Work list keeps to itself. */
+const boardLine = ({ recent, tab, jobIds, botIds, ...line }) => line
 
 /** What each bot is doing this minute. A job marked running with no live run is said to be waiting. */
 function workingNow({ issues, names, projectNames, agents, liveAgents, liveJobs = new Set(), unnamed = new Set(), fold = copyGroups([]), now }) {
@@ -576,13 +659,15 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
   const liveWork = !liveGiven ? null : new Set([...liveJobs, ...[...unnamed].map((id) => `bot:${id}`)])
   const working = workingNow({ issues, names, projectNames, agents, liveAgents, liveJobs, unnamed, fold, now })
   const jobs = foldKeys(issues, ['assigneeAgentId'], fold)
-  const lines = workLines({ issues: jobs, names, roles: new Map(fold.top.map((a) => [a.id, roleOf(a)])), projectNames, verdicts, mergedAt, repos, now, requests, liveJobs: liveWork })
+  const allLines = workLines({ issues: jobs, names, roles: new Map(fold.top.map((a) => [a.id, roleOf(a)])), projectNames, verdicts, mergedAt, repos, now, requests, liveJobs: liveWork })
+  // The board's lines: what moved in the last day or is still open, the most pressing first, and no more than fit.
+  const lines = allLines.filter((l) => l.recent).slice(0, SHOWN_LINES).map(boardLine)
   const bots = botRows({ agents: fold.top, issues: jobs, projectNames, liveAgents, working, files, fold, now })
   const trouble = troubleList({ issues, projectNames, lines, bots, files, now })
   // Jobs left in progress with no run for an hour: counted as stuck, never as work going on.
   const stale = working.filter((w) => !w.running && w.minutes >= 60).length
   if (stale) trouble.push({ level: 'warn', text: `${plural(stale, 'job is', 'jobs are')} marked in progress with no run going for over an hour` })
-  return {
+  const manager = {
     state: stateLine({ working, trouble, lines }),
     trouble,
     now: working,
@@ -590,10 +675,15 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
     bots,
     projects: projectRows({ projects, issues, bots, repos, now, liveJobs: liveWork }),
     feed: dayFeed({ issues, names, projectNames, byRef, files, verdicts, now }),
-    // Every pile of jobs with its count: the Work sheet's tabs, each one tap from the list.
+    // How many pieces of work stand in each tab of the Work list, counted in the same unit as its rows.
+    work: workCounts(allLines),
+    // The older count of raw jobs by status, kept for a phone app that still shows piles.
     piles: pilesOf(counts),
     at: now,
   }
+  // Every piece of work, for the Work list (lib/work-list.mjs). Not sent with the view: it can be thousands of rows.
+  Object.defineProperty(manager, 'allLines', { value: allLines, enumerable: false })
+  return manager
 }
 
 // A finished check does not change its mind, so its verdict is read once.

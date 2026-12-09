@@ -47,8 +47,8 @@ export function AlwaysFor({ question, connection, jobId, busy, onSaved }: { ques
     setWorking('');
   };
   return (
-    <View style={[styles.box, { backgroundColor: t.card, borderColor: t.edge, borderWidth: t.hair }]}>
-      <Txt size={12} weight={700} color={t.ink2}>Always for this kind</Txt>
+    <View style={[styles.box, { backgroundColor: t.control, borderColor: t.line, borderRadius: t.r.button, borderWidth: 1 }]}>
+      <Txt size={13} weight={700}>Always for this kind</Txt>
       <Txt size={14} color={t.ink2}>{`Kind: ${question.rule.words}. The answer you pick is saved as a rule and given to every later card of this kind.`}</Txt>
       {found && ask ? (
         <>
@@ -74,5 +74,5 @@ export function AlwaysFor({ question, connection, jobId, busy, onSaved }: { ques
 }
 
 const styles = StyleSheet.create({
-  box: { borderRadius: 18, gap: 8, padding: 14 },
+  box: { gap: 8, padding: 12 },
 });
