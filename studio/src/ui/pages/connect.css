@@ -1,0 +1,54 @@
+/*
+ * Connectors: the services the crew may use and who may use each, what the bots run on, a catalogue
+ * to add from, one connector's page and the page that adds one. The status list (ul.parts), the
+ * choice cards, the radio segments and the pick rows are shared with Setup and live in ../shape.css.
+ */
+
+/* ── the list ────────────────────────────────────────────────────────────────────── */
+.sheet-body form.filters[data-part='connector-find'] { margin-bottom: var(--s-3); }
+.sheet-body form.filters[data-part='connector-find'] .search { flex: 1 1 100%; width: 100%; }
+.sheet-body .found { margin: 0 0 var(--s-2); color: var(--dim); }
+/* The catalogue, folded by kind until a search is typed: names are found by typing or by kind. */
+.sheet-body details.kind { border-top: 1px solid var(--line); }
+.sheet-body details.kind:last-of-type { border-bottom: 1px solid var(--line); margin-bottom: var(--s-4); }
+.sheet-body details.kind > summary { display: flex; align-items: center; gap: var(--s-2); min-height: 44px; font-weight: 500; }
+.sheet-body details.kind > summary:hover { color: var(--accent); }
+.sheet-body details.kind[open] > summary { margin-bottom: var(--s-2); }
+.sheet-body details.kind .pick-list { margin-bottom: var(--s-3); }
+.sheet-body .catalogue + .pick-list, .sheet-body details.kind + .pick-list { margin-top: var(--s-3); }
+.sheet-body h3 small { color: var(--dim); }
+
+/* ── adding one: a way to sign in is a card with its own heading and button ──────── */
+.sheet-body .way, .sheet-body form.fields.way { margin: 0 0 var(--s-3); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .way > h3 { margin: 0 0 var(--s-2); }
+.sheet-body .way > p, .sheet-body .way .hint { max-width: var(--read); }
+.sheet-body .way > .acts, .sheet-body .way form .acts { margin: var(--s-3) 0 0; }
+.sheet-body .way > form.fields { margin-top: var(--s-3); }
+.sheet-body .return-address { margin: var(--s-2) 0 var(--s-3); overflow-wrap: anywhere; }
+.sheet-body .return-address code { user-select: all; }
+
+/* ── one connector ───────────────────────────────────────────────────────────────── */
+.sheet-body dl.facts dd small { display: block; margin-top: 2px; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body dl.facts dd small.warn { color: var(--amber); }
+.sheet-body table.who td:last-child { text-align: right; }
+.sheet-body table.who .seg { text-align: left; }
+.sheet-body ul.tools { margin: 0 0 var(--s-3); padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body ul.tools > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: var(--s-3) var(--s-4); border-top: 1px solid var(--line); font-size: var(--t-small); }
+.sheet-body ul.tools > li:first-child { border-top: 0; }
+.sheet-body ul.tools code { justify-self: start; }
+.sheet-body ul.tools > li > span, .sheet-body ul.tools label > span { color: var(--muted); line-height: 1.45; }
+/* A tool that may be allowed: its box, its name, what it does. */
+.sheet-body ul.ticks > li { padding: 0; }
+.sheet-body ul.ticks label { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 2px var(--s-3); align-items: start; padding: var(--s-3) var(--s-4); cursor: pointer; }
+.sheet-body ul.ticks label:hover { background: var(--sunk); }
+.sheet-body ul.ticks label:has(input:checked) { background: var(--accent-soft); }
+.sheet-body ul.ticks input { grid-row: 1 / 3; margin-top: 3px; }
+.sheet-body ul.ticks code { justify-self: start; grid-column: 2; }
+.sheet-body ul.ticks label > span { grid-column: 2; }
+.sheet-body details.fold { margin: 0 0 var(--s-4); }
+.sheet-body details.fold > summary { display: flex; align-items: center; min-height: var(--h-md); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body details.fold > summary:hover { color: var(--text); }
+.sheet-body details.fold > summary small { margin-left: var(--s-2); color: var(--dim); font-weight: 400; }
+@container sheet (max-width: 560px) {
+  .sheet-body table.who td:last-child { text-align: left; }
+}

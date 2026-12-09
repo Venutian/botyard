@@ -8,6 +8,8 @@ import { esc, when } from './studio-crew.js'
 
 const opt = (value, name, picked) => `<option value="${esc(value)}" ${String(picked ?? '') === String(value) ? 'selected' : ''}>${esc(name)}</option>`
 const tag = (cls, words) => `<span class="state ${cls}">${esc(words)}</span>`
+/** One thing the page says before the rest: a banner with a light, in words. `tone` is good, warn, bad or none. */
+const note = (tone, html) => `<p class="banner ${tone}">${tone ? `<span class="dot ${tone === 'good' ? 'go' : tone}" aria-hidden="true"></span>` : ''}<span>${html}</span></p>`
 
 // ── when a routine runs ─────────────────────────────────────────────────────────────
 
@@ -51,27 +53,30 @@ export function readWhen(root) {
 
 /** The helper scripts the service runs for the crew: each one's last run, its next, run now, and on or off. */
 export function helpersTable(h) {
-  if (!h) return '<p class="none">Reading…</p>'
+  if (!h) return '<div class="skeleton" aria-busy="true"><i></i><i></i><i></i></div>'
   if (!h.available) return `<p class="none">${esc(h.why)}</p>`
   if (!h.jobs.length) return `<p class="none">${esc(h.why || 'This studio has no helpers.')}</p>`
   const off = h.state !== 'on'
   const rows = h.jobs.map((j) => {
     const stopped = j.offBy === 'failures'
     const state = !j.ready ? tag('dim', 'Not ready') : j.running ? tag('go', 'Running') : stopped ? tag('bad', 'Switched off') : !j.on || off ? tag('dim', 'Off') : j.lastAt && !j.lastOk ? tag('bad', 'Failed') : j.found ? tag('warn', 'Found something') : tag('done', 'On')
-    const last = j.lastAt ? `${esc(when(j.lastAt))}${j.lastOk ? (j.found ? `<small class="warnish">${esc(j.found)}</small>` : '') : `<small class="warnish">${esc(j.lastError || 'It ended with an error')}</small>`}` : '<span class="dim">Not yet</span>'
+    const last = j.lastAt ? `${esc(when(j.lastAt))}${j.lastOk ? (j.found ? `<small class="warn">${esc(j.found)}</small>` : '') : `<small class="warn">${esc(j.lastError || 'It ended with an error')}</small>`}` : '<span class="dim">Not yet</span>'
     // A timer that fails tells once, then stops: say how far along that it is, in words.
     const streak = stopped
-      ? `<small class="warnish">Switched off${j.offSince ? ` ${esc(when(j.offSince))}` : ''} after ${j.failing} failures in a row. Fix what the last error says, then turn it on again.</small>`
-      : j.failing > 1 && j.on ? `<small class="warnish">Failed ${j.failing} times in a row.${j.offAfter ? ` It is switched off after ${j.offAfter}.` : ''}</small>` : ''
-    return `<tr><td><b>${esc(j.name)}</b><small>${esc(j.what)}</small>${j.notReady ? `<small class="warnish">${esc(j.notReady)}</small>` : ''}</td>
+      ? `<small class="warn">Switched off${j.offSince ? ` ${esc(when(j.offSince))}` : ''} after ${j.failing} failures in a row. Fix what the last error says, then turn it on again.</small>`
+      : j.failing > 1 && j.on ? `<small class="warn">Failed ${j.failing} times in a row.${j.offAfter ? ` It is switched off after ${j.offAfter}.` : ''}</small>` : ''
+    const toggle = j.on ? 'Turn off' : stopped ? 'Turn on again' : 'Turn on'
+    return `<tr><td><b>${esc(j.name)}</b><small>${esc(j.what)}</small>${j.notReady ? `<small class="warn">${esc(j.notReady)}</small>` : ''}</td>
       <td>${state}<small>${esc(j.when)}</small>${streak}</td>
       <td class="t opt">${last}</td>
       <td class="t opt">${j.nextAt && j.on && !off ? esc(when(j.nextAt)) : ''}</td>
-      <td class="n nowrap"><button class="btn ghost" data-act="helper" data-do="run" data-name="${esc(j.name)}" aria-label="Run ${esc(j.name)} now" ${j.running || !j.ready ? 'disabled' : ''}>Run now</button><button class="btn ghost" data-act="helper" data-do="${j.on ? 'off' : 'on'}" data-name="${esc(j.name)}" aria-label="${j.on ? 'Turn off' : stopped ? 'Turn on again' : 'Turn on'} ${esc(j.name)}">${j.on ? 'Turn off' : stopped ? 'Turn on again' : 'Turn on'}</button></td></tr>`
+      <td class="n nowrap"><button class="btn small" data-act="helper" data-do="run" data-name="${esc(j.name)}" aria-label="Run ${esc(j.name)} now" ${j.running || !j.ready ? 'disabled' : ''}>Run now</button><button class="btn small ${j.on ? 'ghost' : ''}" data-act="helper" data-do="${j.on ? 'off' : 'on'}" data-name="${esc(j.name)}" aria-label="${toggle} ${esc(j.name)}">${toggle}</button></td></tr>`
   }).join('')
-  return `${off ? `<p class="flag warn"><i></i><span>The helper timetable is off${h.why ? `: ${esc(h.why)}` : '.'} “Run now” still works.</span></p>` : ''}
-    <div class="acts"><button class="btn" data-act="helper" data-do="${off ? 'on' : 'off'}">${off ? 'Turn the timetable on' : 'Turn the whole timetable off'}</button></div>
-    <div class="grid-wrap"><table class="grid slim helpers"><thead><tr><th>Helper</th><th>Now</th><th class="opt">Last run</th><th class="opt">Next</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+  const bar = off
+    ? `<div class="banner warn"><span>The helper timetable is off${h.why ? `: ${esc(h.why)}` : '.'} “Run now” still works.</span><button class="btn small" data-act="helper" data-do="on">Turn the timetable on</button></div>`
+    : `<div class="page-bar"><span>The timetable is on: ${h.jobs.length} helper${h.jobs.length === 1 ? '' : 's'}.</span><button class="btn small" data-act="helper" data-do="off">Turn the whole timetable off</button></div>`
+  return `${bar}
+    <div class="grid-wrap"><table class="grid helpers"><thead><tr><th>Helper</th><th>Now</th><th class="opt">Last run</th><th class="opt">Next</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
 // ── a bot's form: the editor, and "Add a bot" ───────────────────────────────────────
@@ -98,38 +103,39 @@ export function botForm(s, choices, { adding = false, ready = null } = {}) {
   const aiState = (ai) => {
     if (!ready || !(ai.setup in ready)) return ''
     const st = ready[ai.setup]
-    return st === 'ok' ? tag('done', 'Ready') : st === 'unknown' ? tag('dim', 'Installed') : `${tag('warn', st === 'missing' ? 'Not installed' : 'Not signed in')}`
+    return st === 'ok' ? tag('done', 'Ready') : st === 'unknown' ? tag('dim', 'Installed') : tag('warn', st === 'missing' ? 'Not installed' : 'Not signed in')
   }
-  const ais = choices.ais.map((ai) => `<label class="ai-plate"><input type="radio" name="ai" value="${ai.id}" ${s.ai === ai.id ? 'checked' : ''} required>
+  const ais = choices.ais.map((ai) => `<label class="ai-plate choice-card"><input type="radio" name="ai" value="${ai.id}" ${s.ai === ai.id ? 'checked' : ''} required>
       <span><b>${esc(ai.name)}</b>${aiState(ai)}<small>${esc(ai.about)}</small></span></label>`).join('')
   const top = (s.mayNot || ['push']).at(-1)
   const mayNot = choices.mayNot.map((m, n) => `<label class="may-row"><input type="${n ? 'radio' : 'checkbox'}" ${n ? `name="mayNot" value="${m.id}" ${top === m.id ? 'checked' : ''}` : 'checked disabled'}>
       <span><b>${esc(m.name)}</b><small>${esc(m.about)}</small></span></label>`).join('')
   return `<form class="fields bot-form" data-part="${adding ? 'bot-add' : 'bot-edit'}" novalidate>
-    <section class="plate-sec"><h3>Who it is</h3>
+    <section class="form-sec"><h3>Who it is</h3>
       <div class="two"><label class="stack">Name<input name="name" value="${esc(s.name)}" maxlength="80" required autocomplete="off"></label>
       <label class="stack">Title<input name="title" value="${esc(s.title)}" maxlength="160" placeholder="A few words under its name" autocomplete="off"></label></div>
-      <label class="stack">What it does<textarea name="does" rows="2" maxlength="600" placeholder="One or two lines. The bot that hands out work reads this to decide who gets a job.">${esc(s.does)}</textarea></label>
+      <label class="stack">What it does<textarea name="does" rows="2" maxlength="600" placeholder="One or two lines">${esc(s.does)}</textarea>
+        <span class="hint">The bot that hands out work reads this to decide who gets a job.</span></label>
       <div class="two"><label class="stack">Kind of work<select name="role">${choices.roles.map((r) => opt(r.id, r.name, s.role)).join('')}</select></label>
       <label class="stack">Answers to<select name="reportsTo">${opt('', 'Nobody: it leads the crew', s.reportsTo)}${choices.bosses.map((b) => opt(b.id, b.name, s.reportsTo)).join('')}</select></label></div>
     </section>
-    <section class="plate-sec"><h3>Which AI runs it</h3>
+    <section class="form-sec"><h3>Which AI runs it</h3>
       <div class="ai-plates" role="radiogroup" aria-label="Which AI runs it">${ais}</div>
       <div class="two ai-detail" data-part="ai-detail">${aiDetail(s, choices, s.ai)}</div>
       ${adding ? '' : '<p class="hint">Moving a bot to another AI keeps its instructions, variables and limits. Its next run starts a fresh conversation there.</p>'}
     </section>
-    <section class="plate-sec"><h3>Limits</h3>
+    <section class="form-sec"><h3>Limits</h3>
       <div class="two"><label class="stack">Longest one run may take<span class="unit"><input type="number" name="minutes" min="1" max="600" value="${esc(s.minutes)}" required> minutes</span></label>
       <label class="stack">Jobs at once<span class="unit"><input type="number" name="atOnce" min="1" max="10" value="${esc(s.atOnce || 1)}" required> side by side</span></label></div>
     </section>
-    <section class="plate-sec"><h3>What it may not do</h3>
-      <div class="may-rows">${mayNot}<label class="may-row"><input type="radio" name="mayNot" value="push" ${top === 'push' ? 'checked' : ''}><span><b>Nothing more</b><small>It may change files and commit its work.</small></span></label></div>
+    <section class="form-sec"><h3>What it may not do</h3>
+      <div class="may-rows" role="group" aria-label="What it may not do">${mayNot}<label class="may-row"><input type="radio" name="mayNot" value="push" ${top === 'push' ? 'checked' : ''}><span><b>Nothing more</b><small>It may change files and commit its work.</small></span></label></div>
       ${s.ai && !s.mayNotKept && !adding ? '<p class="hint">Kept on every AI: git refuses its push, and its commit where it may not commit. On this AI a bot that may not change files can still write in the job\'s own folder, but nothing it writes reaches the branch.</p>' : ''}
     </section>
     ${adding ? '' : skillsPart(s.skills)}
-    <div class="save-bar"><span class="changed" data-part="changed" hidden>Changed since last save</span>
-      <button class="btn primary" type="submit">${adding ? 'Add the bot' : 'Save changes'}</button>
-      ${adding ? '' : '<button class="btn ghost" type="button" data-act="bot-edit-undo">Put it back as it was</button>'}</div>
+    <div class="save-bar"><span class="changed chip warn" data-part="changed" hidden>Changed, not saved</span>
+      ${adding ? '' : '<button class="btn" type="button" data-act="bot-edit-undo">Put it back as it was</button>'}
+      <button class="btn primary" type="submit">${adding ? 'Add the bot' : 'Save changes'}</button></div>
   </form>`
 }
 
@@ -138,7 +144,7 @@ function skillsPart(skills) {
   const list = skills.all.length
     ? `<div class="skill-ticks" data-part="skill-list" ${skills.mode === 'list' ? '' : 'hidden'}>${skills.all.map((k) => `<label title="${esc(k.about)}"><input type="checkbox" name="skill" value="${esc(k.name)}" ${k.on ? 'checked' : ''}><span>${esc(k.name)}</span></label>`).join('')}</div>`
     : ''
-  return `<section class="plate-sec"><h3>Skills</h3>
+  return `<section class="form-sec"><h3>Skills</h3>
     <div class="seg" role="radiogroup" aria-label="Which skills it is given">
       <label><input type="radio" name="skillsMode" value="set" ${skills.mode === 'set' ? 'checked' : ''}><span>What its job needs</span></label>
       <label><input type="radio" name="skillsMode" value="all" ${skills.mode === 'all' ? 'checked' : ''}><span>Every skill</span></label>
@@ -186,26 +192,26 @@ export function changedFields(now, was) {
 export function botEditScreen(s, { ready = null } = {}) {
   const LEVEL = { off: 'No', read: 'May look', write: 'May change things' }
   const connectors = s.connectors.length
-    ? `<div class="grid-wrap"><table class="grid slim"><tbody>${s.connectors.map((c) => `<tr class="go-row" data-act="open-connector" data-id="${esc(c.id)}" tabindex="0"><td><b>${esc(c.name)}</b></td><td>${tag(c.level === 'off' ? 'dim' : c.level === 'write' ? 'warn' : 'done', LEVEL[c.level] || c.level)}</td></tr>`).join('')}</tbody></table></div>`
+    ? `<div class="grid-wrap"><table class="grid"><tbody>${s.connectors.map((c) => `<tr class="go-row" data-act="open-connector" data-id="${esc(c.id)}" tabindex="0"><td><b>${esc(c.name)}</b></td><td>${tag(c.level === 'off' ? 'dim' : c.level === 'write' ? 'warn' : 'done', LEVEL[c.level] || c.level)}</td></tr>`).join('')}</tbody></table></div>`
     : '<p class="none">Nothing is connected yet.</p>'
   const variables = s.variables.map((v) => `<tr><td><code>${esc(v.name)}</code></td><td>${v.set ? tag('done', 'Set') : tag('warn', 'No value')}</td>
-      <td class="n nowrap"><button class="btn ghost" data-act="var-replace" data-name="${esc(v.name)}">Replace</button><button class="btn ghost" data-act="var-remove" data-name="${esc(v.name)}">Remove</button></td></tr>`).join('')
+      <td class="n nowrap"><button class="btn small" data-act="var-replace" data-name="${esc(v.name)}">Replace</button><button class="btn small ghost" data-act="var-remove" data-name="${esc(v.name)}">Remove</button></td></tr>`).join('')
   return `<div class="bot-edit" style="${botStyle(s.name)}">
     ${botForm(s, s.choices, { ready })}
-    <section class="plate-sec"><h3>Connectors it may use</h3>
+    <section class="form-sec"><h3>Connectors it may use</h3>
       ${connectors}
-      <div class="acts"><button class="btn" data-act="to-connectors">Open Connectors</button></div>
+      <div class="acts"><button class="btn small" data-act="to-connectors">Open Connectors</button></div>
     </section>
-    <section class="plate-sec"><h3>Variables</h3>
+    <section class="form-sec"><h3>Variables</h3>
       <p class="hint">Named values its runs are given, like a key for a service. A value is written once and never shown again, here or anywhere: replace it if it changes.</p>
-      ${variables ? `<div class="grid-wrap"><table class="grid slim vars"><tbody>${variables}</tbody></table></div>` : '<p class="none">It has none.</p>'}
+      ${variables ? `<div class="grid-wrap"><table class="grid vars"><tbody>${variables}</tbody></table></div>` : '<p class="none">It has none.</p>'}
       <form class="fields var-add" data-part="var-add" autocomplete="off">
         <label class="stack">Name<input name="name" maxlength="64" required pattern="[A-Za-z_][A-Za-z0-9_]*" placeholder="SHOP_API_KEY" spellcheck="false" autocomplete="off"></label>
         <label class="stack">Value<input name="value" type="password" required maxlength="8000" autocomplete="new-password" placeholder="Written once, never shown"></label>
         <button class="btn" type="submit">Set it</button>
       </form>
     </section>
-    <section class="plate-sec danger-sec"><h3>Remove ${esc(s.name)}</h3>
+    <section class="form-sec danger-sec"><h3>Remove ${esc(s.name)}</h3>
       <p class="hint">Its runs stop and it is given nothing more. Its past jobs, runs and conversations stay in the studio's history.${s.openJobs ? ` It has ${s.openJobs} open job${s.openJobs === 1 ? '' : 's'}.` : ''}</p>
       <div class="acts"><button class="btn danger" data-act="bot-remove">Remove this bot…</button></div>
     </section>
@@ -220,19 +226,19 @@ const size = (bytes) => (bytes ? (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 
 export function rulesScreen(bot) {
   const ins = bot.instructions
   if (!ins) return `<p class="none">${bot.pending ? 'Its instructions are still being read. This page fills in a moment.' : 'This bot has no instructions yet.'}</p>`
-  if (!ins.managed) return `<p class="flag warn"><i></i><span>These instructions cannot be changed in Botyard on this engine yet. They are shown as the bot reads them.</span></p><pre class="rules-read">${esc(ins.content)}</pre>`
+  if (!ins.managed) return `${note('warn', 'These instructions cannot be changed in Botyard on this engine yet. They are shown as the bot reads them.')}<pre class="rules-read">${esc(ins.content)}</pre>`
   const history = ins.history.length
     ? `<ol class="versions">${ins.history.map((h, i) => `<li>
-        <span><b>${esc(when(Date.parse(h.at)))}</b><small>${esc(h.by)}${h.bytes ? `, ${esc(size(h.bytes))}` : ''}</small></span>
-        ${i === 0 ? tag('done', 'Current') : `<button class="btn" data-act="rules-restore" data-id="${esc(h.id)}">Take this back</button>`}
-        ${i < ins.history.length - 1 ? `<button class="btn ghost" data-act="rules-diff" data-from="${esc(ins.history[i + 1].id)}" data-to="${esc(h.id)}">What it changed</button>` : ''}
+        <span class="v-what"><b>${esc(when(Date.parse(h.at)))}</b><small>${esc(h.by)}${h.bytes ? `, ${esc(size(h.bytes))}` : ''}</small></span>
+        ${i === 0 ? tag('done', 'Current') : `<button class="btn small" data-act="rules-restore" data-id="${esc(h.id)}">Take this back</button>`}
+        ${i < ins.history.length - 1 ? `<button class="btn small ghost" data-act="rules-diff" data-from="${esc(ins.history[i + 1].id)}" data-to="${esc(h.id)}">What it changed</button>` : ''}
       </li>`).join('')}</ol>`
     : '<p class="none">No earlier versions yet. Every save keeps the one before it.</p>'
   return `<div class="rules" style="${botStyle(bot.name)}">
     <div class="rules-edit">
       <textarea data-part="rules-text" spellcheck="false" aria-label="${esc(bot.name)}'s instructions" maxlength="200000">${esc(ins.content)}</textarea>
-      <div class="save-bar"><span class="count" data-part="rules-count"></span><span class="changed" data-part="changed" hidden>Changed since last save</span>
-        <button class="btn primary" data-act="rules-save">Save</button><button class="btn ghost" data-act="rules-undo">Put it back as it was</button></div>
+      <div class="save-bar"><span class="count" data-part="rules-count"></span><span class="changed chip warn" data-part="changed" hidden>Changed, not saved</span>
+        <button class="btn" data-act="rules-undo">Put it back as it was</button><button class="btn primary" data-act="rules-save">Save</button></div>
     </div>
     <aside class="rules-side"><h3>Versions</h3>
       <p class="hint">Every save keeps the one before it. A save takes effect on the bot's next run.</p>
@@ -249,7 +255,7 @@ export function botNewScreen(d) {
   const sets = [...new Set(d.templates.map((t) => t.setName))]
   const group = (name) => `<h3>${esc(name)}</h3><div class="pick-list">${d.templates.filter((t) => t.setName === name).map((t) => `<button class="pick-row" data-act="bot-new-from" data-from="${esc(t.id)}"><b>${esc(t.name)}</b><span>${esc(t.does || t.title)}</span><i>${esc(t.aiName)}</i></button>`).join('')}</div>`
   return `<div class="pick-list"><button class="pick-row other" data-act="bot-new-from" data-from=""><b>A blank bot</b><span>You say what it is for and write its instructions.</span><i>Blank</i></button></div>
-    ${sets.map(group).join('') || '<p class="hint">This copy of Botyard ships no templates yet.</p>'}`
+    ${sets.map(group).join('') || '<p class="none">This copy of Botyard ships no templates yet.</p>'}`
 }
 
 /** A blank bot's starting fields, or a template's. */
@@ -261,46 +267,112 @@ export function newBotFields(d, from) {
   return { ...base, ...f, reportsTo: f.role === 'ceo' ? '' : d.lead || '', effort: f.effort || '', turns: f.turns ?? null, atOnce: f.atOnce || 1 }
 }
 
+/** The line that says a bot starts from a template, above its form. */
+export const templateNote = (t) => (t ? note('good', `From the template <b>${esc(t.name)}</b>. Its instructions come with it; you can edit them once it is added.${t.needs ? ` It starts switched off until ${esc(t.aiName)} is signed in.` : ''}`) : '')
+
 // ── Setup ───────────────────────────────────────────────────────────────────────────
 
 const STATE_TAG = { ok: 'done', missing: 'bad', 'signed-out': 'warn', unknown: 'dim', checking: 'dim', failing: 'warn' }
-const GROUPS = [
-  ['free', 'Free models', 'Work with no account and cost nothing. Enough to run a whole crew; a key raises the daily limits.'],
-  ['ai', 'Your own AI subscriptions', 'Each is signed in through its own tool, on its own page. Botyard never sees a password.'],
-  ['needs', 'What Botyard itself needs', ''],
-]
+/** The three states of a health row, in words: only what was asked just now and answered says it works. */
+const HEALTH_WORDS = { ready: ['go', 'Works'], needs_setup: ['warn', 'Needs a fix'], not_checked: ['dim', 'Not checked'] }
+const GROUPS = [['itself', 'Botyard itself'], ['ai', 'AI tools'], ['phone', 'Your phone'], ['git', 'Git and keys']]
+const HEALTH_GROUP = { door: 'phone', 'git-identity': 'git', free: 'ai', 'free-keys': 'ai' }
+const setupGroup = (r) => (r.kind === 'ai' || r.id === 'opencode' ? 'ai' : r.id === 'git' || r.id === 'github' ? 'git' : 'itself')
+const PAIR_BUTTON = '<button class="btn" data-act="first-open" data-step="phone">Pair a phone</button>'
 
-function setupRow(r, open) {
-  const a = r.action
-  // A thing that is optional and missing is not an alarm: only what Botyard cannot work without is red.
-  const tone = r.state === 'missing' && !r.needed ? 'dim' : STATE_TAG[r.state] || 'dim'
-  let act = ''
+/**
+ * One list of parts out of the two things the server knows: the probes (does it work now) and the
+ * setup rows (what to do about it). A tool both know of is one part, so nothing is said twice.
+ */
+function setupParts(d, health) {
+  const setups = d?.available ? d.rows : []
+  const bySetup = new Map(setups.map((r) => [r.id, r]))
+  const used = new Set()
+  const parts = []
+  for (const h of health?.rows || []) {
+    const sid = h.id.startsWith('ai-') ? h.id.slice(3) : ''
+    const r = sid ? bySetup.get(sid) : null
+    if (r) used.add(r.id)
+    const [tone, words] = HEALTH_WORDS[h.state] || HEALTH_WORDS.not_checked
+    parts.push({ id: h.id, group: HEALTH_GROUP[h.id] || (h.id.startsWith('ai-') ? 'ai' : 'itself'), name: r?.name || h.title, what: r?.what || '', detail: h.detail || r?.detail || '', fix: h.fix, tone, words, bad: h.state === 'needs_setup', r, health: h })
+  }
+  for (const r of setups) {
+    if (used.has(r.id)) continue
+    // A thing that is optional and missing is not an alarm: only what Botyard cannot work without is a fix.
+    const tone = r.state === 'missing' && !r.needed ? 'dim' : STATE_TAG[r.state] || 'dim'
+    const key = r.kind === 'free' && r.id !== 'opencode'
+    parts.push({ id: r.id, group: setupGroup(r), name: r.name, what: r.what, detail: r.detail, fix: '', tone, words: r.state === 'ok' ? 'Works' : r.stateWords, bad: r.needed && r.state !== 'ok' && r.state !== 'unknown', key, r })
+  }
+  if (!parts.some((p) => p.group === 'phone')) parts.push({ id: 'door', group: 'phone', name: 'Pair a phone', what: '', detail: 'Follow the crew, answer its questions and give it jobs from a phone.', tone: '', words: '', bad: false, phone: true })
+  return parts
+}
+
+/** The buttons a part's own setup row offers: where to get a key, the sign-in, the install. */
+function partActs(p, open) {
+  const a = p.r?.action
+  let acts = ''
   // A key not there yet: where to make one free, beside the box to paste it (two steps, both in sight).
-  if (a?.kind === 'key') act = `${r.state !== 'ok' && a.keysPage ? `<a class="btn" href="${esc(a.keysPage)}" target="_blank" rel="noopener noreferrer">Get a free key</a>` : ''}<button class="btn ${r.state === 'ok' ? '' : 'primary'}" data-act="setup-key" data-id="${esc(r.id)}" aria-expanded="${open === r.id}">${esc(a.label)}</button>`
-  else if (a?.kind === 'start') act = a.here === false ? '' : `<button class="btn primary" data-act="setup-start" data-id="${esc(r.id)}">${esc(a.label)}</button>`
-  else if (a?.kind === 'link') act = `<a class="btn" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.label)}</a>`
-  const keyForm = a?.kind === 'key' && open === r.id ? `<form class="fields key-form" data-part="setup-key" data-id="${esc(r.id)}" autocomplete="off">
+  if (a?.kind === 'key') acts = `${p.r.state !== 'ok' && a.keysPage ? `<a class="btn small" href="${esc(a.keysPage)}" target="_blank" rel="noopener noreferrer">Get a free key</a>` : ''}<button class="btn small" data-act="setup-key" data-id="${esc(p.r.id)}" aria-expanded="${open === p.r.id}">${p.r.state === 'ok' ? 'Replace the key' : 'Paste a key'}</button>`
+  else if (a?.kind === 'start') acts = a.here === false ? '' : `<button class="btn small" data-act="setup-start" data-id="${esc(p.r.id)}">${esc(a.label)}</button>`
+  else if (a?.kind === 'link') acts = `<a class="btn small" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.label)}</a>`
+  if (p.group === 'phone' && (p.health || p.phone) && p.id === 'door') acts += PAIR_BUTTON.replace('class="btn"', 'class="btn small"')
+  if (p.r?.forget) acts += `<button class="btn small ghost" data-act="setup-forget" data-id="${esc(p.r.id)}">Forget the key</button>`
+  return acts
+}
+
+/** The command to run by hand, when the button opens a terminal. */
+function byHand(r) {
+  const a = r?.action
+  return a?.kind === 'start' && a.command ? `<small class="by-hand">${a.here === false ? 'On the computer Botyard runs on, run' : 'Or run it yourself:'} <code>${esc(a.command)}</code></small>` : ''
+}
+
+function partRow(p, open) {
+  const acts = p.bad ? '' : partActs(p, open)
+  const a = p.r?.action
+  const keyForm = a?.kind === 'key' && open === p.r.id ? `<form class="fields key-form" data-part="setup-key" data-id="${esc(p.r.id)}" autocomplete="off">
       <label class="stack">The key<input name="key" type="password" required minlength="8" maxlength="4000" autocomplete="new-password" spellcheck="false"></label>
       <button class="btn primary" type="submit">Save the key</button>
       <p class="hint">It is kept in a file only you can read on this computer, and is never shown again.${a.keysPage ? ` <a href="${esc(a.keysPage)}" target="_blank" rel="noopener noreferrer">Where keys are made</a>` : ''}</p>
     </form>` : ''
-  const byHand = a?.kind === 'start' && a.command ? `<small class="by-hand">${a.here === false ? 'On the computer Botyard runs on, run' : 'Or run it yourself:'} <code>${esc(a.command)}</code></small>` : ''
-  return `<div class="setup-row ${r.state}" data-setup="${esc(r.id)}">
-    <div class="what"><b>${esc(r.name)}</b><span>${esc(r.what)}</span>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}${byHand}</div>
-    ${tag(tone, r.stateWords)}
-    <div class="do">${act}${r.forget ? `<button class="btn ghost" data-act="setup-forget" data-id="${esc(r.id)}">Forget the key</button>` : ''}</div>
+  // What a part is for is said once it has something to fix or is optional; a part that works needs only its name.
+  const why = p.what && (p.bad || p.key || p.tone !== 'done' && p.tone !== 'go') ? `<span>${esc(p.what)}</span>` : ''
+  // A key that is not there yet says so in its chip; its detail would only say it again.
+  const line = p.detail && !(p.key && p.r?.state === 'missing') ? `<small>${esc(p.detail)}</small>` : ''
+  const hint = !p.bad && p.fix && p.health && p.health.state !== 'ready' ? `<small class="fix">${esc(p.fix)}</small>` : ''
+  return `<li class="part ${p.bad ? 'needs' : ''}" data-setup="${esc(p.r?.id || p.id)}"${p.health ? ` data-health="${esc(p.health.id)}"` : ''}>
+    <div class="what"><b>${esc(p.name)}</b>${why}${line}${hint}${p.bad ? '' : byHand(p.r)}</div>
+    ${p.words ? tag(p.tone, p.words) : '<span></span>'}
+    <div class="do">${acts}</div>
     ${keyForm}
-  </div>`
+  </li>`
 }
 
-/** One row per thing a studio needs: what it is for, how it stands, and the one thing to do. Free models first. */
-export function setupRows(d, { open = '' } = {}) {
-  if (!d) return '<p class="none">Reading…</p>'
-  if (!d.available) return `<p class="none">${esc(d.summary)}</p>`
-  return GROUPS.map(([kind, title, about]) => {
-    const rows = d.rows.filter((r) => r.kind === kind)
-    return rows.length ? `<section class="setup-group"><h3>${title}</h3>${about ? `<p class="hint">${about}</p>` : ''}${rows.map((r) => setupRow(r, open)).join('')}</section>` : ''
+/** What needs a fix, with what to do and the button for it, as the first thing the page says. */
+function fixBanner(fixes) {
+  const items = fixes.map((p) => `<li data-fix="${esc(p.id)}"><div class="what"><b>${esc(p.name)}</b><span>${esc(p.detail)}</span>${p.fix ? `<small class="fix">${esc(p.fix)}</small>` : ''}${byHand(p.r)}</div><div class="do">${partActs(p, '')}</div></li>`).join('')
+  return `<div class="banner ${fixes.some((p) => p.group === 'itself' || p.r?.needed) ? 'bad' : 'yours'} fixes" role="status"><div><b>${fixes.length === 1 ? '1 thing needs a fix' : `${fixes.length} things need a fix`}</b><ul>${items}</ul></div></div>`
+}
+
+/** Every part as a list under its plain heading. Free models' own keys fold away: they are optional. */
+function partGroups(parts, open) {
+  return GROUPS.map(([g, title]) => {
+    const rows = parts.filter((p) => p.group === g && !p.key)
+    const keys = g === 'ai' ? parts.filter((p) => p.key) : []
+    if (!rows.length && !keys.length) return ''
+    const added = keys.filter((p) => p.r.state === 'ok').length
+    return `<section class="part-group" data-group="${g}"><h3>${title}</h3>
+      <ul class="parts">${rows.map((p) => partRow(p, open)).join('')}</ul>
+      ${keys.length ? `<details class="keys" ${keys.some((p) => p.r.id === open) ? 'open' : ''}><summary>Keys for more free models <small>${added} of ${keys.length} added</small></summary>
+        <p class="hint">Work with no key. A key raises the daily limits of that provider's free models.</p><ul class="parts">${keys.map((p) => partRow(p, open)).join('')}</ul></details>` : ''}
+    </section>`
   }).join('')
+}
+
+/** The Setup rows alone, grouped: the first run's second step shows them without the probes. */
+export function setupRows(d, { open = '', health = null } = {}) {
+  if (!d) return '<div class="skeleton" aria-busy="true"><i></i><i></i><i></i></div>'
+  if (!d.available) return `<p class="none">${esc(d.summary)}</p>`
+  return partGroups(setupParts(d, health), open)
 }
 
 const STEP_NAMES = { name: 'Name your yard', setup: 'Connect an AI', crew: 'Pick a crew', chat: 'Say hello to a bot', project: 'Add a project', job: 'Give a first job', phone: 'Pair a phone' }
@@ -310,48 +382,33 @@ const APP_PAGE = 'https://github.com/Venutian/botyard/releases/latest'
 /** What to try when a step does not go as it says, in a fold of its own under the step. */
 const stuck = (title, tips) => `<details class="first-stuck"><summary>${esc(title)}</summary><ul>${tips.map((tip) => `<li>${tip}</li>`).join('')}</ul></details>`
 /** A warning when no AI tool is ready: no bot can run until one is. */
-const noAi = (setup) => (setup?.available && !setup.ready ? `<p class="flag warn"><i></i><span>${esc(setup.summary)} Until one is ready, no bot can run. <button class="link" type="button" data-act="first-open" data-step="setup">Go to Connect an AI</button></span></p>` : '')
+const noAi = (setup) => (setup?.available && !setup.ready ? note('warn', `${esc(setup.summary)} Until one is ready, no bot can run. <button class="link" type="button" data-act="first-open" data-step="setup">Go to Connect an AI</button>`) : '')
 
-/** The three states of a health row, in words: only what was asked just now and answered says it works. */
-const HEALTH_WORDS = { ready: ['go', 'Works'], needs_setup: ['warn', 'Needs a fix'], not_checked: ['dim', 'Not checked'] }
+/** A plain row with a name, a line, and one button: what is left of setting up, and what was put away. */
+export const plainRow = (name, line, button) => `<li class="part"><div class="what"><b>${esc(name)}</b><span>${esc(line)}</span></div><span></span><div class="do">${button}</div></li>`
 
-/**
- * What works now, from real probes (GET /api/health/checks): one row per part, its state, what was
- * found and, where it needs a fix, what to do. "Check again" asks every part again.
- */
-export function healthList(h) {
-  if (!h) return '<section class="setup-group health" data-part="health"><h3>What works now</h3><p class="none">Checking…</p></section>'
-  const rows = (h.rows || []).map((r) => {
-    const [tone, words] = HEALTH_WORDS[r.state] || HEALTH_WORDS.not_checked
-    return `<div class="setup-row health-row ${esc(r.state)}" data-health="${esc(r.id)}">
-      <div class="what"><b>${esc(r.title)}</b>${r.detail ? `<span>${esc(r.detail)}</span>` : ''}${r.fix ? `<small class="fix">${esc(r.fix)}</small>` : ''}</div>
-      ${tag(tone, words)}<span></span></div>`
-  }).join('')
-  const fixes = (h.rows || []).filter((r) => r.state === 'needs_setup').length
-  return `<section class="setup-group health" data-part="health"><h3>What works now</h3>
-    <p class="hint">Each part is asked whether it works. ${fixes ? `${fixes} need${fixes === 1 ? 's' : ''} a fix: what to do is under each.` : 'Nothing needs a fix.'} “Not checked” is set up, but not asked yet.</p>
-    ${rows}
-    <div class="acts"><button class="btn ghost" data-act="health-check">Check again</button>${h.checkedAt ? `<span class="dim checked">Checked ${esc(when(h.checkedAt))}</span>` : ''}</div></section>`
-}
-
-/** The Setup page: what works now, how the studio stands in a sentence, its rows, then the rest of setting up. */
+/** The Setup page: what needs a fix first, then every part in its group, then the rest of setting up. */
 export function setupScreen(d, first, opts) {
-  const left = (first?.left || [])
-  return `${opts && 'health' in opts ? healthList(opts.health) : ''}${d?.available ? `<p class="flag ${d.ready ? 'good' : 'warn'}"><i></i><span>${esc(d.summary)}</span></p>` : ''}
-    ${left.length ? `<section class="setup-group pick-up"><h3>Still to do from the first run</h3>
-      ${left.map((s) => `<div class="setup-row"><div class="what"><b>${STEP_NAMES[s]}</b></div><span></span><div class="do"><button class="btn" data-act="first-open" data-step="${s}">Do it now</button></div></div>`).join('')}</section>` : ''}
-    ${setupRows(d, opts)}
-    ${d?.available ? `<div class="acts"><button class="btn ghost" data-act="setup-check">Check everything again</button>${d.checkedAt ? `<span class="dim checked">Checked ${esc(when(d.checkedAt))}</span>` : ''}</div>` : ''}
-    <section class="setup-group"><h3>The rest of setting up</h3>
-      <div class="setup-row"><div class="what"><b>Connectors</b><span>Services the crew may reach outside this computer, like GitHub or a shop, and who may use each.</span></div><span></span><div class="do"><button class="btn" data-act="to-connectors">Open Connectors</button></div></div>
-      <div class="setup-row"><div class="what"><b>The crew</b><span>Add a bot, change which AI runs one, edit its instructions.</span></div><span></span><div class="do"><button class="btn" data-act="to-crew">Open Crew</button></div></div>
-      <div class="setup-row"><div class="what"><b>Helpers</b><span>The small scripts that keep the crew moving, and when each runs.</span></div><span></span><div class="do"><button class="btn" data-act="to-routines">Open Routines</button></div></div>
-    </section>`
+  const health = opts && 'health' in opts ? opts.health : null
+  const parts = setupParts(d, health)
+  const fixes = parts.filter((p) => p.bad)
+  const checkedAt = health?.checkedAt || d?.checkedAt
+  const bar = d?.available || health ? `<div class="page-bar"><span>${checkedAt ? `Checked ${esc(when(checkedAt))}. “Not checked” means set up, but not asked yet.` : 'Not checked yet.'}</span><button class="btn small" data-act="setup-check">Check again</button></div>` : ''
+  const head = fixes.length ? fixBanner(fixes) : d?.available || health ? note('good', esc(d?.summary || 'Everything that was checked works.')) : ''
+  const left = first?.left || []
+  return `${bar}${head}
+    ${left.length ? `<section class="part-group"><h3>Still to do from the first run</h3><ul class="parts">${left.map((s) => plainRow(STEP_NAMES[s], '', `<button class="btn small" data-act="first-open" data-step="${s}">Do it now</button>`)).join('')}</ul></section>` : ''}
+    ${d && !d.available && !health ? `<p class="none">${esc(d.summary)}</p>` : partGroups(parts, opts?.open || '')}
+    <section class="part-group"><h3>Also in setup</h3><ul class="parts">
+      ${plainRow('Connectors', 'Services the crew may reach outside this computer, like GitHub or a shop, and who may use each.', '<button class="btn small" data-act="to-connectors">Open Connectors</button>')}
+      ${plainRow('The crew', 'Add a bot, change which AI runs one, edit its instructions.', '<button class="btn small" data-act="to-crew">Open Crew</button>')}
+      ${plainRow('Helpers', 'The small scripts that keep the crew moving, and when each runs.', '<button class="btn small" data-act="to-routines">Open Routines</button>')}
+    </ul></section>`
 }
 
 // ── the first run ───────────────────────────────────────────────────────────────────
 
-/** The five steps as a job card: a punched hole for each one done, the open one painted. */
+/** The steps as a numbered row: a tick for each one done, the open one marked. */
 function stepCard(first, at) {
   return `<ol class="step-card" aria-label="Steps">${first.steps.map((s, n) => `<li class="${s.state} ${s.id === at ? 'now' : ''}">
     <button data-act="first-open" data-step="${s.id}" ${s.id === at ? 'aria-current="step"' : ''}>
@@ -359,7 +416,7 @@ function stepCard(first, at) {
     </button></li>`).join('')}</ol>`
 }
 
-const skip = (step, words = 'Skip this step') => `<button class="btn ghost" type="button" data-act="first-skip" data-step="${step}">${words}</button>`
+const skip = (step, words = 'Skip this step') => `<button class="btn" type="button" data-act="first-skip" data-step="${step}">${words}</button>`
 
 /**
  * The first run: the card of steps, and the open step's own page. `x` carries what a step needs:
@@ -380,8 +437,8 @@ export function firstScreen(first, at, x = {}) {
   } else if (at === 'setup') {
     body = `<section class="first-step"><h2>Connect an AI, or start on free models</h2>
       <p class="lead">Bots need an AI to run on. Free models need no account, so a crew can start today; sign in your own subscriptions when you want stronger ones.</p>
-      ${x.setup?.available ? `<p class="flag ${x.setup.ready ? 'good' : 'warn'}"><i></i><span>${esc(x.setup.summary)}</span></p>` : ''}
-      <div class="acts"><button class="btn primary" data-act="first-seen" data-step="setup">${x.setup?.ready ? 'Next step' : 'Carry on anyway'}</button>${x.setup?.available ? '<button class="btn ghost" data-act="setup-check">Check again</button>' : ''}</div>
+      ${x.setup?.available ? note(x.setup.ready ? 'good' : 'warn', esc(x.setup.summary)) : ''}
+      <div class="acts"><button class="btn primary" data-act="first-seen" data-step="setup">${x.setup?.ready ? 'Next step' : 'Carry on anyway'}</button>${x.setup?.available ? '<button class="btn" data-act="setup-check">Check again</button>' : ''}</div>
       ${setupRows(x.setup, { open: x.open })}
       ${stuck('If a sign-in does not work', [
         'A sign-in opens in a terminal window. Finish it there, close it, then press <b>Check again</b>.',
@@ -392,7 +449,7 @@ export function firstScreen(first, at, x = {}) {
       ])}</section>`
   } else if (at === 'crew') {
     const starter = (x.templates || []).filter((t) => t.default)
-    const have = first.crew.length ? `<p class="flag good"><i></i><span>The crew so far: ${esc(first.crew.map((b) => `${b.name}${b.paused ? ' (off)' : ''}`).join(', '))}.</span></p>` : ''
+    const have = first.crew.length ? note('good', `The crew so far: ${esc(first.crew.map((b) => `${b.name}${b.paused ? ' (off)' : ''}`).join(', '))}.`) : ''
     body = `<section class="first-step"><h2>Pick a crew</h2>
       <p class="lead">A crew is a set of bots with different jobs: a lead hands out the work, builders do it, a checker checks it. Start with the default crew or with nothing; every bot can be changed later.</p>
       ${have}
@@ -411,11 +468,11 @@ export function firstScreen(first, at, x = {}) {
     const greet = first.greet
     const chat = first.chat
     const said = chat?.answered
-      ? `<p class="flag good"><i></i><span>${esc(chat.bot)} answered: “${esc(chat.text.length > 240 ? `${chat.text.slice(0, 240)}…` : chat.text)}”</span></p>`
-      : chat ? `<p class="flag"><i></i><span>${esc(chat.bot)} has your message. A first answer can take a minute or two while its AI starts up. This page checks by itself.</span></p>` : ''
+      ? note('good', `${esc(chat.bot)} answered: “${esc(chat.text.length > 240 ? `${chat.text.slice(0, 240)}…` : chat.text)}”`)
+      : chat ? note('', `${esc(chat.bot)} has your message. A first answer can take a minute or two while its AI starts up. This page checks by itself.`) : ''
     body = `<section class="first-step"><h2>${chat?.answered ? 'A bot answered you' : 'Say hello to a bot'}</h2>
       <p class="lead">This is the quickest proof that everything works: the bot's AI starts on this computer, reads what you wrote and answers in the chat. Ask it what it can do, or who is in the crew.</p>
-      ${greet ? '' : '<p class="flag warn"><i></i><span>There is no bot switched on to talk to yet. Go back a step and pick a crew first.</span></p>'}
+      ${greet ? '' : note('warn', 'There is no bot switched on to talk to yet. Go back a step and pick a crew first.')}
       ${noAi(x.setup)}${said}
       <div class="acts">${greet ? `<button class="btn ${chat?.answered ? '' : 'primary'}" data-act="first-chat" data-id="${esc(chat?.botId || greet.id)}">${chat ? `Open the chat with ${esc(chat.bot)}` : `Say hello to ${esc(greet.name)}`}</button>` : '<button class="btn" data-act="first-open" data-step="crew">Pick a crew</button>'}
         ${done ? '<button class="btn primary" data-act="first-next">Next step</button>' : skip('chat')}</div>
@@ -431,7 +488,7 @@ export function firstScreen(first, at, x = {}) {
     const addresses = p?.addresses || []
     body = `<section class="first-step"><h2>${first.phones && !qr ? 'A phone is paired' : 'Pair a phone'}</h2>
       <p class="lead">Follow the crew, answer its questions and give it jobs from your phone. The phone talks to this computer through a locked door of its own, with a key for each phone. This step is optional.</p>
-      ${first.phones && !qr ? `<p class="flag good"><i></i><span>${first.phones === 1 ? 'One phone has' : `${first.phones} phones have`} a key${p?.open === false && p?.why ? `, but the door is closed: ${esc(p.why)}` : ''}. Keys can be taken back in Settings, under Phones.</span></p>` : ''}
+      ${first.phones && !qr ? note('good', `${first.phones === 1 ? 'One phone has' : `${first.phones} phones have`} a key${p?.open === false && p?.why ? `, but the door is closed: ${esc(p.why)}` : ''}. Keys can be taken back in Settings, under Phones.`) : ''}
       ${qr ? `<div class="pair-code">
           <div class="qr" role="img" aria-label="Pairing code for the phone">${qr}</div>
           <ol class="pair-how">
@@ -441,14 +498,14 @@ export function firstScreen(first, at, x = {}) {
             <li>The phone has to be on the same Wi-Fi as this computer, which it finds at <code>${esc(x.pairAt || '')}</code>.</li>
           </ol>
           <p class="pair-link"><label class="stack">Pairing link<input readonly value="${esc(x.pairLink || '')}" aria-label="Pairing link, to copy to the phone"></label></p>
-          <p class="flag warn"><i></i><span>This code pairs one phone, once, and runs out 10 minutes after it was made. Until then it lets a phone into your yard, so do not share a picture of it.</span></p>
         </div>
-        <div class="acts"><button class="btn primary" data-act="first-pair-done">The phone is connected</button><button class="btn ghost" data-act="first-pair-hide">Hide the code</button></div>`
+        ${note('warn', 'This code pairs one phone, once, and runs out 10 minutes after it was made. Until then it lets a phone into your yard, so do not share a picture of it.')}
+        <div class="acts"><button class="btn primary" data-act="first-pair-done">The phone is connected</button><button class="btn" data-act="first-pair-hide">Hide the code</button></div>`
       : `<form class="fields" data-part="first-pair">
           <div class="two"><label class="stack">Name of the phone<input name="name" maxlength="40" placeholder="Like “My Pixel”" autocomplete="off"></label>
           ${addresses.length > 1 ? `<label class="stack">This computer's address<select name="host">${addresses.map((a, n) => opt(a, a === p?.tailnet ? `${a} (Tailscale)` : a, n === 0 ? a : '')).join('')}</select></label>` : ''}</div>
           ${p?.tailnet ? `<p class="hint">This computer is on a tailnet at <code>${esc(p.tailnet)}</code>${p.tailnetName ? ` (${esc(p.tailnetName)})` : ''}. A phone with Tailscale on reaches it there away from home, and the pairing code tells the app.</p>` : ''}
-          ${p && !addresses.length ? '<p class="flag warn"><i></i><span>This computer is on no network a phone could reach. Connect it to your Wi-Fi, then come back.</span></p>' : ''}
+          ${p && !addresses.length ? note('warn', 'This computer is on no network a phone could reach. Connect it to your Wi-Fi, then come back.') : ''}
           <div class="acts"><button class="btn ${first.phones ? '' : 'primary'}" type="submit" ${p && !addresses.length ? 'disabled' : ''}>${first.phones ? 'Pair another phone' : 'Make a pairing code'}</button>
           ${done ? '<button class="btn primary" type="button" data-act="first-next">Finish</button>' : skip('phone', 'No phone for now')}</div></form>`}
       ${stuck('If the phone cannot connect', [
@@ -458,9 +515,9 @@ export function firstScreen(first, at, x = {}) {
         'Away from home, the phone needs WireGuard, Tailscale or a Cloudflare link: see <b>Away from home</b> in the README.',
       ])}
       <h3>Pushes to the phone</h3>
-      <div data-part="pair-ntfy"><p class="none">Reading…</p></div></section>`
+      <div data-part="pair-ntfy"><div class="skeleton" aria-busy="true"><i></i><i></i></div></div></section>`
   } else if (at === 'project') {
-    const have = first.projects.length ? `<p class="flag good"><i></i><span>Projects so far: ${esc(first.projects.map((p) => p.name).join(', '))}.</span></p>` : ''
+    const have = first.projects.length ? note('good', `Projects so far: ${esc(first.projects.map((p) => p.name).join(', '))}.`) : ''
     body = `<section class="first-step"><h2>Add a project</h2>
       <p class="lead">A project is a folder of code the crew works in. Each job gets its own branch there, so nothing touches your work until you take it.</p>
       ${have}${projectAddForm()}
@@ -486,7 +543,7 @@ export function firstScreen(first, at, x = {}) {
         <label class="stack">Details<textarea name="description" rows="4" placeholder="What done looks like, where to look, what not to touch"></textarea></label>
         <div class="two"><label class="stack">Project<select name="projectId">${opt('', 'None', '')}${first.projects.map((p, n) => opt(p.id, p.name, n === 0 ? p.id : '')).join('')}</select></label>
         <label class="stack">Who<select name="botId">${opt('', first.crew.length ? 'The lead decides' : 'Nobody yet', '')}${first.crew.map((b) => opt(b.id, `${b.name}${b.paused ? ' (off)' : ''}`, '')).join('')}</select></label></div>
-        ${first.crew.length ? '' : '<p class="flag warn"><i></i><span>There is no bot to take a job yet. Go back a step and pick a crew first.</span></p>'}
+        ${first.crew.length ? '' : note('warn', 'There is no bot to take a job yet. Go back a step and pick a crew first.')}
         <div class="acts"><button class="btn primary" type="submit" ${first.crew.length ? '' : 'disabled'}>Give the job</button>${skip('job')}</div>
       </form>`}
       ${stuck('If the job does not move', [
@@ -501,35 +558,39 @@ export function firstScreen(first, at, x = {}) {
 
 // ── projects ────────────────────────────────────────────────────────────────────────
 
-/** Add a project: a folder that is already on this computer, or a repository's address to copy here. */
-export function projectAddForm({ from = 'folder', error = null } = {}) {
+/**
+ * Add a project: a folder that is already on this computer, or a repository's address to copy here.
+ * `bar` puts its button on a bar that stays at the foot of a sheet of its own.
+ */
+export function projectAddForm({ from = 'folder', error = null, bar = false } = {}) {
   return `<form class="fields project-add" data-part="project-add">
     <div class="seg" role="radiogroup" aria-label="Where the project is">
       <label><input type="radio" name="from" value="folder" ${from === 'folder' ? 'checked' : ''}><span>A folder on this computer</span></label>
       <label><input type="radio" name="from" value="repo" ${from === 'repo' ? 'checked' : ''}><span>A GitHub address</span></label>
     </div>
     <label class="stack from-folder" ${from === 'folder' ? '' : 'hidden'}>Folder<input name="folder" placeholder="~/projects/tea-shop" spellcheck="false" autocomplete="off"></label>
-    <label class="stack from-repo" ${from === 'repo' ? '' : 'hidden'}>Address<input name="repo" placeholder="https://github.com/you/tea-shop" spellcheck="false" autocomplete="off"></label>
-    <label class="stack">Name<input name="name" maxlength="14" placeholder="Short, like “Tea Shop”: left empty, made from the folder" autocomplete="off"></label>
-    <p class="hint">One or two words, 14 characters at most: the name every page, the phone and the crew show.</p>
-    <p class="hint from-repo" ${from === 'repo' ? '' : 'hidden'}>It is copied into the <code>projects</code> folder inside Botyard's own folder. A private one needs GitHub signed in first, in Setup.</p>
-    ${error?.canInit ? `<p class="flag warn"><i></i><span>${esc(error.message)}. <button class="link" type="button" data-act="project-init">Start git in that folder and add it</button></span></p>` : ''}
-    <div class="acts"><button class="btn primary" type="submit">Add the project</button></div>
+    <label class="stack from-repo" ${from === 'repo' ? '' : 'hidden'}>Address<input name="repo" placeholder="https://github.com/you/tea-shop" spellcheck="false" autocomplete="off">
+      <span class="hint">It is copied into the <code>projects</code> folder inside Botyard's own folder. A private one needs GitHub signed in first, in Setup.</span></label>
+    <label class="stack">Name<input name="name" maxlength="14" placeholder="Like “Tea Shop”" autocomplete="off">
+      <span class="hint">One or two words, 14 characters at most: the name every page, the phone and the crew show. Left empty, it is made from the folder.</span></label>
+    ${error?.canInit ? note('warn', `${esc(error.message)}. <button class="link" type="button" data-act="project-init">Start git in that folder and add it</button>`) : ''}
+    <div class="acts ${bar ? 'form-bar' : ''}"><button class="btn primary" type="submit">Add the project</button></div>
   </form>`
 }
 
 /** A project's own settings: its name, its folder, and putting it away. */
 export function projectEditScreen(p, { error = null } = {}) {
   const main = p.folders.find((f) => f.primary) || p.folders[0]
-  return `<form class="fields" data-part="project-rename"><section class="plate-sec"><h3>Name</h3>
-      <label class="stack">Project name<input name="name" value="${esc(p.name)}" maxlength="${Math.max(14, String(p.name || '').length)}" required autocomplete="off" title="One or two words, 14 characters at most"></label>
+  return `<form class="fields" data-part="project-rename"><section class="form-sec"><h3>Name</h3>
+      <label class="stack">Project name<input name="name" value="${esc(p.name)}" maxlength="${Math.max(14, String(p.name || '').length)}" required autocomplete="off" title="One or two words, 14 characters at most">
+        <span class="hint">One or two words, 14 characters at most.</span></label>
       <div class="acts"><button class="btn primary" type="submit">Save the name</button></div></section></form>
-    <form class="fields" data-part="project-move"><section class="plate-sec"><h3>Folder</h3>
-      <p class="hint">Where its code is on this computer. New jobs branch from here; jobs already going stay where they are.</p>
-      <label class="stack">Folder<input name="folder" value="${esc(main?.folder || '')}" required spellcheck="false" autocomplete="off" placeholder="~/projects/tea-shop"></label>
-      ${error?.canInit ? `<p class="flag warn"><i></i><span>${esc(error.message)}. <button class="link" type="button" data-act="project-move-init">Start git in that folder and use it</button></span></p>` : ''}
+    <form class="fields" data-part="project-move"><section class="form-sec"><h3>Folder</h3>
+      <label class="stack">Folder<input name="folder" value="${esc(main?.folder || '')}" required spellcheck="false" autocomplete="off" placeholder="~/projects/tea-shop">
+        <span class="hint">Where its code is on this computer. New jobs branch from here; jobs already going stay where they are.</span></label>
+      ${error?.canInit ? note('warn', `${esc(error.message)}. <button class="link" type="button" data-act="project-move-init">Start git in that folder and use it</button>`) : ''}
       <div class="acts"><button class="btn" type="submit">Use this folder</button></div></section></form>
-    <section class="plate-sec danger-sec"><h3>${p.archived ? 'Bring it back' : 'Archive'}</h3>
+    <section class="form-sec danger-sec"><h3>${p.archived ? 'Bring it back' : 'Archive'}</h3>
       <p class="hint">${p.archived ? 'It is archived: off the map and out of every list. Its jobs and folder are as you left them.' : 'Takes it off the map and out of every list. Nothing is deleted: its jobs, history and folder stay, and it can be brought back from Setup.'}</p>
       <div class="acts">${p.archived ? `<button class="btn primary" data-act="project-restore" data-id="${esc(p.id)}">Bring ${esc(p.name)} back</button>` : `<button class="btn danger" data-act="project-archive" data-id="${esc(p.id)}">Archive ${esc(p.name)}…</button>`}</div>
     </section>`
