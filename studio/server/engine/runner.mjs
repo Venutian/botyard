@@ -113,6 +113,18 @@ export function retryOf(store, jobId, now) {
   return last && ['failed', 'timed_out'].includes(last.status) ? last.id : null
 }
 
+/** Every project's repository folder the store knows (primary and named workspaces), once each, that is there. */
+export function projectRepos(store) {
+  const out = new Set()
+  const add = (cwd) => { if (cwd && typeof cwd === 'string' && fs.existsSync(cwd)) out.add(path.resolve(cwd)) }
+  for (const p of store.objects('SELECT raw FROM projects')) {
+    add(p?.primaryWorkspace?.cwd)
+    for (const w of p?.workspaces || []) add(w?.cwd)
+  }
+  for (const r of store.rows('SELECT cwd FROM project_workspaces')) add(r.cwd)
+  return [...out]
+}
+
 /**
  * The folder a job is worked in: its own git worktree on its own branch, cut from the project's
  * main line, kept between runs. A project that is not a git repository is worked in place.
@@ -120,7 +132,7 @@ export function retryOf(store, jobId, now) {
 export async function workspaceFor(store, job, { io = realIo, now = Date.now() } = {}) {
   const known = job.executionWorkspaceId ? store.object('SELECT raw FROM workspaces WHERE id = ?', job.executionWorkspaceId) : null
   if (known && fs.existsSync(known.cwd)) return known
-  const root = rootOfJob(store, job)
+  let root = rootOfJob(store, job)
   if (!root || !fs.existsSync(root)) return null
   const name = `${job.identifier}-${slugOf(job.title)}`
   let cwd = root
@@ -130,17 +142,25 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
   let isRepo = false
   try { isRepo = (await io.git(root, ['rev-parse', '--is-inside-work-tree'])) === 'true' } catch { isRepo = false }
   if (isRepo) {
-    cwd = worktreeDir(root, name)
-    branch = name
     // A job told which commit to start from (a fix round goes on from the build's own commit) has its
     // branch cut there. A commit this repository does not have cannot be started from, and the run does
     // not start: a round on the main line instead would build (and be judged) on the wrong code.
     let from = 'HEAD'
     if (job.startFrom) {
-      const there = await io.git(root, ['rev-parse', '--verify', '--quiet', `${job.startFrom}^{commit}`]).then(() => true, () => false)
-      if (!there) throw new FolderGone(`This job must start from ${job.startFrom}, but this repository has no such commit. The run did not start: it would have been cut from the main line.`)
+      const has = (repo) => io.git(repo, ['rev-parse', '--verify', '--quiet', `${job.startFrom}^{commit}`]).then(() => true, () => false)
+      if (!(await has(root))) {
+        // The commit may be in another of the studio's repositories: work for one repository filed under a project that
+        // serves another (9 Dec 2026: 28 fix rounds in a week could never start that way). A commit names its repository;
+        // when exactly one other project repository has it, the job is worked there.
+        const others = []
+        for (const repo of projectRepos(store)) if (repo !== path.resolve(root) && await has(repo)) others.push(repo)
+        if (others.length !== 1) throw new FolderGone(`This job must start from ${job.startFrom}, but this repository has no such commit${others.length ? ` (and ${others.length} other project repositories have it: ${others.join(', ')})` : ', nor does any other project repository'}. The run did not start: it would have been cut from the main line.`)
+        root = others[0]
+      }
       from = job.startFrom
     }
+    cwd = worktreeDir(root, name)
+    branch = name
     baseRef = await io.git(root, ['rev-parse', '--short', from]).catch(() => '')
     if (!fs.existsSync(cwd)) {
       fs.mkdirSync(path.dirname(cwd), { recursive: true })

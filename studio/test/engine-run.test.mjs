@@ -500,6 +500,27 @@ test('a picture alone is a message; a message cannot take a file of another job,
   assert.equal(s.store.objects('SELECT raw FROM attachments WHERE job_id = ?', chat.id).filter((a) => a.issueCommentId).length, 1)
 })
 
+test('a fix round whose commit is in another project\'s repository is worked there, not refused for ever', async () => {
+  const s = studio()
+  const repoB = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-')), 'crew')
+  fs.mkdirSync(repoB)
+  const gitB = (...args) => execFileSync('git', ['-C', repoB, ...args], { stdio: 'pipe' }).toString().trim()
+  gitB('init', '-q', '-b', 'main')
+  fs.writeFileSync(path.join(repoB, 'crew.py'), 'print(1)\n')
+  gitB('add', '.')
+  gitB('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'the crew fix')
+  const built = gitB('rev-parse', 'HEAD')
+  s.store.put('projects', { id: 'p-crew', companyId: COMPANY, name: 'Crew', primaryWorkspace: { cwd: repoB } }, { position: 1 })
+  // Filed under the game it serves, its commit in the crew's repository (9 Dec 2026: 28 such starts refused in a week).
+  const fix = createJob(s.store, COMPANY, { title: 'Fix 2 of the crew fix', projectId: 'p-game', assigneeAgentId: 'bot-builder', baseRef: built })
+  const ws = await workspaceFor(s.store, fix)
+  assert.ok(ws.cwd.startsWith(repoB), `worked in the repository that has the commit: ${ws.cwd}`)
+  assert.equal(execFileSync('git', ['-C', ws.cwd, 'rev-parse', 'HEAD']).toString().trim(), built)
+  // A commit no project repository has is still refused, and nothing is cut from a main line.
+  const lost = createJob(s.store, COMPANY, { title: 'Nowhere', projectId: 'p-game', assigneeAgentId: 'bot-builder', baseRef: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' })
+  await assert.rejects(() => workspaceFor(s.store, lost), /no such commit, nor does any other project repository/)
+})
+
 test('a job moved to another project loses its workspace, and its next run works in the new repo', async () => {
   const s = studio()
   const repoB = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-')), 'other')
