@@ -90,6 +90,22 @@ Edges are 1px. Shadows are three steps (`--shadow-1` a card, `-2` a popover, `-3
 | Error | `p.none.err` | Could not read: what happened, and what to try |
 | Popover | `.pop` | A small sheet under the button that opened it |
 
+Some parts are kept beside the page they were first built for. Use them from there; do not draw a second one:
+
+| Part | Class | Where | Use it for |
+|---|---|---|---|
+| Choice card | `.choice-card` (a label round a radio) | `shape.css` | A choice of one where each option needs a sentence |
+| Status list | `ul.parts` > `.part` | `shape.css` | Parts of a system, each with one line and a state chip |
+| Form section, save bar | `.form-sec`, `.save-bar` | `shape.css` | A long form in sections, with its Save always in reach |
+| Pick row | `.pick-list` > `.pick-row` | `shape.css` | A grid of things to start from |
+| Flow | `.flow` | `tracks.css` | Steps in order, as boxes with arrows that wrap |
+| Timeline | `.timeline` > `.tl-step` | `tracks.css` | What happened, step by step, with who, when and how long |
+| Legend | `.legend` > `.swatch` | `tracks.css` | What the colours of a bar or a picture mean |
+| Dialog | `.mk-sheet` > `.mk-frame`, `.mk-head` | `marks.css` | Something that must be finished or closed before going on |
+| View blocks | `.vb-*` (drawn by `view-blocks.js`) | `status.css` | Sections sent as data: tiles, bars, charts, rows, tables |
+| Run feed | `.run-feed` (drawn by `run-feed.js`) | `pages/crew.css` | What a bot did, step by step, like its own transcript |
+| Job summary | `.job-summary` | `pages/work.css` | What was done and where it stands, in two sentences |
+
 ## Rules for a page
 
 1. **Say what it is, what needs the owner, what is moving, in that order.** The title and one line under it;
