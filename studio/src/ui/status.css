@@ -181,3 +181,6 @@
 .studio-sheet .st-quiet-top b { font: 800 16px/1.2 var(--sign, inherit); min-width: 0; overflow-wrap: anywhere; }
 .studio-sheet .st-quiet .st-watch { margin: 0; }
 .studio-sheet .st-quiet small { color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.studio-sheet .st-mix { margin-top: -6px; align-items: baseline; }
+.studio-sheet .st-mix > span:first-child { font-weight: 700; color: var(--text); }
+.studio-sheet .st-mix small { flex-basis: 100%; font-size: 12.5px; }

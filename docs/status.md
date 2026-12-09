@@ -53,6 +53,29 @@ is in the engine: the jobs, goal and ship date need no reader. The phone app sho
 "not measured" with the reason, and is named under "No reader yet". The cards stack, so the page reads on a phone
 without scrolling sideways.
 
+## The work mix
+
+Under the line over the cards, the page shows how much of what the crew opened in the last days was a project's own
+work, how much was the crew looking after itself (audits, improvement findings, digests, model grading, second reads,
+notices, jobs in no project), and how much was looking for new work, with the most common kinds of upkeep. A check,
+fix, ruling or answer that names another job counts as that job's kind (`server/lib/work-mix.mjs`).
+
+A yard can hold the crew to it in `<config>/work-mix.json`:
+
+```json
+{ "upkeepShare": 0.1, "days": 7, "repeatLimit": 3, "huntPerDay": 4, "hunt": ["^Scout:"], "upkeep": ["^Tidy\\b"] }
+```
+
+- `upkeepShare`: while the crew's own upkeep is at this share of the jobs opened in `days` days, the engine refuses
+  every new upkeep job from a bot or script (a 429). Project work, critical jobs, the steps that land finished work and
+  the owner's own jobs are never refused. It holds from `minJobs` jobs (30) on.
+- `repeatLimit`: the same work (the same title, whatever date, time, round or job number it carries) is opened at most
+  this many times in the window, so a loop that keeps reopening what did not work stops.
+- `huntPerDay` and `hunt`: jobs looking for new work (titles matching `hunt`) are held to this many a day.
+
+With no file nothing is refused; the page still shows the mix. A helper that stops on one of these refusals is told to
+wait, not counted as failing (docs: the timetable in `server/lib/timetable.mjs`).
+
 ## Writing a reader
 
 A project keeps its reader in its own repository as `.botyard/status.mjs` (or `.js`, `.py`), so a builder writes

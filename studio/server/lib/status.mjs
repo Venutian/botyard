@@ -21,6 +21,7 @@ import { readGoal, shipStanding } from './goal.mjs'
 import { call, companyId } from './engine.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
 import { readWatch, standingOf } from './standing.mjs'
+import { mixOf, mixSettings } from './work-mix.mjs'
 
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]))
 
@@ -217,12 +218,14 @@ export async function statusRows(projects, { dir = readersDir(), now = Date.now(
 async function engineJobs(id, now) {
   // Far enough back to find each project's newest plan and its jobs; the pace still counts only its own week.
   const since = new Date(now - PLAN_DAYS * DAY).toISOString()
-  const [open, done, agents] = await Promise.all([
+  const [open, done, dropped, agents] = await Promise.all([
     call(`/companies/${id}/issues?view=compact&status=${OPEN_STATES.join(',')}&limit=${ALL}`),
     call(`/companies/${id}/issues?view=compact&status=done&settledSince=${encodeURIComponent(since)}&limit=${ALL}`),
+    // Cancelled ones too, for the work mix: what was opened counts, however it ended.
+    call(`/companies/${id}/issues?view=compact&status=cancelled&settledSince=${encodeURIComponent(since)}&limit=${ALL}`).catch(() => []),
     call(`/companies/${id}/agents`).catch(() => []),
   ])
-  return { issues: [...(open || []), ...(done || [])], bots: new Map((agents || []).map((a) => [a.id, a.name])) }
+  return { issues: [...(open || []), ...(done || [])], dropped: dropped || [], bots: new Map((agents || []).map((a) => [a.id, a.name])) }
 }
 
 let cached = { at: 0, view: null }
@@ -236,7 +239,10 @@ export async function statusView({ force = false, now = Date.now() } = {}) {
   const read = id ? await engineJobs(id, now).catch(() => null) : null
   const guard = readGuard(guardFolder())
   const rows = await statusRows(rankedProjects(projects, guard.ranked), { now, issues: read?.issues || null, bots: read?.bots, shelved: guard.shelved, watch: readWatch() })
-  const view = { rows, readers: process.env.BOTYARD_DEMO ? 'status' : readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
+  // How much of what the crew opened was project work (lib/work-mix.mjs), with the yard's limit on its own upkeep.
+  const live = (projects || []).filter((p) => !p.archivedAt).map((p) => p.name)
+  const mix = read ? mixOf([...read.issues, ...read.dropped], { now, settings: mixSettings(), projects: live }) : null
+  const view = { rows, mix, readers: process.env.BOTYARD_DEMO ? 'status' : readersDir(), noReader: rows.filter((r) => r.why === 'no reader').map((r) => r.name), checkedAt: now }
   // A yard with no project yet (or an engine not answering) is not remembered: the next ask reads again.
   if (rows.length) cached = { at: now, view }
   return view

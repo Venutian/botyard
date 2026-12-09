@@ -393,6 +393,19 @@ test('a timer switched off by its failures is tried again an hour later, then lo
   await table.stop()
 })
 
+test('a run that stops on a guard\'s 429 is told to wait, not a failure, so it is never switched off for it', async () => {
+  const dir = temp()
+  const notices = []
+  const body = 'console.error("urllib.error.HTTPError: HTTP Error 429: Too Many Requests"); process.exit(1)'
+  const { table, job } = make([{ name: 'digest', command: ['{node}', script(dir, 'digest.mjs', body)], every: '1h', offAfter: 2 }], { dir, onNotice: (n) => notices.push(n.kind) })
+  await runOnce(table, job, 'digest')
+  await runOnce(table, job, 'digest')
+  assert.equal(job('digest').failing, 0)
+  assert.equal(job('digest').on, true)
+  assert.deepEqual(notices, [])
+  await table.stop()
+})
+
 test('the wait before a switched-off timer is tried doubles, and stops at eight hours', () => {
   assert.equal(retryAt({ since: 0 }), RETRY_FIRST_MS)
   assert.equal(retryAt({ since: 0, tries: 1 }), 2 * RETRY_FIRST_MS)

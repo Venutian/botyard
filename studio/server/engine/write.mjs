@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { ownerOnly } from './caller.mjs'
 import { DECISION_KINDS, askText, isCardKind, kindId, ownerOf } from './card-kind.mjs'
 import { answerByRule, ruleFromAnswer, ruleView, saveRule } from './card-rules.mjs'
-import { guardCare, guardJob } from './guard.mjs'
+import { guardCare, guardJob, guardMix } from './guard.mjs'
 import { rootOfJob, workspaceOfJob } from './projects.mjs'
 
 export class Refused extends Error {
@@ -138,6 +138,7 @@ export function createJob(store, companyId, body = {}, { now = Date.now(), actor
   const projectWorkspaceId = workspaceOfJob(store, body.projectId || null, body, body.parentId ? jobOf(store, body.parentId) : null)
   guardCare(store, body, actor)
   guardJob(store, companyId, body, actor, now)
+  guardMix(store, body, actor, now)
   const job = store.tx(() => {
     const code = nextCode(store, company)
     const made = {
