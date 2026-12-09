@@ -276,8 +276,6 @@
 .sheet-body .rows-list { display: grid; margin: var(--s-4) 0; padding: 0 var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
 .sheet-body .rows-list .row + .row { border-top: 1px solid var(--line); box-shadow: none; }
 .sheet-body .rows-list .row { cursor: pointer; }
-/* controls.css sizes every checkbox at 16px after its switch is sized, so the switch is sized again here. */
-.hud input.toggle[type='checkbox'] { width: 36px; height: 20px; }
 
 /* ── when a routine runs ─────────────────────────────────────────────────────────── */
 .sheet-body fieldset.when { min-width: 0; margin: 0 0 var(--s-3); padding: var(--s-2) var(--s-4) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }

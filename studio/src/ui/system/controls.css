@@ -173,7 +173,7 @@
 .hud :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):hover { border-color: var(--dim); }
 .hud :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .hud :is(input, textarea, select):disabled { opacity: 0.55; cursor: not-allowed; background: var(--sunk); }
-.hud :is(input[type='checkbox'], input[type='radio']) { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+.hud :is(input[type='checkbox'], input[type='radio']):not(.toggle) { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
 .hud input[type='range'] { accent-color: var(--accent); }
 
 /* A named field: the name over the field, a hint under it. */
@@ -186,10 +186,10 @@
 .hud .row .label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* An on/off switch (a checkbox drawn as a switch). */
-.hud .toggle { appearance: none; position: relative; width: 36px; height: 20px; flex: none; border-radius: var(--r-full); background: var(--line-strong); cursor: pointer; transition: background-color 0.15s; }
-.hud .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); transition: transform 0.15s var(--ease); }
-.hud .toggle:checked { background: var(--green-paint); }
-.hud .toggle:checked::after { transform: translateX(16px); }
+.hud input.toggle { appearance: none; margin: 0; position: relative; width: 36px; height: 20px; flex: none; border-radius: var(--r-full); background: var(--line-strong); cursor: pointer; transition: background-color 0.15s; }
+.hud input.toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); transition: transform 0.15s var(--ease); }
+.hud input.toggle:checked { background: var(--green-paint); }
+.hud input.toggle:checked::after { transform: translateX(16px); }
 
 /* ── a key cap ───────────────────────────────────────────────────────────────────── */
 .hud kbd {
