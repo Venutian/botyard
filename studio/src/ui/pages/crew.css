@@ -13,12 +13,14 @@
 .sheet-body .page-bar .acts { gap: var(--s-1); }
 .sheet-body .page-bar b { color: var(--text); font-weight: 600; }
 /* The bot's cell stays a table cell so its rule and its row's lines run the full height. */
-.sheet-body table.grid.bots td.who { display: table-cell; vertical-align: middle; min-width: 190px; }
-.sheet-body table.grid.bots td.who > span { display: inline-flex; vertical-align: middle; margin-left: var(--s-3); }
-.sheet-body table.grid.bots td.who .face { vertical-align: middle; }
+/* The face stands at the cell's left and the name and title take the rest, however long the title runs. */
+.sheet-body table.grid.bots td.who { display: table-cell; position: relative; vertical-align: middle; min-width: 190px; padding-left: calc(var(--s-3) * 2 + 28px); }
+.sheet-body table.grid.bots td.who > span { display: flex; flex-direction: column; margin-left: 0; }
+.sheet-body table.grid.bots td.who > .face { position: absolute; left: var(--s-3); top: 50%; transform: translateY(-50%); }
 .sheet-body table.grid.bots td { vertical-align: middle; }
 @container sheet (max-width: 560px) {
-  .sheet-body table.grid.bots td.who { display: block; min-width: 0; }
+  .sheet-body table.grid.bots td.who { display: block; min-width: 0; padding-left: calc(28px + var(--s-3)); }
+  .sheet-body table.grid.bots td.who > .face { left: 0; }
   /* A bot as a card: its colour is the one rule down the card; a value that is only a dash is left out. */
   .sheet-body table.grid tr.bot-row > td:first-child { box-shadow: none; }
   .sheet-body table.grid.bots td:has(> .dim:only-child) { display: none; }

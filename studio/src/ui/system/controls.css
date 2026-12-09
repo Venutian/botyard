@@ -131,9 +131,10 @@
 .hud .dot:is(.bad, .error) { background: var(--red-paint); }
 
 /* State as coloured words inside a sentence or a table cell. */
-.hud :is(.go, .good):not(.chip, .stage, .state, .btn, .dot, tr, td, .vb-fill, .vb-dot) { color: var(--green); }
-.hud .warn:not(.chip, .stage, .state, .btn, .dot, tr, td, .vb-fill, .vb-dot) { color: var(--amber); }
-.hud .bad:not(.chip, .stage, .state, .btn, .dot, tr, td, .vb-fill, .vb-dot, b.bad) { color: var(--red); }
+/* (Words only: a banner, a card or a row that carries a state says it with its own ground, not by turning all its text.) */
+.hud :is(.go, .good):not(.chip, .stage, .state, .btn, .dot, tr, td, .banner, .card, .tile, section, article, li, .bar-fill, .vb-fill, .vb-dot) { color: var(--green); }
+.hud .warn:not(.chip, .stage, .state, .btn, .dot, tr, td, .banner, .card, .tile, section, article, li, .bar-fill, .vb-fill, .vb-dot) { color: var(--amber); }
+.hud .bad:not(.chip, .stage, .state, .btn, .dot, tr, td, .banner, .card, .tile, section, article, li, .bar-fill, .vb-fill, .vb-dot) { color: var(--red); }
 .hud .dim { color: var(--dim); }
 .hud .nowrap { white-space: nowrap; }
 
