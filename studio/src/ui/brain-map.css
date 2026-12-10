@@ -371,3 +371,26 @@
   .brainmap .bm-keys { display: none; }
   .brainmap .bm-edit-foot { padding: var(--s-2) var(--s-4); }
 }
+
+/* ── a phone: fingers, not a pointer. Every control is at least 40px to hit, and the look does not change. ── */
+@container engram (max-width: 620px) {
+  .brainmap .bm-seg > button { min-height: 40px; min-width: 64px; }
+  .hud .brainmap .bm-find input { min-height: 40px; }
+  /* A text button in a line of words: its hit area grows up and down into the line's own gap, its words do not move. */
+  .brainmap .bm-sub .link { padding-block: 12px; margin-block: -12px; }
+  .brainmap .bf-labels.lined { gap: 8px; }
+  .brainmap .bf-labels.lined .bf-label { min-height: 40px; }
+  .brainmap .bm-view:has(.bm-filter:not([hidden])) .bf-labels.lined { top: calc(var(--s-3) + 48px); }
+  .brainmap .bm-filter .btn { min-height: 40px; }
+  /* The timeline's knob: a 40px band to take hold of, a 22px knob, on the same line as before. */
+  .brainmap .bm-scrub { top: 4px; height: 40px; }
+  .brainmap .bm-scrub::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; }
+  .brainmap .bm-scrub::-moz-range-thumb { width: 18px; height: 18px; }
+  .brainmap .bm-latest { min-height: 40px; }
+  .brainmap .bm-row { min-height: 48px; }
+  .brainmap .bm-more > summary { min-height: 44px; }
+}
+/* Keyboard focus is as clear on the brain's own marks as on any button. */
+.hud .brainmap .bf-label:focus-visible,
+.hud .brainmap .bm-scrub:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hud .brainmap .bm-scrub:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent); }
