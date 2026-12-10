@@ -50,7 +50,7 @@ and names the next one to ship. Then one card per project being worked, in the o
 
 Quiet projects (Keep, Watch, Frozen, shelved, parked or finished) fold into "Quiet: N" under the cards, each with its care level and, at Watch, its check's last result; a Watch project whose check is red comes back as the first card (docs/care.md). A new project shows up by itself the moment it
 is in the engine: the jobs, goal and ship date need no reader. The phone app shows the same (`GET /v1/status`). A project with no reader, or whose reader failed, stopped or printed nothing readable, shows
-"not measured" with the reason, and is named under "No reader yet". The cards stack, so the page reads on a phone
+"not measured" with the reason, and is named under "No reader yet". The one exception: a project held at care level Keep or Frozen has no open goal, so with no reader its row reads 100% "Done, care: keep, no open goal" (a reader that failed is never covered this way). The cards stack, so the page reads on a phone
 without scrolling sideways.
 
 ## The work mix
@@ -110,8 +110,11 @@ it says, and print the count. A reader is stopped after 20 seconds; a reader tha
 leaves its row "not measured" with the reason. A reader that exits with any status but 0 did not finish its read:
 whatever it printed on the way out is refused, so a failed read can never show as progress.
 
-Readers that name one studio's own products are kept beside that studio's own scripts, never in this public
-repository. Botyard runs whatever readers the folder holds and renders them.
+Readers are looked for in the readers folder, then in `studio/status-readers/` (the readers this repository ships, one per
+project, sharing `_kit.mjs`: parts that are measured or "not measured" with a reason, the percent being the mean of the
+measured ones), then in the project's own `.botyard/status.mjs`. Suites too slow for a page (`_refresh.mjs`) run detached
+and leave their counts in `status-results/` in the yard; a reader whose count is missing or old says "not measured" and
+starts a new run. Botyard runs whatever readers it finds and renders them.
 
 ## Adding your own sections
 

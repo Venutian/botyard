@@ -16,7 +16,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { places } from './home.mjs'
+import { places, studioRoot } from './home.mjs'
 import { readGoal, shipStanding } from './goal.mjs'
 import { call, companyId } from './engine.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
@@ -39,6 +39,9 @@ export function slugOf(name) {
   return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'project'
 }
 
+/** The readers this repository ships (status-readers/): the last place a project's reader is looked for. */
+export const SHIPPED = path.join(studioRoot(), 'status-readers')
+
 const RUNNERS = { '.mjs': 'node', '.js': 'node', '.py': 'python3' }
 
 /** Run one reader and read what it printed. Never throws: a reader that fails says why. */
@@ -59,12 +62,12 @@ export function runReader(file, { project = '', doneWhen = '', timeout = READER_
 }
 
 /**
- * The reader file a project's row would run, or '' when it has none: the readers folder's own file first, then
- * the one the project keeps in its own repository (`.botyard/status.mjs`), so a builder writes and merges it the
+ * The reader file a project's row would run, or '' when it has none: the readers folder's own file first, then the ones shipped in status-readers/, then
+ * the one the project keeps in its own repository (`.botyard/status.mjs`) -- after the ones shipped in status-readers/ (reviewed and tested here), the one the project keeps in its own repository, so a builder writes and merges it the
  * way it writes any other code and a new project measures itself without anyone copying a file by hand.
  */
-export function readerFile(dir, name, repo = '') {
-  const bases = [path.join(dir, slugOf(name)), ...(repo ? [path.join(repo, '.botyard', 'status')] : [])]
+export function readerFile(dir, name, repo = '', shipped = SHIPPED) {
+  const bases = [path.join(dir, slugOf(name)), ...(shipped ? [path.join(shipped, slugOf(name))] : []), ...(repo ? [path.join(repo, '.botyard', 'status')] : [])]
   for (const base of bases) for (const ext of ['.mjs', '.js', '.py']) if (fs.existsSync(base + ext)) return base + ext
   return ''
 }
@@ -159,6 +162,20 @@ export function phaseOf({ status = '', pausedAt = null } = {}, goal = {}, jobs =
   return 'moving'
 }
 
+/** What a project at care level keep or frozen says without a reader: done, nothing open, nothing to measure. */
+export function restingRow(row) {
+  if (row.care !== 'keep' && row.care !== 'frozen') return null
+  const word = row.care === 'frozen' ? 'frozen' : 'keep'
+  return {
+    percent: 100,
+    headline: `Done, care: ${word}, no open goal`,
+    percentHow: `no open goal at care level ${word}, so nothing is left to measure`,
+    nextStep: row.care === 'frozen' ? 'Nothing: the project is set aside.' : 'Nothing: scripts keep it healthy.',
+    waits: 'nobody',
+    why: '',
+  }
+}
+
 /** One project's row, from what its reader printed. Percent stays null when nothing measured it. */
 export function statusRow({ name = '', rank = 0, description = '', project = {}, jobs = null, now = Date.now(), shelved = [], watch = {} }, read) {
   const goal = readGoal(description)
@@ -189,6 +206,12 @@ export function statusRow({ name = '', rank = 0, description = '', project = {},
   }
   // A project the jobs show parked or finished is quiet too, as it was before care levels.
   if (!row.red && (row.phase === 'parked' || row.phase === 'finished')) row.quiet = true
+  if (!read?.ok && (!read?.why || read.why === 'no reader')) {
+    // A project the owner holds at care level keep or frozen has no open goal to measure: it reads as done, said so
+    // plainly, instead of "no reader". A project with a reader that failed is never covered by this.
+    const held = restingRow(row)
+    if (held) return Object.assign(row, held)
+  }
   if (!read?.ok) Object.assign(row, { percent: null, why: read?.why || 'no reader' })
   else if (row.percent === null) row.why = 'its reader did not say a percent'
   return row
