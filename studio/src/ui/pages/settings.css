@@ -28,3 +28,24 @@
 .sheet-body form.newjob .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
 .sheet-body form.newjob > .acts { justify-content: flex-end; }
 @container sheet (max-width: 420px) { .sheet-body form.newjob .pair { grid-template-columns: 1fr; } }
+
+/* ── on a phone ───────────────────────────────────────────────────────────────────── */
+/* On a phone's width (the page's own 760px break): every control is a 44px target, text fields are 16px (a phone does not zoom in on
+   them), the save row stays at the foot of the sheet while the form scrolls, and a row's button drops under its text. */
+@media (max-width: 760px) {
+  .sheet-body .set-card > label { min-height: 56px; }
+  .sheet-body .set-card .num input { width: 96px; min-height: 44px; font-size: 16px; }
+  .sheet-body .set-card > label.check { gap: var(--s-3); }
+  .sheet-body .set-card > label.check input[type='checkbox'] { flex: none; width: 24px; height: 24px; margin: 0; }
+  .sheet-body .set-card > label.check { min-height: 56px; padding-block: var(--s-1); }
+  .sheet-body form.settings-limits > .acts {
+    position: sticky; bottom: calc(var(--s-6) * -1); z-index: 3; margin: 0 calc(var(--s-4) * -1) var(--s-2);
+    padding: var(--s-3) var(--s-4); border-top: 1px solid var(--line); background: var(--surface);
+  }
+  .sheet-body form.settings-limits > .acts .btn { flex: 1 1 auto; }
+  .sheet-body .crew-row { padding: var(--s-3) 0; }
+  .sheet-body .crew-row .btn, .sheet-body .acts .btn { min-height: 44px; min-width: 44px; }
+  .sheet-body details.flags > summary { display: flex; align-items: center; min-height: 44px; }
+  .sheet-body .crew-row .said, .sheet-body .hint { overflow-wrap: anywhere; }
+  .sheet-body .set-card input:focus-visible, .sheet-body .crew-row .btn:focus-visible, .sheet-body details.flags > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
