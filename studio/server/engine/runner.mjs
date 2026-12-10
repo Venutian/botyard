@@ -176,6 +176,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
     baseRef = await io.git(root, ['rev-parse', '--short', from]).catch(() => '')
     if (!fs.existsSync(cwd)) {
       fs.mkdirSync(path.dirname(cwd), { recursive: true })
+      await keepOutOfTheRepo(root, io)
       const has = await io.git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
       await io.git(root, has ? ['worktree', 'add', cwd, branch] : ['worktree', 'add', '-b', branch, cwd, from])
     }
@@ -356,6 +357,25 @@ function hold(store, wake, agent, job, ctx = {}) {
   const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
   if (over) return { wait: over.why, budget: over }
   return {}
+}
+
+/**
+ * The yard's own folder in a project repository (`.botyard/`: the worktrees of its jobs) is never part of the project:
+ * unless the repository already ignores it, it is named in the repository's own `info/exclude`, which no commit carries.
+ * A bot's `git add -A` in the main folder otherwise commits every worktree as a link to nowhere, and a clone of that
+ * (GitHub's CI among them) cannot be checked out: 37 such links stood in one site's main (10 Dec 2026).
+ */
+export async function keepOutOfTheRepo(root, io = realIo) {
+  try {
+    if (await io.git(root, ['check-ignore', '-q', '.botyard/worktrees/x']).then(() => true, () => false)) return false
+    const common = (await io.git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim()
+    if (!common) return false
+    const file = path.join(common, 'info', 'exclude')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const had = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    fs.writeFileSync(file, `${had}${had && !had.endsWith('\n') ? '\n' : ''}# Botyard's own folder (its jobs' worktrees): never part of the project.\n.botyard/\n`)
+    return true
+  } catch { return false }
 }
 
 /** A run that cannot start because the folder it needs is not there. */

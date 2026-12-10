@@ -118,6 +118,22 @@ test('a job given to a bot runs in its own worktree, with the names the crew use
   assert.deepEqual(Object.keys(first).sort(), ['chunk', 'seq', 'stream', 'ts'])
 })
 
+test('the yard\'s folder in a project repository is kept out of the project: a bot\'s `git add -A` commits no worktree', async () => {
+  const { keepOutOfTheRepo } = await import('../server/engine/runner.mjs')
+  const s = studio()
+  createJob(s.store, COMPANY, { title: 'Fix the map crash', projectId: 'p-game', assigneeAgentId: 'bot-builder' }, { now: NOW })
+  await until(s, (r) => r.finished?.length)
+  const git = (...a) => execFileSync('git', ['-C', s.repo, ...a], { encoding: 'utf8' })
+  assert.ok(fs.readdirSync(path.join(s.repo, '.botyard', 'worktrees')).length, 'the job\'s worktree is in the repository\'s folder')
+  git('add', '-A')
+  assert.equal(git('ls-files', '-s').split('\n').filter((l) => l.startsWith('160000')).length, 0, 'no worktree is staged as a link')
+  assert.equal(git('status', '--porcelain').trim(), '', 'and the folder does not show as untracked')
+  const exclude = fs.readFileSync(path.join(s.repo, '.git', 'info', 'exclude'), 'utf8')
+  assert.equal(exclude.match(/^\.botyard\/$/gm).length, 1)
+  assert.equal(await keepOutOfTheRepo(s.repo), false, 'already ignored: nothing is written twice')
+  assert.equal(fs.readFileSync(path.join(s.repo, '.git', 'info', 'exclude'), 'utf8'), exclude)
+})
+
 test('a comment wakes the bot once, in the same session, and it is told what was said', async () => {
   const s = studio()
   const job = createJob(s.store, COMPANY, { title: 'Tune the score', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
