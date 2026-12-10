@@ -596,14 +596,14 @@ function cardHtml(node, b, flow, { faces, traffic, window }) {
   const style = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`
   const said = nodeSentence(node, flow.nodes)
   if (node.kind === 'owner') {
-    return `<button type="button" class="cm-node cm-owner card${node.needs ? ' wants' : ''}" data-k="n:owner" data-node="owner" style="${style}" aria-label="${esc(said)} Open Needs you.">
+    return `<button type="button" class="cm-node cm-owner card${node.needs ? ' wants' : ''}" data-k="n:owner" data-node="owner" style="${style}" aria-description="${esc(said)} Open Needs you.">
       <span class="cm-you">You</span>
       <span class="cm-needs" title="${esc(DESCRIBE.map.owner)}"><b class="count${node.needs ? ' yours' : ''}">${node.needs || 0}</b><span>${node.needs ? (node.needs === 1 ? 'card waits for your answer' : 'cards wait for your answer') : 'Nothing waits for your answer'}</span></span>
       <svg class="cm-go" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
     </button>`
   }
   if (node.kind === 'script') {
-    return `<button type="button" class="cm-node cm-script" data-k="n:${esc(node.id)}" data-node="${esc(node.id)}" style="${style}" aria-label="${esc(said)} Show its notices.">
+    return `<button type="button" class="cm-node cm-script" data-k="n:${esc(node.id)}" data-node="${esc(node.id)}" style="${style}" aria-description="${esc(said)} Show its notices.">
       <svg class="cm-cog" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 3.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4zM6 .8v1.6M6 9.6v1.6M.8 6h1.6M9.6 6h1.6M2.3 2.3l1.1 1.1M8.6 8.6l1.1 1.1M2.3 9.7l1.1-1.1M8.6 3.4l1.1-1.1"/></svg>
       <span class="cm-name">${esc(node.name)}</span><span class="count" title="${esc(DESCRIBE.map.script)}">${node.notices}</span>
     </button>`
@@ -615,7 +615,7 @@ function cardHtml(node, b, flow, { faces, traffic, window }) {
     node.met || node.notMet ? fig(`${node.met}<i>/${node.met + node.notMet}</i>`, 'met', { title: DESCRIBE.map.met, cls: node.notMet > node.met ? 'low' : '' }) : '',
   ].join('')
   const flowFigs = `<span class="cm-flow" title="${esc(`Messages in ${WINDOW_WORDS[window] || window}: ${t.in} in, ${t.out} out`)}">${fig(`<i>↓</i>${t.in}`, 'in', { cls: t.in ? '' : 'nil' })}${fig(`<i>↑</i>${t.out}`, 'out', { cls: t.out ? '' : 'nil' })}</span>`
-  return `<button type="button" class="cm-node cm-bot card st-${esc(node.status)}" data-k="n:${esc(node.id)}" data-node="${esc(node.id)}" style="${style}" aria-label="${esc(`${said} ${plural(t.in, 'message')} in, ${t.out} out in ${WINDOW_WORDS[window] || window}.${troubleWords(t)}`)} Open its page.">
+  return `<button type="button" class="cm-node cm-bot card st-${esc(node.status)}" data-k="n:${esc(node.id)}" data-node="${esc(node.id)}" style="${style}" aria-description="${esc(`${said} ${plural(t.in, 'message')} in, ${t.out} out in ${WINDOW_WORDS[window] || window}.${troubleWords(t)}`)} Open its page.">
     <span class="cm-top" title="${esc(`${node.roleName}, ${node.model}`)}">${face(node, faces)}<span class="cm-name">${esc(node.name)}</span></span>
     <span class="cm-state">${stateChip(node, true)}<span class="cm-what">${esc(node.roleName)} · ${esc(node.model)}${copyTag(node)}</span>${troubleChip(t)}</span>
     ${jobHtml(node)}
@@ -686,8 +686,7 @@ const CARE_CHIP = { red: ' bad', watch: ' look' }
 function laneHtml(lane, nodes, faces) {
   const who = lane.bots.map((id) => nodes.find((n) => n.id === id)).filter(Boolean)
   const [cls, word] = careBadge(lane)
-  const place = lane.rank ? `${lane.rank}. ` : ''
-  return `<button type="button" class="cm-lane${lane.quiet ? ' quiet' : ''}${lane.red ? ' red' : ''}" data-lane="${esc(lane.name)}" data-bots="${esc(lane.bots.join(' '))}" title="${esc(DESCRIBE.map.lane)}" aria-label="${esc(`${place}${lane.name}${word ? `, ${word}` : ''}: ${plural(lane.open, 'open job')}, ${who.length ? `${who.map((n) => n.name).join(', ')} working` : 'nobody working'}. Open the project.`)}">
+  return `<button type="button" class="cm-lane${lane.quiet ? ' quiet' : ''}${lane.red ? ' red' : ''}" data-lane="${esc(lane.name)}" data-bots="${esc(lane.bots.join(' '))}" title="${esc(DESCRIBE.map.lane)}" aria-description="${esc(`${who.length ? `Working: ${who.map((n) => n.name).join(', ')}. ` : ''}Open the project.`)}">
       <span class="cm-rank"${lane.rank ? ` title="${esc(DESCRIBE.map.rank)}"` : ''}>${lane.rank || ''}</span>
       <span class="cm-lane-text"><span class="cm-lane-name">${esc(lane.name)}</span><span class="cm-lane-sub">${word ? `<i class="chip plain${CARE_CHIP[cls] || ''} cm-care c-${cls}">${esc(word)}</i>` : ''}<span>${plural(lane.open, 'open job')}${who.length || lane.quiet ? '' : ', nobody on it'}</span></span></span>
       <span class="cm-lane-who">${who.slice(0, 4).map((n) => face(n, faces)).join('')}${who.length > 4 ? `<i class="cm-more" title="${esc(DESCRIBE.map.more)}">+${who.length - 4}</i>` : ''}</span>
@@ -738,15 +737,14 @@ export function flowList(flow, { window = '24h', faces = {}, open = new Set() } 
     return `<details class="cm-ways" data-ways="${esc(id)}"${open.has(id) ? ' open' : ''}><summary title="Shows who each message came from and went to"><span class="cm-sums">${sum('In', '↓', into)}${sum('Out', '↑', out)}</span></summary>${way('In', into, 'in')}${way('Out', out, 'out')}</details>`
   }
   const row = (n) => {
-    const said = esc(nodeSentence(n, nodes))
     if (n.kind === 'owner') {
-      return `<li class="cm-row${n.needs ? ' wants' : ''}"><button type="button" class="cm-row-main" data-node="owner" aria-label="${said} Open Needs you.">
+      return `<li class="cm-row${n.needs ? ' wants' : ''}"><button type="button" class="cm-row-main" data-node="owner" title="Open Needs you">
           <span class="cm-row-who"><span class="cm-you">You</span></span>
           <span class="cm-row-now"><b class="count${n.needs ? ' yours' : ''}">${n.needs || 0}</b> ${n.needs ? (n.needs === 1 ? 'card waits for your answer' : 'cards wait for your answer') : 'Nothing waits for your answer'}</span>
         </button>${ways(n.id)}</li>`
     }
     if (n.kind === 'script') {
-      return `<li class="cm-row"><button type="button" class="cm-row-main" data-node="${esc(n.id)}" aria-label="${said} Show its notices.">
+      return `<li class="cm-row"><button type="button" class="cm-row-main" data-node="${esc(n.id)}" title="Show its notices">
           <span class="cm-row-who"><b class="cm-name">${esc(n.name)}</b></span>
           <span class="cm-row-now">${plural(n.notices, 'notice')} to the crew</span>
         </button>${ways(n.id)}</li>`
@@ -758,7 +756,7 @@ export function flowList(flow, { window = '24h', faces = {}, open = new Set() } 
       hasShare(n) ? `<span title="${esc(SHARE_SAYS)}">${pct(n.week.share)} of Claude</span>` : '',
       n.met || n.notMet ? `<span title="${esc(DESCRIBE.map.met)}">${n.met} met, <span${n.notMet > n.met ? ' class="bad"' : ''}>${n.notMet} not met</span></span>` : '',
     ].filter(Boolean).join('<i class="cm-sep" aria-hidden="true">·</i>')
-    return `<li class="cm-row"><button type="button" class="cm-row-main" data-node="${esc(n.id)}" aria-label="${said}${esc(troubleWords(t))} Open its page.">
+    return `<li class="cm-row"><button type="button" class="cm-row-main" data-node="${esc(n.id)}" title="Open its page">
         <span class="cm-row-who">${face(n, faces)}<span class="cm-row-name"><b class="cm-name">${esc(n.name)}</b><small>${esc(n.roleName)} · ${esc(n.model)}${copyTag(n)}${boss ? ` · answers to ${esc(boss.kind === 'owner' ? 'you' : boss.name)}` : ''}</small></span></span>
         <span class="cm-row-state">${troubleChip(t)}${stateChip(n)}</span>
         ${jobHtml(n).replace('class="cm-job', 'class="cm-row-now cm-job')}
