@@ -385,6 +385,14 @@
   .crewmap .seg > button { min-height: 34px; }
 }
 
+/* A phone: the switches, rows and project lines are finger-sized. */
+@media (max-width: 760px) {
+  .crewmap .seg > button { min-height: 44px; min-width: 44px; }
+  .crewmap .cm-row-main, .crewmap .cm-lane { min-height: 48px; }
+  .crewmap .cm-ways > summary { min-height: 44px; }
+  .crewmap .cm-list-edge { min-height: 44px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .crewmap .cm-node, .crewmap .cm-edge, .crewmap .cm-tree { transition: none; }
 }
