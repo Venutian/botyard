@@ -230,7 +230,7 @@ test('the crew map draws the chain of command, cards that touch nothing, and lin
       assert.equal((html.match(/class="cm-edge/g) || []).length, pairs.size, 'a path for every pair')
       assert.equal((html.match(/class="cm-chip /g) || []).length, lines.length * 2, 'a count for every way, at each end of its line')
       assert.equal((html.match(/class="cm-node /g) || []).length, flow.nodes.length, 'a card for every node')
-      for (const button of html.match(/<button[^>]*>/g)) assert.match(button, /aria-label="[^"]{12,}"/, 'every button says what it is')
+      for (const button of html.match(/<button[^>]*>/g)) assert.match(button, /aria-(label|description)="[^"]{12,}"/, 'every button is named by what it shows, and says what it opens')
     }
   }
   const flow = await flowOf(y, '7d')

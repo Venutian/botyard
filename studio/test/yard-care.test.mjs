@@ -235,8 +235,9 @@ test('the crew map folds quiet lanes into a closed Quiet group with a care badge
   assert.ok(html.indexOf('data-lane="Site"') < html.indexOf('cm-quiet'), 'the red watch lane is with the worked ones')
   assert.deepEqual(careBadge(lane('x')), ['', ''])
   // The same list stands beside the picture and beside the List, and reads each project's level aloud.
-  assert.match(html, /aria-label="Shop, Keep: 1 open job, nobody working\. Open the project\."/)
-  assert.match(html, /aria-label="1\. Top: 1 open job/)
+  // A lane is named by what it shows (its name, its care level, its jobs); what a press does is its description.
+  assert.match(html, /data-lane="Shop"[^>]*aria-description="Open the project\.">[\s\S]{0,200}<span class="cm-lane-name">Shop<\/span><span class="cm-lane-sub"><i class="chip plain cm-care c-keep">Keep<\/i><span>1 open job<\/span>/)
+  assert.match(html, /data-lane="Top"[^>]*>\s*<span class="cm-rank"[^>]*>1<\/span>\s*<span class="cm-lane-text"><span class="cm-lane-name">Top<\/span><span class="cm-lane-sub"><span>1 open job/)
 })
 
 test('a quiet bay\'s board says its level in a word', async () => {
