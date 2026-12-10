@@ -188,7 +188,7 @@ function world(base = path.join(os.homedir(), '.cache')) {
   return { dir, home, repo, tree }
 }
 
-function keep(w, name, script, sandbox, extraEnv = {}) {
+function keep(w, name, script, sandbox, extraEnv = {}, more = {}) {
   const tool = path.join(w.dir, `${name}.sh`)
   fs.writeFileSync(tool, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
   const runDir = path.join(w.home, '.botyard', 'runs', 'r1')
@@ -199,6 +199,7 @@ function keep(w, name, script, sandbox, extraEnv = {}) {
     logFile: path.join(w.dir, `${name}.log`), resultFile: path.join(runDir, `${name}.result.json`), pidFile: path.join(w.dir, `${name}.pid.json`),
     timeoutSec: 60, graceSec: 2, limits: { endGraceSec: 0 }, bounded: false, hide: [path.join(w.home, '.botyard', 'keys', 'engine-owner.key')],
     sandbox: { ...sandboxSettings({}), adapterType: 'claude_local', dataDir: path.join(w.home, '.botyard'), ...sandbox },
+    ...more,
   }
   const specFile = path.join(w.dir, `${name}.spec.json`)
   fs.writeFileSync(specFile, JSON.stringify(spec))
@@ -267,6 +268,23 @@ test('without bubblewrap the run starts as before, and its record says it was no
   assert.equal(result.sandbox, 'Not sandboxed: bubblewrap is not installed')
   const off = await keep(w, 'off', 'echo ok', { on: false })
   assert.equal(off.result.sandbox, 'Not sandboxed: switched off in the settings')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('a tool that leaves its own sandbox to this one gets its other arguments only in a run this sandbox holds', { skip: process.platform === 'win32' }, async () => {
+  const w = world()
+  const more = { args: ['own-sandbox'], argsWhenHeld: ['left-to-the-engine'] }
+  const bare = await keep(w, 'says-bare', 'echo "$1"', { bwrap: '' }, {}, more)
+  assert.equal(bare.out.trim(), 'own-sandbox', 'no bubblewrap: the tool keeps its own')
+  const off = await keep(w, 'says-off', 'echo "$1"', { on: false }, {}, more)
+  assert.equal(off.out.trim(), 'own-sandbox', 'switched off: the tool keeps its own')
+  if (can.ok) {
+    const held = await keep(w, 'says-held', 'echo "$1"', {}, {}, more)
+    assert.equal(held.out.trim(), 'left-to-the-engine')
+    assert.equal(held.result.sandboxed.tool, 'bubblewrap')
+    const plain = await keep(w, 'says-plain', 'echo "$1"', {}, {}, { args: ['own-sandbox'] })
+    assert.equal(plain.out.trim(), 'own-sandbox', 'a tool with no other arguments is started as ever')
+  }
   fs.rmSync(w.dir, { recursive: true, force: true })
 })
 
@@ -362,7 +380,7 @@ test('a write a run was refused is said, until the place is opened for writing',
 test('refused writes are read from the run logs of the last six hours', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-logs-'))
   fs.mkdirSync(path.join(dir, 'a', 'b'), { recursive: true })
-  fs.writeFileSync(path.join(dir, 'a', 'b', 'r1.ndjson'), JSON.stringify({ out: "bash: /home/x/.botyard/crew/briefs/plan.md: Read-only file system\ntouch: cannot touch '/home/x/notes/.t': Read-only file system" }) + '\n')
+  fs.writeFileSync(path.join(dir, 'a', 'b', 'r1.ndjson'), JSON.stringify({ out: "bash: /home/user/.botyard/crew/briefs/plan.md: Read-only file system\ntouch: cannot touch '/home/user/notes/.t': Read-only file system" }) + '\n')
   const got = refusedWrites(dir).map((d) => d.place).sort()
-  assert.deepEqual(got, ['/home/x/.botyard/crew/briefs/plan.md', '/home/x/notes/.t'])
+  assert.deepEqual(got, ['/home/user/.botyard/crew/briefs/plan.md', '/home/user/notes/.t'])
 })

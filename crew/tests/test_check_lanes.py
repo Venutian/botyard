@@ -214,6 +214,20 @@ class Lanes(Studio):
         with self.assertRaises(crew_set.PaidEngine):
             self.files.build('maker', 'codex')
 
+    def test_a_lane_leaves_its_sandbox_to_the_engine_only_when_its_file_says_so(self):
+        for sandbox in (None, 'engine'):
+            codex = {'model': 'gpt-x', 'for': 'builds', **({'sandbox': sandbox} if sandbox else {})}
+            spec = dict(json.load(open(f'{self.crew}/bots/checker.json')), name='Maker', role='builder', checker=False, fallbacks={'codex': codex})
+            with open(f'{self.crew}/bots/maker.json', 'w') as f:
+                json.dump(spec, f)
+            with open(f'{self.crew}/bots/maker.md', 'w') as f:
+                f.write('You are {{name}}.\n')
+            self.load()
+            config = self.files.build('maker', 'codex', lane=True)['config']
+            self.assertIs(config['dangerouslyBypassApprovalsAndSandbox'], False)
+            self.assertEqual(config.get('ownSandbox'), sandbox)
+        self.assertNotIn('ownSandbox', self.files.build('lead')['config'])
+
     def test_without_lane_a_free_bot_is_still_never_moved(self):
         with self.assertRaises(crew_set.PaidEngine):
             self.files.build('checker', 'codex')

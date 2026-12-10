@@ -62,23 +62,30 @@ const choosesSandbox = (args) => args.some((a, i) => /^(-s|--sandbox|-p|--profil
  * Codex, as its own command line: one `exec` that prints JSON lines, the prompt on stdin. Unless
  * the bot is set to run with no sandbox it may write only in its work folder, and may reach the
  * network (it has to call this engine). A resumed run names its thread.
+ *
+ * `ownSandbox: "engine"` is for a bot that commits in a worktree: Codex's own sandbox keeps a worktree's git folder
+ * read-only whatever it is told, so the bot cannot commit there. Such a bot gets a second set of arguments, `heldArgs`,
+ * with Codex's sandbox off, and the keeper uses them only for a run this engine's own sandbox holds (run-one.mjs).
+ * On a computer where that sandbox cannot be built the run keeps Codex's.
  */
 function codex(agent, { model, session }) {
   const c = agent.adapterConfig || {}
   const extra = list(c.extraArgs)
+  const args = (bypass) => [
+    'exec', '--json',
+    ...(!bypass && !choosesSandbox(extra) ? ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true'] : []),
+    ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+    ...(model ? ['--model', model] : []),
+    ...(c.modelReasoningEffort ? ['-c', `model_reasoning_effort=${JSON.stringify(String(c.modelReasoningEffort))}`] : []),
+    ...extra,
+    ...(session ? ['resume', session] : []),
+    '-',
+  ]
   const bypass = c.dangerouslyBypassApprovalsAndSandbox === true
   return {
     command: c.command || 'codex',
-    args: [
-      'exec', '--json',
-      ...(!bypass && !choosesSandbox(extra) ? ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true'] : []),
-      ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
-      ...(model ? ['--model', model] : []),
-      ...(c.modelReasoningEffort ? ['-c', `model_reasoning_effort=${JSON.stringify(String(c.modelReasoningEffort))}`] : []),
-      ...extra,
-      ...(session ? ['resume', session] : []),
-      '-',
-    ],
+    args: args(bypass),
+    ...(!bypass && c.ownSandbox === 'engine' && !choosesSandbox(extra) ? { heldArgs: args(true) } : {}),
   }
 }
 

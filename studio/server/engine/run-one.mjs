@@ -146,10 +146,14 @@ try {
       heldBy = { tool: plan.tool, network: plan.network, home: plan.home, write: plan.write, hidden: plan.hidden.length, sessionBus: plan.sessionBus }
     }
   } else if (box) held = sandboxLine({ why: 'switched off in the settings' })
-  const inside = bounded(found.command, found.args, { runId: spec.runId, limits: spec.limits || {}, hide: spec.hide || [], can, bwrap: refused ? '' : bwrap, sandbox: plan, runsc: plan?.runsc || '' })
+  // A tool whose own sandbox is left to this one (Codex in a worktree) is started that way only when this one holds it.
+  const alt = plan && Array.isArray(spec.argsWhenHeld) ? launchable(spec.command, spec.argsWhenHeld, spec.env) : null
+  const tool = alt?.found ? alt : found
+  if (tool !== found) write('stderr', 'The tool\'s own sandbox is off for this run: the run is held by Botyard\'s sandbox.\n')
+  const inside = bounded(tool.command, tool.args, { runId: spec.runId, limits: spec.limits || {}, hide: spec.hide || [], can, bwrap: refused ? '' : bwrap, sandbox: plan, runsc: plan?.runsc || '' })
   unit = inside.unit
   hidden = inside.hidden
-  const start = { ...found, command: inside.command, args: inside.args }
+  const start = { ...tool, command: inside.command, args: inside.args }
   // The broker for jobs the run starts to outlive it (detached.mjs): a folder in the run's own temp folder, which the
   // sandbox lets the run write, read by this keeper, which is outside the sandbox.
   const scratch = spec.env?.TMPDIR

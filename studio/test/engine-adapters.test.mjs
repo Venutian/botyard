@@ -63,6 +63,12 @@ test('Codex is started as one exec with the prompt on stdin, in its sandbox unle
   assert.deepEqual(resumed.args.slice(-3), ['resume', 'th-1', '-'])
   const open = commandFor(bot({ dangerouslyBypassApprovalsAndSandbox: true }), { model: '', session: '' })
   assert.deepEqual(open.args, ['exec', '--json', '--dangerously-bypass-approvals-and-sandbox', '-'])
+  // A bot that leaves its sandbox to the engine's: the usual arguments, and a second set for a run the engine holds.
+  const left = commandFor(bot({ ownSandbox: 'engine', extraArgs: ['--skip-git-repo-check'] }), { model: 'm', session: '' })
+  assert.deepEqual(left.args, ['exec', '--json', '-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true', '--model', 'm', '--skip-git-repo-check', '-'])
+  assert.deepEqual(left.heldArgs, ['exec', '--json', '--dangerously-bypass-approvals-and-sandbox', '--model', 'm', '--skip-git-repo-check', '-'])
+  assert.equal(fresh.heldArgs, undefined, 'only when asked for')
+  assert.equal(commandFor(bot({ ownSandbox: 'engine', extraArgs: ['--sandbox', 'read-only'] }), { model: '', session: '' }).heldArgs, undefined, 'a bot that chose its sandbox keeps it')
   const own = commandFor(bot({ extraArgs: ['--sandbox', 'read-only'] }), { model: '', session: '' })
   assert.equal(own.args.includes('sandbox_mode="workspace-write"'), false, 'a bot that chooses its own sandbox keeps it')
 })

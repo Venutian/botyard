@@ -385,6 +385,10 @@ class CrewSet:
             config = {'engine': 'cli', 'cwd': cwd, 'model': spec['model'], 'modelReasoningEffort': spec['effort'],
                       'command': p.codex, 'timeoutSec': seconds, 'graceSec': 15,
                       'dangerouslyBypassApprovalsAndSandbox': False, 'extraArgs': CODEX_ARGS,
+                      # "sandbox": "engine" in the bot's file: Codex's own sandbox keeps a worktree's git folder
+                      # read-only, so a builder cannot commit in one. The engine then leaves it off, and only for a
+                      # run its own sandbox holds. The owner's choice, per bot or per lane; never the default.
+                      **({'ownSandbox': 'engine'} if spec.get('sandbox') == 'engine' else {}),
                       'env': {**self.no_push(), **self.git_id(spec), **main_only, 'CODEX_HOME': plain(p.safe)}}
         elif ai == 'gemini':
             # Over ACP the prompt goes through a pipe: on the command line a long job thread is too big for Linux.

@@ -414,7 +414,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
 
   const token = issueToken(store, runId, agent.id)
   const mayNot = mayNotOf(agent)
-  const { command, args: toolArgs, env: toolEnv = {} } = commandFor(agent, { model, session, cwd, instructionsFile: instructionsOf(agent).file, mcpConfig, mayNot, readDirs: files.length ? [path.join(scratch, 'files')] : [] })
+  const { command, args: toolArgs, heldArgs, env: toolEnv = {} } = commandFor(agent, { model, session, cwd, instructionsFile: instructionsOf(agent).file, mcpConfig, mayNot, readDirs: files.length ? [path.join(scratch, 'files')] : [] })
   // OpenCode's own log on stderr is how a used-up free allowance is seen (it then retries in silence).
   const args = bareOpenCode ? [...toolArgs.slice(0, 1), '--print-logs', ...toolArgs.slice(1)] : toolArgs
   const runEnv = {
@@ -449,6 +449,8 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
   const settings = runSettings(dataDir)
   const spec = {
     runId, command, args, cwd, env: runEnv, promptFile, logFile,
+    // The arguments for a run this engine's sandbox holds, when the tool's own sandbox is then left off (adapters.mjs).
+    ...(heldArgs ? { argsWhenHeld: heldArgs } : {}),
     resultFile: path.join(runDir, 'result.json'), pidFile: path.join(runDir, 'pid.json'),
     timeoutSec: Number(config.timeoutSec) || DEFAULT_TIMEOUT_SEC, graceSec: Number(config.graceSec) || 15,
     // The run's boundary (boundary.mjs): what it may take, and what it must not see.
