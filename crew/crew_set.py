@@ -77,7 +77,7 @@ LANE_LABEL = {'claude': 'Claude', 'codex': 'Codex', 'gemini': 'Gemini'}
 
 
 def lane_name(name, ai):
-    """The agent that takes a free checker's checks on a paid AI: 'Checker on Codex'."""
+    """The agent that takes a free bot's checks or builds on a paid AI: 'Checker on Codex'."""
     return f'{name} on {LANE_LABEL.get(ai, ai)}'
 
 
@@ -255,6 +255,19 @@ class CrewSet:
         """The AIs of a free checker that checks may be given to besides its own: the ones its file lets (\"for\": \"checks\")."""
         return [ai for ai in self.check_order(slug)[1:] if self.spec(slug)['ai'] == 'free']
 
+    def build_lanes(self, slug):
+        """The AIs a free builder's builds may be handed to besides its own, when no free model has room: its
+        "fallbacks" marked "for": "builds", in the order its file gives. Which projects may use them is the studio's
+        own rule; this only says the lane exists."""
+        spec = self.spec(slug)
+        if spec['ai'] != 'free':
+            return []
+        return [ai for ai, f in spec['fallbacks'].items() if ai in AIS and ai != 'free' and (f or {}).get('for') == 'builds']
+
+    def lanes(self, slug):
+        """Every lane of a free bot: an agent of its own on another AI, for its checks or for its builds."""
+        return self.check_lanes(slug) + [ai for ai in self.build_lanes(slug) if ai not in self.check_lanes(slug)]
+
     def on(self, slug, ai=None):
         """The bot's settings as they hold on `ai`: its own AI when none is given, else its "fallbacks"."""
         spec = self.spec(slug)
@@ -423,11 +436,12 @@ class CrewSet:
 
     def build(self, slug, ai=None, free_model=None, lane=False):
         """Everything the seeder needs for one bot on an AI. A free bot is never moved to a paid one, except as a
-        lane: a second agent of its own that takes only its checks, when its file lists that AI "for": "checks"."""
+        lane: a second agent of its own that takes only its checks or its builds, when its file lists that AI
+        "for": "checks" or "for": "builds"."""
         own = self.spec(slug)
         lane = bool(lane and ai and ai != own['ai'])
-        if lane and ai not in self.check_lanes(slug):
-            raise PaidEngine(f"{own['name']} has no lane on {ai}: its file lists none with \"for\": \"checks\".")
+        if lane and ai not in self.lanes(slug):
+            raise PaidEngine(f"{own['name']} has no lane on {ai}: its file lists none with \"for\": \"checks\" or \"builds\".")
         if (ai and ai != own['ai'] and own['ai'] == 'free' and not self.paid_by_hand and not lane
                 and ai not in self.backups(slug)):
             raise PaidEngine(f"{own['name']} runs on free models only: it is never moved to {ai} by a script (STANDARDS.md rule 22).")

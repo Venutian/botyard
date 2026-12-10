@@ -730,10 +730,11 @@ def put_lane(bot, existing, boss, dry=False):
 
 
 def seed_lanes(existing, boss, dry=False):
-    """Every lane the crew's files list, after the bots themselves: a checker with "fallbacks" marked "for": "checks"."""
+    """Every lane the crew's files list, after the bots themselves: a free bot with "fallbacks" marked "for": "checks"
+    (a checker's) or "for": "builds" (a builder's)."""
     files = crew()
     for slug in files.slugs():
-        for ai in files.check_lanes(slug):
+        for ai in files.lanes(slug):
             bot = files.build(slug, ai, free_start, lane=True)
             answer = put_lane(bot, existing, boss, dry)
             if answer:

@@ -495,8 +495,14 @@ def check_engine(bots, order, build_family=None, builder_ai=None, waited=0, neve
 
 
 def checker_never(spec, project):
-    """The AIs a project's checks may not use: a project in the checker's "freeOnly" list takes free models alone."""
-    return () if project not in (spec.get('freeOnly') or []) else tuple(ai for ai in ('codex', 'gemini', 'claude'))
+    """The AIs a project's checks may not use: a project in the checker's "freeOnly" list takes free models alone.
+    The list may be a table instead, {project: [the AIs it may use besides free]}, for a project that stays off some
+    paid AIs but not all of them."""
+    free_only = spec.get('freeOnly') or []
+    if project not in free_only:
+        return ()
+    may = free_only.get(project) or [] if isinstance(free_only, dict) else []
+    return tuple(ai for ai in ('codex', 'gemini', 'claude') if ai not in may)
 
 
 def lanes_of(agents, spec_name, lanes):

@@ -82,6 +82,12 @@ class Picking(unittest.TestCase):
         self.assertEqual(fb.checker_never(spec, 'Hidden Project'), ('codex', 'gemini', 'claude'))
         self.assertEqual(fb.checker_never(spec, 'Other'), ())
 
+    def test_a_free_only_project_may_be_let_onto_one_paid_ai(self):
+        spec = {'freeOnly': {'Hidden Project': [], 'Half Hidden': ['codex']}}
+        self.assertEqual(fb.checker_never(spec, 'Hidden Project'), ('codex', 'gemini', 'claude'))
+        self.assertEqual(fb.checker_never(spec, 'Half Hidden'), ('gemini', 'claude'))
+        self.assertEqual(fb.checker_never(spec, 'Other'), ())
+
 
 class Resting(unittest.TestCase):
     def test_a_lane_that_was_refused_rests_and_comes_back(self):
@@ -188,6 +194,25 @@ class Lanes(Studio):
         self.assertEqual(lane['laneOf'], 'Checker')
         with self.assertRaises(crew_set.PaidEngine):
             self.files.build('lead', 'gemini', lane=True)
+
+    def test_a_builder_lane_is_one_marked_for_builds(self):
+        spec = dict(json.load(open(f'{self.crew}/bots/checker.json')), name='Maker', role='builder', checker=False,
+                    fallbacks={'codex': {'model': 'gpt-x', 'for': 'builds'}, 'gemini': {'model': 'gemini-3.8-flash-high'}})
+        with open(f'{self.crew}/bots/maker.json', 'w') as f:
+            json.dump(spec, f)
+        with open(f'{self.crew}/bots/maker.md', 'w') as f:
+            f.write('You are {{name}}.\n')
+        self.load()
+        self.assertEqual(self.files.build_lanes('maker'), ['codex'])
+        self.assertEqual(self.files.check_lanes('maker'), [])
+        self.assertEqual(self.files.lanes('maker'), ['codex'])
+        self.assertEqual(self.files.lanes('checker'), ['gemini', 'codex', 'claude'])
+        lane = self.files.build('maker', 'codex', lane=True)
+        self.assertEqual((lane['name'], lane['adapter'], lane['laneOf']), ('Maker on Codex', 'codex_local', 'Maker'))
+        with self.assertRaises(crew_set.PaidEngine):
+            self.files.build('maker', 'gemini', lane=True)
+        with self.assertRaises(crew_set.PaidEngine):
+            self.files.build('maker', 'codex')
 
     def test_without_lane_a_free_bot_is_still_never_moved(self):
         with self.assertRaises(crew_set.PaidEngine):
