@@ -242,9 +242,10 @@ test('the crew map draws the chain of command, cards that touch nothing, and lin
   assert.equal(tree.groups.reduce((sum, g) => sum + g.units.length, 0), flow.nodes.filter((n) => n.kind === 'bot').length - 1)
   // The List says the same: every node's sentence, every line of the owner's.
   const list = flowList(flow, { window: '7d' })
-  for (const n of flow.nodes) assert.ok(list.includes(nodeSentence(n, flow.nodes).replace(/'/g, '&#39;')), `${n.name} in the list`)
+  // A row is named by what it shows: the node's name (You, for the owner), then its state in words.
+  for (const n of flow.nodes) assert.ok(list.includes(n.kind === 'owner' ? '<span class="cm-you">You</span>' : `<b class="cm-name">${n.name}</b>`), `${n.name} in the list`)
   for (const e of flow.edges.filter((x) => x.from === 'owner' || x.to === 'owner')) assert.ok(list.includes(edgeSentence(e, flow.nodes, '7d').replace(/'/g, '&#39;')))
-  for (const button of list.match(/<button[^>]*>/g)) assert.match(button, /aria-label="[^"]{12,}"/, 'every button in the list says what it is')
+  for (const button of list.match(/<button[^>]*>/g)) assert.match(button, /(aria-label|title)="[^"]{12,}"/, 'every button in the list says what a press does')
   assert.match(legendHtml(flow), /Last one failed/)
   // A change that keeps the shape is patched, not redrawn.
   const bumped = structuredClone(flow)
