@@ -45,8 +45,9 @@ export function runVars(values = {}) {
 /** How a run's own pass starts, so the engine knows its own at a glance. */
 export const PASS_PREFIX = 'stu_'
 
-/** A job's own folder inside its project's repository. */
-export const worktreeDir = (repo, name) => path.join(repo, '.botyard', 'worktrees', name)
+/** The yard's own folder inside a project's repository, and a job's own folder in it. */
+export const YARD_FOLDER = '.botyard'
+export const worktreeDir = (repo, name) => path.join(repo, YARD_FOLDER, 'worktrees', name)
 
 // ── the engine's own variables and folders ──────────────────────────────────────────
 
