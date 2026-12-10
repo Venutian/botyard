@@ -1009,6 +1009,8 @@ test('a ruling that says PASS and names the commit hands that commit to the next
   assert.equal(rulingCommit('PASS: land the branch'), '')
   assert.equal(rulingCommit('VERDICT: PASS. Land NGE-1 (9fcf12fa, merged with main as 472eeec1) as it is.'), '9fcf12fa', 'the first commit named after "land"')
   assert.equal(rulingCommit('PASS. NGE-1 lands as it is, at 9fcf12fa'), '9fcf12fa')
+  // As a ruling's verdict was stored on 10 Dec 2026, word for word but for the job's number.
+  assert.equal(rulingCommit("PASS. NGE-1 (9fcf12fa, merged with main as 472eeec1) lands as it is.\nWAIVER: the check (only its device run) and the review, for this change only."), '9fcf12fa')
   assert.equal(rulingCommit('PASS. Land the defaced facade as it is'), '', 'a word of letters a to f is not a commit')
   assert.equal(rulingCommit('PASS. It is good. The check ran on 9fcf12fa.'), '', 'a commit in another sentence is not the one to land')
 })

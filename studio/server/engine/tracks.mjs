@@ -533,8 +533,8 @@ export function valuesOf(store, trip) {
 }
 
 /**
- * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:" or the word
- * "land" in the same sentence ("Land commit 53e702cc", "Land NGE-1 (9fcf12fa, merged with main as 472eeec1) as it
+ * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:" or in a
+ * sentence with the word "land" ("Land commit 53e702cc", "NGE-1 (9fcf12fa, merged with main as 472eeec1) lands as it
  * is": the first one named). A word counts as a commit only with a digit in it.
  */
 export function rulingCommit(verdict) {
@@ -542,8 +542,9 @@ export function rulingCommit(verdict) {
   if (!/^pass\b/i.test(text)) return ''
   const said = /\bCOMMIT:\s*([0-9a-f]{7,40})\b/i.exec(text)?.[1]
   if (said) return said
-  for (const part of text.matchAll(/\bland(?:s|ing)?\b([^.\n]{0,120})/gi)) {
-    const sha = [...part[1].matchAll(/\b[0-9a-f]{7,40}\b/gi)].map((m) => m[0]).find((word) => /\d/.test(word))
+  for (const sentence of text.split(/[.!?](?:\s|$)|\n/)) {
+    if (!/\bland(?:s|ed|ing)?\b/i.test(sentence)) continue
+    const sha = [...sentence.matchAll(/\b[0-9a-f]{7,40}\b/gi)].map((m) => m[0]).find((word) => /\d/.test(word))
     if (sha) return sha
   }
   return ''
