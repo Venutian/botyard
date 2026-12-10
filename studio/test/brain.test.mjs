@@ -441,3 +441,17 @@ test('writing is the owner\'s, on the PC page: a bot is refused, and the phone d
     fs.rmSync(vault, { recursive: true, force: true })
   }
 })
+
+test('on a phone every control of the page is at least 40px to hit, and keyboard focus shows on its own marks', () => {
+  const css = fs.readFileSync(new URL('../src/ui/brain-map.css', import.meta.url), 'utf8')
+  const phone = css.slice(css.indexOf('a phone: fingers'))
+  assert.match(phone, /@container engram \(max-width: 620px\)/, 'it is the narrow page only, so the desktop map is untouched')
+  for (const part of ['.bm-seg > button', '.bm-find input', '.bf-labels.lined .bf-label', '.bm-filter .btn', '.bm-latest', '.bm-row']) {
+    const rule = phone.split('\n').find((l) => l.includes(part) && !l.includes('top:'))
+    assert.ok(rule && /min-height:\s*(4\d|\d{3})px/.test(rule), `${part} is 40px or taller`)
+  }
+  assert.match(phone, /\.bm-scrub \{[^}]*height:\s*40px/, 'the timeline knob has a 40px band to take hold of')
+  assert.match(phone, /\.bm-sub \.link \{[^}]*padding-block:\s*12px/, 'a text button in the head has a taller hit area')
+  assert.match(css, /\.bf-label:focus-visible[\s\S]*outline:\s*2px solid var\(--accent\)/, 'a name over the brain shows keyboard focus')
+  assert.match(css, /\.bm-scrub:focus-visible/, 'and so does the timeline')
+})
