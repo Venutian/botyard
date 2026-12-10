@@ -521,6 +521,32 @@ test('a fix round whose commit is in another project\'s repository is worked the
   await assert.rejects(() => workspaceFor(s.store, lost), /no such commit, nor does any other project repository/)
 })
 
+test('a job that names another of its project\'s folders is never run in a worktree it still holds in the first', async () => {
+  // 10 Dec 2026: a landing was moved to its own repository while a run was queued on it, which keeps the old worktree;
+  // every later run woke in the old repository, where the sandbox refused its writes.
+  const s = studio()
+  const repoB = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-')), 'crew')
+  fs.mkdirSync(repoB)
+  const gitB = (...args) => execFileSync('git', ['-C', repoB, ...args], { stdio: 'pipe' })
+  gitB('init', '-q', '-b', 'main')
+  fs.writeFileSync(path.join(repoB, 'crew.py'), 'print(1)\n')
+  gitB('add', '.')
+  gitB('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'first')
+  const job = createJob(s.store, COMPANY, { title: 'Land the crew work', projectId: 'p-game', assigneeAgentId: 'bot-builder' }, { now: NOW })
+  const old = await workspaceFor(s.store, s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id))
+  assert.ok(!old.cwd.startsWith(repoB), 'first worked in the project\'s first folder')
+  // As the move leaves it when a run is on the job: the folder is named, the old worktree still held.
+  s.store.put('project_workspaces', { id: 'w-crew', companyId: COMPANY, projectId: 'p-game', name: 'crew', cwd: repoB, isPrimary: false, createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString() })
+  const held = s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id)
+  s.store.put('jobs', { ...held, projectWorkspaceId: 'w-crew' })
+  const next = await workspaceFor(s.store, s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id))
+  assert.ok(next.cwd.startsWith(repoB), `worked in the folder it names: ${next.cwd}`)
+  // A job that names no folder keeps its worktree.
+  const plain = createJob(s.store, COMPANY, { title: 'A plain job', projectId: 'p-game', assigneeAgentId: 'bot-builder' }, { now: NOW })
+  const first = await workspaceFor(s.store, s.store.object('SELECT raw FROM jobs WHERE id = ?', plain.id))
+  assert.equal((await workspaceFor(s.store, s.store.object('SELECT raw FROM jobs WHERE id = ?', plain.id))).cwd, first.cwd)
+})
+
 test('a job moved to another project loses its workspace, and its next run works in the new repo', async () => {
   const s = studio()
   const repoB = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-')), 'other')

@@ -130,9 +130,16 @@ export function projectRepos(store) {
  * main line, kept between runs. A project that is not a git repository is worked in place.
  */
 export async function workspaceFor(store, job, { io = realIo, now = Date.now() } = {}) {
-  const known = job.executionWorkspaceId ? store.object('SELECT raw FROM workspaces WHERE id = ?', job.executionWorkspaceId) : null
-  if (known && fs.existsSync(known.cwd)) return known
+  let known = job.executionWorkspaceId ? store.object('SELECT raw FROM workspaces WHERE id = ?', job.executionWorkspaceId) : null
   let root = rootOfJob(store, job)
+  // A job that names one of its project's folders is worked there: a worktree it still holds in another repository
+  // (it was moved while a run was queued on it, which keeps the old one) is left behind, never run in again.
+  // (10 Dec 2026: a landing moved to its own repository was woken in the old repository's worktree.)
+  if (known && job.projectWorkspaceId && root && fs.existsSync(root)) {
+    const under = (place, top) => path.resolve(place) === path.resolve(top) || path.resolve(place).startsWith(`${path.resolve(top)}${path.sep}`)
+    if (!under(known.cwd, root)) known = null
+  }
+  if (known && fs.existsSync(known.cwd)) return known
   if (!root || !fs.existsSync(root)) return null
   const name = `${job.identifier}-${slugOf(job.title)}`
   let cwd = root
