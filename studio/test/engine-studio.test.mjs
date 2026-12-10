@@ -173,6 +173,12 @@ test('a job works in the folder it names: a project with a product folder and a 
   assert.equal(wrong.status, 400)
   assert.match(wrong.body.error, /no folder elsewhere: it has .*crew/)
 
+  // A track works where its request's job does: its tests, landing and main check use that folder, not the project's first.
+  const { requestFolder } = await import('../server/engine/tracks.mjs')
+  assert.equal(requestFolder(store, { projectId: project.id, jobId: named.id }), crew)
+  assert.equal(requestFolder(store, { projectId: project.id, jobId: plain.id }), product)
+  assert.equal(requestFolder(store, { projectId: project.id }), product, 'no job: the project\'s first folder')
+
   // Two projects merged: a job moved over and pointed at the same folder keeps its worktree.
   const old = await s.post(`/api/companies/${id}/projects`, { name: 'Crew', workspace: { cwd: crew } })
   const moved = await s.post(`/api/companies/${id}/issues`, { title: 'Old crew job', projectId: old.id })

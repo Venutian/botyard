@@ -21,6 +21,7 @@ import { askText, ownerOf } from './card-kind.mjs'
 import { Refused, addComment, createCard, createJob, note, patchJob, settleCard } from './write.mjs'
 import { readFindings } from './findings.mjs'
 import { sandboxSettings } from './sandbox.mjs'
+import { rootOfJob } from './projects.mjs'
 import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
 import { traceStep } from './trace.mjs'
 
@@ -540,6 +541,16 @@ function projectFolder(store, projectId) {
   return found?.cwd || ''
 }
 
+/**
+ * The folder a request's work is in: its job's own folder, where the job names one of its project's (rootOfJob), else
+ * the project's first. A project may hold more than one repository; a request for the second was tested, landed and
+ * checked against the first (9 Dec 2026: landings of one repo's work, filed in a project whose first folder is another).
+ */
+export function requestFolder(store, request) {
+  const job = request?.jobId ? store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId) : null
+  return (job && rootOfJob(store, job)) || projectFolder(store, request?.projectId)
+}
+
 function botOf(store, companyId, ref) {
   return store.objects("SELECT raw FROM agents WHERE company_id = ? AND status != 'terminated'", companyId)
     .find((a) => a.id === ref || String(a.name || '').toLowerCase() === String(ref).toLowerCase() || a.urlKey === ref) || null
@@ -681,10 +692,10 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     if (guard.waiver) row = { ...row, waiver: guard.waiver }
     const dir = path.join(dataDir, 'trips', trip.id, row.id)
     fs.mkdirSync(dir, { recursive: true })
-    const cwd = [inputs.workdir, projectFolder(store, request.projectId)].find((d) => d && fs.existsSync(d)) || dir
+    const cwd = [inputs.workdir, requestFolder(store, request)].find((d) => d && fs.existsSync(d)) || dir
     const env = {
       ...process.env, BOTYARD_STEP_OUT: path.join(dir, 'out.json'), BOTYARD_TRIP_ID: trip.id, BOTYARD_REQUEST_JOB: request.jobCode || request.jobId, BOTYARD_STEP_ID: step.id,
-      BOTYARD_TRACK_TOOLS: TRACK_TOOLS, BOTYARD_PROJECT_FOLDER: projectFolder(store, request.projectId), BOTYARD_MAIN: version.main, BOTYARD_REQUEST_TITLE: request.title,
+      BOTYARD_TRACK_TOOLS: TRACK_TOOLS, BOTYARD_PROJECT_FOLDER: requestFolder(store, request), BOTYARD_MAIN: version.main, BOTYARD_REQUEST_TITLE: request.title,
       // The try's idempotency key, and the trip's file where a script keeps the side effects it already had (release-lib.mjs).
       BOTYARD_STEP_KEY: `${trip.id}/${step.id}/${row.try}`, BOTYARD_EFFECTS: path.join(dataDir, 'trips', trip.id, 'effects.json'),
     }
@@ -988,7 +999,7 @@ export async function publicOf(store, request, version, inputs, io) {
   const prefixes = listOf(inputs.public_paths)
   if (!prefixes.length) return { public: false, why: 'no public paths are set for this track' }
   const commit = commitIn(inputs.commit)
-  const repo = String(inputs.repo || projectFolder(store, request.projectId) || '')
+  const repo = String(inputs.repo || requestFolder(store, request) || '')
   const files = commit && repo ? await io.changedFiles(repo, commit, version.main) : null
   if (!files) return { public: true, why: 'the changed files could not be read, so it is scored to be safe' }
   // No files against main (the commit is already in main, or a merge commit): what it changes is unknown, so it is scored.
@@ -1274,7 +1285,7 @@ async function endTrip(store, trip, version, { io, now }) {
   if (version.delivers === 'nothing') return finish(store, trip, request, now)
   const values = valuesOf(store, trip)
   if (!values.commit) return { ...trip, status: 'stuck', reason: 'The track ended but no step left a commit: a request that delivers a change is finished only when its commit is in main' }
-  return checkMain(store, { ...trip, status: 'not-in-main', commit: String(values.commit), repo: String(values.repo || projectFolder(store, request.projectId) || ''), ...(PR_URL.test(String(values.pr || '')) ? { pr: String(values.pr) } : {}) }, request, version, { io, now })
+  return checkMain(store, { ...trip, status: 'not-in-main', commit: String(values.commit), repo: String(values.repo || requestFolder(store, request) || ''), ...(PR_URL.test(String(values.pr || '')) ? { pr: String(values.pr) } : {}) }, request, version, { io, now })
 }
 
 async function checkMain(store, trip, request, version, { io, now }) {
@@ -1655,7 +1666,7 @@ export function tripWork(store, tripId) {
   })
   return {
     tripId: trip.id, status: trip.status, title: request.title, job: request.jobCode || '', jobId: request.jobId, projectId: request.projectId || '',
-    folder: projectFolder(store, request.projectId), main: version.main || 'main', commit: commitIn(values.commit), brief: words(values.brief || request.words || '', VALUE_CHARS),
+    folder: requestFolder(store, request), main: version.main || 'main', commit: commitIn(values.commit), brief: words(values.brief || request.words || '', VALUE_CHARS),
     // Work sent back from here goes to the step that made it: the last one before the gate that leaves a commit.
     gate: waiting ? { step: step.id, title: step.title, landReview: Boolean(step.landReview), cardId: waiting.cardId || '', backTo: version.steps.slice(0, version.steps.indexOf(step)).filter((s) => s.leaves.includes('commit')).at(-1)?.id || '' } : null,
     checks,
