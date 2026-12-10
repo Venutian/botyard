@@ -155,7 +155,12 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
     let from = 'HEAD'
     if (job.startFrom) {
       const has = (repo) => io.git(repo, ['rev-parse', '--verify', '--quiet', `${job.startFrom}^{commit}`]).then(() => true, () => false)
-      if (!(await has(root))) {
+      // A job that itself names one of its project's other folders is worked there, whatever its start commit: a
+      // landing moved to its own repository still named a commit of the first one, and was cut there again on every
+      // run. Its branch is cut from that folder's main line and the run is told the commit is not here.
+      const namesOwn = Boolean(job.projectWorkspaceId && store.row('SELECT 1 AS n FROM project_workspaces WHERE id = ? AND project_id = ? AND is_primary = 0', job.projectWorkspaceId, job.projectId))
+      if (!(await has(root)) && namesOwn) missedStart = job.startFrom
+      else if (!(await has(root))) {
         // The commit may be in another of the studio's repositories: work for one repository filed under a project that
         // serves another (9 Dec 2026: 28 fix rounds in a week could never start that way). A commit names its repository;
         // when exactly one other project repository has it, the job is worked there.
@@ -164,7 +169,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
         if (others.length !== 1) throw new FolderGone(`This job must start from ${job.startFrom}, but this repository has no such commit${others.length ? ` (and ${others.length} other project repositories have it: ${others.join(', ')})` : ', nor does any other project repository'}. The run did not start: it would have been cut from the main line.`)
         root = others[0]
       }
-      from = job.startFrom
+      if (!missedStart) from = job.startFrom
     }
     cwd = worktreeDir(root, name)
     branch = name

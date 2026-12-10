@@ -541,6 +541,15 @@ test('a job that names another of its project\'s folders is never run in a workt
   s.store.put('jobs', { ...held, projectWorkspaceId: 'w-crew' })
   const next = await workspaceFor(s.store, s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id))
   assert.ok(next.cwd.startsWith(repoB), `worked in the folder it names: ${next.cwd}`)
+  // It still names a commit of the first repository to start from: the folder it names wins, cut from its main line,
+  // and the run is told. (The start commit used to send it back to the first repository on every run.)
+  const sha = execFileSync('git', ['-C', old.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  fs.rmSync(next.cwd, { recursive: true, force: true })
+  gitB('worktree', 'prune')
+  s.store.put('jobs', { ...s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id), startFrom: sha })
+  const again = await workspaceFor(s.store, s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id))
+  assert.ok(again.cwd.startsWith(repoB), `a start commit of the other repository does not move it back: ${again.cwd}`)
+  assert.equal(again.startFromMissing, sha)
   // A job that names no folder keeps its worktree.
   const plain = createJob(s.store, COMPANY, { title: 'A plain job', projectId: 'p-game', assigneeAgentId: 'bot-builder' }, { now: NOW })
   const first = await workspaceFor(s.store, s.store.object('SELECT raw FROM jobs WHERE id = ?', plain.id))
