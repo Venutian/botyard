@@ -70,3 +70,17 @@ test('without a store, or with one that refuses, the choice still holds for the 
   assert.doesNotThrow(() => refusing.set('quality', 'low'))
   assert.equal(refusing.get('quality'), 'low')
 })
+
+test('settings has a phone block of its own: 44px targets, a saving row that stays, and nothing changed above 760px', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const css = await readFile(new URL('../src/ui/pages/settings.css', import.meta.url), 'utf8')
+  const at = css.indexOf('@media (max-width: 760px)')
+  assert.ok(at > 0, 'a phone block')
+  const phone = css.slice(at)
+  assert.match(phone, /min-height: 44px/)
+  assert.match(phone, /font-size: 16px/)
+  assert.match(phone, /form\.settings-limits > \.acts\s*\{[^}]*position: sticky/)
+  assert.match(phone, /:focus-visible/)
+  // The desktop rules before the block do not make the saving row sticky.
+  assert.doesNotMatch(css.slice(0, at), /position: sticky/)
+})
