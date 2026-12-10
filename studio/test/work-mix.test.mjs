@@ -48,6 +48,9 @@ test('a job is work when it is a project\'s, upkeep when it is the crew\'s own, 
   assert.equal(k({ title: 'Answer a bot: LH-1 (Lamp: the shade) has waited' }, { lookup }), 'work')
   assert.equal(k({ title: 'Ruling: land LH-2? Improve: logs are long' }, { lookup }), 'upkeep')
   assert.equal(k({ title: 'Mail list', parentId: 'x' }, { parent: () => ({ title: 'Plan: Lamp offer', projectId: 'p1' }) }), 'work')
+  // A build the lead opens from its plan: filed in its project, under a plan that is in none. It is the project's work.
+  assert.equal(k({ title: 'Lamp: rebuild the rejected shades', projectId: 'p1', parentId: 'plan' }, { parent: () => ({ title: 'Plan: next work across the ranked projects, 10 Dec' }) }), 'work')
+  assert.equal(k({ title: 'Tidy the notes', parentId: 'plan' }, { parent: () => ({ title: 'Plan: next work across the ranked projects, 10 Dec' }) }), 'upkeep', 'in no project, it is its parent\'s kind')
 })
 
 test('the same work is one key whatever its day, time, round or job number', () => {

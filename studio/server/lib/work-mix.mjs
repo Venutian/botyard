@@ -3,7 +3,8 @@
  *
  * Every job is one of three kinds:
  *   work     a project's own work: built, checked, fixed or landed in a project. A check, fix, ruling, unblock or answer
- *            that names another job (`LH-12`) is the kind of the job it names; a job under a parent is its parent's kind.
+ *            that names another job (`LH-12`) is the kind of the job it names; a job in no project under a parent is its
+ *            parent's kind.
  *   hunt     looking for new work to take on (money ideas, scouting), when the yard names its patterns.
  *   upkeep   everything else: audits of the crew, improvement findings, digests, model grading, second reads, notices,
  *            and any job in no project that names no project's job.
@@ -76,6 +77,10 @@ export function kindOf(job, { lookup = () => null, parent = () => null, settings
     const ref = CARRIES.test(title) ? REF.exec(title)?.[1] : ''
     const named = ref ? lookup(ref) : null
     if (named) return kindOf(named, { lookup, parent, settings, projects }, depth + 1)
+    // A job filed in a project is that project's work, whatever it hangs under: the lead's plan is a job in no project,
+    // and every build it opened under itself was read as the plan's kind, upkeep, and refused (10 Dec 2026: some forty
+    // project builds in a day, while the builders stood idle).
+    if (job?.projectId) return 'work'
     const above = job?.parentId ? parent(job.parentId) : null
     if (above) return kindOf(above, { lookup, parent, settings, projects }, depth + 1)
   }
