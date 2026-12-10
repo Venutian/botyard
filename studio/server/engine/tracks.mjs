@@ -518,19 +518,35 @@ export function valuesOf(store, trip) {
     for (const [name, value] of Object.entries(row.snapshot?.leaves || {})) if (value !== undefined && value !== null && value !== '') out[name] = value
     // A ruling that says PASS and names the commit to land ("Land commit 53e702cc") hands that commit on, when its builder
     // never left one (its job was cancelled or closed without a COMMIT line). Without it the next step is stuck forever.
+    // The same ruling stands in for the report its builder never left: the next step reads what was ruled and why.
+    // (10 Dec 2026: a third build round ended NOT MET waiting on the ruling, the ruling passed it with "Land NGE-1
+    // (9fcf12fa, merged with main as ...) as it is", and the track stuck on "needs commit, report".)
     if (rulings.has(row.stepId) && row.status === 'passed' && !row.snapshot?.leaves?.commit) {
       const named = rulingCommit(row.snapshot?.leaves?.verdict)
-      if (named) out.commit = named
+      if (named) {
+        out.commit = named
+        if (out.report === undefined) out.report = String(row.snapshot?.leaves?.verdict || '')
+      }
     }
   }
   return out
 }
 
-/** The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after the word "land" or "COMMIT:". */
+/**
+ * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:" or the word
+ * "land" in the same sentence ("Land commit 53e702cc", "Land NGE-1 (9fcf12fa, merged with main as 472eeec1) as it
+ * is": the first one named). A word counts as a commit only with a digit in it.
+ */
 export function rulingCommit(verdict) {
   const text = String(verdict || '').trim().replace(/^\**\s*verdict\s*\**\s*:\s*\**\s*/i, '')
   if (!/^pass\b/i.test(text)) return ''
-  return /\bland(?:ing)?\s+(?:commit\s+)?([0-9a-f]{7,40})\b/i.exec(text)?.[1] || /\bCOMMIT:\s*([0-9a-f]{7,40})\b/i.exec(text)?.[1] || ''
+  const said = /\bCOMMIT:\s*([0-9a-f]{7,40})\b/i.exec(text)?.[1]
+  if (said) return said
+  for (const part of text.matchAll(/\bland(?:s|ing)?\b([^.\n]{0,120})/gi)) {
+    const sha = [...part[1].matchAll(/\b[0-9a-f]{7,40}\b/gi)].map((m) => m[0]).find((word) => /\d/.test(word))
+    if (sha) return sha
+  }
+  return ''
 }
 
 const latestRow = (store, tripId, stepId) => store.objects(`SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status NOT IN (${NOT_LIVE}) ORDER BY created_at DESC, try_number DESC LIMIT 1`, tripId, stepId)[0] || null

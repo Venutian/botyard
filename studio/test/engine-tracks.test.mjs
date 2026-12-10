@@ -980,9 +980,9 @@ test('a ruling that says PASS and names the commit hands that commit to the next
   const RULED = {
     key: 'ruled', title: 'Build, rule, land', inputs: ['brief'],
     steps: [
-      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit'] },
+      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit', 'report'] },
       { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
-      { id: 'land', kind: 'script', command: 'land it', needs: ['commit'], leaves: ['commit'] },
+      { id: 'land', kind: 'script', command: 'land it', needs: ['commit', 'report'], leaves: ['commit'] },
     ],
     lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 1, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
   }
@@ -1007,6 +1007,10 @@ test('a ruling that says PASS and names the commit hands that commit to the next
   assert.equal(rulingCommit('FAIL. Land 53e702cc'), '', 'a FAIL names no commit to land')
   assert.equal(rulingCommit('VERDICT: PASS. Land 53e702cc as it is'), '53e702cc')
   assert.equal(rulingCommit('PASS: land the branch'), '')
+  assert.equal(rulingCommit('VERDICT: PASS. Land NGE-1 (9fcf12fa, merged with main as 472eeec1) as it is.'), '9fcf12fa', 'the first commit named after "land"')
+  assert.equal(rulingCommit('PASS. NGE-1 lands as it is, at 9fcf12fa'), '9fcf12fa')
+  assert.equal(rulingCommit('PASS. Land the defaced facade as it is'), '', 'a word of letters a to f is not a commit')
+  assert.equal(rulingCommit('PASS. It is good. The check ran on 9fcf12fa.'), '', 'a commit in another sentence is not the one to land')
 })
 
 test('a ruling that sends the work back opens a new budget of tries, so a build cancelled past the cap is not stuck after the ruling', async () => {
