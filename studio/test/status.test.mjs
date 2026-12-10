@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { jobsOf, paceOf, phaseOf, rankedProjects, readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
+import { jobsOf, restingRow, paceOf, phaseOf, rankedProjects, readerFile, readersDir, runReader, slugOf, statusRow, statusRows } from '../server/lib/status.mjs'
 import { projectBlocks } from '../server/lib/status-crew.mjs'
 import { statusScreen } from '../src/ui/studio-status.js'
 
@@ -68,6 +68,24 @@ test('a row keeps what its reader printed, clamps the percent, and says why a nu
   const noPercent = statusRow({ name: 'Lamp', rank: 0 }, { ok: true, data: { headline: 'h' } })
   assert.equal(noPercent.percent, null)
   assert.equal(noPercent.why, 'its reader did not say a percent')
+})
+
+test('a project held at care level keep or frozen reads done, never no reader; a failed reader is not covered', () => {
+  const keep = statusRow({ name: 'Fasten', description: 'An app. DONE WHEN: none, kept. CARE: keep' }, { ok: false, why: 'no reader' })
+  assert.equal(keep.percent, 100)
+  assert.match(keep.headline, /Done, care: keep/)
+  assert.equal(keep.why, '')
+  assert.equal(keep.waits, 'nobody')
+  const frozen = statusRow({ name: 'Old', description: 'A tool. DONE WHEN: parked. CARE: frozen' }, { ok: false, why: 'no reader' })
+  assert.equal(frozen.percent, 100)
+  assert.match(frozen.headline, /frozen/)
+  const broken = statusRow({ name: 'Fasten', description: 'An app. CARE: keep' }, { ok: false, why: 'its reader stopped: boom' })
+  assert.equal(broken.percent, null)
+  assert.match(broken.why, /stopped/)
+  const build = statusRow({ name: 'Lamp', description: 'A lamp. DONE WHEN: a. CARE: build' }, { ok: false, why: 'no reader' })
+  assert.equal(build.percent, null)
+  assert.equal(build.why, 'no reader')
+  assert.equal(restingRow({ care: 'watch' }), null)
 })
 
 test('every project gets a row in the owner\'s ranking, and the ones with no reader are named', async () => {
