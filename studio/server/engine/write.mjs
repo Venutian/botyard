@@ -211,12 +211,16 @@ export function patchJob(store, id, body = {}, { now = Date.now(), actor } = {})
   // A job handed to another bot, or reopened, starts for whoever has it now.
   const reopened = ['todo'].includes(next.status) && ['done', 'cancelled', 'blocked', 'backlog'].includes(job.status)
   if (next.assigneeAgentId && (given || reopened) && ['todo', 'in_progress'].includes(next.status)) wake(store, next.assigneeAgentId, { issueId: job.id, source: 'assignment', reason: 'issue_assigned' }, { now, actor })
-  // A job that was waiting on this one may go on.
-  if (next.status === 'done' && job.status !== 'done') {
+  // A job that was waiting on this one may go on. A cancelled job will never be done, so whoever waited on it goes on
+  // too, told that it was cancelled: left as it was, the waiting job waited for ever (9 Dec 2026: a landing waited five
+  // hours on a job a ruling had closed as already in main).
+  const closed = (status) => status === 'done' || status === 'cancelled'
+  if (closed(next.status) && !closed(job.status)) {
     for (const waiting of store.objects("SELECT raw FROM jobs WHERE status IN ('blocked', 'todo', 'in_progress')")) {
       if (!(waiting.blockedBy || []).some((b) => b.id === job.id)) continue
       const left = waiting.blockedBy.filter((b) => b.id !== job.id)
       store.put('jobs', { ...waiting, blockedBy: left, status: waiting.status === 'blocked' && !left.length ? 'todo' : waiting.status, updatedAt: iso(now) })
+      if (next.status === 'cancelled') addComment(store, waiting.id, { body: `${job.identifier} (${job.title}), which this job waited on, was cancelled: it will not be finished. Go on without it, or say what this job needs instead.` }, { now, actor: { user: 'engine:jobs' }, quiet: true })
       if (!left.length && waiting.assigneeAgentId) wake(store, waiting.assigneeAgentId, { issueId: waiting.id, source: 'automation', reason: 'issue_assigned' }, { now, actor })
     }
   }
@@ -224,6 +228,33 @@ export function patchJob(store, id, body = {}, { now = Date.now(), actor } = {})
 }
 
 // ── comments ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Jobs that wait on a job already closed go on. patchJob releases them when the blocker closes; this finds the ones
+ * that were missed (a blocker closed by another path, or before the engine released on cancel). At most every
+ * `every` ms. Returns the codes of the jobs released.
+ */
+export function blockerSweeper({ every = 5 * 60_000 } = {}) {
+  let last = 0
+  return (store, { now = Date.now() } = {}) => {
+    if (now - last < every) return []
+    last = now
+    const out = []
+    for (const waiting of store.objects("SELECT raw FROM jobs WHERE status IN ('blocked', 'todo', 'in_progress')")) {
+      const list = waiting.blockedBy || []
+      if (!list.length) continue
+      const state = (b) => store.object('SELECT raw FROM jobs WHERE id = ?', b.id)?.status
+      const gone = list.filter((b) => ['done', 'cancelled', undefined].includes(state(b)))
+      if (!gone.length) continue
+      const left = list.filter((b) => !gone.includes(b)).map((b) => ({ ...b, status: state(b) }))
+      store.put('jobs', { ...waiting, blockedBy: left, status: waiting.status === 'blocked' && !left.length ? 'todo' : waiting.status, updatedAt: iso(now) })
+      addComment(store, waiting.id, { body: `No longer waits on ${gone.map((b) => b.identifier || b.id).join(', ')}: ${gone.length === 1 ? 'that job is' : 'those jobs are'} closed.${left.length ? '' : ' Go on.'}` }, { now, actor: { user: 'engine:jobs' }, quiet: true })
+      if (!left.length && waiting.assigneeAgentId) wake(store, waiting.assigneeAgentId, { issueId: waiting.id, source: 'automation', reason: 'issue_assigned' }, { now, actor: { user: 'engine:jobs' } })
+      out.push(waiting.identifier)
+    }
+    return out
+  }
+}
 
 /** Most files one comment may carry. */
 export const MOST_FILES_PER_COMMENT = 6

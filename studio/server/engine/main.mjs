@@ -33,6 +33,7 @@ import { openStore } from './store.mjs'
 import { convertBookedRuns } from './run-usage.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
 import { unitSweeper } from './boundary.mjs'
+import { blockerSweeper } from './write.mjs'
 import { listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
 import { resumeTrips } from './journal.mjs'
@@ -145,6 +146,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const sweepState = {}
   const sweepLeftovers = leftoverSweeper()
   const sweepUnits = unitSweeper()
+  const sweepBlockers = blockerSweeper()
   // Run traces (trace.mjs), sent on only when the owner names a collector (trace-export.mjs).
   const traceRuns = tracer({ costOf: costOfRow })
   const sendTraces = exporter({ log })
@@ -192,6 +194,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       if (units.closed.length) log(`[engine] closed ${units.closed.length} browser(s) past a run's limit`)
       const left = runs ? sweepLeftovers(store) : []
       if (left.length) log(`[engine] stopped ${left.length} program(s) that ended runs left running: ${[...new Set(left.map((l) => l.what))].join(', ')}`)
+      const freed = sweepBlockers(store)
+      if (freed.length) log(`[engine] released ${freed.length} job(s) that waited on a closed job: ${freed.join(', ')}`)
       const swept = dailyBlockedSweep(store, sweepState)
       if (swept) log(`[engine] blocked-jobs sweep: ${swept.closed} closed, ${swept.found - swept.closed} left for the owner or ruler`)
     } catch (err) {

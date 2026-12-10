@@ -84,3 +84,50 @@ test('what a bot asks about its own work by itself is answered: its open jobs, a
   }
   await engine.stop()
 })
+
+test('a job that waited on another goes on when that one is done, and also when it is cancelled, told so', async () => {
+  // 9 Dec 2026: a landing waited five hours on a job a ruling had closed as cancelled (its goal was already in main).
+  const engine = await startEngine({ dataDir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-waits-')), 'data'), runs: false, log: () => {} })
+  const call = (method, url, body, headers = {}) => engine.handle({ method, url, body, headers })
+  const ok = async (method, url, body) => { const out = await call(method, url, body); assert.ok(out.status < 300, `${method} ${url} → ${out.status} ${JSON.stringify(out.body)}`); return out.body }
+  const id = (await ok('GET', '/api/companies'))[0].id
+  const bot = await ok('POST', `/api/companies/${id}/agents`, { name: 'Bob', adapterType: 'claude_local' })
+  const make = (title) => ok('POST', `/api/companies/${id}/issues`, { title, assigneeAgentId: bot.id })
+  const [first, second, third, fourth] = [await make('One'), await make('Two'), await make('Three'), await make('Four')]
+  await ok('PATCH', `/api/issues/${second.id}`, { blockedByIssueIds: [first.id], status: 'blocked' })
+  await ok('PATCH', `/api/issues/${fourth.id}`, { blockedByIssueIds: [third.id], status: 'blocked' })
+
+  await ok('PATCH', `/api/issues/${first.id}`, { status: 'done' })
+  const afterDone = await ok('GET', `/api/issues/${second.id}`)
+  assert.deepEqual([afterDone.status, afterDone.blockedBy.length], ['todo', 0])
+
+  await ok('PATCH', `/api/issues/${third.id}`, { status: 'cancelled' })
+  const afterCancel = await ok('GET', `/api/issues/${fourth.id}`)
+  assert.deepEqual([afterCancel.status, afterCancel.blockedBy.length], ['todo', 0], 'a cancelled job will never be done: the one that waited goes on')
+  const said = (await ok('GET', `/api/issues/${fourth.id}/comments`)).map((c) => c.body).join('\n')
+  assert.match(said, /was cancelled: it will not be finished/)
+  await engine.stop()
+})
+
+test('the sweep releases a job left waiting on a job that is already closed', async () => {
+  const { blockerSweeper } = await import('../server/engine/write.mjs')
+  const engine = await startEngine({ dataDir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-sweep-')), 'data'), runs: false, log: () => {} })
+  const call = (method, url, body) => engine.handle({ method, url, body, headers: {} })
+  const ok = async (method, url, body) => { const out = await call(method, url, body); assert.ok(out.status < 300, `${method} ${url} → ${out.status}`); return out.body }
+  const id = (await ok('GET', '/api/companies'))[0].id
+  const make = (title) => ok('POST', `/api/companies/${id}/issues`, { title })
+  const [closedOne, openOne, waits, waitsOnBoth] = [await make('Closed'), await make('Open'), await make('Waits'), await make('Waits on both')]
+  const store = engine.store
+  const row = (j) => store.object('SELECT raw FROM jobs WHERE id = ?', j.id)
+  // As a missed release leaves it: the blocker is closed in the store, the waiting job still lists it as open.
+  store.put('jobs', { ...row(closedOne), status: 'cancelled' })
+  const stale = (j) => ({ id: j.id, identifier: j.identifier, title: j.title, status: 'in_progress' })
+  store.put('jobs', { ...row(waits), status: 'blocked', blockedBy: [stale(closedOne)] })
+  store.put('jobs', { ...row(waitsOnBoth), status: 'blocked', blockedBy: [stale(closedOne), stale(openOne)] })
+  const sweep = blockerSweeper({ every: 0 })
+  assert.deepEqual(sweep(store).sort(), [waits.identifier, waitsOnBoth.identifier].sort())
+  assert.deepEqual([row(waits).status, row(waits).blockedBy.length], ['todo', 0])
+  assert.deepEqual([row(waitsOnBoth).status, row(waitsOnBoth).blockedBy.map((b) => b.id)], ['blocked', [openOne.id]], 'still waits on the open one')
+  assert.deepEqual(sweep(store), [], 'nothing left to release')
+  await engine.stop()
+})
