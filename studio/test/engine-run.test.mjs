@@ -172,6 +172,25 @@ test('a bot runs one job at a time unless it has room, and a paused bot waits', 
   await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 15000)
 })
 
+test('the owner\'s chat with a bot starts beside the bot\'s job, and the chat takes none of its room', async () => {
+  const { answer } = await import('../server/engine/api.mjs')
+  const s = studio({ script: 'sleep 2; echo \'{"type":"result","subtype":"success","result":"Here.","usage":{}}\'' })
+  const ask = (method, url, body) => answer(s.store, { method, url, body }, { dataDir: s.dataDir, now: NOW })
+  createJob(s.store, COMPANY, { title: 'A long plan', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  assert.equal((await tick(s.store, s.opts())).started.length, 1, 'the job runs')
+  const chat = ask('POST', `/api/companies/${COMPANY}/chats/bot-builder`, {}).body
+  ask('POST', `/api/issues/${chat.id}/comments`, { body: 'Are you there?' })
+  assert.equal((await tick(s.store, s.opts())).started.length, 1, 'the chat starts while the job runs')
+  ask('POST', `/api/issues/${chat.id}/comments`, { body: 'And this?' })
+  assert.equal((await tick(s.store, s.opts())).started.length, 0, 'one chat run at a time')
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running' AND job_id != ?", chat.id).length, 15000)
+  // The other way round: a chat run going does not keep the bot's next job waiting.
+  await until(s, () => s.store.rows("SELECT id FROM runs WHERE status = 'running' AND job_id = ?", chat.id).length, 15000)
+  createJob(s.store, COMPANY, { title: 'The next job', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  assert.equal((await tick(s.store, s.opts())).started.length, 1, 'the job starts while the chat runs')
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 20000)
+})
+
 test('a free-model bot is started the way OpenCode wants, its rules inside the prompt, and its tokens are summed', () => {
   const s = studio()
   const agent = s.store.object("SELECT raw FROM agents WHERE id = 'bot-free'")
@@ -636,4 +655,26 @@ test('a round that left no commit passes on the commit it was told to start from
   store.put('jobs', { id: 'j1', startFrom: named })
   store.put('trip_steps', { id: 's1', tripId: 't1', stepId: 'build', tryNumber: 2, status: 'failed', jobId: 'j1', snapshot: { verdict: 'fail', leaves: {} }, createdAt: new Date().toISOString() })
   assert.equal(baseOf(store, 't1', 'build'), named)
+})
+
+test('the health check names a chat whose message waits with no run, and is quiet once it runs', async () => {
+  const { answer } = await import('../server/engine/api.mjs')
+  const { chatProbe, waitingChats } = await import('../server/lib/health.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-wait-'))
+  const file = path.join(dir, 'studio.db')
+  const store = openStore(file)
+  store.put('company', { id: COMPANY, name: 'Lighthouse Works', issuePrefix: 'LH', issueCounter: 1 })
+  store.put('agents', { id: 'bot-lead', companyId: COMPANY, name: 'Lead', title: 'Leads', status: 'paused', adapterType: 'claude_local', adapterConfig: {}, runtimeConfig: {} })
+  const ask = (method, url, body) => answer(store, { method, url, body }, { dataDir: dir, now: NOW })
+  const chat = ask('POST', `/api/companies/${COMPANY}/chats/bot-lead`, {}).body
+  ask('POST', `/api/issues/${chat.id}/comments`, { body: 'Are you there?' })
+  assert.deepEqual(await waitingChats(file, NOW + 60_000), [], 'a minute is no wait')
+  assert.deepEqual(await waitingChats(file, NOW + 12 * 60_000), [{ bot: 'Lead', minutes: 12, why: 'the bot is paused' }])
+  const bad = await chatProbe({ waiting: () => waitingChats(file, NOW + 12 * 60_000) }).run()
+  assert.equal(bad.state, 'needs_setup')
+  assert.match(bad.detail, /Lead \(12 min, the bot is paused\)/)
+  for (const wake of store.objects("SELECT raw FROM wakes WHERE status = 'queued'")) store.put('wakes', { ...wake, status: 'claimed' })
+  assert.equal((await chatProbe({ waiting: () => waitingChats(file, NOW + 12 * 60_000) }).run()).state, 'ready')
+  store.close?.()
+  fs.rmSync(dir, { recursive: true, force: true })
 })

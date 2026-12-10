@@ -360,8 +360,41 @@ export const gitIdentityProbe = ({ folders = () => projectFolders(storeFile(data
   },
 })
 
+/** The owner's chats whose message has waited: `[{ bot, minutes, why }]`, read-only from the store. */
+export async function waitingChats(file, now = Date.now(), { after = 5 * 60_000 } = {}) {
+  if (!fs.existsSync(file)) return []
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const rows = db.prepare(`SELECT a.name AS bot, a.status AS status, MIN(w.requested_at) AS since
+      FROM wakes w JOIN jobs j ON j.id = json_extract(w.raw, '$.payload.issueId') JOIN agents a ON a.id = w.agent_id
+      WHERE w.status = 'queued' AND j.conversation_agent_id IS NOT NULL AND w.requested_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.job_id = j.id AND r.status IN ('running', 'queued'))
+      GROUP BY a.id`).all(new Date(now - after).toISOString())
+    return rows.map((r) => ({ bot: r.bot, minutes: Math.round((now - Date.parse(r.since)) / 60_000), why: r.status === 'paused' ? 'the bot is paused' : '' }))
+  } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * A word of the owner's in a chat reaches the bot: no message waits unanswered with no run on it. A chat is started
+ * beside the bot's own work (engine/runner.mjs), so one that waits means something holds it that should not; on
+ * 10 Dec 2026 a message to the lead bot waited behind its forty-minute plan and nothing said so.
+ */
+export const chatProbe = ({ waiting = () => waitingChats(storeFile(dataDir())) } = {}) => ({
+  id: 'chat', title: 'Your chats with the bots', ms: 5000,
+  run: async () => {
+    const title = 'Your chats with the bots'
+    const list = await waiting()
+    if (!list.length) return row('chat', title, 'ready', 'No message of yours waits for a bot: a chat starts beside the bot\'s own work.')
+    return row('chat', title, 'needs_setup', `Your message waits with no run on it: ${list.map((c) => `${c.bot} (${c.minutes} min${c.why ? `, ${c.why}` : ''})`).join(', ')}.`,
+      'A paused bot answers when it is resumed. Otherwise open the bot\'s runs: the newest says why it did not start (out of its AI\'s allowance, a budget, the sandbox).')
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

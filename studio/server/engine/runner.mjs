@@ -308,6 +308,8 @@ export function providerKeys(dataDir) {
 
 const limitOf = (agent) => Math.min(50, Math.max(1, Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1))
 const liveRuns = (store, where, ...params) => store.objects(`SELECT raw FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params)
+/** A run on a job that is not the owner's chat with a bot. */
+const NOT_A_CHAT = 'job_id NOT IN (SELECT id FROM jobs WHERE conversation_agent_id IS NOT NULL)'
 const liveCount = (store, where, ...params) => store.row(`SELECT COUNT(*) AS n FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params).n
 
 /** Why this wake cannot start now, or '' when it can. `skip` means it never will. */
@@ -342,7 +344,9 @@ function hold(store, wake, agent, job, ctx = {}) {
   if (agent.status === 'paused') return { wait: 'The bot is paused' }
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
   if (liveCount(store, 'job_id = ?', job.id)) return { wait: 'A run is already going on this job' }
-  if (liveCount(store, 'agent_id = ?', agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
+  // The owner's chat with a bot is not held by the bot's own work, and does not take its room: a word to the lead
+  // waited behind its forty-minute plan (10 Dec 2026). One chat run at a time is the rule above (one run a job).
+  if (!job.conversationAgentId && liveCount(store, `agent_id = ? AND ${NOT_A_CHAT}`, agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
   // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
   const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
   if (runaway) return { wait: runaway }
