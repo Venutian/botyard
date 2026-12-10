@@ -162,3 +162,27 @@ test('a request on the built-in crew track names its bots, or is refused', () =>
   store.put('projects', { id: 'p1', companyId: 'co', name: 'Harbour', status: 'in_progress' }, { position: 0 })
   assert.throws(() => startRequest(store, 'co', { track: 'build-check-land', title: 'X', projectId: 'p1' }, { actor: OWNER }), /needs builder, checker, lead/)
 })
+
+test('landing gives the trial tree its dependencies from the lockfile, and a failing test run still refuses', () => {
+  const dir = repo()
+  // A repo with a lockfile: a local package stands in for a real one, so the install needs no network.
+  fs.mkdirSync(path.join(dir, 'dep'))
+  fs.writeFileSync(path.join(dir, 'dep', 'package.json'), JSON.stringify({ name: 'dep', version: '1.0.0', main: 'index.js' }))
+  fs.writeFileSync(path.join(dir, 'dep', 'index.js'), 'module.exports = 42\n')
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { dep: 'file:dep' } }))
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n')
+  assert.equal(spawnSync('npm', ['install', '--package-lock-only', '--no-audit', '--no-fund'], { cwd: dir }).status, 0)
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'deps')
+  const base = { BOTYARD_PROJECT_FOLDER: dir, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'Add multiply' }
+  const good = branchCommit(dir, 'build-deps', 'mul.mjs', 'export const mul = (a, b) => a * b\n')
+  const needsDep = `node -e "if (require('dep') !== 42) process.exit(1)"`
+  const landed = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good, BOTYARD_IN_TEST_COMMAND: needsDep })
+  assert.equal(landed.verdict, 'pass', landed.findings)
+  assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false, 'main checkout is never given node_modules')
+  // Without the install the same landing is refused: the tests cannot find the repo's own package.
+  const again = branchCommit(dir, 'build-deps-2', 'add.mjs', 'export const add = (a, b) => a + b\n')
+  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: again, BOTYARD_IN_TEST_COMMAND: needsDep, BOTYARD_LAND_INSTALL: '0' }).verdict, 'fail')
+  const second = branchCommit(dir, 'build-w', 'div.mjs', 'export const div = (a, b) => a / b\n')
+  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: second, BOTYARD_IN_TEST_COMMAND: 'exit 3' }).verdict, 'fail')
+})

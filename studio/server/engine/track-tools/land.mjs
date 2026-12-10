@@ -41,6 +41,16 @@ const waitSec = Math.max(0, Number(env.BOTYARD_PR_CHECKS_WAIT_SEC ?? 1800))
 const everySec = Math.max(1, Number(env.BOTYARD_PR_CHECKS_EVERY_SEC ?? 30))
 const noChecksSec = Math.max(0, Number(env.BOTYARD_PR_NO_CHECKS_SEC ?? 120))
 
+/**
+ * The trial tree is a bare checkout: its dependencies come from its own lockfile (npm ci, scripts off), never from a
+ * main checkout. A repo with no lockfile, or a tree that has them, is left as it is; a failed install shows in the tests.
+ * (9 Dec 2026: landings were refused because the merged tree's tests could not find the repo's own packages.)
+ */
+function installDependencies(dir) {
+  if (env.BOTYARD_LAND_INSTALL === '0' || !fs.existsSync(path.join(dir, 'package-lock.json')) || fs.existsSync(path.join(dir, 'node_modules'))) return
+  spawnSync('npm', ['ci', '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline'], { cwd: dir, encoding: 'utf8', timeout: 15 * 60_000, stdio: 'ignore' })
+}
+
 function done(out) {
   if (env.BOTYARD_STEP_OUT) fs.writeFileSync(env.BOTYARD_STEP_OUT, JSON.stringify(out))
   console.log(out.verdict === 'pass' ? out.summary : out.findings)
@@ -82,6 +92,7 @@ try {
     const r = spawnSync(command, args, { cwd: place, encoding: 'utf8', timeout: 30 * 60_000 })
     if (r.status !== 0) failed = `${what} failed on the merged tree:\n${`${r.stdout || ''}\n${r.stderr || ''}`.trim().slice(-3000)}`
   }
+  installDependencies(place)
   if (fs.existsSync(path.join(place, 'tools', 'release-check.mjs'))) run(process.execPath, ['tools/release-check.mjs'], 'The release check')
   if (!failed && testCommand) run('/bin/sh', ['-c', testCommand], `The tests (${testCommand})`)
 } finally {
