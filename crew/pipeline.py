@@ -367,14 +367,23 @@ def stuck(crew, company, jobs, by_id, state):
         print(f"woke {crew.name(who)} for {job['identifier']}, left in progress with no run")
 
 
+# How far back a pass reads finished jobs. A check is made after the build it checks, so both are in the list while
+# they ended under this many days apart; past that an earlier round's check is not seen and the build is checked as a
+# first round again.
+HISTORY_DAYS = 14
+
+
 def one_pass(bots=None):
     company = botyard_home.studio_id()
     if not company:
         raise urllib.error.URLError('no studio')
     bots = bots or crew_files()
     crew = Crew(bots, call('GET', f'/companies/{company}/agents'))
-    jobs = call('GET', f'/companies/{company}/issues?limit=100000')
-    by_id = {j['id']: j for j in jobs}
+    # The open jobs and HISTORY_DAYS of finished ones: a finished job is acted on within the minute and remembered in
+    # the state, so a pass needs the newly finished ones and the checks that belong to them, never the whole board. A
+    # check's build (its parent) that ended before the window is asked for by its id.
+    jobs = botyard_home.jobs_since(call, days=HISTORY_DAYS, studio=company)
+    by_id = botyard_home.JobsById(jobs, call)
     state = {'builds': {}, 'checks': {}, 'rulings': {}, 'stuck': {}, 'woken': {}, 'blocked': {}, **read_state()}
     first = not os.path.exists(STATE)
     if first:

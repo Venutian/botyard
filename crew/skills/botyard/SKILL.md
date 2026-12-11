@@ -45,8 +45,10 @@ MD
 ## Read
 
 - Your job: `GET $api/api/issues/$job`. Its thread: `GET $api/api/issues/$job/comments`.
-- The studio's jobs, all of them: `GET $api/api/companies/$studio/issues?limit=100000` (the plain list
-  stops at 500).
+- The studio's open jobs: `GET $api/api/companies/$studio/issues?status=backlog,todo,in_progress,in_review,blocked&limit=100000`
+  (the plain list stops at 500). Finished ones since a time: `...issues?settledSince=2026-01-31T00:00:00Z&limit=100000`.
+  One job by its code: `GET $api/api/issues/NGE-12`. Never ask for every job (`issues?limit=100000` alone): it is
+  megabytes and holds the engine up.
 - The bots and their ids: `GET $api/api/companies/$studio/agents`. Projects: `GET $api/api/companies/$studio/projects`.
 
 ## Hand work to another bot
