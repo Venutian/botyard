@@ -16,3 +16,10 @@ test("Engram's timeline dates are 12px or more on a phone", () => {
   const phone = css.slice(css.indexOf('/* ── a phone: fingers'))
   assert.match(phone, /\.brainmap \.bm-ticks \{ font-size: 12px; \}/)
 })
+
+test('the page can be pinch-zoomed, and the yard canvas and its rail are landmarks (axe: meta-viewport, region)', () => {
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  assert.doesNotMatch(html, /user-scalable=no|maximum-scale/)
+  assert.match(fs.readFileSync(new URL('../src/yard/stage.js', import.meta.url), 'utf8'), /canvas\.setAttribute\('role', 'region'\)/)
+  assert.match(fs.readFileSync(new URL('../src/shell/shell.js', import.meta.url), 'utf8'), /class="rail panel" role="region"/)
+})

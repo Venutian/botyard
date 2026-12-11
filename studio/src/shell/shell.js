@@ -22,7 +22,7 @@ const ICONS = {
 const MARK = '<svg viewBox="0 0 32 32" width="44" height="44" aria-hidden="true"><path d="M16 2.5 27.7 9.25v13.5L16 29.5 4.3 22.75V9.25z" fill="#ffc61a"/><path d="M16 2.5 27.7 9.25 16 16 4.3 9.25z" fill="#ffd95c"/><path d="M16 16v13.5L4.3 22.75V9.25z" fill="#e6ad0c"/><circle cx="16" cy="16" r="5.2" fill="#15181d"/></svg>'
 
 const TEMPLATE = `
-<div class="rail panel" role="group" aria-label="The yard's view">
+<div class="rail panel" role="region" aria-label="The yard's view">
   <button class="btn icon ghost" type="button" data-map="zoom-in" title="Come closer (+)" aria-label="Come closer">${ICONS.plus}</button>
   <button class="btn icon ghost" type="button" data-map="zoom-out" title="Step back (-)" aria-label="Step back">${ICONS.minus}</button>
   <i class="rail-gap" aria-hidden="true"></i>
