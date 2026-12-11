@@ -39,7 +39,8 @@ count of what every run used. The map is how you see it and steer it.
 | <img src="studio/docs/images/home-phone.png" alt="The page at a phone's width: the yard's name, a yellow block saying how many cards wait for your answer, who is working on what, and the projects, with a bar of five along the bottom."> <img src="studio/docs/images/work-phone.png" alt="The Work list at a phone's width."> <img src="studio/docs/images/job-phone.png" alt="A job at a phone's width: its steps, its summary and what the bot did."> <img src="studio/docs/images/status-phone.png" alt="Status at a phone's width."> <img src="studio/docs/images/engram-phone.png" alt="Engram at a phone's width."> | **At any width.** In a window as narrow as a phone there is no yard: a manager's home says what waits for you, who is working and how each project stands, a bar of five holds the pages you open most, and every page takes the whole window. |
 | <img src="studio/docs/images/phone.png" alt="The phone app: the crew's state, what needs the owner, and the jobs in hand, in the same look as the page."> | **The same studio on your phone.** Follow the crew, answer its cards, give it jobs and edit a bot from the Android app, through a locked door of its own. |
 
-Also in the box: routines (work that starts by itself, on a timetable you pick in plain words),
+Also in the box: routines (work that starts by itself, on a timetable you pick in plain words or when
+an outside service such as GitHub calls a [webhook](docs/webhooks.md)),
 connectors (services a bot may reach, and which bot may use which), weekly limits so the crew does
 not use up your subscription, helper scripts that move a finished job on to its check, and an
 [MCP server](docs/mcp.md), so Claude Code, Codex or any tool that speaks MCP can read the yard and give the crew

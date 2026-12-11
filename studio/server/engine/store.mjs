@@ -17,6 +17,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { TRACK_TABLES, TRACK_WHOLE_NUMBERS } from './track-tables.mjs'
 import { MARK_TABLES } from './mark-tables.mjs'
 import { RULE_TABLES } from './rule-tables.mjs'
+import { HOOK_TABLES } from './hook-tables.mjs'
 import { DURABLE_TABLES, DURABLE_WHOLE_NUMBERS } from './durable-tables.mjs'
 import { JOB_PAGE_ONLY, listRowOf } from './job-list-row.mjs'
 import { pack, unpack } from './pack.mjs'
@@ -252,6 +253,8 @@ export const TABLES = {
   ...MARK_TABLES,
   // Standing rules: an answer the owner gave once for every later card of one kind (card-rules.mjs).
   ...RULE_TABLES,
+  // Webhooks: each one's token hash and signing secret, apart from the trigger rows a read answers with (hooks.mjs).
+  ...HOOK_TABLES,
   // Crash-proof steps and run tracing: the step journal, side effects by key, and spans (journal.mjs, trace.mjs).
   ...DURABLE_TABLES,
 }

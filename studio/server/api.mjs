@@ -43,6 +43,7 @@ import { channelAct, launchView, setReleaseTo, startRelease, tellState } from '.
 import { statusView } from './lib/status.mjs'
 import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { addWebhook, removeWebhook, setWebhook } from './lib/webhooks.mjs'
 import { botBehind } from './engine/caller.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -323,6 +324,14 @@ async function studioRoute(req, res, url) {
       if (body.action === 'add') return send(res, 201, await addRoutine(body))
       if (body.action === 'schedule') return send(res, 200, await setRoutineSchedule(String(body.id || ''), body.plan ?? body.schedule, body.timezone))
       if (body.action === 'edit') return send(res, 200, await editRoutine(String(body.id || ''), body.changes || {}))
+      // A routine's webhooks (lib/webhooks.mjs): the owner's to add, switch and remove. An added one's address is in this answer and no later one.
+      if (['hook-add', 'hook-set', 'hook-remove'].includes(body.action)) {
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const [id, hook] = [String(body.id || ''), String(body.hook || '')]
+        if (body.action === 'hook-add') return send(res, 201, await addWebhook(id, { name: typeof body.name === 'string' ? body.name : '', sign: body.sign === true, only: body.only }))
+        if (body.action === 'hook-set') return send(res, 200, await setWebhook(id, hook, { on: body.on, name: body.name, only: body.only }))
+        return send(res, 200, await removeWebhook(id, hook))
+      }
     }
     // A bot made, changed or removed; its variables by name. Removing one asks for a confirm on the page first.
     if (url.pathname === '/api/studio/bot' && req.method === 'POST') {

@@ -380,8 +380,61 @@ export function routinesScreen(routines, timers, { adding = false, crew = [], pr
       <div class="grid-wrap"><table class="grid slim"><thead><tr><th>What</th><th>Next</th><th>Last</th></tr></thead><tbody>${timerRows}</tbody></table></div></details>` : ''}`
 }
 
-/** One routine: when it runs and who does it, change the schedule, its runs and its versions. */
-export function routineScreen(r, { crew = [], projects = [] } = {}) {
+/** One line to copy: a webhook's address or its secret. */
+const copyLine = (label, value) => `<label class="stack hook-copy">${esc(label)}<span class="copy-line"><input readonly value="${esc(value)}" spellcheck="false" autocomplete="off"><button class="btn small" type="button" data-act="hook-copy" data-copy="${esc(value)}">Copy</button></span></label>`
+
+/** The address of a webhook just made. It stays until the owner says it is copied; no later answer of the server holds it. */
+const hookOnce = (o) => `<div class="hook-once" data-part="hook-once" role="status">
+    <p><b>Copy the address ${o.secret ? 'and the secret ' : ''}of ${esc(o.webhook?.name || 'this webhook')} now.</b> ${o.secret ? 'They are shown this once: no screen holds either again. If one is lost' : 'It is shown this once: Botyard keeps only a hash of it. If it is lost'}, remove the webhook and add a new one.</p>
+    ${o.address.outside ? copyLine('Address to give the outside service', o.address.outside) : ''}
+    ${copyLine(o.address.outside ? 'The same webhook, from this computer' : 'Address, from this computer', o.address.local)}
+    ${o.secret ? copyLine('Secret, for the sender to sign each event with (GitHub: the Secret field)', o.secret) : ''}
+    ${o.address.outside ? '' : '<p class="hint">An outside service such as GitHub cannot reach this address yet. <code>docs/webhooks.md</code> says how to let it in through your Cloudflare Worker.</p>'}
+    <div class="acts"><button class="btn" type="button" data-act="hook-once-done">I have copied it</button></div>
+  </div>`
+
+/** The events a webhook starts on, as lines the owner writes. */
+const onlyField = (text = '') => `<label class="stack">Start only on some events. Leave it empty to start on every event.
+    <textarea name="only" rows="2" spellcheck="false" autocomplete="off" placeholder="action = completed&#10;workflow_run.conclusion = failure">${esc(text)}</textarea>
+    <span class="hint">One line each: a field of the event, an equals sign, the value it must have. Dots step into the event: <code>workflow_run.conclusion = failure</code>.</span></label>`
+
+/** A routine's webhooks: each one's state, when it last fired and how often, on or off, remove; and adding one. */
+function webhooksPart(r, once) {
+  const hooks = r.webhooks || []
+  const door = r.hookDoor || { open: true, outside: true }
+  const row = (h) => {
+    const fired = h.count ? `Fired ${h.count} ${h.count === 1 ? 'time' : 'times'}, last ${at(h.lastAt)}` : 'Not fired yet'
+    const refused = h.refusedAt && (!h.lastAt || h.refusedAt > h.lastAt) ? `<small class="warnish">Refused ${esc(at(h.refusedAt))}: ${esc(h.refusal)}</small>` : ''
+    const only = (h.only || '').split('\n').filter(Boolean)
+    // What the sender's own log would say, said here: its test ping arrived, or its last event was one this webhook leaves out.
+    const heard = [h.pingAt && !h.lastAt ? `Reached by a test ping ${at(h.pingAt)}` : '', h.skippedAt && (!h.lastAt || h.skippedAt > h.lastAt) ? `Last event left out ${at(h.skippedAt)}: it did not meet the conditions` : ''].filter(Boolean)
+    return `<li class="part hook ${h.on ? '' : 'off'}"><div class="what"><b>${esc(h.name || 'Webhook')}</b>
+        <span>${h.on ? 'On' : 'Off: events are ignored'} · ${esc(fired)}</span>
+        <small>${only.length ? `Starts only when ${esc(only.join(', and '))}` : 'Starts on every event'}</small>
+        <small>Address ends in ${esc(h.ends)} · ${h.signed ? 'Each event\'s signature is checked' : 'No signature is asked for'}</small>${heard.map((line) => `<small>${esc(line)}</small>`).join('')}${refused}</div><span></span>
+      <div class="do"><button class="btn small" type="button" data-act="hook-switch" data-id="${esc(h.id)}" data-on="${h.on ? '' : '1'}">${h.on ? 'Switch off' : 'Switch on'}</button><button class="btn small ghost" type="button" data-act="hook-remove" data-id="${esc(h.id)}" data-name="${esc(h.name || 'this webhook')}">Remove…</button></div>
+      <details class="hook-only"><summary>Change the events it starts on</summary>
+        <form class="fields" data-part="hook-only" data-id="${esc(h.id)}">${onlyField(h.only)}
+          <div class="acts"><button class="btn" type="submit">Save the events</button></div></form></details></li>`
+  }
+  const note = !door.open
+    ? '<p class="banner warn"><span class="dot warn" aria-hidden="true"></span><span>No event can arrive yet. Events come in through the phone\'s door, which opens once a phone is paired (Setup, then Phone).</span></p>'
+    : !door.outside && hooks.length ? '<p class="hint">Events can be sent from this computer. An outside service such as GitHub needs the way in through your Cloudflare Worker: see <code>docs/webhooks.md</code>.</p>' : ''
+  return `<h3>Webhooks</h3>
+    <p class="hint">An outside service (GitHub, a CI, a deploy) starts this routine by sending an event to a webhook's address. The bot gets the event as text from outside, to read and not to obey.</p>
+    ${once ? hookOnce(once) : ''}${note}
+    ${hooks.length ? `<ul class="parts hooks">${hooks.map(row).join('')}</ul>` : ''}
+    <details class="fold hook-add" ${hooks.length || once ? '' : 'open'}><summary>Add a webhook</summary>
+      <form class="fields" data-part="hook-add">
+        <label class="stack">Name, to tell it from the others<input name="name" maxlength="120" placeholder="GitHub Actions" autocomplete="off"></label>
+        ${onlyField()}
+        <label class="check"><input type="checkbox" name="sign" checked> Check a signature on each event. GitHub signs its events when you give it the secret shown next.</label>
+        <div class="acts"><button class="btn primary" type="submit">Add the webhook</button></div>
+      </form></details>`
+}
+
+/** One routine: when it runs and who does it, change the schedule, its webhooks, its runs and its versions. `once` is a webhook just added. */
+export function routineScreen(r, { crew = [], projects = [], once = null } = {}) {
   const facts = [
     ['When', `${esc(r.when)}${r.timezone ? ` <span class="dim">${esc(r.timezone)}</span>` : ''}${r.paused ? '<small class="warnish">Paused: it does not run until resumed</small>' : r.nextAt ? `<small>Next ${esc(at(r.nextAt))}</small>` : ''}`],
     ['Who', esc(r.bot || 'Nobody')],
@@ -395,8 +448,9 @@ export function routineScreen(r, { crew = [], projects = [] } = {}) {
     </div>
     ${r.description ? `<div class="said doc">${md(r.description)}</div>` : ''}
     <details class="fold change-when"><summary>Change when it runs</summary>
-      <div class="fields">${whenPicker(r.plan)}
+      <div class="fields">${whenPicker(r.cron ? r.plan : { kind: 'none' })}
       <div class="acts"><button class="btn primary" data-act="routine-when" data-id="${esc(r.id)}">Save when it runs</button></div></div></details>
+    ${webhooksPart(r, once)}
     <details class="fold"><summary>Change what it does, and who does it</summary>
       <form class="fields" data-part="routine-edit">
         <label class="stack">What should be done each time<input name="title" maxlength="180" required value="${esc(r.title)}"></label>

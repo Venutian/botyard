@@ -18,7 +18,7 @@ import { actorOf } from './caller.mjs'
 import { more } from './read-more.mjs'
 import { instructionsFile, restoreInstructions, rollbackAgent, saveInstructions, terminateAgent } from './bots.mjs'
 import { addWorkspace, archiveProject, createProject, patchWorkspace, removeWorkspace } from './projects.mjs'
-import { addTrigger, createRoutine, patchRoutine, patchTrigger, removeRoutine, removeTrigger, runRoutine } from './routines.mjs'
+import { addTrigger, createRoutine, fireHook, patchRoutine, patchTrigger, removeRoutine, removeTrigger, runRoutine } from './routines.mjs'
 import { createCompany, isSetUp, patchCompany } from './studio.mjs'
 import { cancelRun, whoHolds } from './runner.mjs'
 import { TRACK_WRITES, readTracks } from './tracks.mjs'
@@ -81,13 +81,16 @@ const WRITES = [
   route('POST', `/projects/${one}/workspaces`, (s, p, b, c) => [201, addWorkspace(s, p[0], b, c)]),
   route('PATCH', `/projects/${one}/workspaces/${one}`, (s, p, b, c) => [200, patchWorkspace(s, p[0], p[1], b, c)]),
   route('DELETE', `/projects/${one}/workspaces/${one}`, (s, p, b, c) => [200, removeWorkspace(s, p[0], p[1], c)]),
-  // Routines and their timetables.
+  // Routines, their timetables and their webhooks.
   route('POST', `/companies/${one}/routines`, notABot("makes a routine", (s, p, b, c) => [201, createRoutine(s, p[0], b, c)])),
   route('PATCH', `/routines/${one}`, notABot("changes a routine", (s, p, b, c) => [200, patchRoutine(s, p[0], b, c)])),
   route('DELETE', `/routines/${one}`, notABot("removes a routine", (s, p, b, c) => [200, removeRoutine(s, p[0], c)])),
-  route('POST', `/routines/${one}/triggers`, notABot("sets a routine's timetable", (s, p, b, c) => [201, addTrigger(s, p[0], b, c)])),
-  route('PATCH', `/routine-triggers/${one}`, notABot("sets a routine's timetable", (s, p, b, c) => [200, patchTrigger(s, p[0], b, c)])),
-  route('DELETE', `/routine-triggers/${one}`, notABot("sets a routine's timetable", (s, p, b, c) => [200, removeTrigger(s, p[0], c)])),
+  route('POST', `/routines/${one}/triggers`, notABot("sets a routine's timetable or webhook", (s, p, b, c) => [201, addTrigger(s, p[0], b, c)])),
+  route('PATCH', `/routine-triggers/${one}`, notABot("sets a routine's timetable or webhook", (s, p, b, c) => [200, patchTrigger(s, p[0], b, c)])),
+  route('DELETE', `/routine-triggers/${one}`, notABot("sets a routine's timetable or webhook", (s, p, b, c) => [200, removeTrigger(s, p[0], c)])),
+  // An event from outside, passed on by the phone's door (routines.mjs fireHook, docs/webhooks.md). The engine's
+  // own port stays this computer's: the door is what an outside sender reaches, and it holds the owner's key.
+  route('POST', '/routine-hooks/fire', notABot("passes an outside event on", (s, p, b, c) => fireHook(s, b, c))),
   // Around the edges: made things, a bot's own take and let-go, a sign-in card's "no", settings.
   route('POST', `/issues/${one}/work-products`, (s, p, b, c) => [201, addProduct(s, p[0], b, c)]),
   route('POST', `/issues/${one}/checkout`, (s, p, b, c) => [200, checkout(s, p[0], b, c)]),

@@ -46,3 +46,9 @@ test('a plan that cannot be read says what is wrong in the owner\'s words', () =
   assert.throws(() => cronOf(null), /Choose when it runs/)
   assert.throws(() => cronOf('* * * * *'), /Choose when it runs/)
 })
+
+test('a routine may have no timetable: the plan "none" is an empty timetable, said as started by hand', () => {
+  assert.equal(cronOf({ kind: 'none' }), '')
+  assert.equal(planOf(''), null)
+  assert.equal(wordsOf(''), 'Only when started by hand')
+})
