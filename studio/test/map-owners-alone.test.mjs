@@ -56,10 +56,13 @@ test('a bot\'s own process cannot change bots or projects through the map\'s por
       assert.notEqual(status, 403, `${where}: ${JSON.stringify(answer)}`)
     }
   }
-  // A test's own server in a temp yard may switch the refusal off, as the crew's bots run the tests.
-  process.env.BOTYARD_REFUSE_BOTS = 'off'
-  try {
-    const [status] = await postFrom(port, '/api/studio/project', { action: 'archive', id: BOT }, { asBot: true })
-    assert.notEqual(status, 403)
-  } finally { delete process.env.BOTYARD_REFUSE_BOTS }
+  // A test's own server in a temp yard may switch the refusal off, as the crew's bots run the tests; the demo,
+  // a made-up yard a bot starts to look at the page, is never refused.
+  for (const [name, value] of [['BOTYARD_REFUSE_BOTS', 'off'], ['BOTYARD_DEMO', '1']]) {
+    process.env[name] = value
+    try {
+      const [status] = await postFrom(port, '/api/studio/project', { action: 'archive', id: BOT }, { asBot: true })
+      assert.notEqual(status, 403, name)
+    } finally { delete process.env[name] }
+  }
 })

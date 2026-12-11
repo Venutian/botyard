@@ -110,8 +110,11 @@ const needsNow = () => needsList({ read: async () => (await studioSummary()).nee
  * projects; they do it through the engine, as themselves).
  */
 const OWNERS_ALONE = new Set(['/api/studio/bot', '/api/studio/project', '/api/studio/find-projects'])
-/** Off only on a test's own server in a temp yard, as in studio.mjs: the crew's bots run the tests. */
-const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off'
+/**
+ * Off on a test's own server in a temp yard, as in studio.mjs: the crew's bots run the tests. Off in the demo too:
+ * a made-up yard in a throwaway home, which a bot that works on Botyard's page starts and clicks through.
+ */
+const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off' && process.env.BOTYARD_DEMO !== '1'
 
 /** The request came over loopback — from this computer, not another device on the network. */
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
