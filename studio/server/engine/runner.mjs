@@ -22,6 +22,7 @@ import { FREE_REFUSED, FREE_REFUSED_WHY, autoFreeModel, pathOf, stopTree, window
 import { lastPrinted, ownShare } from './run-usage.mjs'
 import { addComment, patchJob } from './write.mjs'
 import { rootOfJob } from './projects.mjs'
+import { overlapHold } from './overlap.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
@@ -805,6 +806,8 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
     if (most > 0 && !job?.conversationAgentId && liveCount(store, '1 = 1') >= most) { report.waiting = (report.waiting || 0) + 1; continue }
+    // A job that will change the same files as one under way waits for that one to be in main (overlap.mjs): a wait, not a run.
+    if (await overlapHold(store, wake, job, { settings, io, now, report })) continue
     // After a run failed for want of the network, no run on that kind of tool starts until a name answers again:
     // it would fail the same way within the minute. The wake stays queued and starts by itself (reach.mjs).
     if (kindWasOffline(store, agent.adapterType) && !(await online())) { report.offline = (report.offline || 0) + 1; continue }

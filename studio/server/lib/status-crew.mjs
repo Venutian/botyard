@@ -18,6 +18,7 @@ import { places } from './home.mjs'
 import { KEPT_CODES_SQL, storeFile } from '../engine/names.mjs'
 import { scoreboard, scoreboardBlock } from './scoreboard.mjs'
 import { evalBlocks, evalBoard, resultsIn } from '../engine/eval-board.mjs'
+import { waitShown } from '../engine/overlap.mjs'
 
 const MIN = 60e3
 const HOUR = 3600e3
@@ -144,6 +145,20 @@ const dayLabel = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', {
 const chart = (days, title, map, note) => ({ kind: 'chart', title, note, items: days.map((d, i) => ({ label: dayLabel(d), value: map[d] || 0, shown: String(map[d] || 0), on: i === days.length - 1 })) })
 
 /**
+ * Jobs the overlap rule holds (engine/overlap.mjs): each waits for a job under way that changes the same file, and
+ * starts by itself when that one is in main. Nothing when none waits.
+ */
+export function overlapBlocks(q, now) {
+  const held = q(`select identifier ref, title, json_extract(raw, '$.overlapWait') wait, json_extract(raw, '$.executionWorkspaceId') space, status from jobs
+    where status in ('todo', 'backlog', 'in_progress') and hidden_at is null and json_extract(raw, '$.overlapWait.since') is not null`)
+    .map((r) => { try { return { ...r, wait: waitShown({ overlapWait: JSON.parse(r.wait), executionWorkspaceId: r.space, status: r.status }, now) } } catch { return { ...r, wait: null } } })
+    .filter((r) => r.wait).sort((a, b) => b.wait.minutes - a.wait.minutes)
+  if (!held.length) return []
+  return [{ kind: 'rows', title: 'Waiting for another job', wide: true, items: held.slice(0, 12).map((r) => ({
+    title: plain(`${r.ref} ${r.title}`, 110), detail: plain(`Waits for ${r.wait.on}: both change ${r.wait.path}`, 160), right: `${r.wait.minutes} min` })) }]
+}
+
+/**
  * The crew sections, in page order. `q` is a store query (openStore), `health` the checklist's answer,
  * `timers` the timetable's state file, `own` the blocks the owner's own pages add.
  */
@@ -183,6 +198,7 @@ export function crewBlocks({ q, health, timers, own = [], evals = [], now }) {
   blocks.push({ kind: 'heading', text: 'The crew' })
   if (live.length) blocks.push({ kind: 'rows', title: 'Running now', wide: true, items: live.slice(0, 12).map((r) => ({ title: plain(r.name, 40), detail: plain(`${r.ref || ''} ${r.title || ''}`, 110), right: waited(ms(r.started_at || r.created_at) || t, t) })) })
   else blocks.push({ kind: 'text', text: 'Nothing is running.', quiet: true })
+  blocks.push(...overlapBlocks(q, t))
   const since = new Date(t - DAY).toISOString()
   const bots = q(`select a.id, a.name, a.status,
       (select max(coalesce(r.finished_at, r.started_at)) from runs r where r.agent_id = a.id) last,

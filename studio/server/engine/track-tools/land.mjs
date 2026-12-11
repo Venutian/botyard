@@ -8,7 +8,8 @@
  * command (BOTYARD_IN_TEST_COMMAND). In order:
  *   - a commit already in main is left as it is (a pass);
  *   - the folder must be on its main branch, with no changed tracked file the merge would touch;
- *   - the merge must be clean (git merge-tree), else the conflicts go back as findings;
+ *   - the merge must be clean (git merge-tree), else the conflicts go back as findings; when git cannot make the
+ *     trial merge at all, it says so and does not call it a conflict;
  *   - the merged tree is checked out apart, and there the repo's own release check (tools/release-check.mjs,
  *     when the repo has one) and the test command must pass;
  *   - then `git merge --no-ff` into main. Nothing is pushed.
@@ -80,7 +81,13 @@ if (asPr) {
 
 // The merge, made apart first: conflicts are findings for the builder, and the checks run on what main will be.
 const tree = spawnSync('git', ['-C', repo, 'merge-tree', '--write-tree', '--name-only', main, commit], { encoding: 'utf8' })
-if (tree.status !== 0) refuse(`The commit does not merge cleanly into ${main}. Bring it up to date with ${main} and settle these:\n${tree.stdout.split('\n').slice(1).filter(Boolean).slice(0, 30).join('\n')}`)
+// Only git's own "it conflicts" (exit 1, with the files) is a conflict. Any other failure means git could not make
+// the merge at all (a repository it may not write to, a broken object): that is not the builder's to fix, and saying
+// "it conflicts" sends work back for a merge that is clean. (In 30 days to 11 Dec 2026, 67 of 126 commits a check
+// called conflicting merged cleanly when the merge was made again.)
+const conflicting = tree.status === 1 ? tree.stdout.split('\n').slice(1).map((l) => l.trim()).filter((l) => l && !/^(Auto-merging|CONFLICT)\b/.test(l)) : []
+if (tree.status === 1 && conflicting.length) refuse(`The commit does not merge cleanly into ${main}. Bring it up to date with ${main} and settle these:\n${[...new Set(conflicting)].slice(0, 30).join('\n')}`)
+if (tree.status !== 0) refuse(`git could not make the trial merge of ${commit.slice(0, 12)} into ${main} (it ended with ${tree.status ?? tree.signal}): ${`${tree.stderr || ''}`.trim().slice(-600) || 'it said nothing'}\nThis is not a conflict, and there is nothing in the work to settle: nothing was merged. The landing step must be able to write to the project's repository.`)
 const treeId = tree.stdout.split('\n')[0].trim()
 // The trial commit is thrown away, so it needs no one's identity: a machine with no git name set still lands.
 const trial = git('-c', 'user.name=Botyard', '-c', 'user.email=botyard@localhost', 'commit-tree', treeId, '-p', main, '-p', commit, '-m', 'trial merge')

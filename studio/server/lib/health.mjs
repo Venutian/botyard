@@ -34,6 +34,7 @@ import { OWNER_KEY_FILE } from '../engine/caller.mjs'
 import { codexHeld, codexProbeFile, guardedPlaces, keysStanding, memoryOf } from '../engine/key-rules.mjs'
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
+import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -519,6 +520,50 @@ export const chatProbe = ({ waiting = () => waitingChats(storeFile(dataDir())) }
   },
 })
 
+/** The overlap rule's numbers from the store, read-only (engine/overlap.mjs `overlapNumbers`), or null when it cannot be read. */
+export async function overlapSeen(file, now = Date.now()) {
+  if (!fs.existsSync(file)) return null
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return overlapNumbers((sql, ...args) => db.prepare(sql).all(...args), { now, days: 7 })
+  } catch { return null } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * Two jobs that change the same file (engine/overlap.mjs): how many jobs the rule kept waiting for another, for how
+ * long, and how often it was right: the share of guessed files that were changed, and the share of waits where the
+ * two jobs did change a file in common. A wait is only worth its time when the two would have met; this row is where
+ * that is counted, and it asks for a fix when most waits were for nothing or a job waits past its limit. While the
+ * rule only watches (its default) the row says what it would have held.
+ */
+export const overlapProbe = ({ seen = () => overlapSeen(storeFile(dataDir())), settings = () => runSettings(dataDir()) } = {}) => ({
+  id: 'overlap', title: 'Jobs on the same files', ms: 5000,
+  run: async () => {
+    const title = 'Jobs on the same files'
+    const set = overlapSettings(settings())
+    if (!set.on && !set.watch) return row('overlap', title, 'not_checked', 'Switched off: two jobs that change the same file may run together, and nothing is counted.', 'To count what the rule would hold, or to have it hold, set "overlap" in config/runs.json in Botyard\'s home (docs/overlap.md).')
+    const n = await seen()
+    if (!n) return row('overlap', title, 'not_checked', 'The store could not be read, so nothing is known.', 'Check the Store row above.')
+    const share = (a, b) => `${a} of ${b}${b ? ` (${Math.round(100 * a / b)}%)` : ''}`
+    const guess = n.jobsScored ? ` The guess of what a job would change: ${share(n.right, n.guessed)} guessed files were changed, over ${n.jobsScored} finished job${n.jobsScored === 1 ? '' : 's'}.` : ' No finished job had a guess to score yet.'
+    if (!set.on) {
+      const met = n.wouldScored ? ` Of ${n.wouldScored} that finished, ${n.wouldRight} did change a file in common with the job they would have waited for.` : ''
+      return row('overlap', title, 'ready', `Watching only: no job is held. In seven days the rule would have held ${n.would} job${n.would === 1 ? '' : 's'}.${met}${guess}`)
+    }
+    const ended = Object.entries(n.ended).map(([how, count]) => `${count} ${{ 'in main': 'when the other job was in main', limit: `at the limit of ${set.waitMinutes} min`, clear: 'when the other job let go of the file' }[how] || how}`).join(', ')
+    const words = `${n.waiting ? `${n.waiting} job${n.waiting === 1 ? ' waits' : 's wait'} for another now (the longest ${n.longest} min).` : 'No job waits for another now.'} In seven days ${n.waits} wait${n.waits === 1 ? '' : 's'} ended${n.waits ? `, ${n.minutes} min in all, the longest ${n.longestEnded} min: ${ended}` : ''}.${n.waitsScored ? ` ${share(n.waitsRight, n.waitsScored)} waits were between jobs that did change a file in common.` : ''}${guess}`
+    const stuck = n.longest > set.waitMinutes + 10
+    const forNothing = n.waitsScored >= 8 && n.waitsRight / n.waitsScored < 0.3
+    if (!stuck && !forNothing) return row('overlap', title, 'ready', words)
+    return row('overlap', title, 'needs_setup', `${words} ${stuck ? `A job has waited longer than the limit of ${set.waitMinutes} min.` : 'Most waits were for nothing: the jobs changed no file in common.'}`,
+      stuck ? 'The engine lets a job go at its limit when it next looks at it: check the Engine row, and that the job\'s bot is not paused.'
+        : 'Set "overlap": { "on": false } in config/runs.json in Botyard\'s home to go back to watching only, or raise "confidence" to "sure" (docs/overlap.md).')
+  },
+})
+
 /** Runs that ended for want of the network since `since`, and wakes that wait: `{ failed, waiting, last }`, read-only. */
 export async function offlineRuns(file, now = Date.now(), { within = 6 * 3600_000 } = {}) {
   const none = { failed: 0, waiting: 0, last: '' }
@@ -724,7 +769,7 @@ export const instructionsProbe = ({ file = () => path.join(crewDir(), 'instructi
 })
 
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

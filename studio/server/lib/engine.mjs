@@ -38,6 +38,7 @@ import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
 import { KEPT_CODES } from '../engine/names.mjs'
+import { waitShown } from '../engine/overlap.mjs'
 
 export const MAX_TITLE = 200
 export const MAX_TEXT = 8000
@@ -535,6 +536,9 @@ function runView(runs, live, names) {
   }
 }
 
+/** The wait the overlap rule put on a job, with the other job's code as people read it; null when it does not wait. */
+const waitOf = (issue) => { const wait = waitShown(issue); return wait ? { ...wait, on: withRefs(wait.on), why: withRefs(wait.why) } : null }
+
 export async function jobDetail(jobId, options) {
   if (!ID.test(jobId)) throw new EngineError(400, 'That is not a job id')
   const [issue, comments, interactions, live, attachments] = await Promise.all([
@@ -560,6 +564,8 @@ export async function jobDetail(jobId, options) {
     ...(issue.paceHold && !live.length ? { waits: { for: issue.paceHold.for || 'pace', since: issue.paceHold.since, why: issue.paceHold.why } } : {}),
     questions: interactions.filter((i) => i.status === 'pending').map(questionView).filter(Boolean),
     proof: attachments.filter((a) => PROOF_TYPES.has(a.contentType)).map((a) => ({ id: a.id, name: a.originalFilename || 'Screenshot' })),
+    // Held by the overlap rule (engine/overlap.mjs): the job it waits for and the file both would change, or null.
+    waitsForJob: waitOf(issue),
     comments: comments.map((c) => ({
       id: c.id,
       from: authorOf(c, names),

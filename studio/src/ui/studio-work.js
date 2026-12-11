@@ -144,6 +144,9 @@ export function changesHtml(c) {
     ${c.files.map((f) => `<details class="patch"><summary><span class="path">${esc(f.path)}</span>${f.binary ? '<span class="dim">binary</span>' : `<span class="add">+${f.added}</span> <span class="del">−${f.removed}</span>`}</summary>${f.binary ? '<p class="none">A binary file.</p>' : `<pre>${f.patch.split('\n').map(line).join('\n')}</pre>`}</details>`).join('')}`
 }
 
+/** A job held because another under way changes the same file: which job, which file, how long, and when it starts. */
+export const overlapWait = (w) => `${w.onId ? `<button class="link" data-act="open-job" data-id="${esc(w.onId)}">${esc(w.on)}</button>` : esc(w.on)}: both change <code>${esc(w.path)}</code><small>Not started yet, ${w.minutes} min so far. It starts by itself, from the new main, when ${esc(w.on)} is in main${w.limit ? `, or after ${w.limit} min at most` : ''}.</small>`
+
 /**
  * "Where does this job stand, and what did it make?" `line` is the map's own view of the job when it
  * is open; `crew` and `projects` fill the edit form.
@@ -166,6 +169,7 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
     ...(job.blockedBy?.length ? [['Waits on', job.blockedBy.map((b) => `${link(b)} <span class="dim">${esc(b.state)}</span>`).join('<br>')]] : []),
     ...(job.blocks?.length ? [['Holds up', job.blocks.map(link).join('<br>')]] : []),
     ...priorityFact(job),
+    ...(job.waitsForJob ? [['Waits for', overlapWait(job.waitsForJob)]] : []),
     ...(job.cost?.runs ? [['Used', `${job.cost.tokens ? `${tokens(job.cost.tokens)} tokens in ` : ''}${job.cost.runs} run${job.cost.runs === 1 ? '' : 's'}, ${esc(duration(job.cost.seconds))}${job.cost.tokens ? '' : ' so far'}${job.cost.cents ? `, $${(job.cost.cents / 100).toFixed(2)}` : ''}${job.cost.list?.text ? `; <span title="What these tokens would cost at the vendors&#39; list prices. The crew runs on subscriptions and free models: this is not money spent.">${esc(job.cost.list.text)}</span>` : ''}${job.cost.withSubJobs && job.children?.length ? '<small>Its sub-jobs included</small>' : ''}`]] : []),
     ...(job.branch ? [['Branch', `<code>${esc(job.branch.name)}</code>${job.branch.changes ? `<small>${job.branch.changes.files} files, <span class="add">+${job.branch.changes.added}</span> <span class="del">−${job.branch.changes.removed}</span> <button class="link" data-act="job-changes">See the changes</button></small>` : ''}`]] : []),
     ...(job.previews?.length ? [['Play', job.previews.map((p) => (p.ok ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a> <span class="dim">${esc(p.commit)}, ${esc(at(p.builtAt))}</span>` : `<span class="bad">${esc(p.name)} did not build</span>${p.note ? `<small>${esc(p.note.split('\n').slice(-2).join(' '))}</small>` : ''}`)).join('<br>')]] : []),

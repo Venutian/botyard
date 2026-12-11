@@ -207,6 +207,9 @@ session bus in, which a tool that keeps its sign-in in the key ring needs; it op
 that tool, so set it only for the kind that needs it. A bot's own settings may carry `sandbox` too, over these.
 `on: false` switches the sandbox off. A track's script step runs as it is, unless it has `sandbox` of its own.
 
+`"overlap"` in the same file sets the rule for two jobs that will change the same file (off by default: it only
+counts what it would hold); [docs/overlap.md](../../docs/overlap.md) has the settings and the measurement behind them.
+
 A bot's own settings may carry `limits` with the first five. Where there is no systemd (macOS,
 Windows, a container) a run starts as before and the engine's sweep of leftover programs
 (`engine/leftovers.mjs`) is the only clean-up; the run's result then says why it had no boundary.
