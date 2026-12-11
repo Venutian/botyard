@@ -30,7 +30,6 @@ import { costOfRow, tickTracks } from './tracks.mjs'
 import { dailyBlockedSweep } from './signals.mjs'
 import { applyDefaults } from './digest.mjs'
 import { openStore } from './store.mjs'
-import { convertBookedRuns } from './run-usage.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
 import { unitSweeper } from './boundary.mjs'
 import { blockerSweeper } from './write.mjs'
@@ -62,10 +61,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const dir = path.resolve(dataDir)
   // The yard's limits on the crew's own upkeep and on repeated work (lib/work-mix.mjs), read by the job guard.
   useMixFile(mixFile())
-  const store = openStore(storeFile(dir))
+  // Opening brings the store's file up to this Botyard (migrate.mjs) and says here what it did.
+  const store = openStore(storeFile(dir), { log: (line) => log(`[store] ${line}`) })
   const made = ensureStudio(store)
-  const converted = convertBookedRuns(store)
-  if (converted) log(`[engine] ${converted} runs booked before now were set to their own share of a resumed session`)
   if (made) log(`[engine] a new studio was made in ${dir}`)
   // Trips still moving go on from the last step that ended; the step journal says so (journal.mjs).
   const resumed = tracks ? resumeTrips(store) : []
