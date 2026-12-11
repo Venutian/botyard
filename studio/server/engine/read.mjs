@@ -9,6 +9,7 @@
  */
 import { JOB_PAGE_ONLY, unpack } from './store.mjs'
 import { cardAsRead } from './write.mjs'
+import { displayInText } from './codes.mjs'
 
 export class Refused extends Error {
   constructor(status, message) {
@@ -310,6 +311,46 @@ const RANK_SQL = `CASE priority ${Object.entries(PRIORITY).map(([name, n]) => `W
  * The filters, the order and the page are the store's work; only the page's own rows are read whole.
  */
 export function jobs(store, companyId, query = {}) {
+  const { rows, view } = jobTexts(store, companyId, query)
+  const page = rows.map((row) => JSON.parse(row.list_raw))
+  return view === 'compact' ? page.map(compact) : page
+}
+
+// The last answers of the job list as text, each good while the store has not changed (storeStamp).
+const LIST_KEPT = 8
+const listTexts = new WeakMap()
+
+/** A number that moves whenever anything is written to the store, by this engine or by another program. */
+function storeStamp(store) {
+  const row = store.row('SELECT total_changes() AS own')
+  const other = store.row('PRAGMA data_version')
+  return `${row?.own ?? ''}:${other ? Object.values(other)[0] : ''}`
+}
+
+/**
+ * The job list as the JSON text to send, for the engine's own port. A job's list row is kept as text in the
+ * store, so the answer is those texts joined: nothing is read into objects and written out again. With eight
+ * thousand jobs that took the engine half a second a call, forty scripts and every page asking; while it ran,
+ * no run was started and no page was answered. The same question asked again before anything is written
+ * gets the same text back.
+ */
+export function jobsText(store, companyId, query = {}) {
+  if (query.view === 'compact') return null   // the short shape is made from objects: the caller answers it the old way
+  const key = JSON.stringify([companyId, Object.entries(query).sort(([a], [b]) => a.localeCompare(b))])
+  const stamp = storeStamp(store)
+  let kept = listTexts.get(store)
+  if (!kept || kept.stamp !== stamp) listTexts.set(store, kept = { stamp, texts: new Map() })
+  if (kept.texts.has(key)) return kept.texts.get(key)
+  // Each job's shown code goes in as the answer leaves (codes.mjs), so the engine has nothing left to add to it.
+  const shown = displayInText(store)
+  const text = `[${jobTexts(store, companyId, query).rows.map((row) => shown(row.list_raw, row.identifier, row.project_id)).join(',')}]`
+  if (kept.texts.size >= LIST_KEPT) kept.texts.delete(kept.texts.keys().next().value)
+  kept.texts.set(key, text)
+  return text
+}
+
+/** The list's rows in order, each with the JSON text the store keeps (`list_raw`), its code and its project, and the view asked for. */
+function jobTexts(store, companyId, query = {}) {
   const { limit: rawLimit, offset: rawOffset, view } = query
   if (view !== undefined && view !== 'compact') throw new Refused(400, "view must be 'compact' when provided")
   const parsedLimit = rawLimit !== undefined && /^\d+$/.test(rawLimit) ? Number.parseInt(rawLimit, 10) : null
@@ -345,25 +386,28 @@ export function jobs(store, companyId, query = {}) {
   if (parentId) and('parent_id = ?', parentId)
   const filter = where.join(' AND ')
 
-  let ids
-  if (q) {
-    const rows = store.rows(`SELECT id, identifier, title, description, status, priority, updated_at, last_activity_at FROM jobs WHERE ${filter}`, ...params)
-    const scores = searchScores(store, rows, q, () => true)
-    ids = rows.filter((row) => scores.has(row.id))
-      .sort((a, b) => scores.get(b.id) - scores.get(a.id)
-        || rank(a.priority) - rank(b.priority)
-        || backwards(a.last_activity_at ?? '', b.last_activity_at ?? '')
-        || backwards(a.updated_at ?? '', b.updated_at ?? '')
-        || backwards(a.id, b.id))
-      .slice(offset, offset + limit).map((row) => row.id)
-  } else {
-    ids = store.rows(`SELECT id FROM jobs WHERE ${filter} ORDER BY ${RANK_SQL}, COALESCE(last_activity_at, '') DESC, COALESCE(updated_at, '') DESC, id DESC LIMIT ? OFFSET ?`,
+  const FIELDS = 'id, list_raw, identifier, project_id'
+  if (!q) {
+    // The order is worked out on the ids alone: sorting the rows themselves carried every job's text through the sort.
+    const ids = store.rows(`SELECT id FROM jobs WHERE ${filter} ORDER BY ${RANK_SQL}, COALESCE(last_activity_at, '') DESC, COALESCE(updated_at, '') DESC, id DESC LIMIT ? OFFSET ?`,
       ...params, limit === Infinity ? -1 : limit, offset).map((row) => row.id)
+    const every = limit === Infinity && offset === 0
+    const found = every ? store.rows(`SELECT ${FIELDS} FROM jobs WHERE ${filter}`, ...params) : store.rows(`SELECT ${FIELDS} FROM jobs WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids))
+    const byId = new Map(found.map((row) => [row.id, row]))
+    return { rows: ids.map((id) => byId.get(id)).filter(Boolean), view }
   }
+  const rows = store.rows(`SELECT id, identifier, title, description, status, priority, updated_at, last_activity_at FROM jobs WHERE ${filter}`, ...params)
+  const scores = searchScores(store, rows, q, () => true)
+  const ids = rows.filter((row) => scores.has(row.id))
+    .sort((a, b) => scores.get(b.id) - scores.get(a.id)
+      || rank(a.priority) - rank(b.priority)
+      || backwards(a.last_activity_at ?? '', b.last_activity_at ?? '')
+      || backwards(a.updated_at ?? '', b.updated_at ?? '')
+      || backwards(a.id, b.id))
+    .slice(offset, offset + limit).map((row) => row.id)
   // The page's rows as the list shows them: the store keeps each job's list row beside its page.
-  const byId = new Map(store.rows('SELECT id, list_raw FROM jobs WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)).map((row) => [row.id, row.list_raw]))
-  const page = ids.map((id) => JSON.parse(byId.get(id)))
-  return view === 'compact' ? page.map(compact) : page
+  const byId = new Map(store.rows(`SELECT ${FIELDS} FROM jobs WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)).map((row) => [row.id, row]))
+  return { rows: ids.map((id) => byId.get(id)), view }
 }
 
 /** An ISO time from a query, or '' when none was asked for. */

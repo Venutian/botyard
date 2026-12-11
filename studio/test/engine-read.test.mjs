@@ -459,3 +459,50 @@ test('the job list filters, orders and pages in the store as it did in code: let
   assert.equal(long.description, '😀'.repeat(1200))
   assert.equal(long.descriptionTruncated, true)
 })
+
+// ── the job list as text ────────────────────────────────────────────────────────────
+
+test('the job list sent as text is, byte for byte, the list read as objects with each shown code added', async () => {
+  const { withDisplay } = await import('../server/engine/codes.mjs')
+  const store = filled()
+  const prefix = store.object('SELECT raw FROM company LIMIT 1')?.issuePrefix
+  assert.ok(prefix, 'the seeded studio has its letters, so shown codes are added')
+  // A row that is not the plain shape: a second job named inside it. It goes the long way and still matches.
+  const odd = page('5b000001-5555-4555-8555-555555555555', 41, 'Odd one', { twin: { identifier: `${prefix}-7` } })
+  store.put('jobs', odd, { list_raw: row(odd) })
+  for (const query of [{ limit: '100000' }, {}, { status: 'todo' }, { limit: '2', offset: '1' }, { q: 'Odd' }, { projectId: LIGHTHOUSE, limit: '100000' }]) {
+    const asObjects = JSON.stringify(withDisplay(store, read.jobs(store, CO, query)))
+    assert.equal(read.jobsText(store, CO, query), asObjects, JSON.stringify(query))
+  }
+  assert.equal(read.jobsText(store, CO, { view: 'compact' }), null, 'the short shape is not kept as text')
+  assert.throws(() => read.jobsText(store, CO, { limit: '0' }), { status: 400 })
+  store.close()
+})
+
+test('the job list text is kept only until something is written', () => {
+  const store = filled()
+  const first = read.jobsText(store, CO, { limit: '100000' })
+  assert.equal(read.jobsText(store, CO, { limit: '100000' }), first)
+  const p = page('5b000002-5555-4555-8555-555555555555', 42, 'Made after the first ask')
+  store.put('jobs', p, { list_raw: row(p) })
+  const second = read.jobsText(store, CO, { limit: '100000' })
+  assert.equal(JSON.parse(second).length, JSON.parse(first).length + 1, 'a job made since is in the next answer')
+  // A project's letters changing changes every shown code: the kept text must not outlive that either.
+  const project = store.object('SELECT raw FROM projects WHERE id = ?', LIGHTHOUSE)
+  store.put('projects', { ...project, code: 'ZZZ' })
+  assert.match(read.jobsText(store, CO, { limit: '100000' }), /"displayIdentifier":"ZZZ-42"/)
+  store.close()
+})
+
+test('handle() gives the job list as text to send and as a body to read', () => {
+  const store = filled()
+  const out = handle(store, 'GET', `/api/companies/${CO}/issues?limit=100000`)
+  assert.equal(out.status, 200)
+  assert.equal(typeof out.text, 'string')
+  assert.deepEqual(out.body, JSON.parse(out.text))
+  assert.deepEqual(out.body.map((j) => j.identifier), ['LH-9', 'LH-7', 'LH-8'])
+  const short = handle(store, 'GET', `/api/companies/${CO}/issues?view=compact`)
+  assert.equal(short.text, undefined)
+  assert.equal(short.body.length, 3)
+  store.close()
+})

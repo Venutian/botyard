@@ -5,7 +5,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -775,4 +775,69 @@ test('a run that failed for want of the network is not counted as the bot failin
   assert.equal(runRow({ ...run, errorCode: 'adapter_failed' }, new Map(), jobs).failed, true)
   assert.equal(runRow({ ...run, errorCode: 'offline' }, new Map(), jobs).failed, false)
   assert.equal(runRow({ ...run, errorCode: 'pace_hold' }, new Map(), jobs).failed, false)
+})
+
+test('waiting runs start by their job\'s priority, oldest first among equals, and a long wait lifts a low one', async () => {
+  const { startOrder, WAIT_LIFTS_MS } = await import('../server/engine/runner.mjs')
+  const s = studio({ script: 'sleep 1; echo \'{"type":"result","subtype":"success","usage":{}}\'' })
+  // A run is going; three jobs queue behind it for the same bot, the critical one asked for last.
+  createJob(s.store, COMPANY, { title: 'Busy', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  assert.equal((await tick(s.store, s.opts())).started.length, 1)
+  createJob(s.store, COMPANY, { title: 'Medium, first asked', projectId: 'p-game', assigneeAgentId: 'bot-builder', priority: 'medium' })
+  createJob(s.store, COMPANY, { title: 'Low', projectId: 'p-game', assigneeAgentId: 'bot-builder', priority: 'low' })
+  createJob(s.store, COMPANY, { title: 'Critical, last asked', projectId: 'p-game', assigneeAgentId: 'bot-builder', priority: 'critical' })
+  await until(s, () => s.store.rows('SELECT id FROM runs').length >= 4 && !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 30000)
+  const titles = s.store.objects('SELECT raw FROM runs ORDER BY created_at').map((run) => s.store.object('SELECT raw FROM jobs WHERE id = ?', run.issueId).title)
+  assert.deepEqual(titles, ['Busy', 'Critical, last asked', 'Medium, first asked', 'Low'])
+  // The order itself: a low job that has waited three half hours stands ahead of a critical one asked for now.
+  const now = Date.parse('2026-12-11T12:00:00Z')
+  const asked = (ms) => new Date(now - ms).toISOString()
+  assert.ok(startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'critical' } }, now) < startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'high' } }, now))
+  assert.equal(startOrder({ wake: { requestedAt: asked(0) }, job: {} }, now), startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'medium' } }, now), 'no priority counts as medium')
+  assert.ok(startOrder({ wake: { requestedAt: asked(4 * WAIT_LIFTS_MS) }, job: { priority: 'low' } }, now) < startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'critical' } }, now))
+})
+
+test('a bot kept from pushing cannot push by calling git past the guard: by its full path, by an alias, or to a folder', async () => {
+  const { noPushEnv, NO_PUSH } = await import('../server/engine/runner.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-push-'))
+  const run = (args, env = {}) => spawnSync('git', args, { cwd: path.join(dir, 'work'), encoding: 'utf8', env: { ...process.env, ...env } })
+  spawnSync('git', ['init', '-q', '--bare', path.join(dir, 'remote.git')])
+  spawnSync('git', ['init', '-q', path.join(dir, 'work')])
+  run(['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'one'])
+  run(['remote', 'add', 'origin', path.join(dir, 'remote.git')])
+  run(['remote', 'add', 'web', 'https://example.invalid/x/y.git'])
+  run(['remote', 'add', 'key', 'git@example.invalid:x/y.git'])
+  // Settings a run already carries are kept, and the refusal is added after them.
+  const env = noPushEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'Kept' })
+  assert.equal(env.GIT_CONFIG_KEY_0, undefined, 'what was there is not written over')
+  const held = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'Kept', ...env }
+  assert.equal(run(['config', 'user.name'], held).stdout.trim(), 'Kept')
+  const branches = () => spawnSync('git', ['--git-dir', path.join(dir, 'remote.git'), 'branch'], { encoding: 'utf8' }).stdout.trim()
+  for (const args of [['push', 'origin', 'HEAD:refs/heads/main'], ['push', 'web', 'HEAD:refs/heads/main'], ['push', 'key', 'HEAD:refs/heads/main'], ['push', path.join(dir, 'remote.git'), 'HEAD:refs/heads/main'], ['-c', 'alias.p=push', 'p', 'origin', 'HEAD:refs/heads/main']]) {
+    const out = run(args, held)
+    assert.notEqual(out.status, 0, args.join(' '))
+    assert.match(out.stderr, new RegExp(NO_PUSH.replace('://', '')), args.join(' '))
+  }
+  assert.equal(branches(), '', 'nothing reached the other repository')
+  // Everything but a push is untouched; and with no such settings the same push goes through.
+  assert.equal(run(['fetch', 'origin'], held).status, 0)
+  assert.equal(run(['push', 'origin', 'HEAD:refs/heads/main']).status, 0)
+  assert.match(branches(), /main/)
+})
+
+test('a run of a bot that is kept from something carries the no-push settings; a bot kept from nothing does not', async () => {
+  const s = studio({})
+  const builder = s.store.object('SELECT raw FROM agents WHERE id = ?', 'bot-builder')
+  s.store.put('agents', { ...builder, adapterConfig: { ...builder.adapterConfig, mayNot: ['push'] } })
+  createJob(s.store, COMPANY, { title: 'Kept from pushing', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  createJob(s.store, COMPANY, { title: 'Kept from nothing', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  const started = (await tick(s.store, s.opts())).started
+  assert.equal(started.length, 2)
+  const envOf = (agentId) => JSON.parse(fs.readFileSync(path.join(s.dataDir, 'runs', started.find((r) => r.agentId === agentId).id, 'spec.json'), 'utf8')).env
+  const kept = envOf('bot-builder')
+  assert.equal(kept.GIT_CONFIG_COUNT, '7')
+  assert.equal(kept.GIT_CONFIG_KEY_0, 'url.botyard-may-not-push://.pushInsteadOf')
+  assert.match(kept.PATH, /guard/)
+  assert.equal(envOf('bot-free').GIT_CONFIG_COUNT, undefined)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 15000)
 })

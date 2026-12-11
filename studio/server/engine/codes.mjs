@@ -56,6 +56,29 @@ export function withDisplay(store, value) {
   return value
 }
 
+/**
+ * The same as `withDisplay` for one job's list row kept as JSON text, without reading the text into an object:
+ * `(text, identifier, projectId)` → the text with its `displayIdentifier`. A full job list is eight thousand such
+ * rows; walking them as objects, with two store reads a job, took longer than reading the list itself.
+ * A row that is not the plain shape (another `identifier` inside it, a `displayIdentifier` already) goes the long way.
+ */
+export function displayInText(store) {
+  const prefix = companyPrefix(store).toUpperCase()
+  if (!prefix) return (text) => text
+  const letters = new Map(store.objects('SELECT raw FROM projects').map((p) => [p.id, p.code || null]))
+  const NAME = '"identifier"'
+  const longWay = (text) => JSON.stringify(withDisplay(store, JSON.parse(text)))
+  return (text, identifier, projectId) => {
+    const at = text.indexOf(NAME)
+    if (at < 0) return text
+    if (typeof identifier !== 'string' || text.indexOf(NAME, at + 1) >= 0 || text.includes('"displayIdentifier"') || !text.endsWith('}')) return longWay(text)
+    const found = SHAPE.exec(identifier)
+    if (!found || !identifier.toUpperCase().startsWith(`${prefix}-`)) return text
+    const code = projectId ? letters.get(projectId) || null : NO_PROJECT_CODE
+    return `${text.slice(0, -1)},"displayIdentifier":${JSON.stringify(code ? `${code}-${found[2]}` : identifier)}}`
+  }
+}
+
 /** Rewrite the job codes a request names (`issueId`, `parentId`, the blockers) to the engine's own. */
 export function engineBody(store, body) {
   if (!body || typeof body !== 'object') return body

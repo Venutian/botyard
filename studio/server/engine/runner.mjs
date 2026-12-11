@@ -296,6 +296,27 @@ exec "$real" "$@"
   return dir
 }
 
+/** Where a push is sent instead, for a bot that may not push: an address no git can reach. */
+export const NO_PUSH = 'botyard-may-not-push://'
+const PUSH_STARTS = ['https://', 'http://', 'ssh://', 'git://', 'git@', 'file://', '/']
+
+/**
+ * The same refusal inside git itself, for a bot that is kept from something: git settings carried in the run's
+ * environment (GIT_CONFIG_COUNT and its keys) that send every push to an address git cannot use. The guard on the
+ * PATH is a `git` in front of the real one, so the real one called by its full path, or `push` behind an alias
+ * made on the command line, went past it. These settings are read by every git the run starts, whatever it is
+ * called as; fetching and everything else are untouched. Settings already in the environment are kept.
+ */
+export function noPushEnv(env = {}) {
+  const from = Number.parseInt(env.GIT_CONFIG_COUNT, 10) || 0
+  const out = { GIT_CONFIG_COUNT: String(from + PUSH_STARTS.length) }
+  PUSH_STARTS.forEach((start, i) => {
+    out[`GIT_CONFIG_KEY_${from + i}`] = `url.${NO_PUSH}.pushInsteadOf`
+    out[`GIT_CONFIG_VALUE_${from + i}`] = start
+  })
+  return out
+}
+
 /** The free-model providers' keys that are in the keys folder, under the names their tools read. */
 export function providerKeys(dataDir) {
   const out = {}
@@ -470,6 +491,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
   if (mayNot.length) {
     runEnv[MAY_NOT_VAR] = mayNot.join(',')
     runEnv.PATH = `${gitGuard(scratch, mayNot)}${path.delimiter}${runEnv.PATH || '/usr/local/bin:/usr/bin:/bin'}`
+    Object.assign(runEnv, noPushEnv(runEnv))
   }
   for (const key of Object.keys(runEnv)) if (runEnv[key] === undefined) delete runEnv[key]
 
@@ -666,6 +688,19 @@ export function cancelRun(store, runId, { dataDir, io = realIo } = {}) {
 
 // ── the tick ────────────────────────────────────────────────────────────────────────
 
+const START_RANK = { critical: 0, high: 1, medium: 2, low: 3 }
+/** A wake that has waited this long counts one priority higher, so a low job is never left waiting for good. */
+export const WAIT_LIFTS_MS = 30 * 60_000
+
+/**
+ * Where a waiting wake stands in the order runs are started in: its job's priority (critical first), one step
+ * better for each half hour it has waited. Equal ones keep the order they were asked for in.
+ */
+export function startOrder({ wake, job }, now = Date.now()) {
+  const waited = Math.max(0, now - (Date.parse(wake?.requestedAt || '') || now))
+  return (START_RANK[job?.priority] ?? START_RANK.medium) - Math.floor(waited / WAIT_LIFTS_MS)
+}
+
 /** How long a run may have no keeper and no result before it is called lost: the keeper needs a moment to start. */
 const LOST_AFTER_MS = 20_000
 
@@ -692,13 +727,14 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     ;(report.quiet ||= []).push(quiet.id)
   }
   // The owner's conversation with a bot goes first: a message from the owner is not left behind the bot's queued
-  // jobs (18 Nov: a question waited eleven minutes behind four crew jobs). Otherwise, oldest first.
+  // jobs (18 Nov: a question waited eleven minutes behind four crew jobs). Then the job's priority, then oldest
+  // first (startOrder): when runs are short, a critical job is not left behind forty medium ones asked for earlier.
   const most = maxRunsOf(settings)
   let net = null
   const online = async () => (net ??= io.online ? await io.online() : true)
   const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued' ORDER BY requested_at")
     .map((wake) => ({ wake, job: store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '') }))
-    .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)))
+    .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)) || startOrder(a, now) - startOrder(b, now))
   for (const { wake, job } of queued) {
     const agent = store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId)
     const held = hold(store, wake, agent, job, { dataDir, settings, now })

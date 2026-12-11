@@ -90,8 +90,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   let server = null
   if (port !== null && port !== undefined && port !== false) {
     server = http.createServer((req, res) => {
-      const send = (status, body) => {
-        const text = JSON.stringify(body)
+      // `ready` is an answer that is already JSON text (http.mjs AsText): the job list, sent as the store keeps it.
+      const send = (status, body, ready) => {
+        const text = ready ?? JSON.stringify(body)
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' })
         res.end(text)
         if (status >= 400) log(`[engine] ${status} ${req.method} ${String(req.url).slice(0, 160)}: ${String(body?.error || '').slice(0, 200)}`)
@@ -132,6 +133,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
           res.writeHead(200, { 'Content-Type': out.file.type, 'Content-Length': fs.statSync(out.file.path).size, 'Content-Disposition': `${/[?&]download=1/.test(req.url) ? 'attachment' : 'inline'}; filename="${encodeURIComponent(out.file.name)}"`, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' })
           return fs.createReadStream(out.file.path).pipe(res)
         }
+        if (typeof out.text === 'string') return send(out.status, null, out.text)
         send(out.status, out.body)
       })
     })
