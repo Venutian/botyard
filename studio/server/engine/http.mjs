@@ -6,6 +6,7 @@
  */
 import http from 'node:http'
 import * as read from './read.mjs'
+import { jobChangesText } from './job-feed.mjs'
 
 const one = '([^/]+)'
 
@@ -25,6 +26,8 @@ const ROUTES = [
   [`/projects/${one}`, (s, p) => read.project(s, p[0])],
   // The list goes out as the text the store keeps (read.mjs jobsText): `text` is sent as it is, each job's shown code already in it, and `body` is read from it when asked.
   [`/companies/${one}/issues`, (s, p, q) => { const text = read.jobsText(s, p[0], q); return text === null ? read.jobs(s, p[0], q) : new AsText(text) }],
+  // The same rows as the list, but only the jobs that changed since the caller last asked (job-feed.mjs).
+  [`/companies/${one}/job-changes`, (s, p, q) => { read.company(s, p[0]); return new AsText(jobChangesText(s, p[0], q)) }],
   [`/issues/${one}`, (s, p) => read.job(s, p[0])],
   [`/issues/${one}/comments`, (s, p, q) => read.comments(s, p[0], q)],
   [`/issues/${one}/interactions`, (s, p) => read.cards(s, p[0])],

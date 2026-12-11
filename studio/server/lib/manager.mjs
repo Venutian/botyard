@@ -21,6 +21,7 @@ import { pilesOf, startOfToday } from './piles.mjs'
 import { costOf } from './tracks.mjs'
 import { frozen } from '../engine/direct.mjs'
 import { EngineError, call, cancelJob, companyId, crewRecords, jobComments, orElse, plainTitle, refOf, stopJob, withRefs } from './engine.mjs'
+import { keptJobs } from './jobs-kept.mjs'
 import { startLine as readStartLine, withLine } from './line.mjs'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -243,10 +244,12 @@ export function workCounts(lines) {
  * Every piece of work as one line, newest stage first. `recent` marks the ones the board shows: touched in the
  * last day or still open (the yard, the crew bar and the project pages read those). The Work list reads them all.
  */
-function workLines({ issues, names, roles = new Map(), projectNames, verdicts, mergedAt, repos, now, requests = [], liveJobs = null }) {
+function workLines({ issues, names, roles = new Map(), projectNames, verdicts, mergedAt, repos, now, requests = [], liveJobs = null, newestWorkAt = newestWork(issues), onFollowed = null, requestLines = true, stepsOf = null }) {
   // With the live runs known, "now" means a run is going on that job; without them (an older caller), the job's own word stands.
   const isLive = (issue) => !liveJobs || liveJobs.has(issue.id) || liveJobs.has(`bot:${issue.assigneeAgentId}`)
   const groups = new Map()
+  // The first job of each piece of work as the jobs were given: where its line stood before the lines were sorted.
+  const firstOf = new Map()
   const checks = new Map()
   // Work moved by a track is the request's one line; its steps' jobs are left out here.
   const onTrack = new Map(requests.map((r) => [r.jobId, r]))
@@ -260,12 +263,13 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
       continue
     }
     const key = `${issue.projectId || ''}|${workName(issue.title)}`
+    if (!groups.has(key)) firstOf.set(key, issue.id)
     groups.set(key, [...(groups.get(key) || []), issue])
   }
   const lines = []
   // The checks that belong to a piece of work: the rest are jobs of their own.
   const claimed = new Set()
-  for (const rounds of groups.values()) {
+  for (const [key, rounds] of groups) {
     rounds.sort((a, b) => a.issueNumber - b.issueNumber)
     const kept = rounds.filter((r) => r.status !== 'cancelled')
     const work = kept[kept.length - 1] || rounds[rounds.length - 1]
@@ -290,7 +294,8 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
     // Work that failed its check is settled once the crew has started something newer in the project:
     // The lead names follow-up jobs freely, so a later job is the only sign there is.
     const failedAt = [check, ruling].filter((s) => s.state === 'failed').map((s) => movedAt(mine.find((c) => c.id === s.id)))[0]
-    const followed = failedAt && issues.some((i) => i.projectId === work.projectId && kindOf(i.title).kind !== 'check' && stamp(i.createdAt) > failedAt)
+    const followed = failedAt && (newestWorkAt.get(work.projectId) ?? -Infinity) > failedAt
+    if (failedAt && onFollowed) onFollowed(work, failedAt, Boolean(followed))
     const steps = {
       build,
       check: check.state === 'wait' && (ruling.state !== 'wait' || merged) ? stepOf('skipped') : check,
@@ -338,7 +343,7 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
     const since = at ? steps[at].since || touched : touched
     const waitingOn = state === 'now' || state === 'queued'
     const asked = stage === 'queued' && at === 'build' && work.status === 'in_review'
-    lines.push({
+    lines.push(placed(0, firstOf.get(key), {
       recent,
       tab: tabOf({ stage, pill: asked ? 'waits' : stage }, { backlog: at === 'build' && work.status === 'backlog', recent }),
       jobIds: all.map((i) => i.id),
@@ -359,7 +364,7 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
       late: waitingOn && now - since > LATE_MS,
       open: !SETTLED.has(stage),
       at: touched,
-    })
+    }))
   }
   // A job with no piece of work to belong to is a row of its own: a ruling the lead asked for, a check whose
   // work is gone. The board never showed these; the Work list does.
@@ -375,13 +380,13 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
     else if (issue.status === 'blocked') { stage = 'blocked'; note = `Blocked: ${who} cannot go on` }
     else if (issue.status === 'cancelled') { stage = 'stopped'; note = 'Cancelled' }
     const at = movedAt(issue)
-    return {
+    return placed(1, issue.id, {
       recent: false, tab: tabOf({ stage, pill: pill || stage }, { backlog: issue.status === 'backlog' }),
       jobIds: [issue.id], botIds: issue.assigneeAgentId ? [issue.assigneeAgentId] : [],
       id: issue.id, ref: refOf(issue, projectNames), title: short(plainTitle(withRefs(issue.title.replace(CHECK, 'Check: ')))),
       project: projectNames.get(issue.projectId) || '', projectId: issue.projectId || '', bot: names.get(issue.assigneeAgentId) || '',
       stage, pill: pill || stage, note, steps: [], fixes: 0, since: at, late: false, open: OPEN.has(issue.status), at,
-    }
+    })
   }
   for (const issue of issues) {
     if (onTrack.has(issue.id) || onTrack.has(issue.parentId)) continue
@@ -390,20 +395,52 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
     else if (what.kind === 'check' && !claimed.has(what.of)) lines.push(solo(issue, 'check'))
   }
   // The jobs a request's steps made are its own: a search for their words finds the request.
+  // `stepsOf` names them for a caller that gave only some of the jobs; `requestLines: false` leaves the requests' own lines to another call.
   const stepJobs = new Map()
-  for (const issue of issues) if (onTrack.has(issue.parentId)) stepJobs.set(issue.parentId, [...(stepJobs.get(issue.parentId) || []), issue])
-  for (const r of requests) {
+  if (requestLines && !stepsOf) for (const issue of issues) if (onTrack.has(issue.parentId)) stepJobs.set(issue.parentId, [...(stepJobs.get(issue.parentId) || []), issue])
+  if (requestLines) requests.forEach((r, nth) => {
     const at = Date.parse(r.updatedAt) || 0
-    const mine = stepJobs.get(r.jobId) || []
-    lines.push({
+    const mine = (stepsOf ? stepsOf(r.jobId) : stepJobs.get(r.jobId)) || []
+    lines.push(placed(2, nth, {
       recent: !(['done', 'stopped'].includes(r.status) && now - at > DAY_MS),
       jobIds: [r.jobId, ...mine.map((i) => i.id)].filter(Boolean),
       botIds: [...new Set([r.trip?.currentBotId, ...mine.map((i) => i.assigneeAgentId)].filter(Boolean))],
       ...requestLine(r, byId.get(r.jobId), projectNames, now, names),
-    })
+    }))
+  })
+  return lines.sort((a, b) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || b.at - a.at)
+}
+
+// The order of the lines: what moves first, then what is held up, what waits, what is done; within each, newest first.
+const STAGE_RANK = { build: 0, check: 0, ruling: 0, fix: 1, blocked: 1, queued: 2, passed: 3, built: 3, merged: 4, done: 5, kept: 6, replaced: 6, stopped: 6, pushed: 6 }
+
+/**
+ * Where a line stood before the lines were sorted: pieces of work first (0), in the order their first job was
+ * given; then jobs that are a row of their own (1), in the order given; then requests (2), in theirs. Lines
+ * that are level in the sort keep that order, so two lists of lines sorted apart can be put together again
+ * (`linesTogether`). Kept off the line's own fields: it is never sent.
+ */
+const PLACE = Symbol('where the line stood')
+const placed = (kind, at, line) => Object.defineProperty(line, PLACE, { value: { kind, at } })
+
+/**
+ * Lines worked out in two parts, as the one sorted list working them out together would have given.
+ * `indexOf` says where a job stands in the whole job list.
+ */
+export function linesTogether(parts, indexOf) {
+  const at = (line) => (line[PLACE].kind === 2 ? line[PLACE].at : indexOf.get(line[PLACE].at) ?? Infinity)
+  return parts.flat().sort((a, b) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || b.at - a.at || a[PLACE].kind - b[PLACE].kind || at(a) - at(b))
+}
+
+/** Per project, when its newest job that is not a check was made: work that failed its check is settled once something newer was started there. */
+export function newestWork(issues) {
+  const newest = new Map()
+  for (const i of issues) {
+    if (kindOf(i.title).kind === 'check') continue
+    const at = stamp(i.createdAt)
+    if (!(newest.get(i.projectId) >= at)) newest.set(i.projectId, at)
   }
-  const rank = { build: 0, check: 0, ruling: 0, fix: 1, blocked: 1, queued: 2, passed: 3, built: 3, merged: 4, done: 5, kept: 6, replaced: 6, stopped: 6, pushed: 6 }
-  return lines.sort((a, b) => rank[a.stage] - rank[b.stage] || b.at - a.at)
+  return newest
 }
 
 /** A line as the board sends it: without the marks the Work list keeps to itself. */
@@ -661,16 +698,17 @@ function stateLine({ working, trouble, lines }) {
   return `${doing}.${bad ? ` ${plural(bad, 'thing needs', 'things need')} a look.` : open ? ` ${plural(open, 'piece', 'pieces')} of work ${open === 1 ? 'is' : 'are'} waiting.` : ''}`
 }
 
-/** The whole view from records already in hand. Pure, so the tests can feed it a studio. */
-export function buildManager({ agents, issues, projects, live: liveGiven, files, verdicts = new Map(), repos = new Map(), requests = [], counts = null, startLine = null, now = Date.now() }) {
+/**
+ * What every part of the view reads besides the jobs: the crew with its copies folded, the names, what is
+ * running, and when the merge log says each job landed.
+ */
+function groundOf({ agents, projects, live: liveGiven, files }) {
   // With no list of live runs given, a job's own word stands; with one, "now" means a run is going.
   const live = liveGiven || []
   // A copy of a bot on another AI is that bot to every list: its jobs, its name, one card.
   const fold = copyGroups(agents)
   const names = new Map(agents.map((a) => [a.id, (fold.parentOf.get(a.id) || a).name]))
   const projectNames = new Map(projects.map((p) => [p.id, p.name]))
-  const byRef = new Map(issues.map((i) => [i.identifier, i]))
-  for (const issue of issues) refOf(issue, projectNames)
   const liveAgents = new Set(live.map((run) => run.agentId))
   const mergedAt = new Map()
   for (const line of files.merges) {
@@ -682,9 +720,27 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
   const unnamed = new Set(live.filter((run) => !run.issueId).map((run) => run.agentId))
   // For the steps and the project counts: a job with a run going, or held by a bot whose run names no job.
   const liveWork = !liveGiven ? null : new Set([...liveJobs, ...[...unnamed].map((id) => `bot:${id}`)])
+  return { live, fold, names, projectNames, liveAgents, mergedAt, liveJobs, unnamed, liveWork, roles: new Map(fold.top.map((a) => [a.id, roleOf(a)])) }
+}
+
+/**
+ * The whole view from records already in hand. Pure, so the tests can feed it a studio.
+ *
+ * `issues` is every job, or (from `managerWithRecords`, with a kept job list) only the jobs the view still
+ * reads one by one: then `settled` carries the rest as lines already worked out (`{ counts, lines(), stepsOf() }`,
+ * the last naming the jobs a request's steps made), and `newestWorkAt` says per project when its newest work
+ * was made, which the jobs given can no longer say.
+ */
+export function buildManager({ agents, issues, projects, live: liveGiven, files, verdicts = new Map(), repos = new Map(), requests = [], counts = null, startLine = null, now = Date.now(), newestWorkAt, settled = null }) {
+  const { fold, names, projectNames, liveAgents, mergedAt, liveJobs, unnamed, liveWork, roles } = groundOf({ agents, projects, live: liveGiven, files })
+  const byRef = new Map(issues.map((i) => [i.identifier, i]))
+  for (const issue of issues) refOf(issue, projectNames)
   const working = workingNow({ issues, names, projectNames, agents, liveAgents, liveJobs, unnamed, fold, now })
   const jobs = foldKeys(issues, ['assigneeAgentId'], fold)
-  const allLines = workLines({ issues: jobs, names, roles: new Map(fold.top.map((a) => [a.id, roleOf(a)])), projectNames, verdicts, mergedAt, repos, now, requests, liveJobs: liveWork })
+  const allLines = workLines({
+    issues: jobs, names, roles, projectNames, verdicts, mergedAt, repos, now, requests, liveJobs: liveWork, ...(newestWorkAt ? { newestWorkAt } : {}),
+    ...(settled?.stepsOf ? { stepsOf: (jobId) => foldKeys(settled.stepsOf(jobId) || [], ['assigneeAgentId'], fold) } : {}),
+  })
   // Each line's priority, and for work whose run waits to start its place in the engine's line (lib/line.mjs).
   withLine(allLines, { issues: jobs, line: startLine })
   // The board's lines: what moved in the last day or is still open, the most pressing first, and no more than fit.
@@ -703,14 +759,26 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
     projects: projectRows({ projects, issues, bots, repos, now, liveJobs: liveWork }),
     feed: dayFeed({ issues, names, projectNames, byRef, files, verdicts, now }),
     // How many pieces of work stand in each tab of the Work list, counted in the same unit as its rows.
-    work: workCounts(allLines),
+    work: settled ? countsTogether(workCounts(allLines), settled.counts) : workCounts(allLines),
     // The older count of raw jobs by status, kept for a phone app that still shows piles.
     piles: pilesOf(counts),
     at: now,
   }
   // Every piece of work, for the Work list (lib/work-list.mjs). Not sent with the view: it can be thousands of rows.
-  Object.defineProperty(manager, 'allLines', { value: allLines, enumerable: false })
+  // With settled work kept apart, the two are put together when the Work list first asks, not for every view.
+  if (!settled) Object.defineProperty(manager, 'allLines', { value: allLines, enumerable: false })
+  else {
+    let together = null
+    Object.defineProperty(manager, 'allLines', { get: () => (together ||= settled.lines(allLines)), enumerable: false })
+  }
   return manager
+}
+
+/** Two counts of the Work list's tabs as one. */
+function countsTogether(a, b) {
+  const out = {}
+  for (const key of Object.keys(a)) out[key] = a[key] + (b[key] || 0)
+  return out
 }
 
 // A finished check does not change its mind, so its verdict is read once.
@@ -810,30 +878,244 @@ export async function repoStateInOne(cwd, ask, now = Date.now()) {
   return null
 }
 
-/** The manager's view, read fresh. */
-/** The manager's view with the engine's records it was worked out from, for the office's map. */
-export async function managerWithRecords({ folder = crewFolder(), now = Date.now(), ...options } = {}) {
-  const records = await crewRecords(options)
+// ── the view from a kept job list ────────────────────────────────────────────────
+//
+// With the job list kept beside the view (lib/jobs-kept.mjs), the view is not worked out from every job the yard
+// has ever had. A job belongs to one piece of work (every round of it, and the checks on them) or is a row of its
+// own, and each of those is one line. The lines are worked out in two parts:
+//
+// - the work the view reads job by job: anything open, anything that moved in the last day (what the board, the
+//   feed and "today" look back), and the few older jobs something still points at: the job a bot or a project
+//   last touched, a job the merge log, the stopped log or the not-in-main list names, the job a fresh check is
+//   about. `buildManager` gets these jobs, each request's own job, and nothing else;
+// - settled work: every other piece of work. Its line is worked out once and kept until one of its jobs changes,
+//   or something else a settled line is made of does (a name, git's merged and pushed branches, a verdict read
+//   late, newer work in its project, which of its jobs are a request's steps). Only its counts go into the view;
+//   the lines themselves are for the Work list.
+//
+// The two parts together are what `buildManager` gives from every job: `test/manager-parts.test.mjs` holds them
+// to that, and if the parts ever do not add up the view is worked out from every job, as before.
+
+/** How long after it last moved a job is still read one by one: the day the board and the feed look back, and a minute. */
+const HOT_MS = DAY_MS + 60_000
+
+/** How the view was worked out, counted: from parts, from every job, and how many settled lines were worked out. For tests and measuring. */
+const viewCounts = { parts: 0, whole: 0, settledMade: 0, partsFailed: 0 }
+export const managerViewCounts = () => ({ ...viewCounts })
+
+class PartsFailed extends Error {}
+
+// What the split reads of a job, worked out once per job as the list gives it.
+const partsSeen = new WeakMap()
+function partsOf(job) {
+  let parts = partsSeen.get(job)
+  if (!parts) {
+    const what = kindOf(job.title)
+    const group = what.kind === 'build' || what.kind === 'fix'
+    parts = {
+      kind: what.kind, of: what.of || '', group, key: group ? `${job.projectId || ''}|${workName(job.title)}` : '',
+      settled: job.status === 'done' || job.status === 'cancelled',
+      latest: Math.max(stamp(job.createdAt), stamp(job.startedAt), stamp(job.completedAt), stamp(job.cancelledAt), stamp(job.updatedAt), stamp(job.lastActivityAt)),
+      touched: lastTouched(job), created: stamp(job.createdAt),
+    }
+    partsSeen.set(job, parts)
+  }
+  return parts
+}
+
+const later = (parts, best) => !best || parts.touched > partsOf(best).touched
+
+// The jobs sorted into pieces of work, once per reading of the kept list.
+const indexSeen = new WeakMap()
+function workIndex(kept) {
+  let index = indexSeen.get(kept)
+  if (index) return index
+  const unitOf = new Map()
+  const units = new Map()
+  const children = new Map()
+  const bestOfBot = new Map()
+  const bestOfProject = new Map()
+  const newestWorkAt = new Map()
+  const place = new Map()
+  kept.list.forEach((job, nth) => {
+    const p = partsOf(job)
+    place.set(job.id, nth)
+    // A piece of work is its rounds and the checks on any of them; a ruling, or a check of anything else, is its own.
+    let key = `s:${job.id}`
+    if (p.group) key = `g:${p.key}`
+    else if (p.kind === 'check') {
+      const about = kept.byCode.get(p.of)
+      if (about && partsOf(about).group) key = `g:${partsOf(about).key}`
+    }
+    unitOf.set(job.id, key)
+    let unit = units.get(key)
+    if (!unit) units.set(key, unit = { key, jobs: [], rev: 0 })
+    unit.jobs.push(job)
+    unit.rev = Math.max(unit.rev, kept.changedAt.get(job.id) || 0)
+    if (job.parentId) children.set(job.parentId, [...(children.get(job.parentId) || []), job])
+    // The job each bot and each project last touched: of two touched in the same instant, the first in the list.
+    if (job.assigneeAgentId && later(p, bestOfBot.get(job.assigneeAgentId))) bestOfBot.set(job.assigneeAgentId, job)
+    if (job.projectId && later(p, bestOfProject.get(job.projectId))) bestOfProject.set(job.projectId, job)
+    if (p.kind !== 'check' && !(newestWorkAt.get(job.projectId) >= p.created)) newestWorkAt.set(job.projectId, p.created)
+  })
+  const always = new Set([...bestOfBot.values(), ...bestOfProject.values()].map((job) => unitOf.get(job.id)))
+  indexSeen.set(kept, index = { unitOf, units, children, always, newestWorkAt, place })
+  return index
+}
+
+// What git says of each folder, as text, read once per state.
+const repoTextSeen = new WeakMap()
+function repoText(state) {
+  let text = repoTextSeen.get(state)
+  if (text === undefined) repoTextSeen.set(state, text = `${state.remote}|${[...state.merged].sort().join(',')}|${[...state.pushed].sort().join(',')}`)
+  return text
+}
+
+// Settled lines, per kept list: `made` is everything but the jobs that a settled line is made of.
+const settledSeen = new WeakMap()
+
+/**
+ * The view from a kept job list, in the two parts above. `kept` is what `keptJobs` gives; the rest is what
+ * `buildManager` takes. Throws `PartsFailed` if the settled work does not come out as one line each.
+ */
+function managerFromParts(kept, { records, files, verdicts, repos, requests, counts, startLine, now }) {
+  const index = workIndex(kept)
+  const pulled = new Set(index.always)
+  const pull = (job) => { if (job) pulled.add(index.unitOf.get(job.id)) }
+  const since = now - HOT_MS
+  for (const job of kept.list) {
+    const p = partsOf(job)
+    if (p.settled && p.latest < since) continue
+    pull(job)
+    // The feed names the job a check was about.
+    if (p.kind === 'check') pull(kept.byCode.get(p.of))
+  }
+  for (const line of files.merges) pull(kept.byCode.get(MERGED.exec(line.text)?.[1]))
+  for (const line of files.stopped) pull(kept.byCode.get(STOPPED.exec(line.text)?.[1]))
+  // Only the jobs still counted as not in main are named (the same ones `troubleList` names).
+  for (const left of Array.isArray(files.notInMain?.jobs) ? files.notInMain.jobs : []) if (left && left.job && !left.superseded && !left.dropped) pull(kept.byCode.get(left.job))
+  // A request is one line, made from its own job, which is read for it; that job and the jobs its steps made are
+  // never lines of their own, so the rest of the work they stand in can stay settled. `steps` says, per piece of
+  // work, which of its jobs are a request's.
+  const steps = new Map()
+  const asked = new Set()
+  const isStep = (job) => { const key = index.unitOf.get(job.id); steps.set(key, `${steps.get(key) || ''}${job.id},`) }
+  for (const r of requests) {
+    const job = kept.byId.get(r.jobId)
+    if (job && !asked.has(job.id)) { asked.add(job.id); isStep(job) }
+    for (const step of index.children.get(r.jobId) || []) isStep(step)
+  }
+  const hot = kept.list.filter((job) => pulled.has(index.unitOf.get(job.id)) || asked.has(job.id))
+
+  const ground = groundOf({ ...records, files })
+  const made = JSON.stringify([[...ground.names], [...ground.roles], [...ground.projectNames], records.agents.map((a) => ground.fold.idOf(a.id)), [...repos].map(([id, state]) => [id, repoText(state)])])
+  let settled = settledSeen.get(kept.home)
+  if (!settled || settled.made !== made) settledSeen.set(kept.home, settled = { made, lines: new Map() })
+  // A verdict is read once and kept (readVerdicts), so the verdicts a settled line was made with are looked at
+  // again only when more have been read since that line was last looked at.
+  const verdictsOf = (ids) => ids.map((id) => verdicts.get(id) || '').join('|')
+  const sameVerdicts = (had) => {
+    if (!had.checks || had.verdictsAt === verdicts.size) return true
+    if (had.verdicts !== verdictsOf(had.checks)) return false
+    had.verdictsAt = verdicts.size
+    return true
+  }
+  const stillSo = (had) => (!had.followed || had.followed.every(([project, failedAt, was]) => ((index.newestWorkAt.get(project) ?? -Infinity) > failedAt) === was)) && sameVerdicts(had)
+  const lines = []
+  const make = []
+  for (const unit of index.units.values()) {
+    if (pulled.has(unit.key)) continue
+    const had = settled.lines.get(unit.key)
+    if (had && had.count === unit.jobs.length && had.rev === unit.rev && had.steps === (steps.get(unit.key) || '') && stillSo(had)) for (const line of had.lines) lines.push(line)
+    else make.push(unit)
+  }
+  if (make.length) {
+    const jobs = foldKeys(make.flatMap((unit) => unit.jobs).sort((a, b) => index.place.get(a.id) - index.place.get(b.id)), ['assigneeAgentId'], ground.fold)
+    const followed = new Map()
+    const fresh = workLines({
+      issues: jobs, names: ground.names, roles: ground.roles, projectNames: ground.projectNames, verdicts, mergedAt: ground.mergedAt, repos, now, liveJobs: ground.liveWork, newestWorkAt: index.newestWorkAt,
+      requests, requestLines: false,
+      onFollowed: (work, failedAt, was) => followed.set(index.unitOf.get(work.id), [...(followed.get(index.unitOf.get(work.id)) || []), [work.projectId, failedAt, was]]),
+    })
+    withLine(fresh, { issues: jobs, line: startLine })
+    // A piece of settled work is one line (none, where every job of it is a request's step; a check left alone
+    // by one is a line more), and none of them is news: a line that is, or that belongs to no work asked for,
+    // means the parts were cut wrong.
+    const by = new Map(make.map((unit) => [unit.key, []]))
+    for (const line of fresh) {
+      const of = by.get(index.unitOf.get(line.id))
+      if (!of || line.recent) throw new PartsFailed()
+      of.push(line)
+    }
+    for (const unit of make) {
+      // A finished check's verdict may be read after its line was made (readVerdicts looks for three days).
+      const checks = unit.jobs.filter((job) => job.status === 'done' && partsOf(job).kind === 'check').map((job) => job.id)
+      settled.lines.set(unit.key, { count: unit.jobs.length, rev: unit.rev, lines: by.get(unit.key), steps: steps.get(unit.key) || '', followed: followed.get(unit.key) || null, checks: checks.length ? checks : null, verdicts: verdictsOf(checks), verdictsAt: verdicts.size })
+      for (const line of by.get(unit.key)) lines.push(line)
+    }
+    viewCounts.settledMade += make.length
+    // Work that no longer exists under its old name is dropped now and then.
+    if (settled.lines.size > index.units.size + 500) for (const key of [...settled.lines.keys()]) if (!index.units.has(key)) settled.lines.delete(key)
+  }
+  // The settled lines in the order every line is listed in, and counted: once, while the same lines are settled.
+  // (Two settled lines level in the sort stand as their jobs do in the job list, which only a change to one of them moves.)
+  let inOrder = settled.inOrder
+  if (!inOrder || inOrder.from.length !== lines.length || lines.some((line, nth) => line !== inOrder.from[nth])) {
+    settled.inOrder = inOrder = { from: lines, lines: linesTogether([lines], index.place), counts: workCounts(lines) }
+  }
+  const manager = buildManager({
+    ...records, issues: hot, files, verdicts, repos, requests, counts, startLine, now, newestWorkAt: index.newestWorkAt,
+    settled: { counts: inOrder.counts, lines: (hotLines) => linesTogether([hotLines, inOrder.lines], index.place), stepsOf: (jobId) => index.children.get(jobId) },
+  })
+  return { manager, records: { ...records, issues: hot } }
+}
+
+/** The finished checks whose verdict may still be read, of a kept list: what `readVerdicts` would pick from every job. */
+const checksToRead = (kept, now) => kept.list.filter((job) => job.status === 'done' && partsOf(job).kind === 'check' && now - (stamp(job.completedAt) || partsOf(job).touched) < VERDICT_AGE_MS)
+
+/**
+ * The manager's view with the engine's records it was worked out from, for the office's map.
+ * `whole: true` works it out from every job, never in parts: the same view, for a test or a measurement to hold the parts to.
+ */
+export async function managerWithRecords({ folder = crewFolder(), now = Date.now(), whole = false, ...options } = {}) {
+  // The yard's jobs, kept and brought up to date with what changed; null from an engine that cannot say what changed.
+  const id = await companyId(options)
+  const kept = await keptJobs(options, id)
+  const records = await crewRecords(options, kept ? { issues: kept.list, id } : { id })
   const files = readCrewFiles(folder)
   const [verdicts, repos, requests, counts, startLine] = await Promise.all([
-    readVerdicts(records.issues, options, now),
+    readVerdicts(kept ? checksToRead(kept, now) : records.issues, options, now),
     Promise.all(records.projects.map(async (p) => [p.id, await repoState(p, now)])),
     // Requests on tracks: an engine without tracks has none.
-    companyId(options).then((co) => orElse(call(`/companies/${co}/requests?limit=200`, options), [])),
+    orElse(call(`/companies/${id}/requests?limit=200`, options), []),
     // How many jobs each pile holds: the Work sheet's tabs. An engine without counts has none, and no tabs show.
-    companyId(options).then((co) => orElse(call(`/companies/${co}/job-counts?since=${encodeURIComponent(startOfToday(now))}`, options), null)),
+    orElse(call(`/companies/${id}/job-counts?since=${encodeURIComponent(startOfToday(now))}`, options), null),
     // The line of waiting runs, in the engine's own words: an engine without it says nothing, and the old notes stand.
     readStartLine(options),
   ])
   // The same records, files and git state as the last time give the same view: it is not worked out again.
   const from = {
-    issues: records.issues, repos: repos.map(([, state]) => state), verdicts: verdicts.size, slot: Math.floor(now / MANAGER_KEPT_MS),
+    issues: records.issues, whole, repos: repos.map(([, state]) => state), verdicts: verdicts.size, slot: Math.floor(now / MANAGER_KEPT_MS),
     rest: JSON.stringify([records.name, records.agents, records.projects, records.live, records.runs, requests, counts, files, startLine], (key, value) => (value instanceof Map || value instanceof Set ? [...value] : value)),
   }
-  const same = lastView && lastView.from.issues === from.issues && lastView.from.verdicts === from.verdicts && lastView.from.slot === from.slot
+  const same = lastView && lastView.from.issues === from.issues && lastView.from.whole === whole && lastView.from.verdicts === from.verdicts && lastView.from.slot === from.slot
     && lastView.from.rest === from.rest && lastView.from.repos.length === from.repos.length && from.repos.every((state, i) => state === lastView.from.repos[i])
   if (same) return lastView.out
-  const out = { manager: buildManager({ ...records, files, verdicts, repos: new Map(repos), requests, counts, startLine, now }), records }
+  const given = { records, files, verdicts, repos: new Map(repos), requests, counts, startLine, now }
+  let out = null
+  if (kept && !whole) {
+    try {
+      out = managerFromParts(kept, given)
+      viewCounts.parts += 1
+    } catch (err) {
+      if (!(err instanceof PartsFailed)) throw err
+      viewCounts.partsFailed += 1
+    }
+  }
+  if (!out) {
+    out = { manager: buildManager({ ...records, files, verdicts, repos: given.repos, requests, counts, startLine, now }), records }
+    viewCounts.whole += 1
+  }
   // One view is given to every asker until it changes: under the test runner it is frozen, so an asker that changes it fails its test.
   if (process.env.NODE_TEST_CONTEXT) frozen(out.manager)
   lastView = { from, out }
@@ -841,12 +1123,12 @@ export async function managerWithRecords({ folder = crewFolder(), now = Date.now
 }
 
 /**
- * The last view and what it was worked out from. Working it out reads every job the yard has ever had (a third of
- * a second with 8,000 of them), and the map, the Work list and the phone each asked for it every few seconds:
- * about twenty times a minute on 11 December 2026, for a view that had changed in few of them. It is worked out
- * again when anything it reads has changed, and at least every `MANAGER_KEPT_MS`, because parts of it count from
- * the clock (what is recent, how long a job has waited). The job list is the same list only while the engine
- * gives the same reading of it (engine/direct.mjs): a caller with its own engine is always worked out afresh.
+ * The last view and what it was worked out from. The map, the Work list and the phone each asked for it every few
+ * seconds: about twenty times a minute on 11 December 2026, for a view that had changed in few of them. It is
+ * worked out again when anything it reads has changed, and at least every `MANAGER_KEPT_MS`, because parts of it
+ * count from the clock (what is recent, how long a job has waited). The job list is the same list while no job
+ * has changed (lib/jobs-kept.mjs); from an engine that cannot say what changed, only while it gives the same
+ * reading of the whole list (engine/direct.mjs).
  */
 const MANAGER_KEPT_MS = 10_000
 let lastView = null
@@ -872,7 +1154,7 @@ export function workToClear(issues, jobId) {
 
 /** Clear a line of work the owner no longer needs. The engine keeps every job, so it can be reopened there. */
 export async function clearWork(jobId, options) {
-  const { issues } = await crewRecords(options)
+  const issues = (await keptJobs(options))?.list || (await crewRecords(options)).issues
   const closing = workToClear(issues, jobId)
   if (!closing.length) throw new EngineError(404, 'That job is not on the board any more')
   for (const issue of closing) {
