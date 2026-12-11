@@ -19,7 +19,7 @@ const studio = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const READS = ['/api/studio', '/api/studio/brain', '/api/studio/settings', '/api/studio/setup-rows', '/api/studio/connectors', '/api/studio/card-rules',
   '/api/studio/helpers', '/api/studio/throttle', '/api/studio/usage', '/api/studio/spend', '/api/studio/status', '/api/studio/tracks', '/api/studio/timers',
   '/api/studio/routines', '/api/studio/running', '/api/studio/runs', '/api/studio/skills', '/api/studio/ntfy', '/api/studio/tray', '/api/studio/first-run',
-  '/api/studio/digest', '/api/studio/launch', '/api/studio/work']
+  '/api/studio/digest', '/api/studio/launch', '/api/studio/work', '/api/studio/flow?window=now', '/api/studio/flow?window=24h', '/api/studio/flow?window=7d']
 
 /** The shim: the page's fetch answers a recorded /api GET, and refuses anything else the way a missing engine would. */
 export const shim = (answers) => `<script>(() => {
