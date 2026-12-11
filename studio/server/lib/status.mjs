@@ -52,7 +52,7 @@ export function runReader(file, { project = '', doneWhen = '', timeout = READER_
     execFile(runner, [file, '--project', project, '--done-when', doneWhen], { timeout, maxBuffer: MAX_OUT, cwd: path.dirname(path.dirname(file)) }, (err, stdout) => {
       const out = String(stdout || '').trim()
       // A reader that did not exit 0 did not finish its read: what it printed on the way out is not
-      // measured progress, whatever it says (the check of 1 Dec 2026: percent 100 from an exiting-1 reader).
+      // measured progress, whatever it says (a reader that exits 1 may still print percent 100).
       if (err) return resolve({ ok: false, why: err.code === 'ENOENT' ? 'its reader file could not be run' : `its reader stopped: ${String(err.message || err).slice(0, 160)}` })
       let data = null
       try { data = JSON.parse(out) } catch { return resolve({ ok: false, why: 'its reader printed no JSON the page can read' }) }

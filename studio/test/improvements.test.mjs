@@ -256,7 +256,7 @@ test('Details opens a record in place and says so; a click on its face opens it,
   assert.equal(t.panel.hidden, true)
 })
 
-// ── small fixes never wait on the owner (8 Dec 2026) ───────────────────────────────────────────
+// ── small fixes never wait on the owner ───────────────────────────────────────────
 
 const SMALL = { id: 'IMP-7', title: '[yard] Improve: gate script ignores empty files', path: 'crew/gate.py', evidence: 'ran it', fix: 'Skip them', who: 'Audit', status: 'new', job: '', added: 5, project: 'Workshop' }
 const INDUSTRY = { id: 'IMP-8', title: 'MCP servers now cache tool lists', path: '', evidence: 'https://example.com/mcp', fix: 'Adopt it', who: 'Scout', status: 'new', job: '', added: 6 }

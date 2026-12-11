@@ -119,7 +119,7 @@ def done_at(job):
         return None
 
 
-# What a job's title says beyond its goal: a fix round, a check, a track's step or round (24 Nov 2026).
+# What a job's title says beyond its goal: a fix round, a check, a track's step or round.
 GOAL_NOISE = re.compile(r'^(?:fix \d+ of |check [a-z]+-\d+(?: \([^)]*\))?: |review [a-z]+-\d+: )|\s*·.*$|\s*\(round \d+\)$', re.I)
 
 

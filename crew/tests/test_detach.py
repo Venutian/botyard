@@ -1,4 +1,4 @@
-"""A job started detached from a run survives the end of the run's scope (NGE-4131). The scope is made and ended the way the
+"""A job started detached from a run survives the end of the run's scope. The scope is made and ended the way the
 engine does it (boundary.mjs): systemd-run --user --scope --unit=botyard-run-X.scope, then systemctl --user stop."""
 import importlib.util
 import os
@@ -60,7 +60,7 @@ class Command(unittest.TestCase):
         self.assertIsNone(detach.scope_command(['x'], cgroup_file=cg(f'0::/{RUN}\n'), env={}, which=lambda n: None))
 
     def test_no_systemd_run_where_the_sandbox_shuts_the_bus(self):
-        # 9 Dec 2026: inside a run's sandbox systemd-run failed "Failed to connect to bus" and the job never ran at all.
+        # Inside a run's sandbox systemd-run failed "Failed to connect to bus" and the job never ran at all.
         w = lambda n: '/usr/bin/' + n
         self.assertIsNone(detach.scope_command(['x'], cgroup_file=cg(f'0::/{RUN}\n'), env=BUS, which=w, exists=lambda p: False))
         self.assertIsNone(detach.scope_command(['x'], cgroup_file=cg(f'0::/{RUN}\n'), env={}, which=w, exists=lambda p: True))

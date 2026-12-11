@@ -247,7 +247,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
   const options = engine.fetcher ? { fetcher: engine.fetcher } : undefined
 
   // The office-wide thread scan walks every transcript on this PC, and here that is hundreds of
-  // files: over 18 seconds on 10 November. The phone's first screen only needs the dozen sessions
+  // files: many seconds. The phone's first screen only needs the dozen sessions
   // that are running, so the door keeps the last answer and refreshes it behind the request. No
   // /v1/ answer ever waits for the scan.
   const scans = { at: 0, list: null, running: null }

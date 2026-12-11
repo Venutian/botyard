@@ -15,7 +15,7 @@ import { RADIUS, SHAPE, brainDust, fieldLayout } from './brain-layout.js'
  * the dark, and the ground, the grey and the dust are the page's own tokens, read from the stage it stands in.
  *
  * Its budget. While it is open and nothing is being read it turns slowly, its neurons breathe and signals run
- * along the fibres (the owner's choice, 18 Nov 2026), at half the screen's frames; a hand on it gets every
+ * along the fibres (the owner's choice), at half the screen's frames; a hand on it gets every
  * frame. Hidden, in a background tab, with reduced motion asked for, or while a note is open beside it, it
  * draws one frame when something changes and nothing otherwise.
  */

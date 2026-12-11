@@ -1,8 +1,8 @@
 /**
  * Jobs a run starts to outlive it (detached.mjs). A request is read with care, the job is started in the run's own
  * sandbox in a scope of its own with a time cap, and in a real sandboxed run a job handed over with botyard-detach
- * finishes after the run has ended, where one started with setsid inside the run does not (9 Dec 2026: every wait the
- * builders had registered was for such a job, and each job sat six hours until a scan found its wait dead).
+ * finishes after the run has ended, where one started with setsid inside the run does not (a wait registered for such a
+ * job is dead, and the job sits until a scan finds that out).
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -85,9 +85,9 @@ test('the keeper answers each request once: started, or refused with the reason;
 })
 
 test('the leftover sweep, reading real processes from /proc, spares a detached job and stops a plain leftover', async () => {
-  // 9 Dec 2026: the test below fed the sweep processes with the mark already set, and passed, while the real /proc
-  // read (lib/heavy.mjs readProcess) dropped every variable but its tags: four detached sims were stopped ten minutes
-  // after their runs ended. Here both processes are real, and the sweep reads them as it does in the yard.
+  // A test that feeds the sweep processes with the mark already set can pass while the real /proc
+  // read (lib/heavy.mjs readProcess) drops every variable but its tags, and detached jobs are stopped soon
+  // after their runs end. Here both processes are real, and the sweep reads them as it does in the yard.
   if (process.platform !== 'linux') return
   const NOW = Date.now()
   const store = openStore(':memory:')
@@ -110,7 +110,7 @@ test('the leftover sweep, reading real processes from /proc, spares a detached j
 
 test('a process in a real detached scope is never stopped by the sweep, even with its environment mark gone', async (t) => {
   // The scope is the mark a job cannot drop: `env -i`, a tool that cleans its environment, or a reader that keeps only
-  // some variables (9 Dec 2026) all lose BOTYARD_DETACHED, but systemd keeps the process in its scope.
+  // some variables all lose BOTYARD_DETACHED, but systemd keeps the process in its scope.
   if (!canBound().ok) return t.skip('no systemd user manager here')
   const NOW = Date.now()
   const store = openStore(':memory:')

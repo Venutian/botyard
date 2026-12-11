@@ -546,7 +546,7 @@ test('a fix round whose commit is in another project\'s repository is worked the
   gitB('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'the crew fix')
   const built = gitB('rev-parse', 'HEAD')
   s.store.put('projects', { id: 'p-crew', companyId: COMPANY, name: 'Crew', primaryWorkspace: { cwd: repoB } }, { position: 1 })
-  // Filed under the game it serves, its commit in the crew's repository (9 Dec 2026: 28 such starts refused in a week).
+  // Filed under the game it serves, its commit in the crew's repository (such starts were once refused).
   const fix = createJob(s.store, COMPANY, { title: 'Fix 2 of the crew fix', projectId: 'p-game', assigneeAgentId: 'bot-builder', baseRef: built })
   const ws = await workspaceFor(s.store, fix)
   assert.ok(ws.cwd.startsWith(repoB), `worked in the repository that has the commit: ${ws.cwd}`)
@@ -557,7 +557,7 @@ test('a fix round whose commit is in another project\'s repository is worked the
 })
 
 test('a job that names another of its project\'s folders is never run in a worktree it still holds in the first', async () => {
-  // 10 Dec 2026: a landing was moved to its own repository while a run was queued on it, which keeps the old worktree;
+  // A landing was moved to its own repository while a run was queued on it, which keeps the old worktree;
   // every later run woke in the old repository, where the sandbox refused its writes.
   const s = studio()
   const repoB = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-')), 'crew')

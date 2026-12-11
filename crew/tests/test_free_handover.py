@@ -29,7 +29,7 @@ def tool(session='ses_1'):
 
 
 def step(size, session='ses_1'):
-    """A step_finish as OpenCode writes it (shape read from opencode.db, 24 Nov 2026)."""
+    """A step_finish as OpenCode writes it (shape read from opencode.db)."""
     return {'type': 'step_finish', 'sessionID': session,
             'part': {'type': 'step-finish', 'reason': 'tool-calls',
                      'tokens': {'total': size, 'input': 1000, 'output': 50, 'reasoning': 20,

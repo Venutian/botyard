@@ -25,8 +25,7 @@ export function engineBase(env = process.env) {
 function companyFromEnv(env = process.env) {
   return env.BOTYARD_ID || ''
 }
-// The engine's plain job list stops at 500, sorted by priority, so low-priority and older jobs fell off it
-// (the research bot's, on 11 November, and about a hundred others). Every full read asks for all of them.
+// The engine's plain job list stops at 500, sorted by priority, so low-priority and older jobs fall off it. Every full read asks for all of them.
 export const ALL_JOBS = 'limit=100000'
 const TIME_LIMIT_MS = 10_000
 
@@ -55,7 +54,7 @@ const FAILED_RUNS = new Set(['failed', 'timed_out'])
 const SHOWN_RUNS = 50
 const MAX_ANSWERS = 20
 const REPORT_MS = 24 * 60 * 60 * 1000
-// The engine's attention feed took about a second on 10 November, and it is the slowest part of the
+// The engine's attention feed takes about a second, and it is the slowest part of the
 // phone's first screen. The door keeps the last answer, so a refresh never waits longer than this.
 const ATTENTION_TTL_MS = 20_000
 const ATTENTION_WAIT_MS = 800

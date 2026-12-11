@@ -1,4 +1,4 @@
-"""23 Nov 2026: a scout was paced as a scout only because it took the light free models, so moving it to strong models
+"""A scout was paced as a scout only because it took the light free models, so moving it to strong models
 would have paced it as a build. The pace now follows the bot's role (pace in its file), apart from the models it takes."""
 import importlib.util
 import json

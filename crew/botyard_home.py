@@ -48,8 +48,8 @@ def places(env=None):
 
 def _made(folder, mode=None):
     """The folder, made when it is missing. A folder that cannot be made (a bot's sandbox hides it, or the home is
-    read-only there) is still named, not raised: a script that only asks where it is must not crash on it (6 Dec 2026:
-    work-order.py asked for config_dir() inside a lead bot's run and start-session.py died, so no job could start)."""
+    read-only there) is still named, not raised: a script that only asks where it is must not crash on it (a script that
+    asked for config_dir() inside a lead bot's run would die, and no job could start)."""
     try:
         os.makedirs(folder, exist_ok=True)
     except OSError:
@@ -277,7 +277,7 @@ def providers_config(env=None):
 def ensure_providers(settings):
     """Keeps a bot's own OpenCode settings in step with free-providers.json: the free providers' blocks are put in or
     brought up to date, other providers left alone. setup-bots.py wrote them once, so a
-    provider added later was unknown to every free run until it ran again (6 Dec 2026). True when the file changed."""
+    provider added later was unknown to every free run until it ran again. True when the file changed."""
     blocks = opencode_providers()
     try:
         with open(settings, encoding='utf8') as f:
@@ -300,8 +300,8 @@ def ensure_providers(settings):
 
 def opencode_env(env=None, settings=None, folder=None):
     """The environment for every OpenCode call: listing, the scout's test, a free bot's run. One place, so what the scout
-    tests is what a run gets (6 Dec 2026: the test ran without the providers' settings and every model of AxForge, Gonka and
-    Requesty "did not answer"). The keys pasted in Botyard; `settings` (a bot's own file, kept in step with the free
+    tests is what a run gets (a test run without the providers' settings finds every model of
+    a provider the tool does not know "did not answer"). The keys pasted in Botyard; `settings` (a bot's own file, kept in step with the free
     providers) or else the providers-only file; `folder` as PWD, the folder OpenCode works in."""
     out = dict(os.environ if env is None else env)
     out.update(key_env(out))
@@ -338,7 +338,7 @@ def key_env(env=None):
         if value:
             out[var] = value
             # A key some tools read under another name: Google's, which OpenCode reads as GOOGLE_GENERATIVE_AI_API_KEY and
-            # the Gemini CLI as GEMINI_API_KEY (6 Dec 2026: every Gemini test failed with "API key is missing").
+            # the Gemini CLI as GEMINI_API_KEY (otherwise every Gemini test fails with "API key is missing").
             for also in ALSO_VARS.get(name, ()):
                 if not env.get(also):
                     out[also] = value

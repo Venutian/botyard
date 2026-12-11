@@ -1,5 +1,5 @@
 """In a repository that publishes, a bot whose name its push check refuses commits under a public name, and a commit
-message the push would refuse is refused when it is written (20 Nov 2026: one such commit held back every push)."""
+message the push would refuse is refused when it is written (one such commit holds back every push)."""
 import os
 import shutil
 import subprocess

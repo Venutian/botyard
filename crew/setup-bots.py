@@ -53,8 +53,8 @@ FREE = [('opencode/deepseek-v4.1-flash-free', 'deepseek', 'strong'),
         ('opencode/longcat-2.5-free', 'longcat', 'light'),
         ('opencode/mimo-v2.6-flash-free', 'mimo', 'strong'),
         ('opencode/nemotron-3.5-super-vl-free', 'nemotron', 'strong'),
-        # NVIDIA's free tier on the owner's key: 40 requests a minute. Its own Nemotron answers at once and
-        # passed 25/25 in 88s; the other makers' models it hosts sat in a queue on 9 November, so the scout
+        # NVIDIA's free tier on one key: 40 requests a minute. Its own Nemotron answers at once and
+        # passed 25/25 in 88s; the other makers' models it hosts can sit in a queue, so the scout
         # tries them again daily.
         ('nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'nemotron', 'strong'),
         # OpenRouter's free models share 1,000 requests a day on the owner's key, so they come after.
@@ -69,7 +69,7 @@ FREE = [('opencode/deepseek-v4.1-flash-free', 'deepseek', 'strong'),
 FREE_FOUND = f'{DIR}/free-found.json'
 FREE_LIMITS = f'{DIR}/free-limits.json'
 # A provider whose "free" offer ran out into paid credits answers every run with this ("Payment Required: Your credits
-# are used up"). It is not free, however it was found, so none of its models belong on the list (review of 18 Nov 2026).
+# are used up"). It is not free, however it was found, so none of its models belong on the list.
 CREDIT_WORDS = re.compile(r'Payment Required|credits are used up|insufficient (?:credits|balance|funds)|add credits|out of credits', re.I)
 FREE_SCORES = f'{DIR}/free-scores.json'
 FREE_OUT = f'{DIR}/free-out.json'
@@ -178,9 +178,9 @@ def grade_rank(model, table=None):
     return UNGRADED
 
 
-# A model is light when its pass rate is this far under the crew's. Until 23 Nov the line was a flat 50%, but the
-# checks fail most builds whatever the model (about 29% passed then): every free model fell under it, none was strong,
-# and the scout that runs only on strong free models waited for days.
+# A model is light when its pass rate is this far under the crew's. A flat line (50%) does not work: when the
+# checks fail most builds whatever the model, every free model falls under it, none is strong,
+# and the scout that runs only on strong free models waits for days.
 WEAK_BY = 0.15
 WEAK_AFTER = 3
 
@@ -600,7 +600,7 @@ LAUNCHERS = ('claude-bot.sh', 'free-runner.py', 'agy-acp.py', 'agy-bin')
 
 def launchers():
     """A bot's settings name its launcher and its hooks' scripts in the crew's folder. install.sh links them all once;
-    a script added to the crew later (a new hook: token-trim.py, 5 Dec 2026) had no link until install.sh ran again,
+    a script added to the crew later (a new hook script) had no link until install.sh ran again,
     and a hook whose script is missing exits 2, which Claude Code reads as "block this tool". So every crew script
     without a link gets one here, each time the bots are set up."""
     folder = crew().places.crew

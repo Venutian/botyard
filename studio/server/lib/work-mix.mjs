@@ -9,7 +9,7 @@
  *   upkeep   everything else: audits of the crew, improvement findings, digests, model grading, second reads, notices,
  *            and any job in no project that names no project's job.
  *
- * The share of upkeep among the jobs opened in the last days can be held to a limit (10% in the owner's yard), and so can
+ * The share of upkeep among the jobs opened in the last days can be held to a limit (for example 10%), and so can
  * the same work opened again and again, where the yard sets those limits: the engine refuses a job past either (engine/guard.mjs, guardMix), and the
  * Status page shows the mix. The yard can add its own patterns in `<config>/work-mix.json`:
  *
@@ -20,7 +20,7 @@
  * a yard whose bots work outside projects would otherwise be stopped. The share is held only once the window has
  * `minJobs` jobs (30), so a new yard is not held back by its first few. The Status page shows the mix either way.
  *
- * (The owner, 9 Dec 2026: about 570 of 740 finished jobs in a week were the crew's own, while products stood still.)
+ * (Without a limit, most finished jobs can be the crew's own while products stand still.)
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -38,10 +38,10 @@ const REF = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/
 /** Steps that only carry another job's work: they take the kind of the job they name. */
 const CARRIES = /^\s*(Check|Fix \d+ of|Review|Rule on landing|Ruling|Unblock|Decide next step|Answer a bot|Land)\b/i
 /** Kinds that are never refused: the steps that put finished work into main, the checks of a named job, its fix rounds and
- * the rulings that finish work already built (the owner, 9 Dec 2026), and the plan that opens the projects' work. New upkeep
+ * the rulings that finish work already built, and the plan that opens the projects' work. New upkeep
  * is still held. */
 const NEVER_REFUSED = /^\s*(Rule on landing|Unblock|Land\b|Decide next step|Plan:|Ruling\b|Check\s+[A-Z][A-Z0-9]{1,9}-\d+|Fix \d+ of\b)/i
-/** A landing titled the owner's way ("Crew: the watch fix lands in main") is a landing all the same (9 Dec 2026: the lead bot's were refused). */
+/** A landing titled the owner's way ("Crew: the watch fix lands in main") is a landing all the same. */
 const LANDS = /\b(lands?|landed|landing)\s+(in|into|on)\s+main\b/i
 
 const patterns = (list) => (Array.isArray(list) ? list : []).flatMap((p) => { try { return [new RegExp(String(p), 'i')] } catch { return [] } })
@@ -78,8 +78,7 @@ export function kindOf(job, { lookup = () => null, parent = () => null, settings
     const named = ref ? lookup(ref) : null
     if (named) return kindOf(named, { lookup, parent, settings, projects }, depth + 1)
     // A job filed in a project is that project's work, whatever it hangs under: the lead's plan is a job in no project,
-    // and every build it opened under itself was read as the plan's kind, upkeep, and refused (10 Dec 2026: some forty
-    // project builds in a day, while the builders stood idle).
+    // and every build it opened under itself was read as the plan's kind, upkeep, and refused (while the builders stood idle).
     if (job?.projectId) return 'work'
     const above = job?.parentId ? parent(job.parentId) : null
     if (above) return kindOf(above, { lookup, parent, settings, projects }, depth + 1)
@@ -97,7 +96,7 @@ export const refusable = ({ title = '', priority = '' } = {}) => priority !== 'c
 /**
  * True for a new job that goes on from work already built: it names a commit or branch to start from (a fix round, a
  * landing, the next try at a failed check). It finishes work instead of opening new work, so the upkeep share does not
- * hold it back (the owner, 9 Dec 2026: finishing and landing come first), though the repeat limit still does.
+ * hold it back (finishing and landing come first), though the repeat limit still does.
  */
 export const continuesBuild = (body = {}) => Boolean(body.baseRef || body.executionWorkspaceSettings?.workspaceStrategy?.baseRef || body.startFrom)
 

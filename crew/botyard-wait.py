@@ -12,7 +12,7 @@ session when the job's done file appears. No AI while it waits.
 
 Inside a run whose keeper starts detached jobs ($BOTYARD_DETACH_DIR, crew/detach.py), a done file that no job started
 with botyard-detach names is refused (exit 2): a job started with setsid, nohup or & stays in the run and ends with
-it, so its done file never comes (9 Dec 2026: all ten waits then registered were for jobs that had died that way).
+it, so its done file never comes (waits registered for jobs that died that way never finish).
 --not-mine registers it anyway, for a file something other than this run writes.
 
 Sessions use it as `botyard-wait` (install.sh links it onto ~/.local/bin). A registration is {issueId, agentId,

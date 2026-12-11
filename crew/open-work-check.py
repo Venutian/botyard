@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Open work that is not moving, found and settled. No AI.
 
-On 24 Nov 2026 only 7 of 78 open jobs had a run going: 36 were older tries of a goal that had a newer job, and many
-more sat "in progress" or "blocked" for days with nobody on them. A job says "in progress" only while work moves.
+In a busy yard most open jobs can have no run going: many are older tries of a goal that has a newer job, and more
+sit "in progress" or "blocked" for days with nobody on them. A job says "in progress" only while work moves.
 
     python3 open-work-check.py            measure, settle what is safe, write crew/open-work.json, one line per action
     python3 open-work-check.py --dry      say what it would settle, change nothing

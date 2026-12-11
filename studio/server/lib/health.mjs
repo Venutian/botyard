@@ -238,7 +238,7 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
  */
 /**
  * Runs of the last six hours that stopped saying their tool is not installed ('OpenCode is not installed, ...'): when
- * the sandbox is on and the tool is there outside it, the sandbox hid it (2 Dec 2026: 113 free-model runs in 4.5 hours).
+ * the sandbox is on and the tool is there outside it, the sandbox hid it, and every run of that tool fails until someone sees it.
  */
 export async function missingToolRuns(file, now = Date.now()) {
   if (!file || !fs.existsSync(file)) return []
@@ -270,8 +270,8 @@ export const keysProbe = ({ states = async () => (await import('./setup.mjs')).p
 const writeScans = new Map()   // file -> { mtime, paths }: a log is read again only when it has grown
 /**
  * Places runs of the last six hours were refused a write in ("Read-only file system"): a folder a bot's work needs that
- * its sandbox does not open for writing. A lead bot's plans folder was one for days and every plan it made was lost
- * (6 Dec 2026): a run that only says so in its own log is a fault no one sees, so it is read here.
+ * its sandbox does not open for writing. A lead bot's plans folder can be one, and every plan it makes is then lost:
+ * a run that only says so in its own log is a fault no one sees, so it is read here.
  */
 export function refusedWrites(folder = runLogs(), now = Date.now(), { most = 400 } = {}) {
   const since = now - 6 * 3600_000
@@ -380,8 +380,8 @@ export async function waitingChats(file, now = Date.now(), { after = 5 * 60_000 
 
 /**
  * A word of the owner's in a chat reaches the bot: no message waits unanswered with no run on it. A chat is started
- * beside the bot's own work (engine/runner.mjs), so one that waits means something holds it that should not; on
- * 10 Dec 2026 a message to the lead bot waited behind its forty-minute plan and nothing said so.
+ * beside the bot's own work (engine/runner.mjs), so one that waits means something holds it that should not (a message to the lead bot
+ * once waited behind its long plan and nothing said so).
  */
 export const chatProbe = ({ waiting = () => waitingChats(storeFile(dataDir())) } = {}) => ({
   id: 'chat', title: 'Your chats with the bots', ms: 5000,
@@ -412,7 +412,7 @@ export async function offlineRuns(file, now = Date.now(), { within = 6 * 3600_00
 /**
  * This computer is on the internet. Bots on an AI service cannot run without it, and the engine keeps their runs
  * waiting rather than failing them (engine/reach.mjs); this row says so while it lasts and counts what it cost.
- * One night without Wi-Fi ended 236 runs and nothing on the page said why (11 Dec 2026).
+ * A night without Wi-Fi would otherwise end every run that needs the service, with nothing on the page saying why.
  */
 export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () => offlineRuns(storeFile(dataDir())), now = Date.now } = {}) => ({
   id: 'network', title: 'Internet', ms: 8000,

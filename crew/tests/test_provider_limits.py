@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """STANDARDS.md rule 22, part 1: a provider-wide cap sets the whole provider aside until the provider's own
-reset, and the run hands over to a model of another provider in the same run and session (16 November 2026:
-a research bot met OpenRouter's "free-models-per-day-high-balance", which covers every :free model on the key)."""
+reset, and the run hands over to a model of another provider in the same run and session (a research bot that meets OpenRouter's "free-models-per-day-high-balance", which covers every :free model on the key)."""
 import importlib.util
 import json
 import os

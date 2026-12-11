@@ -213,8 +213,7 @@ export function sandboxPlan(input, deps = {}) {
     if (!dir || !path.isAbsolute(dir) || tooWide(path.normalize(dir))) continue
     addR(path.normalize(dir))
     // A program on the PATH that is a link (npm puts `bin/opencode` as a link into `lib/node_modules/opencode-ai`) needs
-    // its target's package too, or inside the sandbox it is a dangling link and the tool looks not installed (2 Dec 2026:
-    // 113 free-model runs failed "OpenCode is not installed"). The system's own folders are already there.
+    // its target's package too, or inside the sandbox it is a dangling link and the tool looks not installed (runs fail "OpenCode is not installed"). The system's own folders are already there.
     if (SYSTEM_DIRS.some((d) => inside(path.normalize(dir), d))) continue
     for (const target of linkTargets(path.normalize(dir), deps)) {
       const root = packageRoot(path.dirname(target))

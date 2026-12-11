@@ -143,7 +143,7 @@ const stepOf = (state, extra = {}) => ({ state, ...extra })
 /** One check on a piece of work, as a step: running, passed, found problems, or not asked for. */
 function checkStep(check, verdicts, isLive = () => true) {
   if (!check) return stepOf('wait')
-  // Marked in progress with no run going is waiting for a bot, not being worked on (25 Nov 2026: 47 jobs read "working" with 5 runs going).
+  // Marked in progress with no run going is waiting for a bot, not being worked on (otherwise jobs read "working" with no run going).
   if (check.status === 'in_progress') return stepOf(isLive(check) ? 'now' : 'queued', { id: check.id, since: stamp(check.startedAt) || lastTouched(check) })
   if (WAITING.has(check.status)) return stepOf('queued', { id: check.id, since: stamp(check.createdAt) })
   if (check.status === 'blocked') return stepOf('failed', { id: check.id, why: 'the check is blocked' })
@@ -447,8 +447,8 @@ function pauseWhy(agent, files, now) {
 
 /** Every bot, with the job it is on or the last one it touched, and the project that puts it in. */
 /**
- * The crew in fixed places by the chain of command (the owner, 12 November 2026: "let the bots have
- * specific position with hierarchy instead of a line that changes based on who is working"). Who is
+ * The crew in fixed places by the chain of command (a bot keeps its place in the hierarchy instead of a line that
+ * changes with who is working). Who is
  * working shows on the bot, never by moving it. Read by role: the lead, the judges, the builders, the checkers; within a tier,
  * under whoever a bot reports to, then by name.
  */
@@ -623,7 +623,7 @@ function troubleList({ issues, projectNames, lines, bots, files, now }) {
 /** One sentence for the top of the screen. */
 function stateLine({ working, trouble, lines }) {
   const bad = trouble.filter((t) => t.level === 'bad').length
-  // The short title first and the code after it (the owner, 18 Nov 2026): "Lead checking Town kit LH-3".
+  // The short title first and the code after it (the owner reads it that way): "Lead checking Town kit LH-3".
   const said = (w) => {
     const checked = /^Checking ([A-Z]+-\d+)/.exec(w.stage || '')?.[1]
     const verb = checked ? 'checking' : w.stage === 'Ruling' ? 'ruling on' : 'on'

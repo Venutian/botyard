@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The free builder's move is debounced (NGE-6023). A model set aside for its limit is tried again two
+"""The free builder's move is debounced. A model set aside for its limit is tried again two
 minutes later the first time (free-limits.py's STEPS), answers the one word it is asked and wins as best
-model again, which moved him off a model that was answering and back to it two minutes later: 35 "moved
-from" lines in one night, mostly pairs two minutes apart (19:30 to 19:32, 21:30 to 21:32), each one
+model again, which moved him off a model that was answering and back to it two minutes later: "moved
+from" lines pile up all night in pairs two minutes apart, each one
 re-running setup() and rewriting his settings through the engine. So he is never moved onto a model that is
 set aside or whose provider is resting, and not back to one he left less than MOVE_BACK ago, unless the
 model he is on has stopped answering."""

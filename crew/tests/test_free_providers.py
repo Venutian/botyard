@@ -1,5 +1,5 @@
 """The free providers file decides each provider's key variable, which of its models are free, and the OpenCode block of one
-OpenCode does not know (21 Nov 2026)."""
+OpenCode does not know."""
 import importlib.util
 import json
 import os

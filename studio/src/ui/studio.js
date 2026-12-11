@@ -250,8 +250,8 @@ const ICONS = {
 }
 
 /**
- * The answers a question form holds: the options picked, and what the owner typed in Other (the owner,
- * 12 November 2026: "add other box option in the answers incase i want to give another answer"). A
+ * The answers a question form holds: the options picked, and what the owner typed in Other
+ * (so the owner can give another answer). A
  * typed answer to a one-choice question replaces the choice. Null when a required question has neither.
  */
 export function answersFrom(form, items) {
@@ -3046,7 +3046,7 @@ setView(view) {
       this._chatCards = new Map((chat.cards || []).map((c) => [c.id, c]))
       // Messages and the cards a bot put between them, in the order they happened.
       // A question still waiting stays pinned at the top until it is answered, so no later message buries
-      // it (the owner, 12 November 2026); where it was asked, the conversation keeps a line pointing up.
+      // it; where it was asked, the conversation keeps a line pointing up.
       const waiting = (chat.cards || []).filter((c) => c.state === 'pending')
       const parts = [
         ...chat.messages.map((m) => ({ at: Date.parse(m.at), html: `<div class="msg ${m.mine ? 'mine' : ''}"><span class="from">${esc(m.mine ? 'You' : m.from)} <time>${clock(m.at)}</time></span>${pictureStrip(m.pictures)}${m.text ? `<div class="said">${markdown(m.text, { jobs: true })}</div>` : ''}</div>` })),

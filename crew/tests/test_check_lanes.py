@@ -320,7 +320,7 @@ class Routing(Lanes):
         self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
 
     def test_a_job_that_is_not_a_check_is_left_alone(self):
-        self.jobs['a-checker'] = [self.job(title='Audit: repo, 18 Nov')]
+        self.jobs['a-checker'] = [self.job(title='Audit: repo, 4 May')]
         self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
 
     def test_a_free_only_check_never_leaves_free_models(self):
@@ -328,7 +328,7 @@ class Routing(Lanes):
         self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
 
     def test_a_check_whose_run_failed_moves_at_once_though_it_is_in_progress(self):
-        # 9 Dec 2026: four checks sat in progress, woken again and again on free models that failed, never routed.
+        # Checks sat in progress, woken again and again on free models that failed, never routed.
         self.rested = {}     # a free model "answers", but its run failed: the check has had its wait
         import datetime
         fresh = datetime.datetime.fromtimestamp(1795000000 - 10, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')   # ten seconds before `now`
@@ -356,7 +356,7 @@ class Routing(Lanes):
             fb.waiting_jobs = saved
 
     def test_a_check_whose_run_ended_long_ago_with_no_verdict_and_no_wait_moves(self):
-        # 10 Dec 2026: a check ran 28 times on free models, each run "succeeded", none closed it.
+        # A check ran many times on free models, each run "succeeded", none closed it.
         self.rested = {}
         self.jobs['a-checker'] = [{**self.job(), 'status': 'in_progress'}]
         self.runs['j1'] = [{'status': 'succeeded', 'createdAt': '2026-11-18T09:00:00Z', 'finishedAt': '2026-11-18T09:05:00Z'}]
@@ -372,7 +372,7 @@ class Routing(Lanes):
         self.assertTrue(fb.is_check('Status page shows its goal · Check'))
         self.assertTrue(fb.is_check('Release steps done · Check (round 2)'))
         self.assertFalse(fb.is_check('Status page shows its goal · Build'))
-        self.assertFalse(fb.is_check('Audit: repo, 18 Nov'))
+        self.assertFalse(fb.is_check('Audit: repo, 4 May'))
         self.jobs['a-checker'] = [self.job(title='Status page shows its goal · Check')]
         self.assertEqual(len(fb.route_checks(self.call, now=1795000000)), 1)
 

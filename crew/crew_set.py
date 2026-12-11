@@ -49,7 +49,7 @@ DENY_REVIEW = DENY_ALWAYS + ',Edit,Write,NotebookEdit,Bash(git commit:*)'
 # Every Antigravity model the plan offers, in the order a bot falls back on them after its own: all
 # of them are used up before a bot moves to Claude. Gemini has one allowance, and the Claude and GPT
 # models share another; agy-acp.py skips a model that is used up or gone (Opus 4.6, Sonnet 4.6 and
-# GPT-OSS retire on 2026-11-18).
+# GPT-OSS are being retired by their providers).
 ANTIGRAVITY = ['gemini-3.8-flash-high', 'claude-opus-4-6-thinking', 'claude-sonnet-4-6', 'gemini-3.8-flash-medium',
                'gemini-3.8-flash-low', 'gpt-oss-120b-medium']
 # A Codex bot with no "fallbacks" of its own, by the Codex model it runs on.

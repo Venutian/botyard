@@ -1,4 +1,4 @@
-"""Every free run asks the studio's pace gate before its first model call (19 Nov 2026: free allowances drained overnight)."""
+"""Every free run asks the studio's pace gate before its first model call (so free allowances are not drained overnight)."""
 import importlib.util
 import os
 import tempfile

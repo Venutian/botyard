@@ -249,9 +249,9 @@ export function runRow(run, names, jobs) {
 // ── the Bots section ───────────────────────────────────────────────────────────────
 
 /** The crew at a glance: each bot's engine and why, its state, its spend today and this week, its waste. */
-// A bot's skills take the engine seconds to list (2.4 s each on 12 November 2026, more as skills were added),
+// A bot's skills take the engine seconds to list (a couple of seconds each, more as skills are added),
 // and change only when setup-bots.py runs: they are kept ten minutes. Reading the whole crew's at once
-// stalled the engine for every other request (13 s pages), so each bot's are read when its page asks.
+// stalls the engine for every other request, so each bot's are read when its page asks.
 const SKILLS_TTL_MS = 10 * 60_000
 const skillsSoon = (botId, options) => cached(`skills:${botId}`, SKILLS_TTL_MS, options, () => orElse(call(`/agents/${botId}/skills`, options), null))
 

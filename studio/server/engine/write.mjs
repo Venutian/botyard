@@ -212,8 +212,8 @@ export function patchJob(store, id, body = {}, { now = Date.now(), actor } = {})
   const reopened = ['todo'].includes(next.status) && ['done', 'cancelled', 'blocked', 'backlog'].includes(job.status)
   if (next.assigneeAgentId && (given || reopened) && ['todo', 'in_progress'].includes(next.status)) wake(store, next.assigneeAgentId, { issueId: job.id, source: 'assignment', reason: 'issue_assigned' }, { now, actor })
   // A job that was waiting on this one may go on. A cancelled job will never be done, so whoever waited on it goes on
-  // too, told that it was cancelled: left as it was, the waiting job waited for ever (9 Dec 2026: a landing waited five
-  // hours on a job a ruling had closed as already in main).
+  // too, told that it was cancelled: left as it was, the waiting job waited for ever (a landing could wait
+  // on a job a ruling had closed as already in main).
   const closed = (status) => status === 'done' || status === 'cancelled'
   if (closed(next.status) && !closed(job.status)) {
     for (const waiting of store.objects("SELECT raw FROM jobs WHERE status IN ('blocked', 'todo', 'in_progress')")) {

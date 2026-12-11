@@ -4,9 +4,8 @@
     commit-line.py < report       exit 0 when the line is sound or there is none, 1 with the reason on stderr
 
 The review script lands the commit a build names on its COMMIT line, and nothing else. A line that names no real
-commit gets no check and no landing, and the job stays "done, not in main" (21 Nov 2026: of one builder's 40 such
-jobs, one report gave `$(git rev-parse HEAD)` as written, one a full hash whose last 33 characters were made up,
-three a short hash; another bot's report gave 41 characters). So a done report's COMMIT line, when it names a hash, must name the full
+commit gets no check and no landing, and the job stays "done, not in main" (reports have given
+`$(git rev-parse HEAD)` as written, a full hash with made-up characters, a short hash, or 41 characters). So a done report's COMMIT line, when it names a hash, must name the full
 40-character hash of a commit in one of the projects' repos; and when it names a branch of that repo, the commit
 must be that branch's tip, or the commits after it never land. A line with no hash ("COMMIT: none") is left to the
 review script, which says the report has no commit.

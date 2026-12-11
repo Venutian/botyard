@@ -137,7 +137,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
   let root = rootOfJob(store, job)
   // A job that names one of its project's folders is worked there: a worktree it still holds in another repository
   // (it was moved while a run was queued on it, which keeps the old one) is left behind, never run in again.
-  // (10 Dec 2026: a landing moved to its own repository was woken in the old repository's worktree.)
+  // (A landing moved to its own repository must not be woken in the old repository's worktree.)
   if (known && job.projectWorkspaceId && root && fs.existsSync(root)) {
     const under = (place, top) => path.resolve(place) === path.resolve(top) || path.resolve(place).startsWith(`${path.resolve(top)}${path.sep}`)
     if (!under(known.cwd, root)) known = null
@@ -165,7 +165,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
       if (!(await has(root)) && namesOwn) missedStart = job.startFrom
       else if (!(await has(root))) {
         // The commit may be in another of the studio's repositories: work for one repository filed under a project that
-        // serves another (9 Dec 2026: 28 fix rounds in a week could never start that way). A commit names its repository;
+        // serves another (fix rounds for it could never start otherwise). A commit names its repository;
         // when exactly one other project repository has it, the job is worked there.
         const others = []
         for (const repo of projectRepos(store)) if (repo !== path.resolve(root) && await has(repo)) others.push(repo)
@@ -237,8 +237,8 @@ export const mayNotOf = (agent) => (Array.isArray(agent?.adapterConfig?.mayNot) 
 /**
  * The git config a run's git reads as its global one: a copy, in the run's own scratch folder, of the bots' shared
  * sandbox gitconfig (GIT_CONFIG_GLOBAL). A bot's own `git config --global` changes only its copy and goes with the run.
- * On 19 Nov 2026 a free bot ran `git config --global user.email t@users.noreply.github.com` before a test and every
- * bot's commits were credited to the GitHub account `t` until 22 Nov. With no file there, the variable is left as given.
+ * A bot that ran `git config --global user.email someone@users.noreply.github.com` before a test would otherwise
+ * credit every bot's commits to that stranger's GitHub account. With no file there, the variable is left as given.
  */
 export function runGitConfig(scratch, shared) {
   if (!shared || !fs.existsSync(shared) || !fs.statSync(shared).isFile()) return shared
@@ -338,7 +338,7 @@ const NOT_A_CHAT = 'job_id NOT IN (SELECT id FROM jobs WHERE conversation_agent_
 const liveCount = (store, where, ...params) => store.row(`SELECT COUNT(*) AS n FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params).n
 
 /** Why this wake cannot start now, or '' when it can. `skip` means it never will. */
-/** How many runs in a row may end well and leave nothing before the job is stopped (18 Nov: 20 such runs on one job). */
+/** How many runs in a row may end well and leave nothing before the job is stopped (a job can otherwise be woken again and again for nothing). */
 export const MOST_EMPTY_RUNS = 4
 
 /**
@@ -370,7 +370,7 @@ function hold(store, wake, agent, job, ctx = {}) {
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
   if (liveCount(store, 'job_id = ?', job.id)) return { wait: 'A run is already going on this job' }
   // The owner's chat with a bot is not held by the bot's own work, and does not take its room: a word to the lead
-  // waited behind its forty-minute plan (10 Dec 2026). One chat run at a time is the rule above (one run a job).
+  // waited behind its long plan. One chat run at a time is the rule above (one run a job).
   if (!job.conversationAgentId && liveCount(store, `agent_id = ? AND ${NOT_A_CHAT}`, agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
   // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
   const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
@@ -387,7 +387,7 @@ function hold(store, wake, agent, job, ctx = {}) {
  * The yard's own folder in a project repository (names.mjs YARD_FOLDER: the worktrees of its jobs) is never part of the project:
  * unless the repository already ignores it, it is named in the repository's own `info/exclude`, which no commit carries.
  * A bot's `git add -A` in the main folder otherwise commits every worktree as a link to nowhere, and a clone of that
- * (GitHub's CI among them) cannot be checked out: 37 such links stood in one site's main (10 Dec 2026).
+ * (GitHub's CI among them) cannot be checked out.
  */
 export async function keepOutOfTheRepo(root, io = realIo) {
   try {
@@ -727,7 +727,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     ;(report.quiet ||= []).push(quiet.id)
   }
   // The owner's conversation with a bot goes first: a message from the owner is not left behind the bot's queued
-  // jobs (18 Nov: a question waited eleven minutes behind four crew jobs). Then the job's priority, then oldest
+  // jobs (a question must not wait behind queued crew jobs). Then the job's priority, then oldest
   // first (startOrder): when runs are short, a critical job is not left behind forty medium ones asked for earlier.
   const most = maxRunsOf(settings)
   let net = null

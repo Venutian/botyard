@@ -11,7 +11,7 @@ the run goes on. One that does not is set aside for an hour, and OpenCode is sta
 another family does not answer either, the connection is down, and the run waits instead.
 
 Free limits are counted per model, so the free builder's runs at once each take a different model, of another family
-where one answers: two jobs on one model ran DeepSeek out in half an hour on 10 November. Each run
+where one answers: two jobs on one model can run a model out of its limit in half an hour. Each run
 claims its model in free-busy.json, which every other run reads before it picks.
 
 A model can also go round in circles: the same command with the same arguments, again and again, with
@@ -90,7 +90,7 @@ CONTINUE = ('The free model you were running on ran out partway through this tas
             'model in the same session. Carry on from exactly where you stopped: check what is already done in '
             'the worktree (git status, the last files you changed) instead of starting over.')
 # A run that ends without one tool call did none of its work: every job is read, done and closed through tools. On
-# 22 Nov four runs of one scout on one free model wrote only "grant me read access" (the files were readable): the
+# Runs of one scout on one free model once wrote only "grant me read access" (the files were readable): the
 # resumed session kept repeating an old refusal. Such a model is set aside for NO_TOOLS_FOR and the job starts again
 # once on another model in a new session, so nothing the old session believed comes with it.
 NO_TOOLS_FOR = 86400
@@ -178,9 +178,9 @@ def load(name, file):
 
 
 # What a provider says when a model will never serve this PC: blocked in the owner's region, or gone from
-# the offer. On 11 and 12 November runs kept switching to inkling-2-small (403, not in this region) and
-# flint-v1.0 (no longer offered) because a model that failed was only set aside for an hour; each switch
-# sent the whole session, 300,000 tokens and more, to a model that could only refuse it.
+# the offer. Runs kept switching to such models (403, not in this region; no longer offered) while a failed model was
+# only set aside for an hour; each switch sent the whole session, hundreds of thousands of tokens, to a model that could
+# only refuse it.
 GONE = ('not available in your region', 'model is unavailable', 'model not found', 'unknown model',
         'no endpoints found', 'not a valid model', 'model does not exist')
 GONE_FOR = 30 * 86400
@@ -194,8 +194,7 @@ BUSY_WORDS = ('too many requests', '429', 'rate limit', 'overloaded')
 CONTEXT = ('context length', 'context window', 'context limit', 'maximum context length', 'prompt is too long', 'token count exceeds', 'exceeds the context', 'too many tokens')
 
 # A session that grows past CONTEXT_HANDOVER tokens hands over to a fresh one at the end of a step, before the model's
-# window fills (week to 24 Nov: 98 free runs died on "exceeds the model maximum context length of 262144", 49M
-# tokens spent for nothing). The size is OpenCode's own count of the last step (part.tokens.total), which is the whole
+# window fills (runs die on "exceeds the model maximum context length", and every token spent on them is lost). The size is OpenCode's own count of the last step (part.tokens.total), which is the whole
 # context sent. CONTEXT_HANDOVER_FOR moves the point for a free model whose window is known to be smaller than 262144.
 CONTEXT_HANDOVER = 200000
 CONTEXT_HANDOVER_FOR = {}
@@ -246,8 +245,8 @@ def said(model, got):
 
 
 # What OpenCode logs when a provider refuses for its allowance. OpenCode then retries for minutes and prints nothing,
-# so the ask is ended as soon as one of these is logged (23 Nov 2026: a new yard's first hello waited half an hour on
-# "Free usage limit reached" while every free model was asked in turn, 30 seconds each).
+# so the ask is ended as soon as one of these is logged (otherwise a new yard's first hello waits half an hour on
+# "Free usage limit reached" while every free model is asked in turn).
 REFUSED_NOW = ('free usage limit', 'usage limit reached', 'insufficient balance', 'quota exceeded', 'rate limit exceeded')
 
 
@@ -386,7 +385,7 @@ def alive(pid):
 
 def context_size(event):
     """The session's context size in tokens at the end of a step: OpenCode's step_finish carries part.tokens with
-    total, input, output, reasoning and cache.read / cache.write (read from opencode.db, 24 Nov 2026). Each step sends
+    total, input, output, reasoning and cache.read / cache.write (read from opencode.db). Each step sends
     the whole session, so the last step's count is the size; steps are never added up. None for any other event."""
     if not isinstance(event, dict) or event.get('type') != 'step_finish':
         return None
@@ -475,7 +474,7 @@ def post_comment(text):
 
 def stop_child(child, wait=30):
     """Waits for a stopped OpenCode to exit, and kills it if it has not after `wait` seconds: a slow exit crashed the
-    whole run with TimeoutExpired (18 Nov, four scout runs failed that way)."""
+    whole run with TimeoutExpired."""
     try:
         child.wait(timeout=wait)
     except subprocess.TimeoutExpired:
@@ -621,7 +620,7 @@ def claim(model):
 
 
 # A checker runs here too, with BOTYARD_CHECKER set: she must not judge a build on the family that made
-# it, so that family is avoided at every pick, the way fallback.py chose for her before (11 November).
+# it, so that family is avoided at every pick, the way fallback.py chose for her before.
 NEVER = set()
 
 
@@ -736,7 +735,7 @@ def pick(bots, avoid_family=None):
                 return choice[0]
     strong = [(m, f) for m, f, t in rows if t == 'strong']
     # NVIDIA's requests a minute are shared by every model on the key, so a second run there takes from
-    # the first: on 11 November the free builder and the checker on two NVIDIA models got "Too Many Requests" all night.
+    # the first: a builder and a checker on two NVIDIA models can get "Too Many Requests" all night.
     pools = {m.split('/')[0] for m in used if m.startswith('nvidia/')}
     for choice in ([m for m, f in strong if m not in used and f not in families and m.split('/')[0] not in pools],
                    [m for m, f in strong if m not in used and f not in families], [m for m, f in strong if m not in used],
@@ -781,8 +780,8 @@ def with_model(args, model, session):
 
 def say_model(model, out=None):
     """One line on the run's own output naming the model this start runs on: the engine books the run on the model
-    that actually ran (every one, after a switch), not on the bot's set model (23 Nov 2026: a run on flint was booked
-    on the set model, so the pass rates went to the wrong model)."""
+    that actually ran (every one, after a switch), not on the bot's set model (a run booked on the set model sends
+    the pass rates to the wrong model)."""
     if not model:
         return
     out = out or sys.stdout
@@ -819,7 +818,7 @@ def with_connectors(env, folder=None):
         with open(own) as f:
             config = json.load(f)
         # One merged file per bot, whatever it is started from: a run started with the merged file already in
-        # OPENCODE_CONFIG stacked ".with-connectors" on each start (19 Nov: eight files, six suffixes deep).
+        # OPENCODE_CONFIG stacked ".with-connectors" on each start (files piled up, with a suffix added on every start).
         base = re.sub(r'(\.with-connectors)+\.opencode\.json$', '.opencode.json', os.path.basename(own))
         merged = os.path.join(folder, base.replace('.opencode.json', '.with-connectors.opencode.json'))
         text = json.dumps({**config, 'mcp': {**(config.get('mcp') or {}), **mcp}}, indent=1)
@@ -926,7 +925,7 @@ def main():
     prompt = sys.stdin.read() if not sys.stdin.isatty() else ''
     scratch = os.environ.get('TMPDIR') or ''
     if prompt and 'botyard-run-' in scratch:
-        # 19 Nov: runs wrote /tmp/report.md, outside every folder they may use, and ended on the refusal.
+        # Runs that wrote /tmp/report.md, outside every folder they may use, ended on the refusal.
         prompt += (f"\n\nScratch files go in {scratch} (also in $TMPDIR), never in /tmp itself. Folders outside your job's "
                    "folders are closed to you: a refused path is closed, so do not try it again; use this folder instead.")
     model = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ('--model', '-m')), None)
@@ -1120,8 +1119,8 @@ def main():
             loops = Loops()
             continue
         # A 429 rests the provider for REST_FOR and the run goes on at once, same session, on another provider's model
-        # that answers (18 Nov: runs waited 20, 60 and 180 seconds on a provider that kept saying "usage limit
-        # reached", 57 times in 6 hours). Only when no other provider answers is it waited out below.
+        # that answers (otherwise runs wait again and again on a provider that keeps saying "usage limit
+        # reached"). Only when no other provider answers is it waited out below.
         low = (failed or '').lower()
         if (code and failed and any(w in low for w in BUSY_WORDS + ('usage limit',))
                 and not provider_wide(failed, model) and not any(w in low for w in guards.NOT_TRANSIENT)):
@@ -1151,7 +1150,7 @@ def main():
             loops = Loops()
             continue
         # OpenCode itself crashed (the Bun runtime, a signal): it exits non-zero with no provider error. Ending the run
-        # here restarted the whole job and lost its tokens (week to 30 Nov: 8.0M wasted on 3 Fred runs). Once per run it
+        # here restarted the whole job and lost its tokens (millions of tokens wasted). Once per run it
         # goes on in the same session on the next model; a second crash fails the run as before.
         if code and not failed and not ran_out and session and not crashed:
             crashed = True

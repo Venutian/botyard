@@ -115,6 +115,6 @@ test('the lead is told what a care level means for him', () => {
   assert.match(goalNote('Site', { goal: 'g', care: 'keep' }), /CARE: keep\. It is done/)
 })
 
-test('the studio notes carry the script mark, so they never count as the owner speaking (NGE-6698)', () => {
+test('the studio notes carry the script mark, so they never count as the owner speaking', () => {
   assert.match(asScript(careNote('Site', 'watch')), /^Site is now at care level watch[\s\S]*<!-- botyard-script: /)
 })

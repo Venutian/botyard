@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """What each free model's limit looks like, learned from watching it. No AI of its own.
 
-Free offers publish almost nothing: a model just stops answering, and until 11 November it was then set
+Free offers publish almost nothing: a model just stops answering, and it used to be set
 aside for a flat hour, whether its limit was a minute's rate (NVIDIA) or a day's count. Nobody could say
-when a model would stop or when it would be back, so the owner woke to a night where the free builder mostly waited.
+when a model would stop or when it would be back, so the free builder could wait most of a night.
 
 So every model's life is kept here as rounds. A round starts when the model answers, counts the work it
 does (tokens, minutes of runs), and ends when it stops answering; the time until it answers again is the
@@ -34,7 +34,7 @@ KEEP = 30
 # Tried again a little before the usual rest is over: waiting the whole of it could never learn a shorter one.
 EARLY = 0.7
 RUNS_KEPT = 400
-# What the providers themselves publish, read on 11 November 2026. Almost nothing: OpenCode gives no
+# What the providers themselves publish, as last read. Almost nothing: OpenCode gives no
 # numbers for its free models but one, NVIDIA's figure comes from its forum and not its docs, and only
 # OpenRouter can be asked what is left (fallback.py does). First match on the model's name wins.
 PUBLISHED = (('opencode/longcat', '100 requests a day, which one long build can use up'),
