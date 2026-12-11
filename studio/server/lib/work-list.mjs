@@ -61,7 +61,9 @@ export function workView(lines, { tab = 'running', project = '', bot = '', found
   const mine = kept.filter((l) => at === 'all' || (l.tab === at && (at !== 'done' || inPeriod(l, span, now))))
   // Newest step first. All keeps the board's order: what is moving, then what is held up, what waits, what is done.
   const order = { running: 0, blocked: 1, next: 2, backlog: 3, done: 4, cancelled: 5 }
-  mine.sort((a, b) => (at === 'all' ? order[a.tab] - order[b.tab] : 0) || (b.at || 0) - (a.at || 0))
+  // Next is in the order the engine starts runs in (lib/line.mjs): what starts first is first; work with no run asked for follows.
+  const nth = (l) => (at === 'next' && l.queue ? l.queue.nth : Infinity)
+  mine.sort((a, b) => (at === 'all' ? order[a.tab] - order[b.tab] : 0) || (nth(a) === nth(b) ? 0 : nth(a) - nth(b)) || (b.at || 0) - (a.at || 0))
   const rows = mine.slice(0, wanted).map(({ recent, jobIds, botIds, ...line }) => {
     // What the search found, when it was not the title itself: the words round the match, from whichever job of the work had them.
     const hit = found && (jobIds || [line.id]).map((id) => found.get(id)).find((words) => words && words !== line.title)

@@ -52,7 +52,7 @@ import {
   MAX_ATTACH_BYTES, PROOF_TYPES, uploadChatPicture,
 } from './lib/engine.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot, startPreviews } from './lib/previews.mjs'
-import { artifactList, documentRevisions, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
+import { artifactList, documentRevisions, editJob, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
 import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { liveSessions as readLiveSessions } from './lib/sessions.mjs'
 import { OWN_PATH, ownPages, ownPagesRequest } from './lib/own-pages.mjs'
@@ -147,7 +147,8 @@ const playLink = (cloud) => (cloud ? (key) => `https://${cloud.play}/open/${key}
 /** The Status page as the phone draws it: the same sections as the map's (lib/status-crew.mjs). */
 async function statusForPhone({ force = false } = {}) {
   const [view, blocks] = await Promise.all([statusView({ force }), crewStatus()])
-  return statusPhone(view, blocks)
+  // With the runs waiting to start and what bots were refused, as on the map (lib/line.mjs).
+  return statusPhone(view, await (await import('./lib/line.mjs')).withYardBlocks(blocks))
 }
 
 /** A file's own bytes, as the app sends a picture: no JSON around it. */
@@ -207,6 +208,13 @@ const phoneBot = ({ instructions, revisions, ...page }) => ({
 const phoneJobMore = (page) => ({
   // What was done and where it stands, for the top of the phone's job screen (lib/job-summary.mjs).
   summary: page.summary,
+  // Its priority, and its place in the line of waiting runs in the engine's words (lib/line.mjs): null when it runs or is closed.
+  priority: page.priority || 'medium',
+  start: page.start ? {
+    state: page.start.state, head: page.start.head, why: page.start.why, rankNote: page.start.rankNote || '', bot: page.start.bot || '',
+    busy: (page.start.busy || []).map(({ jobId, ref, title }) => ({ jobId, ref, title })),
+    ahead: (page.start.ahead || []).map(({ jobId, ref, title, why }) => ({ jobId, ref, title, why })), moreAhead: page.start.moreAhead || 0,
+  } : null,
   parent: page.parent, children: page.children, blockedBy: page.blockedBy, blocks: page.blocks,
   documents: page.documents.map(({ key, title, body, trimmed, revision, by, at }) => {
     const cut = clip(body, PHONE_DOC_CHARS)
@@ -496,6 +504,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
     const proof = /^\/v1\/proof\/([^/]+)$/.exec(pathname)
     const face = /^\/v1\/faces\/([\w.-]+)$/.exec(pathname)
     const jobAction = /^\/v1\/jobs\/([^/]+)\/(stop|cancel|reopen)$/.exec(pathname)
+    const jobPriority = /^\/v1\/jobs\/([^/]+)\/priority$/.exec(pathname)
     const question = /^\/v1\/jobs\/([^/]+)\/questions\/([^/]+)\/(respond|accept|reject)$/.exec(pathname)
     const routineAction = /^\/v1\/routines\/([^/]+)\/(run|pause|resume|remove)$/.exec(pathname)
     const trip = /^\/v1\/trips\/([^/]+)$/.exec(pathname)
@@ -763,6 +772,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 201, await sendMarks(await readBody(req, MAX_LONG_BODY), options))
       }
       if (jobAction && req.method === 'POST') return send(res, 200, await JOB_ACTIONS[jobAction[2]](jobAction[1], options))
+      // A job's priority, the one thing about a job the phone changes: it decides which waiting run starts first.
+      if (jobPriority && req.method === 'POST') return send(res, 200, await editJob(jobPriority[1], { priority: String((await readBody(req)).priority || '') }, options))
       if (botAction && req.method === 'POST') return send(res, 200, await BOT_ACTIONS[botAction[2]](botAction[1], options))
       if (question && req.method === 'POST') {
         const [, jobId, questionId, verb] = question

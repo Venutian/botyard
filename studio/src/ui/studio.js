@@ -42,6 +42,8 @@ import { mountTrace, traceMethods } from './trace-view.js'
 import { readWhen } from './studio-shape.js'
 import { mountThrottle } from './throttle.js'
 import { busyWords, copyTag, jobsTitle } from './copies-view.js'
+import { prioMark } from './start-line.js'
+import './start-line-acts.js'
 
 /**
  * The yard's panels: everything over the map.
@@ -1696,7 +1698,7 @@ setView(view) {
           <button class="btn ghost" data-clear="${esc(l.id)}" data-answer="no">Keep it</button>
         </div>`
         : `<div class="row"><button class="line ${l.late ? 'late' : ''}" style="${l.bot ? botStyle(l.bot) : ''}" data-line="${esc(l.id)}" data-job="${esc(l.ref)}" data-bot="${esc(m.bots.find((b) => b.name === l.bot)?.id || '')}">
-        <span class="ref">${esc(l.ref)}</span><span class="title">${esc(l.title)}</span>
+        <span class="ref">${esc(l.ref)}</span><span class="title">${prioMark(l.priority)}${esc(l.title)}</span>
         <span class="stage ${esc(STAGE[l.pill || l.stage]?.[1] || '')}" title="${esc([DESCRIBE.status[STAGE[l.pill || l.stage]?.[0]], l.steps.map((s, i) => `${STEP_NAMES[i]}: ${s}`).join(', ')].filter(Boolean).join('. '))}">${esc(STAGE[l.pill || l.stage]?.[0] || l.stage)}</span>
         <span class="note">${esc(noteOf(l))}</span>
       </button>${CLEARABLE.has(l.stage) ? `<button class="clear" data-clear="${esc(l.id)}" title="Clear ${esc(l.ref)}: no longer needed" aria-label="Clear ${esc(l.ref)}">${CLOSE_ICON}</button>` : ''}</div>`)).join('')

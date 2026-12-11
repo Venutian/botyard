@@ -19,6 +19,7 @@ import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { readRested } from './crew.mjs'
 import { pilesOf, startOfToday } from './piles.mjs'
 import { EngineError, call, cancelJob, companyId, crewRecords, jobComments, orElse, plainTitle, refOf, stopJob, withRefs } from './engine.mjs'
+import { startLine as readStartLine, withLine } from './line.mjs'
 
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
@@ -640,7 +641,7 @@ function stateLine({ working, trouble, lines }) {
 }
 
 /** The whole view from records already in hand. Pure, so the tests can feed it a studio. */
-export function buildManager({ agents, issues, projects, live: liveGiven, files, verdicts = new Map(), repos = new Map(), requests = [], counts = null, now = Date.now() }) {
+export function buildManager({ agents, issues, projects, live: liveGiven, files, verdicts = new Map(), repos = new Map(), requests = [], counts = null, startLine = null, now = Date.now() }) {
   // With no list of live runs given, a job's own word stands; with one, "now" means a run is going.
   const live = liveGiven || []
   // A copy of a bot on another AI is that bot to every list: its jobs, its name, one card.
@@ -663,6 +664,8 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
   const working = workingNow({ issues, names, projectNames, agents, liveAgents, liveJobs, unnamed, fold, now })
   const jobs = foldKeys(issues, ['assigneeAgentId'], fold)
   const allLines = workLines({ issues: jobs, names, roles: new Map(fold.top.map((a) => [a.id, roleOf(a)])), projectNames, verdicts, mergedAt, repos, now, requests, liveJobs: liveWork })
+  // Each line's priority, and for work whose run waits to start its place in the engine's line (lib/line.mjs).
+  withLine(allLines, { issues: jobs, line: startLine })
   // The board's lines: what moved in the last day or is still open, the most pressing first, and no more than fit.
   const lines = allLines.filter((l) => l.recent).slice(0, SHOWN_LINES).map(boardLine)
   const bots = botRows({ agents: fold.top, issues: jobs, projectNames, liveAgents, working, files, fold, now })
@@ -740,15 +743,17 @@ async function repoState(project, now) {
 export async function managerWithRecords({ folder = crewFolder(), now = Date.now(), ...options } = {}) {
   const records = await crewRecords(options)
   const files = readCrewFiles(folder)
-  const [verdicts, repos, requests, counts] = await Promise.all([
+  const [verdicts, repos, requests, counts, startLine] = await Promise.all([
     readVerdicts(records.issues, options, now),
     Promise.all(records.projects.map(async (p) => [p.id, await repoState(p, now)])),
     // Requests on tracks: an engine without tracks has none.
     companyId(options).then((co) => orElse(call(`/companies/${co}/requests?limit=200`, options), [])),
     // How many jobs each pile holds: the Work sheet's tabs. An engine without counts has none, and no tabs show.
     companyId(options).then((co) => orElse(call(`/companies/${co}/job-counts?since=${encodeURIComponent(startOfToday(now))}`, options), null)),
+    // The line of waiting runs, in the engine's own words: an engine without it says nothing, and the old notes stand.
+    readStartLine(options),
   ])
-  return { manager: buildManager({ ...records, files, verdicts, repos: new Map(repos), requests, counts, now }), records }
+  return { manager: buildManager({ ...records, files, verdicts, repos: new Map(repos), requests, counts, startLine, now }), records }
 }
 
 export const managerSummary = async (options) => (await managerWithRecords(options)).manager

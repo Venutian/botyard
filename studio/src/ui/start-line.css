@@ -1,0 +1,37 @@
+/*
+ * The start order (start-line.js): a waiting job's place in line on its page, the priority control, and the
+ * priority mark on a row of a list. It stands on the system's parts (chip, seg, link, card edges); what is here
+ * is only how they sit together.
+ */
+
+/* ── the job's place in line, under its summary ──────────────────────────────────── */
+.sheet-body .start-line { display: grid; gap: var(--s-3); margin: 0 0 var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .start-line .sl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); margin: 0; }
+.sheet-body .start-line .sl-head > span:last-child { flex: 1 1 24ch; min-width: 0; color: var(--text); line-height: 1.45; }
+.sheet-body .sl-label { color: var(--muted); font-size: var(--t-small); }
+.sheet-body .sl-ahead ol { margin: var(--s-1) 0 0; padding: 0; list-style: none; counter-reset: ahead; border-top: 1px solid var(--line); }
+.sheet-body .sl-ahead li { counter-increment: ahead; display: grid; grid-template-columns: 2ch minmax(0, 1fr); align-items: baseline; gap: 0 var(--s-3); padding: var(--s-2) 0; border-bottom: 1px solid var(--line); }
+.sheet-body .sl-ahead li::before { content: counter(ahead); color: var(--dim); font-variant-numeric: tabular-nums; font-size: var(--t-small); }
+.sheet-body .sl-ahead li .link { justify-self: start; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+.sheet-body .sl-ahead li small { grid-column: 2; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.sheet-body .sl-ahead li.sl-more { display: block; color: var(--muted); font-size: var(--t-small); padding-left: calc(2ch + var(--s-3)); }
+.sheet-body .sl-ahead li.sl-more::before { content: none; }
+
+/* ── priority: one control ───────────────────────────────────────────────────────── */
+.sheet-body .sl-prio { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+.sheet-body .sl-prio small { flex: 1 1 28ch; min-width: 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.sheet-body dl .sl-prio { margin: -3px 0; }
+
+/* ── the mark on a row: only for what is not medium ──────────────────────────────── */
+.hud .prio { display: inline-block; margin-right: 2px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--r-1); color: var(--muted); font: 500 var(--t-caption)/1.5 var(--font-body); font-style: normal; white-space: nowrap; vertical-align: 1px; }
+.hud .prio.critical { border-color: var(--red); color: var(--red); font-weight: 600; }
+.hud .prio.high { color: var(--text); font-weight: 600; }
+
+@container sheet (max-width: 560px) {
+  .sheet-body .start-line { padding: var(--s-3) var(--s-4); }
+  /* Four words in one row at 375: the control takes the row, its label above and its note under. */
+  .sheet-body .sl-prio { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .sheet-body .sl-prio .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sheet-body .sl-prio .seg > button { padding: 0 var(--s-1); min-height: 40px; }
+  .sheet-body .sl-prio small { flex: none; }
+}

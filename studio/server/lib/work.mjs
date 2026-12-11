@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspace, orElse, plainTitle, refOf, timetableOf, withRefs } from './engine.mjs'
+import { forgetLine, jobStart, startLine } from './line.mjs'
 import { planOf as timePlan, wordsOf } from './timeplan.mjs'
 import { cached, cut, forgetReads, jobNames, runRow } from './crew.mjs'
 import { changeCounts } from './changes.mjs'
@@ -167,7 +168,7 @@ const attachmentOf = (path = '') => /\/attachments\/([0-9a-f-]{36})\/content/i.e
 export async function jobPage(key, { previews = previewRoot(), previewHost = '127.0.0.1', previewPort = PREVIEW_PORT, ...options } = {}) {
   const jobId = await jobIdOf(key, options)
   const id = await companyId(options)
-  const [detail, issue, children, documents, attachments, runs, cost, workspace, builds, n, all] = await Promise.all([
+  const [detail, issue, children, documents, attachments, runs, cost, workspace, builds, n, all, line] = await Promise.all([
     jobDetail(jobId, options),
     call(`/issues/${jobId}`, options),
     orElse(call(`/companies/${id}/issues?view=compact&parentId=${jobId}&limit=${SHOWN_CHILDREN}`, options), []),
@@ -179,6 +180,7 @@ export async function jobPage(key, { previews = previewRoot(), previewHost = '12
     listPreviews(jobId, { root: previews, host: previewHost, port: previewPort }).catch(() => []),
     names(id, options),
     jobNames(id, options),
+    startLine(options),
   ])
   const linked = (i) => i && { id: i.id, ref: refOf(i, n.projects), title: cut(plainTitle(withRefs(i.title || '')), 120), status: i.status, state: STATE_WORDS[i.status] || i.status }
   const parent = (issue.ancestors || [])[0]
@@ -197,6 +199,8 @@ export async function jobPage(key, { previews = previewRoot(), previewHost = '12
     summary: jobSummary({ comments: detail.comments, status: issue.status, questions: detail.questions, blockedBy }),
     projectId: issue.projectId || '',
     botId: issue.assigneeAgentId || '',
+    // Its place in the line of waiting runs, in the engine's words (lib/line.mjs); null when it runs or is closed.
+    start: jobStart(line, { id: jobId, status: issue.status, live: Boolean(detail.run?.live) }),
     parent: parent ? linked({ ...parent, projectId: issue.projectId }) : null,
     children: children.filter((c) => !n.chats.has(c.id)).map(linked),
     blockedBy,
@@ -267,6 +271,7 @@ export async function editJob(jobId, changes = {}, options) {
   if (!Object.keys(body).length) throw new EngineError(400, 'Nothing to change')
   await call(where, { ...options, method: 'PATCH', body })
   forgetReads()
+  forgetLine()   // a new priority or bot moves the job in the line of waiting runs
   return { ok: true, changed: Object.keys(body) }
 }
 

@@ -37,11 +37,11 @@ export function refusedIn(lines = []) {
   return [...found].map(([what, times]) => ({ what, times }))
 }
 
-function put(store, { agentId, runId = null, jobId = null, kind, what, times = 1 }, now) {
+function put(store, { agentId, runId = null, jobId = null, kind, what, times = 1, call = '' }, now) {
   store.put('activity', {
     id: randomUUID(), action: REFUSED, entityType: jobId ? 'issue' : 'agent', entityId: jobId || agentId,
     actorType: 'agent', actorId: agentId, agentId, runId,
-    details: { kind, what: String(what).slice(0, 200), times, ...(jobId ? { issueId: jobId } : {}) }, createdAt: iso(now),
+    details: { kind, what: String(what).slice(0, 200), times, ...(call ? { call } : {}), ...(jobId ? { issueId: jobId } : {}) }, createdAt: iso(now),
   })
 }
 
@@ -50,8 +50,10 @@ export function noteRefusedCall(store, actor, { method, path, why }, now = Date.
   try {
     if (!actor?.agent) return
     const run = actor.run ? store.object('SELECT raw FROM runs WHERE id = ?', actor.run) : null
+    // In the owner's words ("only the owner pauses a bot"); the call itself is kept beside it, without its ids.
     const shape = String(path || '').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ':id')
-    put(store, { agentId: actor.agent, runId: actor.run || null, jobId: run?.issueId || null, kind: 'call', what: `${String(why || 'Refused').replace(/^Only the owner /, '')} (${String(method).toUpperCase()} ${shape})` }, now)
+    const said = String(why || 'Only the owner does this')
+    put(store, { agentId: actor.agent, runId: actor.run || null, jobId: run?.issueId || null, kind: 'call', what: `${said.charAt(0).toLowerCase()}${said.slice(1)}`, call: `${String(method).toUpperCase()} ${shape}`.slice(0, 200) }, now)
   } catch { /* the refusal stands whether or not it was written down */ }
 }
 

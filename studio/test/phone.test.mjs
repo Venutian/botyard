@@ -634,6 +634,22 @@ test('a job can be cancelled and reopened', async () => {
   }, { calls })
 })
 
+test('a job\'s priority is set by name, and nothing else about the job goes with it', async () => {
+  const calls = []
+  await withDoor(async (ask) => {
+    assert.equal((await ask(`/v1/jobs/${JOB}/priority`, { method: 'POST', body: { priority: 'critical', title: 'Not this', status: 'done' } })).status, 200)
+    assert.deepEqual(calls.filter((c) => c.path === `/issues/${JOB}` && c.method === 'PATCH').map((c) => c.body), [{ priority: 'critical' }])
+    // A priority the engine has no word for is refused before it is asked.
+    const before = calls.length
+    const bad = await ask(`/v1/jobs/${JOB}/priority`, { method: 'POST', body: { priority: 'urgent' } })
+    assert.equal(bad.status, 400)
+    assert.match(bad.body.error, /critical, high, medium or low/)
+    assert.equal((await ask(`/v1/jobs/${JOB}/priority`, { method: 'POST', body: {} })).status, 400)
+    assert.equal(calls.length, before)
+    assert.equal((await ask(`/v1/jobs/${JOB}/priority`)).status, 404, 'there is nothing to read there')
+  }, { calls })
+})
+
 test('a bot can be paused and resumed', async () => {
   const calls = []
   await withDoor(async (ask) => {

@@ -584,6 +584,8 @@ export async function proofSource(c: Connection, id: string) {
 export type NewJob = { title: string; description: string; projectId?: string; botId?: string; priority: string };
 export const addJob = (c: Connection, job: NewJob) => call<{ id: string; ref: string }>(c, '/jobs', 'POST', job);
 export const jobAction = (c: Connection, id: string, action: 'stop' | 'cancel' | 'reopen') => call(c, `/jobs/${id}/${action}`, 'POST', {});
+/** A job's priority, which decides which waiting run starts first. */
+export const setJobPriority = (c: Connection, id: string, priority: string) => call(c, `/jobs/${id}/priority`, 'POST', { priority });
 export const botAction = (c: Connection, id: string, action: 'pause' | 'resume') => call(c, `/bots/${id}/${action}`, 'POST', {});
 export const answerQuestion = (c: Connection, job: string, id: string, answers: Answer[]) => call(c, `/jobs/${job}/questions/${id}/respond`, 'POST', { answers });
 export const acceptQuestion = (c: Connection, job: string, id: string) => call(c, `/jobs/${job}/questions/${id}/accept`, 'POST', {});
@@ -727,6 +729,8 @@ export type DonePeriod = 'today' | 'week' | 'ever';
 export type WorkRow = {
   id: string; ref: string; title: string; project: string; projectId: string; bot: string; stage: string; pill: string; note: string;
   steps: StepState[]; fixes: number; since: number; late: boolean; at: number; tab: WorkTab | ''; snippet: string;
+  /** '' for closed work and from an older door. */
+  priority: Priority | '';
 };
 /** How many rows each tab shows under the filters in force; `done` is for the period chosen. */
 export type WorkCounts = Record<WorkTab, number>;
@@ -747,9 +751,22 @@ export type LinkedJob = JobLink & { status: string; state: string };
  * `written` false means the text is the start of the last report, not a Summary line the bot wrote.
  */
 export type JobSummary = { text: string; from: string; at: string | null; written: boolean; outcome: '' | 'met' | 'not met' | 'report only' | 'pass' | 'fail'; waiting: string };
+/** A job ahead in the line, or the one its bot is on, with why it goes first. */
+export type AheadJob = { jobId: string; ref: string; title: string; why: string };
+/**
+ * A job's place in the line of waiting runs, in the engine's own words: `head` ("2nd in line for Builder"), `why`,
+ * what its wait has done to its priority (`rankNote`), what its bot is on (`busy`) and what starts before it (`ahead`).
+ * `state` is `next`, `bot`, `crew`, `pace`, `held`, or `none` when no run is asked for.
+ */
+export type JobStart = { state: string; head: string; why: string; rankNote: string; bot: string; busy: AheadJob[]; ahead: AheadJob[]; moreAhead: number };
+export type Priority = 'critical' | 'high' | 'medium' | 'low';
 export type JobMore = {
   /** Null from an older door, which sends none: then the screen has no summary card. */
   summary: JobSummary | null;
+  /** Null from an older door, and for a job that runs or is closed. */
+  start: JobStart | null;
+  /** '' from an older door: then the screen has no priority control. */
+  priority: Priority | '';
   parent: LinkedJob | null; children: LinkedJob[]; blockedBy: LinkedJob[]; blocks: LinkedJob[];
   documents: { key: string; title: string; body: string; trimmed: boolean; revision: number; by: string; at: string | null }[];
   files: { id: string; name: string; kind: string; size: number }[];

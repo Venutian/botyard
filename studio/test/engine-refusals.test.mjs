@@ -108,10 +108,12 @@ test('a call that is the owner\'s, tried with a bot\'s pass, is refused and writ
   assert.equal(got.bots.length, 1)
   assert.deepEqual([got.bots[0].bot, got.bots[0].times, got.bots[0].runs], ['Builder', 3, 1])
   assert.deepEqual(got.bots[0].what.map((w) => w.what).sort(), [
-    'makes a routine (POST /companies/co-1/routines)',
-    'makes or changes a bot (PATCH /agents/bot-builder)',
-    'pauses a bot or starts it again (POST /agents/bot-reviewer/pause)',
+    'only the owner makes a routine',
+    'only the owner makes or changes a bot',
+    'only the owner pauses a bot or starts it again',
   ])
+  // The call itself is kept beside the words, for whoever needs it.
+  assert.deepEqual(y.store.objects('SELECT raw FROM activity WHERE action = ?', REFUSED).map((a) => a.details.call).sort(), ['PATCH /agents/bot-builder', 'POST /agents/bot-reviewer/pause', 'POST /companies/co-1/routines'])
   // The engine answers the count at its own address.
   const read = call('GET', `/api/companies/${COMPANY}/refusals?days=7`)
   assert.equal(read.status, 200)

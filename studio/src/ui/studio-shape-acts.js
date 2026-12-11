@@ -5,6 +5,7 @@
  * every other screen's.
  */
 import qrcode from 'qrcode-generator'
+import { mcpSection } from './mcp-section.js'
 import { diffHtml, editSummary, esc } from './studio-crew.js'
 import {
   aiDetail, botEditScreen, botForm, botNewScreen, changedFields, firstScreen, helpersTable, newBotFields, projectAddForm,
@@ -328,9 +329,9 @@ export function shapeMethods({ call, STAGE }) {
       if (this.screen !== 'setup') this._openSheet('setup', 'Setup', 'What this studio needs to run, and how each stands', { wide: true })
       this._reopen = () => this.openSetup()
       const seq = ++this._sheetSeq
-      const d = await this._fill('setup', seq, () => Promise.all([call(`/api/studio/setup-rows${fresh ? '?fresh=1' : ''}`), call('/api/studio/first-run').catch(() => null), call('/api/health/checks').catch(() => null)]), ([rows, first, health]) => {
+      const d = await this._fill('setup', seq, () => Promise.all([call(`/api/studio/setup-rows${fresh ? '?fresh=1' : ''}`), call('/api/studio/first-run').catch(() => null), call('/api/health/checks').catch(() => null), call('/api/studio/mcp').catch(() => null)]), ([rows, first, health, mcp]) => {
         this._first = first || this._first
-        return setupScreen(rows, first, { open: this._setupOpen, health }) + this._archivedHtml(first)
+        return setupScreen(rows, first, { open: this._setupOpen, health }) + mcpSection(mcp) + this._archivedHtml(first)
       })
       if (d) { this._setup = d[0]; this._ready = null }
     },

@@ -25,6 +25,9 @@ args = ["/path/to/botyard/studio/tools/mcp.mjs"]
 
 Any other tool takes the same command: `node /path/to/botyard/studio/tools/mcp.mjs`, over stdin and stdout.
 
+The Setup page has all three with the path of your copy filled in and a button that copies it, under "Use Botyard
+from another AI tool". The same part says whether a tool has used the server: how often, when last, and which tools.
+
 `BOTYARD_HOME` names another data folder and `BOTYARD_API_URL` another engine address, as everywhere in Botyard.
 
 ## What it can do
@@ -33,7 +36,7 @@ Any other tool takes the same command: `node /path/to/botyard/studio/tools/mcp.m
 |---|---|
 | `yard_status` | Jobs by state, what is running and on which bot, what is blocked, how many jobs wait for you |
 | `list_work` | Jobs, newest first, by state, project or words |
-| `get_job` | One job by its code: its brief, bot, state, what it waits on, last comments, last runs |
+| `get_job` | One job by its code: its brief, bot, state, what it waits on, its place in line, last comments, last runs |
 | `list_projects` | The projects, with their open jobs |
 | `list_bots` | The crew: each bot, what it runs on, what it is doing |
 | `needs_owner` | The cards that wait for your answer, with their choices. Read only |

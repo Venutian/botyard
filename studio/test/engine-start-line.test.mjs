@@ -74,7 +74,7 @@ test('a waiting job says why it waits, its place in line for its bot, and what i
   assert.equal(y.store.count('activity'), before, 'asking writes nothing')
   assert.deepEqual(line.waiting.map((w) => w.title), ['Critical, asked last', 'Low, waited long', 'Medium, asked first'], 'critical first; the low one has waited two half hours and counts as high')
   assert.deepEqual(line.waiting.map((w) => [w.state, w.place, w.of]), [['bot', 1, 3], ['bot', 2, 3], ['bot', 3, 3]])
-  assert.deepEqual(line.counts, { next: 0, bot: 3, crew: 0, pace: 0, held: 0 })
+  assert.deepEqual(line.counts, { next: 0, bot: 3, crew: 0, pace: 0, held: 0, after: 0 })
   const w = byTitle(line)
   const low = w['Low, waited long']
   assert.deepEqual([low.priority, low.countsAs, low.lifted], ['low', 'high', 2])
@@ -82,13 +82,17 @@ test('a waiting job says why it waits, its place in line for its bot, and what i
   assert.equal(w['Critical, asked last'].nextLiftInMs, null, 'critical is as high as it gets')
   assert.match(low.why, /Builder runs one job at a time and is on LH-1\b/)
   assert.deepEqual(low.busy.map((b) => [b.jobId, b.ref, b.title]), [[busy.id, 'LH-1', 'Busy']])
-  assert.deepEqual(low.ahead.map((a) => [a.title, a.why]), [['Critical, asked last', 'critical priority']])
+  assert.deepEqual(low.ahead.map((a) => [a.title, a.why]), [['Critical, asked last', 'Critical priority']])
   const medium = w['Medium, asked first']
-  assert.deepEqual(medium.ahead.map((a) => a.why), ['critical priority', 'low, waited 1 h 10 min: counts as high'])
+  assert.deepEqual(medium.ahead.map((a) => a.why), ['Critical priority', 'Low, counts as high after waiting 1 h 10 min'])
   // The same in a sentence, for the job's page and the phone.
-  assert.deepEqual(lineWords(w['Critical, asked last']), { head: 'Next for Builder', why: 'Builder runs one job at a time and is on LH-1.' })
+  assert.deepEqual(lineWords(w['Critical, asked last']), { head: 'Next for Builder', why: 'Builder runs one job at a time and is on LH-1.', note: 'Next for Builder, who is on LH-1', rank: 'It has waited 1 min.' })
+  assert.equal(low.rankNote, 'It has waited 1 h 10 min, so it counts as high.')
+  assert.match(medium.rankNote, /^It has waited \d+ min\. In \d+ min it counts one step higher\.$/)
+  // Every entry carries its own words, so the page, the phone and the MCP server never word a place again.
+  assert.deepEqual([medium.head, medium.note], ['3rd in line for Builder', '3rd in line for Builder, who is on LH-1'])
   assert.equal(lineWords(medium).head, '3rd in line for Builder')
-  assert.deepEqual(lineWords(null), { head: 'Not in line', why: 'No run is asked for on this job.' })
+  assert.deepEqual(lineWords(null), { head: 'Not in line', why: 'No run is asked for on this job.', note: 'No run is asked for', rank: '' })
 })
 
 test('with room on the bot the first starts now and the rest read second and third; equals keep the order asked', () => {
@@ -103,8 +107,8 @@ test('with room on the bot the first starts now and the rest read second and thi
   assert.equal(lineWords(w['First asked']).head, 'Starts now')
   assert.equal(w['Other bot'].state, 'next', 'another bot has its own room')
   assert.deepEqual([w['Second asked'].state, w['Second asked'].place, w['Third asked'].place], ['bot', 1, 2])
-  assert.deepEqual(w['Third asked'].ahead.map((a) => [a.title, a.why]), [['First asked', 'starts now: same priority, asked for earlier'], ['Second asked', 'same priority, asked for earlier']])
-  assert.match(w['Second asked'].why, /^Builder runs one job at a time\.$/)
+  assert.deepEqual(w['Third asked'].ahead.map((a) => [a.title, a.why]), [['First asked', 'Starts now. Same priority, asked for earlier'], ['Second asked', 'Same priority, asked for earlier']])
+  assert.equal(w['Second asked'].why, 'Builder runs one job at a time, and 1 starts before it.')
 })
 
 test('a job held for a reason of its own says the reason and has no place: paused bot, another job, Stop, the crew limit', () => {
@@ -122,7 +126,7 @@ test('a job held for a reason of its own says the reason and has no place: pause
   assert.deepEqual([w['Waits for the paused bot'].state, w['Waits for the paused bot'].why, w['Waits for the paused bot'].place], ['held', 'The bot is paused.', null])
   assert.equal(w['After the base work'].state, 'held')
   assert.deepEqual(w['After the base work'].waitsOn.map((b) => [b.id, b.ref, b.title]), [[base.id, 'LH-3', 'Base work']])
-  assert.equal(lineWords(w['After the base work']).head, 'Waits')
+  assert.deepEqual([w['After the base work'].head, w['After the base work'].why, w['After the base work'].note], ['Waits', 'It waits on LH-3 to finish.', 'It waits on LH-3 to finish'])
   // The owner's chat with a bot is never held by the bot's own work: it is first, and starts now.
   const line = startLine(y.store, { dataDir: y.dataDir, now })
   assert.equal(line.waiting[0].chat, true)
@@ -142,6 +146,19 @@ test('a job held for a reason of its own says the reason and has no place: pause
   assert.equal(stopped.waiting[0].state, 'next', 'the chat still starts')
   assert.equal(byTitle(stopped)['Waits for the paused bot'].state, 'pace')
   assert.equal(lineWords(byTitle(stopped)['Waits for the paused bot']).head, 'Kept by Stop')
+})
+
+test('a run asked for while one is going on the same job follows it: it is not a job waiting to start', () => {
+  const now = Date.parse('2026-12-11T12:00:00Z')
+  const y = yard({ limit: 2 })
+  const busy = going(y, 'Busy', { now })
+  wake(y.store, 'bot-builder', { issueId: busy.id, source: 'on_demand', reason: 'issue_commented' }, { now })
+  job(y, 'Has room', { minutes: 3, now })
+  const line = startLine(y.store, { dataDir: y.dataDir, now })
+  const w = byTitle(line)
+  assert.deepEqual([w.Busy.state, w.Busy.head, w.Busy.why, w.Busy.place, w.Busy.rankNote], ['after', 'After this run', 'A run is going on this job; this one starts when it ends.', null, ''])
+  assert.deepEqual([w['Has room'].state, w['Has room'].head], ['next', 'Starts now'], 'and it takes no place from the job behind it')
+  assert.deepEqual(line.counts, { next: 1, bot: 0, crew: 0, pace: 0, held: 0, after: 1 })
 })
 
 test('a wake that will never start is not in the line', () => {

@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  acceptQuestion, addComment, addJob, Answer, answerQuestion, Connection, DocRevision, getDocRevisions, getJob, restoreDoc, getJobMore, getSummary, jobAction, JobDetail, JobMore, JobSummary, LinkedJob, Project, Question, QuestionItem, rejectQuestion,
+  acceptQuestion, addComment, addJob, Answer, answerQuestion, Connection, DocRevision, getDocRevisions, getJob, restoreDoc, getJobMore, getSummary, jobAction, JobDetail, JobMore, JobStart, JobSummary, LinkedJob, Priority, Project, Question, QuestionItem, rejectQuestion, setJobPriority,
 } from '../api';
 import { Crew, handsOf, leadOf, Nav } from '../crew';
 import { BotBadge } from '../mascot/BotBadge';
@@ -25,6 +25,7 @@ import { RunLine } from './Crew';
 const REFRESH_MS = 20_000;
 
 const PRIORITIES = [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }, { id: 'critical', name: 'Critical' }];
+const PRIORITY_CHOICES = PRIORITIES as { id: Priority; name: string }[];
 const NONE = 'none';
 
 export function NewJobScreen({ connection, crew, nav }: { connection: Connection; crew: Crew; nav: Nav }) {
@@ -287,6 +288,42 @@ function JobExtras({ more, nav, job, connection, onChange, face }: { more: JobMo
  * The top of a job: what was done and where it stands, in one or two plain sentences; what the job waits on, in
  * the owner's yellow when there is something; then how its outcome was judged, and who wrote the words and when.
  */
+/**
+ * An open job's start order: where a waiting run stands in line and why, what starts before it and why each does,
+ * and its priority as one control. The order and the words are the engine's (studio/server/engine/start-line.mjs);
+ * nothing is worked out here. A job that runs has no place: then this is its priority alone.
+ */
+function StartOrder({ start, priority, busy, nav, onPriority }: { start: JobStart | null; priority: Priority; busy: boolean; nav: Nav; onPriority: (next: Priority) => void }) {
+  const { t } = useLook();
+  const first = [...(start?.busy ?? []).map((j) => ({ ...j, why: `${firstName(start?.bot ?? '') || 'Its bot'} is on it now` })), ...(start?.ahead ?? [])];
+  return (
+    <View accessibilityLabel={start ? 'Start order' : 'Priority'} style={[cardOf(t), styles.summary]}>
+      <Txt size={12} weight={600} color={t.ink2} accessibilityRole="header">{start ? 'Start order' : 'Priority'}</Txt>
+      {start ? (
+        <>
+          <Txt size={16} weight={600}>{start.head}</Txt>
+          <Txt size={14} color={t.ink2}>{start.why}</Txt>
+        </>
+      ) : null}
+      {start && first.length ? (
+        <>
+          <Txt size={13} weight={600} color={t.ink2}>Ahead of it</Txt>
+          <Group>
+            {first.map((j, index) => (
+              <Line key={`${j.jobId}:${index}`} title={j.title} note={j.ref} detail={j.why} last={index === first.length - 1} onPress={() => nav.push({ name: 'job', id: j.jobId })} />
+            ))}
+          </Group>
+          {start.moreAhead ? <Txt size={13} color={t.ink2}>{`and ${start.moreAhead} more`}</Txt> : null}
+        </>
+      ) : null}
+      <View pointerEvents={busy ? 'none' : 'auto'} style={busy ? styles.dimmed : null}>
+        <Segmented value={priority} options={PRIORITY_CHOICES} onChange={onPriority} />
+      </View>
+      <Txt size={13} color={t.ink2}>{start?.rankNote || 'Priority decides which job starts first when runs wait.'}</Txt>
+    </View>
+  );
+}
+
 function SummaryCard({ summary, started, face }: { summary: JobSummary; /** A bot has run on the job. */ started: boolean; face: (name?: string) => Portrait | null }) {
   const { t } = useLook();
   const outcome = summary.outcome ? OUTCOME_WORDS[summary.outcome] : null;
@@ -431,6 +468,11 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
             </PageHead>
             {/* What was done and where it stands, in the bot's own sentence or two; then what waits for the owner. */}
             {more?.summary ? <SummaryCard summary={more.summary} started={more.runs.length > 0} face={faceOf} /> : null}
+            {/* Its place in the line of waiting runs and its priority, one tap to change. An older door sends neither. */}
+            {more?.priority && !closed ? (
+              <StartOrder start={more.start} priority={more.priority} busy={acting} nav={nav}
+                onPriority={(next) => { if (next !== more.priority) act(() => setJobPriority(connection, id, next)); }} />
+            ) : null}
             <Words words={[STATUS_WORDS[job.status] ?? job.status]} />
 
             {more?.blockedBy.length ? (
@@ -587,6 +629,7 @@ const styles = StyleSheet.create({
   square: { borderRadius: 5 },
   rule: { height: 6 },
   summary: { gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  dimmed: { opacity: 0.6 },
   summaryText: { lineHeight: 24 },
   waits: { alignItems: 'flex-start', flexDirection: 'row', gap: 8, paddingHorizontal: 10, paddingVertical: 8 },
   waitsDot: { marginTop: 6 },
