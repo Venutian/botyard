@@ -36,6 +36,8 @@ function store() {
   run.run('r1', 'b', 'j1', 'running', null, iso(13), iso(13), null)
   run.run('r2', 'b', 'j4', 'succeeded', null, iso(120), iso(120), iso(90))
   run.run('r3', 'c', 'j2', 'failed', null, iso(200), iso(200), iso(199))
+  // Runs the bot did not fail (engine/names.mjs KEPT_CODES): held by the pace, off the network, no free model answered.
+  for (const [n, code] of ['pace_hold', 'offline', 'no_free_model'].entries()) run.run(`k${n}`, 'b', 'j3', 'failed', code, iso(300 + n), iso(300 + n), iso(299 + n))
   db.prepare('insert into cards values (?,?,?)').run('k1', 'j2', 'pending')
   db.prepare('insert into cards values (?,?,?)').run('k2', 'j4', 'pending')
   const act = db.prepare('insert into activity values (?,?,?,?,?,?)')
@@ -48,7 +50,7 @@ function store() {
 }
 
 const health = { rows: [{ id: 'engine', title: 'The engine', state: 'ready' }, { id: 'away', title: 'Away from home', state: 'not_checked', detail: 'Not checked yet', fix: 'Open Setup' }] }
-const timers = { last: { notes: { lastOk: true }, sync: { lastOk: false, failing: 3, lastError: 'Exit code 1 in /home/someone/x', lastStart: NOW - 600e3 } }, notices: [{ timer: 'sync', kind: 'switched-off', text: 'sync failed 10 times' }] }
+const timers = { last: { notes: { lastOk: true }, sync: { lastOk: false, failing: 3, lastError: 'Exit code 1 in /home/user/x', lastStart: NOW - 600e3 } }, notices: [{ timer: 'sync', kind: 'switched-off', text: 'sync failed 10 times' }] }
 const kinds = (blocks) => blocks.map((b) => (b.kind === 'heading' ? `# ${b.text}` : b.kind))
 
 test('the crew sections come in page order, with the projects marked after the numbers and own pages\' sections after them', async () => {
@@ -98,7 +100,7 @@ test('a timer switched off is named while it still fails; no timers, no section'
 })
 
 test('words for the screen hide paths, addresses and long numbers; waits read short', () => {
-  assert.equal(plain('see /home/someone/x and a@b.com 1234567'), 'see a folder and an address …')
+  assert.equal(plain('see /home/user/x and a@b.com 1234567'), 'see a folder and an address …')
   assert.equal(waited(NOW - 35 * 60e3, NOW), '35 min')
   assert.equal(waited(NOW - 52 * 3600e3, NOW), '2 d 4 h')
 })

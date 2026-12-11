@@ -153,7 +153,13 @@ function current(store, page) {
 }
 
 /** GET /issues/:id, by id or by code. */
-export const job = (store, ref) => current(store, unpack(jobOr404(store, ref).raw))
+export const job = (store, ref) => withPaceHold(store, current(store, unpack(jobOr404(store, ref).raw)))
+
+/** A job whose wake the free pace holds (runner.mjs) says so: `paceHold: { since, why }`, read from the waiting wake itself. */
+function withPaceHold(store, found) {
+  const held = store.objects("SELECT raw FROM wakes WHERE status = 'queued'").find((wake) => wake.payload?.issueId === found.id && wake.paceHold && !wake.paceHold.until)
+  return held ? { ...found, paceHold: { since: held.paceHold.since, why: held.paceHold.why } } : found
+}
 
 // What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).
 const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
