@@ -87,6 +87,27 @@ test('landing merges a clean commit after the tests pass on the merged tree, and
   assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: `${good} on build-1` }).verdict, 'pass', 'a commit named with its branch')
 })
 
+test('landing does not call it a conflict when git cannot make the trial merge at all', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+  const dir = repo()
+  const base = { BOTYARD_PROJECT_FOLDER: dir, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'Add multiply' }
+  const good = branchCommit(dir, 'build-1', 'mul.mjs', 'export const mul = (a, b) => a * b\n')
+  fs.writeFileSync(path.join(dir, 'other.mjs'), 'export const one = 1\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'main moved')
+  // A repository the step may not write to: the merge is clean, and git cannot write its tree (it ends with 128, not 1).
+  const objects = path.join(dir, '.git', 'objects')
+  const folders = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n)).filter((f) => fs.statSync(f).isDirectory())]
+  for (const f of folders) fs.chmodSync(f, 0o555)
+  try {
+    const out = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good })
+    assert.equal(out.verdict, 'fail')
+    assert.match(out.findings, /git could not make the trial merge/)
+    assert.match(out.findings, /This is not a conflict/)
+    assert.doesNotMatch(out.findings, /does not merge cleanly/)
+  } finally { for (const f of folders) fs.chmodSync(f, 0o755) }
+  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good }).verdict, 'pass', 'the same commit lands once git can write')
+})
+
 test('a bot\'s report lines are read as what it left', () => {
   const left = botLeft(new Map([['brief', 'from a document']]), 'Done.\n\n**COMMIT:** abc1234\nOUTCOME: NOT MET\nVERDICT: FAIL - two rows red\nchange expected: none')
   assert.equal(left('commit'), 'abc1234')
