@@ -320,3 +320,7 @@
 .sheet-body .banner.warn > .btn { align-self: center; }
 .sheet-body table.helpers td small { display: block; }
 .sheet-body table.helpers td .state + small { margin-top: 4px; }
+/* What a run found, or its error, wraps under the time: on one line it stretched this column across the table,
+   squeezed the helper's own words into a strip and pushed Next and the buttons out of sight. */
+.sheet-body table.helpers td.t small { max-width: 46ch; white-space: normal; overflow-wrap: anywhere; }
+.sheet-body table.helpers td:first-child { width: 36%; min-width: 240px; }

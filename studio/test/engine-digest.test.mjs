@@ -288,3 +288,18 @@ test('the engine answers the digest on its own path and takes a default back on 
   assert.equal(back.body.status, 'pending')
   await engine.stop()
 })
+
+test('a long question is shown whole up to 600 letters, and a longer one is cut at the end of a word with a mark', () => {
+  const { store, job } = yard()
+  const mid = `Should you submit the portal build when the upload file is made again and attached? ${'In the dashboard, upload the release file and use the store listing. '.repeat(3)}Then say yes.`
+  ask(store, job('Portal launch'), choice(mid))
+  assert.ok(mid.length > 240 && mid.length < 600)
+  assert.equal(digest(store, 'co', { now: T0 }).cards[0].question, mid, 'under the limit: every word of it')
+  const long = `Start ${'a very long question about many things, '.repeat(30)}end?`
+  ask(store, job('Other work'), choice(long))
+  const cut = digest(store, 'co', { now: T0 }).cards.find((c) => c.question !== mid).question
+  assert.ok(cut.length <= 600)
+  assert.match(cut, /[a-z]…$/, 'ends on a whole word and the mark')
+  assert.ok(long.startsWith(cut.slice(0, -1)))
+  assert.match(long.slice(cut.length - 1), /^[\s,]/, 'the cut falls between words')
+})

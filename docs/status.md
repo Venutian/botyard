@@ -22,13 +22,16 @@ hand: a number the script cannot read shows "not measured" with the reason.
 The first time the page is opened it asks for a quick answer (`GET /api/studio/status?quick=1`): the crew's part at
 once, with the projects as they were last read, or none yet, under "Reading every project…". The readers then run
 (at most once a minute) and the projects are swapped in. So whether everything works is never held back by a slow reader.
+The phone app does the same (`GET /v1/status?quick=1`, then the full answer).
 
 From the top:
 
 - **Botyard now**: one line (working, standing still, or how many things need a fix) and the numbers: running now,
-  waiting to start, blocked, waiting for you, the last finished run. "Waiting for you" is the number of cards
+  up next, blocked, waiting for you, the last finished run. "Up next" and "Blocked" are the Work list's own tabs,
+  counted in its unit (a piece of work), so the tile and the tab say one number; a project's "blocked" and the
+  sentence "N pieces of work are blocked" use it too. "Waiting for you" is the number of cards
   the Needs you page shows, counted by the same rule as the bell (`server/lib/cards.mjs`).
-- **Jobs waiting to start**: the first jobs whose run waits its turn, in the order the engine starts them, each
+- **In line to start**: the first jobs whose run waits its turn, in the order the engine starts them, each
   with its place ("2nd in line for Builder") and why. Left out when no job waits. Work, Up next has every one.
 - **Projects**: one card per project, below.
 - **What your own pages add**: sections from your own pages that say `"status": true` (below).

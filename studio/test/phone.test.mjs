@@ -449,7 +449,7 @@ test('the manager view needs the token and says who is on what', async () => {
     assert.deepEqual(body.now.map((w) => [w.bot, w.ref, w.stage]), [['Scout', 'LH-1', 'Building']])
     assert.ok(body.lines.some((l) => l.ref === 'LH-2' && l.stage === 'blocked'))
     assert.ok(body.needsYou.some((n) => n.kind === 'approval'))
-    assert.ok(body.trouble.some((t) => /1 job is blocked/.test(t.text)))
+    assert.ok(body.trouble.some((t) => /1 piece of work is blocked/.test(t.text)))
     assert.equal(JSON.stringify(body).includes('/secret'), false)
     assert.equal(JSON.stringify(body).includes('hidden'), false)
   })

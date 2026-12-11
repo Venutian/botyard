@@ -336,7 +336,8 @@ const jobRows = (list) => (list || []).slice(0, 6).map((j) => ({ title: plain(`$
 export function projectBlocks(view, { now = Date.now() } = {}) {
   const rows = Array.isArray(view?.rows) ? view.rows : []
   const out = [{ kind: 'heading', text: 'Projects' }]
-  if (!rows.length) return [...out, { kind: 'text', text: 'No project yet.', quiet: true }]
+  // A first answer that has not read the projects yet (`reading`) says so; it does not say there are none.
+  if (!rows.length) return [...out, { kind: 'text', text: view?.reading ? 'Reading every project…' : 'No project yet.', quiet: true }]
   const mix = view?.mix
   if (mix?.total) {
     const pct = (n) => Math.round((n / mix.total) * 100)
@@ -394,7 +395,9 @@ export function statusPhone(view, blocks, { now = Date.now() } = {}) {
   for (const b of Array.isArray(blocks) ? blocks : []) out.push(...(b?.kind === 'projects' ? projectBlocks(view, { now }) : [b]))
   return {
     title: 'Status',
-    note: plain(view?.checkedAt ? `Projects read ${ago(view.checkedAt, now)}` : '', 60),
+    note: plain(view?.reading ? (view.checkedAt ? `Projects read ${ago(view.checkedAt, now)}, reading again` : 'Reading every project…') : view?.checkedAt ? `Projects read ${ago(view.checkedAt, now)}` : '', 60),
     blocks: out.slice(0, MAX_PHONE_BLOCKS),
+    // The quick first answer (`?quick=1`): the app draws it and asks again for the fresh rows.
+    ...(view?.reading ? { reading: true } : {}),
   }
 }

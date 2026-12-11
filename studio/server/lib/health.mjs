@@ -23,7 +23,7 @@ import path from 'node:path'
 import { awayFile, readAway } from './away.mjs'
 import { edgeFile, readEdge } from './edge.mjs'
 import { engineBase } from './engine.mjs'
-import { crewDir, crewScripts, dataDir, keysDir, places, runLogs } from './home.mjs'
+import { crewDir, crewScripts, dataDir, homeShort, keysDir, places, runLogs } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { NO_FREE_MODEL, storeFile } from '../engine/names.mjs'
 import { keptCounts } from '../engine/kept.mjs'
@@ -35,6 +35,7 @@ import { codexHeld, codexProbeFile, guardedPlaces, keysStanding, memoryOf } from
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
 import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
+import { landingNumbers, spanWords } from '../engine/landing-time.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -46,6 +47,13 @@ const GB = 1024 ** 3
 
 const row = (id, title, state, detail, fix = '') => ({ id, title, state, detail, fix: state === 'ready' ? '' : fix })
 const flat = (text, most = 300) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, most)
+/** As `flat`, for words the owner reads: a longer text is cut at the end of a word and marked, never mid-word and unmarked. */
+const shown = (text, most = 400) => {
+  const all = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (all.length <= most) return all
+  const cut = all.slice(0, most - 1)
+  return `${(cut.lastIndexOf(' ') > most * 0.6 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,;:(]+$/, '')}…`
+}
 const ago = (ms) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} seconds ago` : ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} minutes ago` : `${Math.round(ms / 3_600_000)} hours ago`)
 const size = (bytes) => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)
 
@@ -412,7 +420,9 @@ export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), 
     const opened = [...set.write, ...Object.values(settings()?.sandbox?.tools || {}).flatMap((t) => (Array.isArray(t?.write) ? t.write : []))]
       .map((w) => real(String(w).replace(/^~(?=\/|$)/, home)))
     const denied = writes().filter((d) => !opened.some((w) => real(d.place) === w || real(d.place).startsWith(`${w}${path.sep}`)))
-    if (denied.length) return row('sandbox', title, 'needs_setup', `Runs in the last six hours were refused a write they needed (Read-only file system): ${denied.slice(0, 3).map((d) => `${d.place} (${d.runs} run${d.runs === 1 ? '' : 's'})`).join(', ')}. What they made there was lost.`, `If the bot should write there, add the folder to "sandbox": { "write": [...] } in config/runs.json (for one kind of tool, under "tools": { "<tool>": { "write": [...] } }); it applies from the next run. If it should not, its instructions point it at the wrong place.`)
+    // The places are a list under the sentence (`lines`, the three with the most runs), each path from the home
+    // folder on: three whole paths in one sentence was a wall of text that ended mid-path.
+    if (denied.length) return { lines: denied.slice(0, 3).map((d) => `${homeShort(d.place)} (${d.runs} run${d.runs === 1 ? '' : 's'})`), ...row('sandbox', title, 'needs_setup', `Runs in the last six hours were refused a write they needed (Read-only file system) in ${denied.length} place${denied.length === 1 ? '' : 's'}${denied.length > 3 ? ', the three with the most runs below' : ''}. What they made there was lost.`, `If the bot should write there, add the folder to "sandbox": { "write": [...] } in config/runs.json (for one kind of tool, under "tools": { "<tool>": { "write": [...] } }); it applies from the next run. If it should not, its instructions point it at the wrong place.`) }
     return row('sandbox', title, 'ready', `Every run is held by bubblewrap: system read-only, home ${set.home === 'read' ? 'read-only' : 'hidden'}, keys hidden, network ${set.network} by default.${got.gvisor ? ` gVisor is installed${set.gvisor ? ' and used for runs with no network' : ' (switch it on with "gvisor": true)'}.` : ''}`)
   },
 })
@@ -768,8 +778,54 @@ export const instructionsProbe = ({ file = () => path.join(crewDir(), 'instructi
   },
 })
 
+/** The landing numbers from the store, read-only (engine/landing-time.mjs `landingNumbers`), or null when it cannot be read. */
+export async function landingSeen(file, now = Date.now()) {
+  if (!fs.existsSync(file)) return null
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return landingNumbers((sql, ...args) => db.prepare(sql).all(...args), { now, days: 7 })
+  } catch { return null } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * First run to main (docs/landing.md): how long a request took from its builder's first run until its work was in
+ * main, the median and the worst of seven days, and what stands between finished work and main now. It asks for a
+ * fix when a landing has waited over an hour on the project's folder, when main fails its own tests under the work
+ * that lands, or when work is done and has not been in main for a day. Finished means in main.
+ */
+export const landingProbe = ({ seen = () => landingSeen(storeFile(dataDir())) } = {}) => ({
+  id: 'landing', title: 'First run to main', ms: 5000,
+  run: async () => {
+    const title = 'First run to main'
+    const n = await seen()
+    if (!n) return row('landing', title, 'not_checked', 'The store could not be read, so nothing is known.', 'Check the Store row above.')
+    const many = (count, one, more = `${one}s`) => `${count} ${count === 1 ? one : more}`
+    const tries = n.tries.landed + n.tries.waited + n.tries.sentBack
+    const took = n.reached
+      ? `In seven days ${many(n.reached, 'request')} reached main: from first run to main, median ${spanWords(n.medianMinutes)}, worst ${spanWords(n.worst.minutes)}${n.worst.job ? ` (${n.worst.job})` : ''}.`
+      : 'No request on a track reached main in seven days.'
+    const landings = tries ? ` The landing step was tried ${many(tries, 'time')}: ${n.tries.landed} merged, ${n.tries.sentBack} went back to the builder, ${n.tries.waited} waited for a reason not in the work.` : ''
+    const held = n.waiting.filter((w) => w.minutes >= 60)
+    const late = n.notInMain.count && n.notInMain.oldestMinutes >= 1440
+    const waits = n.waiting.length ? ` ${many(n.waiting.length, 'landing waits', 'landings wait')} now: ${n.waiting.slice(0, 4).map((w) => `${w.job || w.title}${w.project ? ` (${w.project})` : ''}, ${spanWords(w.minutes)}, ${w.why === 'main' ? 'main fails its own check' : `the project's folder is in the way${w.files.length ? `: ${w.files.slice(0, 3).join(', ')}` : ''}`}`).join('; ')}.` : ''
+    const red = n.redMain.length ? ` Main fails its own tests in ${n.redMain.map((r) => r.project || 'a project').join(', ')}: work that adds no failure still lands there.` : ''
+    const open = n.notInMain.count ? ` ${many(n.notInMain.count, 'request is', 'requests are')} done and not in main, the oldest for ${spanWords(n.notInMain.oldestMinutes)}.` : ''
+    const words = `${took}${landings}${waits}${red}${open}`
+    if (!held.length && !n.redMain.length && !late) return row('landing', title, 'ready', words)
+    const fix = [
+      held.some((w) => w.why !== 'main') ? `Commit or discard the changes named above in the project's folder (git status there shows them); the landing goes on by itself at its next try.` : '',
+      n.redMain.length || held.some((w) => w.why === 'main') ? `Fix main's own tests: ${n.redMain.map((r) => r.summary.split('Not pushed. ')[1] || r.summary).join(' ').slice(0, 500) || 'the waiting landing names them'}` : '',
+      late ? 'Open Work, "Done, not in main": each one says which commit is missing from main.' : '',
+    ].filter(Boolean).join(' ')
+    return row('landing', title, 'needs_setup', words, fix)
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
@@ -786,7 +842,7 @@ async function runProbe(probe, at) {
   } finally { clearTimeout(timer) }
   if (out === 'late') out = row(probe.id, probe.title || probe.id, 'needs_setup', `No answer within ${Math.round(ms / 1000)} seconds.`, 'Check again. A check that keeps taking this long points at what is slow.')
   const rows = (Array.isArray(out) ? out : out ? [out] : []).filter((r) => r && STATES.includes(r.state))
-  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' && !r.answer ? null : at, ...(r.answer ? { answer: flat(r.answer, 60) } : {}), ...(Array.isArray(r.lines) && r.lines.length ? { lines: r.lines.slice(0, 3).map((line) => flat(line, 320)) } : {}) }))
+  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: shown(r.detail, 400), fix: r.state === 'ready' ? '' : shown(r.fix, 400), checkedAt: r.state === 'not_checked' && !r.answer ? null : at, ...(r.answer ? { answer: flat(r.answer, 60) } : {}), ...(Array.isArray(r.lines) && r.lines.length ? { lines: r.lines.slice(0, 3).map((line) => shown(line, 320)) } : {}) }))
 }
 
 /**

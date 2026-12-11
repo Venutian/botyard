@@ -5,6 +5,7 @@
  */
 import { botFace, botStyle, rowPaint } from './crew-colours.js'
 import { busyWords, copyTag } from './copies-view.js'
+import { jobTail, stageRef } from './bot-words.js'
 import { markdown } from './markdown.js'
 import { feedFrameHtml } from './run-feed.js'
 
@@ -36,7 +37,7 @@ const none = (words) => `<span class="dim">–<span class="sr-only"> ${esc(words
 function wasteCell(w) {
   if (!w || !w.runs) return none('No runs')
   if (!w.wasted) return `<span class="dim">None of ${w.runs}</span>`
-  return `<span class="${w.flagged ? 'bad' : ''}" title="${esc(w.causes.map((c) => `${c.count}× ${c.text}`).join('\n'))}">${w.wasted} of ${w.runs} runs, ${tokens(w.wastedTokens)}</span>`
+  return `<span class="${w.flagged ? 'bad' : ''}" title="${esc(w.causes.map((c) => `${c.count}× ${c.text}`).join('\n'))}">${w.wasted} of ${w.runs} runs${w.wastedTokens ? `, ${tokens(w.wastedTokens)} tokens` : ''}</span>`
 }
 
 const stateClass = (b) => (b.status === 'running' ? 'go' : b.status === 'error' ? 'bad' : b.status === 'paused' ? 'warn' : '')
@@ -68,7 +69,7 @@ export function botsScreen(list, live, face) {
   const rows = list.bots.map((b) => {
     const now = live.get(b.id)
     const many = busyWords(now?.jobs) || (b.running > 1 ? `${b.running} jobs` : '')
-    const doing = many ? esc(many) : now?.job ? (/[A-Z]+-\d+/.test(now.job.stage) ? esc(now.job.stage) : `${esc(now.job.stage)} <b>${esc(now.job.ref)}</b>`) : esc(b.state)
+    const doing = many ? esc(many) : now?.job ? (stageRef(now.job) === now.job.stage ? esc(now.job.stage) : `${esc(now.job.stage)} <b>${esc(now.job.ref)}</b>`) : esc(b.state)
     return `<tr class="go-row bot-row" style="${botStyle(b.name)}" data-act="open-bot" data-id="${esc(b.id)}" tabindex="0">
       <td class="who">${face(b)}<span><b>${esc(b.name)}${copyTag(b)}</b><small>${esc(b.title)}</small></span></td>
       <td><span class="state ${stateClass(b)}">${doing}</span></td>
@@ -87,7 +88,7 @@ export function botsScreen(list, live, face) {
       <span class="acts"><button class="btn ghost" data-act="crew-map">Open the crew map</button><button class="btn" data-act="bot-new">Add a bot</button></span></div>
     ${crewNotes(list.bots)}
     <div class="grid-wrap"><table class="grid bots">
-      <thead><tr><th>Bot</th><th>Now</th><th>Engine, and why</th><th class="n" title="Its share of all the Claude tokens the crew used this week, cached reads included">Claude week</th><th title="This week's results: MET and NOT MET">This week</th><th class="n" title="Tokens in, out and read from cache, 7 days">Tokens, 7 days</th><th title="Runs that failed, timed out or were stopped, in the last day">Wasted, last day</th></tr></thead>
+      <thead><tr><th>Bot</th><th>Now</th><th>Engine, and why</th><th class="n" title="Its share of all the Claude tokens the crew used this week, cached reads included">Claude week</th><th title="This week's results: MET and NOT MET">This week</th><th class="n" title="Tokens in, out and read from cache, 7 days">Tokens, 7 days</th><th title="Runs that failed, timed out or were stopped in the last day, and the tokens they used">Wasted runs, last day</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
     <p class="hint">Tokens count what went in, came out and was read from cache. ${counted}</p>`
@@ -95,7 +96,7 @@ export function botsScreen(list, live, face) {
 
 /** One bot: what it is doing and on what, what it costs, its runs, and what it is told. */
 export function botScreen(b, live) {
-  const stage = live?.job ? `<small>${esc(live.job.stage)}${live.job.held ? ', no run going' : live.job.minutes ? `, ${live.job.minutes} min in` : ''}</small>` : ''
+  const stage = live?.job ? `<small>${esc(live.job.stage)}${jobTail(live.job)}</small>` : ''
   const on = b.job ? `${jobLink(b.job)}${stage}` : live?.job ? `${jobLink({ id: live.job.id, ref: live.job.ref, title: live.job.title })}${stage}` : '<span class="dim">No job now</span>'
   const facts = [
     ['On', on],
@@ -375,7 +376,7 @@ export function moneyScreen(m, plans) {
     ${pace}
     <h3>Each bot, last 7 days</h3>
     <div class="grid-wrap"><table class="grid">
-      <thead><tr><th>Bot</th><th>Engine now</th><th class="n">Today</th><th class="n">7 days</th><th class="n" title="What these tokens would cost at the vendors&#39; list prices. The crew runs on subscriptions and free models: this is not money spent.">At list price</th><th class="n">Runs</th><th class="n" title="Tokens of runs that bought nothing">Wasted, last day</th></tr></thead>
+      <thead><tr><th>Bot</th><th>Engine now</th><th class="n">Today</th><th class="n">7 days</th><th class="n" title="What these tokens would cost at the vendors&#39; list prices. The crew runs on subscriptions and free models: this is not money spent.">At list price</th><th class="n">Runs</th><th class="n" title="Tokens of runs that failed, timed out or were stopped">Wasted tokens, last day</th></tr></thead>
       <tbody>${m.bots.map((b) => `<tr class="go-row" data-act="open-bot" data-id="${esc(b.id)}" tabindex="0"><td><b>${esc(b.name)}</b></td><td>${esc(b.engine)}${b.model ? ` · ${esc(b.model)}` : ''}</td><td class="n">${tokens(b.today)}</td><td class="n">${tokens(b.tokens)}</td><td class="n">${esc(b.list?.short || '')}</td><td class="n">${b.runs}</td><td class="n ${b.waste ? 'warn' : 'dim'}">${b.waste ? tokens(b.waste) : '0'}</td></tr>`).join('')}</tbody>
     </table></div>
     ${shares ? `<h3>Where the tokens went</h3><div class="shares">${shares}</div>` : ''}

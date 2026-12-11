@@ -149,8 +149,9 @@ const hostOf = (req) => {
 const playLink = (cloud) => (cloud ? (key) => `https://${cloud.play}/open/${key}?g=${signPlay(cloud.gate, key)}` : undefined)
 
 /** The Status page as the phone draws it: the same sections as the map's (lib/status-crew.mjs). */
-async function statusForPhone({ force = false } = {}) {
-  const [view, blocks] = await Promise.all([statusView({ force }), crewStatus()])
+async function statusForPhone({ force = false, quick = false } = {}) {
+  // `quick` is the first answer: the crew's part and the project rows last read, without waiting for a reader.
+  const [view, blocks] = await Promise.all([statusView({ force, quick }), crewStatus()])
   // With the runs waiting to start and what bots were refused, as on the map (lib/line.mjs).
   return statusPhone(view, await (await import('./lib/line.mjs')).withYardBlocks(blocks))
 }
@@ -821,7 +822,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       // Status: Botyard now, every project, the crew's sections and what own pages add (lib/status-crew.mjs).
       // Trace: a run's timeline, a trip's steps, and where the week went, as a view the app draws (lib/trace-view.mjs).
       if (pathname === '/v1/trace' && req.method === 'GET') return send(res, 200, await traceView({ run: q('run'), trip: q('trip'), back: q('back') }, options))
-      if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1' }))
+      if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1', quick: q('quick') === '1' }))
       if (pathname === '/v1/models' && req.method === 'GET') {
         // Which model every bot runs on, the free models' health and the subscriptions: files and the engine only.
         return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
