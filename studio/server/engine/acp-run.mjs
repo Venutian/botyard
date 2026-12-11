@@ -5,7 +5,7 @@
  * prompt read from stdin, answer what it asks while it works, and print what happened as JSON
  * lines, which the run's keeper writes to the log and the engine reads when the run ends.
  *
- * Usage: node acp-run.mjs --cwd <folder> [--session <id>] [--may-not push,commit,edit] [--handshake-sec N] -- <tool> [args…]
+ * Usage: node acp-run.mjs --cwd <folder> [--session <id>] [--may-not push,commit,edit] [--keep-out '["/folder",…]'] [--handshake-sec N] -- <tool> [args…]
  *
  * Lines printed (one JSON object each):
  *   { type: 'session', sessionId, resumed, model }      once the session is open
@@ -18,12 +18,15 @@
  * The tool may read any file and write files inside the work folder and the temp folder through
  * this client; it is given no terminal (it runs commands itself). A permission it asks for is
  * granted once, unless it is one of the things this bot is kept from (`--may-not`): then it is
- * refused, and so is a file write when the bot may not edit.
+ * refused, and so is a file write when the bot may not edit. The folders named in `--keep-out` (Botyard's keys and
+ * settings: key-rules.mjs) are never read or written through this client, and leave is refused for anything that
+ * names them.
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { isGuarded, namesGuarded } from './key-rules.mjs'
 import { launchable, notStarted } from './start-tool.mjs'
 
 const argv = process.argv.slice(2)
@@ -35,6 +38,9 @@ const cwd = path.resolve(option('--cwd', process.cwd()))
 const wanted = option('--session')
 const mayNot = option('--may-not').split(',').filter(Boolean)
 const handshakeMs = Math.max(1, Number(option('--handshake-sec', '60')) || 60) * 1000
+/** The folders this run is kept out of, whatever else it may do. */
+const keepOut = (() => { try { const got = JSON.parse(option('--keep-out', '[]')); return Array.isArray(got) ? got.map(String).filter((p) => path.isAbsolute(p)) : [] } catch { return [] } })()
+const KEPT_OUT = 'Botyard\'s keys and settings folders are not a run\'s to read or change'
 
 const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`)
 const whole = (n) => (Number.isFinite(Number(n)) ? Math.max(0, Math.round(Number(n))) : 0)
@@ -100,13 +106,28 @@ function keptFrom(toolCall = {}) {
   return /(^|[\s;&|(])gh\s+(?!pr (view|list|diff|checks|status)\b|issue (view|list)\b|repo view\b|run (view|list)\b|auth status\b)/.test(said)
 }
 
+/** Every text in what a tool call carries, however deep: a command, a path, a title. */
+function textsOf(value, out = [], depth = 0) {
+  if (typeof value === 'string') out.push(value)
+  else if (value && typeof value === 'object' && depth < 6) for (const v of Array.isArray(value) ? value : Object.values(value)) textsOf(v, out, depth + 1)
+  return out
+}
+
+/** Whether what the tool asks leave for names a folder this run is kept out of, as a path or in a command's text. */
+function namesKeptOut(toolCall = {}) {
+  if (!keepOut.length) return false
+  const texts = textsOf([toolCall.title, toolCall.rawInput, toolCall.locations, toolCall.content])
+  return texts.some((t) => namesGuarded(t, keepOut) || (path.isAbsolute(t) && t.length < 4096 && !t.includes('\n') && isGuarded(t, keepOut)))
+}
+
 /** What the tool asks of its client. */
 function serve(method, params = {}) {
   if (method === 'session/request_permission') {
     const options = Array.isArray(params.options) ? params.options : []
-    if (keptFrom(params.toolCall)) {
+    const kept = keptFrom(params.toolCall)
+    if (kept || namesKeptOut(params.toolCall)) {
       const no = options.find((o) => o.kind === 'reject_once') || options.find((o) => String(o.kind || '').startsWith('reject'))
-      process.stderr.write(`Refused, because this bot may not ${mayNot.join(', ')}: ${String(params.toolCall?.title || params.toolCall?.kind || 'a tool').slice(0, 200)}\n`)
+      process.stderr.write(`Refused, because ${kept ? `this bot may not ${mayNot.join(', ')}` : KEPT_OUT}: ${String(params.toolCall?.title || params.toolCall?.kind || 'a tool').slice(0, 200)}\n`)
       return no ? { outcome: { outcome: 'selected', optionId: no.optionId } } : { outcome: { outcome: 'cancelled' } }
     }
     const pick = options.find((o) => o.kind === 'allow_once') || options.find((o) => o.kind === 'allow_always') || options.find((o) => String(o.kind || '').startsWith('allow'))
@@ -114,6 +135,7 @@ function serve(method, params = {}) {
   }
   if (method === 'fs/read_text_file') {
     const file = path.resolve(cwd, String(params.path || ''))
+    if (isGuarded(file, keepOut)) throw Object.assign(new Error(KEPT_OUT), { code: -32000 })
     let content = fs.readFileSync(file, 'utf8')
     if (params.line || params.limit) {
       const lines = content.split('\n')
@@ -124,6 +146,7 @@ function serve(method, params = {}) {
   }
   if (method === 'fs/write_text_file') {
     const file = path.resolve(cwd, String(params.path || ''))
+    if (isGuarded(file, keepOut)) throw Object.assign(new Error(KEPT_OUT), { code: -32000 })
     if (mayNot.includes('edit')) throw Object.assign(new Error('This bot may not change files'), { code: -32000 })
     if (!writable(file)) throw Object.assign(new Error('Files are written only inside the job\'s own folder'), { code: -32000 })
     fs.mkdirSync(path.dirname(file), { recursive: true })

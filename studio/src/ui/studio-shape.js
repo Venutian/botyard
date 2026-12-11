@@ -130,6 +130,7 @@ export function botForm(s, choices, { adding = false, ready = null } = {}) {
     </section>
     <section class="form-sec"><h3>What it may not do</h3>
       <div class="may-rows" role="group" aria-label="What it may not do">${mayNot}<label class="may-row"><input type="radio" name="mayNot" value="push" ${top === 'push' ? 'checked' : ''}><span><b>Nothing more</b><small>It may change files and commit its work.</small></span></label></div>
+      ${s.keysRule && !adding ? `<p class="hint" data-part="keys-rule">Botyard's keys and settings: ${esc(s.keysRule.words)} Where runs are sandboxed (Linux with bubblewrap) the folders are hidden from this bot whatever its tool does; Setup says which holds here.</p>` : ''}
       ${s.ai && !s.mayNotKept && !adding ? '<p class="hint">Kept on every AI: git refuses its push, and its commit where it may not commit. On this AI a bot that may not change files can still write in the job\'s own folder, but nothing it writes reaches the branch.</p>' : ''}
     </section>
     ${adding ? '' : skillsPart(s.skills)}
@@ -293,7 +294,8 @@ function setupParts(d, health) {
     const sid = h.id.startsWith('ai-') ? h.id.slice(3) : ''
     const r = sid ? bySetup.get(sid) : null
     if (r) used.add(r.id)
-    const [tone, words] = HEALTH_WORDS[h.state] || HEALTH_WORDS.not_checked
+    // A row that answers a question (is the owner key hidden from bots?) shows its answer, not "Not checked".
+    const [tone, words] = h.answer ? [h.state === 'ready' ? 'go' : 'warn', h.answer] : HEALTH_WORDS[h.state] || HEALTH_WORDS.not_checked
     parts.push({ id: h.id, group: HEALTH_GROUP[h.id] || (h.id.startsWith('ai-') ? 'ai' : 'itself'), name: r?.name || h.title, what: r?.what || '', detail: h.detail || r?.detail || '', fix: h.fix, tone, words, bad: h.state === 'needs_setup', r, health: h })
   }
   for (const r of setups) {

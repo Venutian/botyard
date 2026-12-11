@@ -8,6 +8,7 @@
  */
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { claudeRules, codexChoosesSandbox, codexProfileArgs, isGemini, withClaudeRules } from './key-rules.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -15,12 +16,15 @@ export class AdapterError extends Error {}
 
 const list = (value) => (Array.isArray(value) ? value.map(String) : [])
 
-/** Claude Code, through the crew's launcher. The prompt goes in on stdin. */
-function claude(agent, { model, session, instructionsFile, mcpConfig, readDirs = [] }) {
+/**
+ * Claude Code, through the crew's launcher. The prompt goes in on stdin. Its deny list also names Botyard's keys and
+ * settings folders (key-rules.mjs): deny rules hold with the permission prompts off.
+ */
+function claude(agent, { model, session, instructionsFile, mcpConfig, readDirs = [], guard = {} }) {
   const c = agent.adapterConfig || {}
   return {
     command: c.command || 'claude',
-    args: [
+    args: withClaudeRules([
       '--print', '--output-format', 'stream-json', '--verbose',
       ...(session ? ['--resume', session] : []),
       ...(c.dangerouslySkipPermissions ? ['--dangerously-skip-permissions'] : []),
@@ -35,11 +39,11 @@ function claude(agent, { model, session, instructionsFile, mcpConfig, readDirs =
       // The files it was woken with (a screenshot sent in chat) sit in the run's own folder.
       ...readDirs.flatMap((dir) => ['--add-dir', dir]),
       ...list(c.extraArgs),
-    ],
+    ], claudeRules(guard.places || [])),
   }
 }
 
-/** OpenCode, through the crew's runner (which picks a free model that answers). */
+/** OpenCode, through the crew's runner (which picks a free model that answers). Its rules for Botyard's keys are in its settings file (runner.mjs). */
 function opencode(agent, { model, session, cwd }) {
   const c = agent.adapterConfig || {}
   return {
@@ -56,7 +60,7 @@ function opencode(agent, { model, session, cwd }) {
 }
 
 /** Whether the bot's own extra arguments already choose a sandbox for Codex. */
-const choosesSandbox = (args) => args.some((a, i) => /^(-s|--sandbox|-p|--profile|--full-auto)$/.test(a) || /^--(sandbox|profile)=/.test(a) || (a === '-c' && /^sandbox_mode\s*=/.test(args[i + 1] || '')))
+const choosesSandbox = codexChoosesSandbox
 
 /**
  * Codex, as its own command line: one `exec` that prints JSON lines, the prompt on stdin. Unless
@@ -67,13 +71,17 @@ const choosesSandbox = (args) => args.some((a, i) => /^(-s|--sandbox|-p|--profil
  * read-only whatever it is told, so the bot cannot commit there. Such a bot gets a second set of arguments, `heldArgs`,
  * with Codex's sandbox off, and the keeper uses them only for a run this engine's own sandbox holds (run-one.mjs).
  * On a computer where that sandbox cannot be built the run keeps Codex's.
+ *
+ * When the Codex installed here takes it (`guard.codex`, asked of Codex itself: key-rules.mjs), its sandbox is given
+ * as a permission profile that is the same work-folder sandbox with Botyard's keys and settings folders denied.
  */
-function codex(agent, { model, session }) {
+function codex(agent, { model, session, guard = {} }) {
   const c = agent.adapterConfig || {}
   const extra = list(c.extraArgs)
+  const own = guard.codex && guard.places?.length ? codexProfileArgs(guard.places) : ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true']
   const args = (bypass) => [
     'exec', '--json',
-    ...(!bypass && !choosesSandbox(extra) ? ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true'] : []),
+    ...(!bypass && !choosesSandbox(extra) ? own : []),
     ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
     ...(model ? ['--model', model] : []),
     ...(c.modelReasoningEffort ? ['-c', `model_reasoning_effort=${JSON.stringify(String(c.modelReasoningEffort))}`] : []),
@@ -102,12 +110,15 @@ export function words(line) {
  * and prints what happened as JSON lines. `agentCommand` is the tool's command line (the crew's is
  * its relay); without one it is Gemini's own.
  */
-function gemini(agent, { model, session, cwd, mayNot = [] }) {
+function gemini(agent, { model, session, cwd, mayNot = [], guard = {} }) {
   const c = agent.adapterConfig || {}
   const tool = words(c.agentCommand || (c.command ? `${c.command} --acp` : 'gemini --acp'))
+  // Botyard's keys and settings folders (key-rules.mjs): the client refuses them, and Gemini itself is given a policy file.
+  const keepOut = guard.places?.length ? ['--keep-out', JSON.stringify(guard.places)] : []
+  if (guard.geminiPolicy && isGemini(tool[0])) tool.push('--policy', guard.geminiPolicy)
   return {
     command: process.execPath,
-    args: [path.join(here, 'acp-run.mjs'), '--cwd', cwd, ...(session ? ['--session', session] : []), ...(mayNot.length ? ['--may-not', mayNot.join(',')] : []), ...list(c.extraArgs), '--', ...tool],
+    args: [path.join(here, 'acp-run.mjs'), '--cwd', cwd, ...(session ? ['--session', session] : []), ...(mayNot.length ? ['--may-not', mayNot.join(',')] : []), ...keepOut, ...list(c.extraArgs), '--', ...tool],
     env: model ? { GEMINI_MODEL: model } : {},
   }
 }

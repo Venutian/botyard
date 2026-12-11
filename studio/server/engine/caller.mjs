@@ -4,7 +4,7 @@
  * Three callers, told apart by what they send:
  * - a bot in a run sends its run's pass (`Authorization: Bearer <pass>`), and is that bot;
  * - the owner's own side (the page server, the map's API, the phone's door) sends the owner key
- *   (`X-Botyard-Key`, from `keys/engine-owner.key`), and is the owner;
+ *   (`X-Botyard-Key`), and is the owner;
  * - a crew script sends the scripts key (`keys/engine-scripts.key`) and its own name
  *   (`X-Botyard-Script`), and is `script:<name>`: its comments and jobs show as that script.
  *
@@ -16,8 +16,14 @@
  * Only the owner answers a card or changes Botyard's settings. A script may seed a bot's settings and
  * instructions from the crew's files, as the owner may; a bot may not.
  *
- * Both key files are made on the first start, readable by this user alone (0600). The owner key never
- * goes into a run's environment; the bots' guard refuses reading it.
+ * The scripts key is a file, made on the first start, readable by this user alone (0600): a crew script is another
+ * program and has to read it. The owner key is not a file. The service makes a new one each time it starts and keeps
+ * it in its own memory; the map's server and the phone's door run in that same process and take it from there
+ * (`ownerKeyHeaders`). A file is something every program of this user can read, and off Linux, or with the run sandbox
+ * off, a bot's run is such a program. A key in memory is not there to read. `BOTYARD_OWNER_KEY=file` keeps it in
+ * `keys/engine-owner.key` as before, for an owner's side that runs as another process (the engine started by itself,
+ * the phone's door started by itself): then the run sandbox hiding the keys folder is what keeps it from a bot, and
+ * the health page says whether it does. The owner key never goes into a run's environment.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -62,22 +68,54 @@ function ensureKey(dir, name) {
   return made
 }
 
-/** The two keys, made when missing. */
-export function ensureKeys(keysDir) {
-  return { owner: ensureKey(keysDir, OWNER_KEY_FILE), scripts: ensureKey(keysDir, SCRIPTS_KEY_FILE) }
+/** Where the owner key is kept: 'memory' (the default: in the service's own process) or 'file' (`BOTYARD_OWNER_KEY=file`). */
+export function ownerKeyPlace(env = process.env) {
+  return String(env.BOTYARD_OWNER_KEY || '').trim().toLowerCase() === 'file' ? 'file' : 'memory'
 }
 
-const ownerKeyCache = new Map()
-/** The header the owner's own side sends to the engine's port: {} when there is no key yet. */
+/** The owner key of each keys folder this process holds: the one place it is, unless the owner chose a file. */
+const heldOwnerKeys = new Map()
+const folderOf = (keysDir) => path.resolve(String(keysDir))
+
+/**
+ * The two keys. The scripts key is a file, made when missing. The owner key is made new and held in this process
+ * (`ownerKey: 'memory'`), and a key file left by an earlier start is removed: it opens nothing any more, and a file
+ * that looks like the owner key should not lie about. With `ownerKey: 'file'` it is the file, made when missing.
+ * @returns {{ owner: string, scripts: string, ownerKey: 'memory' | 'file' }}
+ */
+export function ensureKeys(keysDir, { ownerKey = 'memory' } = {}) {
+  const scripts = ensureKey(keysDir, SCRIPTS_KEY_FILE)
+  const place = ownerKey === 'file' ? 'file' : 'memory'
+  let owner
+  if (place === 'file') owner = ensureKey(keysDir, OWNER_KEY_FILE)
+  else {
+    // A second engine on the same folder in this process (a test, the sample yard) is the same owner's.
+    owner = heldOwnerKeys.get(folderOf(keysDir)) || crypto.randomBytes(32).toString('base64url')
+    try { fs.rmSync(path.join(keysDir, OWNER_KEY_FILE), { force: true }) } catch { /* not ours to remove: it opens nothing */ }
+  }
+  heldOwnerKeys.set(folderOf(keysDir), owner)
+  return { owner, scripts, ownerKey: place }
+}
+
+/** Whether this process holds the owner key of this keys folder (the service does; a program started beside it does not). */
+export const holdsOwnerKey = (keysDir) => Boolean(keysDir) && heldOwnerKeys.has(folderOf(keysDir))
+
+/**
+ * The header the owner's own side sends to the engine's port: the key this process holds, else the key file when
+ * the owner chose one, else {}.
+ */
 export function ownerKeyHeaders(keysDir) {
   if (!keysDir) return {}
-  let key = ownerKeyCache.get(keysDir)
+  const at = folderOf(keysDir)
+  let key = heldOwnerKeys.get(at) || readOwnerKeys.get(at)
   if (!key) {
     key = readKey(path.join(keysDir, OWNER_KEY_FILE))
-    if (key) ownerKeyCache.set(keysDir, key)
+    if (key) readOwnerKeys.set(at, key)
   }
   return key ? { [KEY_HEADER]: key } : {}
 }
+/** A key file read once by a program that is not the service (the owner chose a file): kept, as the file does not change under it. */
+const readOwnerKeys = new Map()
 
 const same = (a, b) => {
   const x = Buffer.from(String(a || ''))

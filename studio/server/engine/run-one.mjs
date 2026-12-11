@@ -19,9 +19,9 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bounded, canBound, endUnit, signalUnit } from './boundary.mjs'
+import { bounded, canBound, endUnit, hideWords, signalUnit } from './boundary.mjs'
 import { heldMs, heldState } from './hold-runs.mjs'
-import { canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
+import { HIDE_KEY, canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
@@ -116,7 +116,6 @@ try {
   // The sandbox: on Linux with bubblewrap, unless the owner switched it off. Without bubblewrap the run starts as before.
   let env = spec.env
   let plan = null
-  let refused = false
   const box = spec.sandbox && typeof spec.sandbox === 'object' ? spec.sandbox : null
   // `bwrap` in the spec names the program (a test gives '' to be a computer without it).
   const bwrap = typeof box?.bwrap === 'string' ? box.bwrap : process.platform === 'linux' ? onPath('bwrap', process.env) || onPath('bwrap', spec.env) : ''
@@ -133,7 +132,6 @@ try {
         held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
         write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)
         plan = null
-        refused = true
       }
     }
     if (plan) {
@@ -150,7 +148,16 @@ try {
   const alt = plan && Array.isArray(spec.argsWhenHeld) ? launchable(spec.command, spec.argsWhenHeld, spec.env) : null
   const tool = alt?.found ? alt : found
   if (tool !== found) write('stderr', 'The tool\'s own sandbox is off for this run: the run is held by Botyard\'s sandbox.\n')
-  const inside = bounded(tool.command, tool.args, { runId: spec.runId, limits: spec.limits || {}, hide: spec.hide || [], can, bwrap: refused ? '' : bwrap, sandbox: plan, runsc: plan?.runsc || '' })
+  // With no sandbox around the run (switched off, or refused here), the hidden places are still hidden where this
+  // machine's bubblewrap can do that much: asked once per list, like the sandbox's own layout.
+  const hide = spec.hide || []
+  let wrap = plan ? bwrap : ''
+  if (!plan && bwrap && hide.length) {
+    const words = hideWords(hide)
+    if (canHold(bwrap, words, { env: spec.env, file: probeFile(box?.dataDir), key: `${HIDE_KEY}${layoutKey(bwrap, words)}` }).ok) wrap = bwrap
+    else write('stderr', 'Botyard\'s keys are not hidden from this run: bubblewrap cannot start here. Only the tool\'s own rules keep it from them.\n')
+  }
+  const inside = bounded(tool.command, tool.args, { runId: spec.runId, limits: spec.limits || {}, hide, can, bwrap: wrap, sandbox: plan, runsc: plan?.runsc || '' })
   unit = inside.unit
   hidden = inside.hidden
   const start = { ...tool, command: inside.command, args: inside.args }
@@ -162,7 +169,7 @@ try {
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
       env = { ...env, [RUN_VARS.detachDir]: dir }
-      const box = { plan, limits: spec.limits || {}, can, bwrap: refused ? '' : bwrap, runsc: plan?.runsc || '', hide: spec.hide || [] }
+      const box = { plan, limits: spec.limits || {}, can, bwrap: wrap, runsc: plan?.runsc || '', hide }
       detacher = makeDetacher({ dir, runId: spec.runId, env, logDir: path.dirname(spec.resultFile), start: (req, n) => detachedStart(req, { runId: spec.runId, n, ...box }) })
     } catch { detacher = null }
   }

@@ -102,9 +102,13 @@ export async function call(path, { method = 'GET', body, fetcher = fetch } = {})
   const text = await res.text()
   let json = null
   try { json = text ? JSON.parse(text) : null } catch { /* a non-JSON error page */ }
+  // The owner key is in the memory of the Botyard that runs the engine (engine/caller.mjs). A second program beside
+  // it (a dev page on the same yard) holds none, and is told so in place of "you need a key".
+  if (res.status === 401 && !ownerKey()['x-botyard-key']) throw new EngineError(401, NO_OWNER_KEY)
   if (!res.ok) throw new EngineError(res.status, json?.error || `The crew's engine answered ${res.status}`)
   return json
 }
+const NO_OWNER_KEY = 'This program is not the Botyard that runs the engine, so it does not hold the owner key, which is kept in that Botyard\'s memory. Use that Botyard\'s own page, or start it with BOTYARD_OWNER_KEY=file to keep the key in a file both can read'
 
 /** For extras a screen can live without: losing one must not take the whole screen down. */
 export const orElse = (promise, fallback) => promise.catch(() => fallback)

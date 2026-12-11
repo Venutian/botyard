@@ -13,6 +13,7 @@
  * page sees its name and the word "set".
  */
 import { nameProblem, shortName } from '../engine/project-names.mjs'
+import { toolRuleOf } from '../engine/key-rules.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -163,6 +164,8 @@ export async function botSettings(botId, { connectors = null, ...options } = {})
     atOnce: Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1,
     mayNot: mayNotNow(config),
     mayNotKept: ai === 'claude',
+    // What this bot's own tool does to keep it out of Botyard's keys and settings where no sandbox holds its runs.
+    keysRule: toolRuleOf(agent),
     skills: skillsOf(agent, options),
     variables: variablesOf(config.env),
     openJobs,

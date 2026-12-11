@@ -113,8 +113,12 @@ async function pairing(req, res, door) {
  * Whether a call made by a bot's run is refused here. Always, except on a test server that a test
  * starts in a temp yard with BOTYARD_REFUSE_BOTS=off: the crew's own bots run the tests, so a test's
  * own calls come from a bot's run. Turning it off changes only that server, never the live one.
+ * The demo is the same: a made-up yard in a throwaway home, which a bot that works on Botyard's page
+ * starts and clicks through.
  */
-const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off'
+const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off' && process.env.BOTYARD_DEMO !== '1'
+/** A call that only reads. */
+const reads = (req) => ['GET', 'HEAD', 'OPTIONS'].includes(String(req.method).toUpperCase())
 
 /**
  * Setup, the timetable, pairing and the PC load, for the person at this computer, and never for a bot:
@@ -164,10 +168,19 @@ async function mine(req, res, url, door) {
   }
 }
 
-/** Hand a call on to the engine's own listener, bytes in and bytes out, so nothing is read twice. */
+/**
+ * Hand a call on to the engine's own listener, bytes in and bytes out, so nothing is read twice. The owner's page
+ * sends no key of its own, so the owner key is added here: this port vouches for whoever calls it. It does not vouch
+ * for a bot's run. A read by one is answered as before (a bot's own pass reads the same); anything else goes on with
+ * only what the run itself sent, its pass or nothing, so the engine answers it as that bot or refuses it. Before
+ * 11 Dec 2026 a run that called this port with no key was the owner.
+ */
 function toEngine(req, res, engineUrl, keys = keysDir()) {
   const target = new URL(engineUrl)
-  const onward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: { ...req.headers, host: target.host, ...ownerKeyHeaders(keys) } }, (answer) => {
+  const vouch = reads(req) || !(refuseBots() && botBehind(req))
+  const headers = { ...req.headers, host: target.host }
+  if (vouch) Object.assign(headers, ownerKeyHeaders(keys))
+  const onward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers }, (answer) => {
     res.writeHead(answer.statusCode || 502, answer.headers)
     answer.pipe(res)
   })
@@ -336,7 +349,13 @@ export async function createStudio({ env = process.env, demo = false, engine = t
     if (url.pathname.slice(0, 5) !== '/api/') return next ? next() : send(res, 404, { error: 'Nothing is here' })
     const owner = whose(url.pathname)
     if (owner === 'mine') return mine(req, res, url, door)
-    if (owner === 'map') return apiMiddleware(req, res, next)
+    if (owner === 'map') {
+      // The map's own API acts with the owner's powers for whoever calls it: the page has no sign-in. A change asked
+      // for by a program that runs for a bot is refused (it could answer its own card, or change its own limits).
+      // The one thing a bot does call here is a connector, with its own pass in the path. Reads stay open.
+      if (!reads(req) && !GATEWAY_PATH.test(url.pathname) && refuseBots() && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+      return apiMiddleware(req, res, next)
+    }
     // The engine speaks to this computer only. Anyone else is told nothing is here.
     if (!engineUrl || !fromThisComputer(req)) return send(res, 404, { error: 'Not found' })
     return toEngine(req, res, engineUrl, keysDir(env))

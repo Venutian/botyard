@@ -99,7 +99,10 @@ test('a job given to a bot runs in its own worktree, with the names the crew use
   assert.deepEqual(args.slice(0, 4), ['--print', '--output-format', 'stream-json', '--verbose'])
   assert.equal(args[args.indexOf('--append-system-prompt-file') + 1], s.rules)
   assert.ok(args.includes('--strict-mcp-config'))
-  assert.ok(args.includes('Bash(git push:*)'))
+  // The bot's own deny list, with Botyard's keys and settings folders added to it (key-rules.mjs).
+  const deny = args[args.indexOf('--disallowedTools') + 1].split(',')
+  assert.ok(deny.includes('Bash(git push:*)'))
+  assert.ok(deny.some((rule) => /^Read\(\/\/.*\/keys\/\*\*\)$/.test(rule)), deny.join(' '))
   assert.ok(!args.includes('--resume'))
   // The names the crew's rules and scripts use.
   const env = Object.fromEntries(read('env').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
