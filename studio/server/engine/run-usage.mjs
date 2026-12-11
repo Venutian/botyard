@@ -11,7 +11,7 @@
  * the tool started counting again (a new thread under the same id), and is the run's own as it is.
  * Every reader (the pages, the crew's scripts) can then add runs up as they are.
  */
-import { pack, unpack } from './store.mjs'
+import { pack, unpack } from './pack.mjs'
 
 const TOKENS = ['inputTokens', 'cachedInputTokens', 'outputTokens']
 

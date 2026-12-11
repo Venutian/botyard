@@ -12,6 +12,18 @@ from `server/lib/home.mjs` (`crew/botyard_home.py` for the helpers) and nowhere 
 Why: a yard can be moved by copying one folder and removed by deleting it, a test gets an empty
 yard by naming a temp folder, and the code never has to be searched for a path.
 
+## The store's file is brought up to date when it is opened, by number
+
+Opening the store adds every table, column and index the code describes and the file lacks, then
+runs the numbered migrations the file has not had, once and in order, each in one transaction
+(`server/engine/migrate.mjs`, the list in `server/engine/migrations.mjs`). The file is copied
+beside itself before the first migration that changes anything. A file with a higher number than
+this Botyard knows is refused. How to add a column or a migration: `docs/store-migrations.md`.
+
+Why: a yard lives for months across many versions. Without this, a column added in the code made
+the next write fail on every yard that already existed, one-off upgrades were scattered under
+their own keys, and an older Botyard would open a newer store and guess.
+
 ## Botyard writes nothing into another tool's files
 
 It starts the AI tools and reads what they print. Of a tool's own records it reads only what the

@@ -7,18 +7,26 @@
  * questions filter and sort on. An answer is rebuilt from `raw`, so it comes out the way the crew's
  * scripts and the bots already read it; the columns only decide which rows and in what order.
  *
- * The write paths fill the store, `read.mjs` answers from it.
+ * The write paths fill the store, `read.mjs` answers from it. Opening the store brings its file up to
+ * this Botyard: what the tables below describe is added, then the numbered migrations run
+ * (migrate.mjs, migrations.mjs, docs/store-migrations.md).
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import { TRACK_TABLES, TRACK_WHOLE_NUMBERS } from './track-tables.mjs'
 import { MARK_TABLES } from './mark-tables.mjs'
 import { RULE_TABLES } from './rule-tables.mjs'
 import { DURABLE_TABLES, DURABLE_WHOLE_NUMBERS } from './durable-tables.mjs'
+import { JOB_PAGE_ONLY, listRowOf } from './job-list-row.mjs'
+import { pack, unpack } from './pack.mjs'
+import { matchTables, newestOf, runMigrations } from './migrate.mjs'
+import { MIGRATIONS } from './migrations.mjs'
 
-export const SCHEMA_VERSION = 1
+export { JOB_PAGE_ONLY, pack, unpack }
+
+/** The newest schema this Botyard knows: the number of its last migration. */
+export const SCHEMA_VERSION = newestOf(MIGRATIONS)
 
 /** A date in any form it was written in, as the one form the columns are compared in. */
 export const stamp = (value) => {
@@ -36,34 +44,6 @@ const either = (raw, camel) => {
   return raw[camel.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)]
 }
 const col = (camel, as = text) => (raw) => as(either(raw, camel))
-
-// What a job's own page adds to its row in the list.
-export const JOB_PAGE_ONLY = ['ancestors', 'executionBlocker', 'scheduledRetry', 'blockedBy', 'blocks', 'relatedWork', 'referencedIssueIdentifiers', 'planDocument', 'documentSummaries', 'legacyPlanDocument', 'project', 'goal', 'mentionedProjects', 'currentExecutionWorkspace', 'workProducts', 'linkedCases', 'externalChannelBinding', 'createdFrom']
-const JOB_LIST_DESCRIPTION = 1200
-
-/** Where the first `n` letters of a text end (a pair of UTF-16 halves is one letter), without splitting the whole text. */
-function letterEnd(text, n) {
-  let i = 0
-  for (let k = 0; k < n && i < text.length; k += 1) {
-    i += (text.charCodeAt(i) & 0xfc00) === 0xd800 && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00 ? 2 : 1
-  }
-  return i
-}
-
-/** A job as the list shows it, made from its page when it is written: the page-only parts left out, the description cut. */
-function listRowOf(page, lastActivityAt) {
-  const out = {}
-  for (const [k, v] of Object.entries(page)) if (!JOB_PAGE_ONLY.includes(k)) out[k] = v
-  const text = page.description
-  const end = typeof text === 'string' ? letterEnd(text, JOB_LIST_DESCRIPTION) : 0
-  return {
-    ...out,
-    description: typeof text === 'string' ? text.slice(0, end) : text ?? null,
-    descriptionTruncated: typeof text === 'string' && end < text.length,
-    activeRun: null,
-    lastActivityAt,
-  }
-}
 
 /**
  * The tables. `cols` are the plain columns, each with how it is read from the row's object; `more` are
@@ -279,55 +259,35 @@ export const TABLES = {
 const WHOLE_NUMBERS = new Set(['issue_number', 'issue_counter', 'position', 'latest_revision_number', 'revision_number', 'byte_size', 'log_bytes', 'exit_code', 'input_tokens', 'cached_input_tokens', 'output_tokens', 'is_primary', 'enabled', ...TRACK_WHOLE_NUMBERS, ...DURABLE_WHOLE_NUMBERS])
 const sqlType = (name) => (WHOLE_NUMBERS.has(name) ? 'INTEGER' : 'TEXT')
 
-function createSql(name, table) {
-  const cols = Object.keys(table.cols).map((c) => `"${c}" ${sqlType(c)}`)
-  if (table.raw !== false) cols.push(`"raw" ${table.packed ? 'BLOB' : 'TEXT'}`)
-  for (const extra of table.more || []) cols.push(`"${extra}" TEXT`)
-  const out = [`CREATE TABLE IF NOT EXISTS "${name}" (${cols.join(', ')}, PRIMARY KEY (${table.key.map((k) => `"${k}"`).join(', ')}))`]
-  for (const index of table.indexes || []) out.push(`CREATE INDEX IF NOT EXISTS "${name}_by_${index.join('_')}" ON "${name}" (${index.map((k) => `"${k}"`).join(', ')})`)
-  return out
-}
-
-export const pack = (object) => zlib.deflateSync(Buffer.from(JSON.stringify(object)))
-/** A stored object back as it was: text, or the compressed bytes of a large one. */
-export function unpack(value) {
-  if (value === null || value === undefined) return null
-  if (typeof value === 'string') return JSON.parse(value)
-  return JSON.parse(zlib.inflateSync(value).toString())
-}
+/** This Botyard's own version, written into the store beside its schema number. */
+const BOTYARD = (() => {
+  try { return String(JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version || '') } catch { return '' }
+})()
 
 /**
  * Open the store, making the file and its tables on first use. `:memory:` gives a store that lives
  * only as long as the caller holds it.
+ *
+ * The file is brought up to this Botyard before it is handed back (migrate.mjs): a file a newer Botyard
+ * wrote is refused, tables, columns and indexes the file lacks are added, and the migrations it has not
+ * had run once, in order, after a copy of the file is made beside it. `log` is told what was done; a
+ * file that is up to date is only read and nothing is said.
+ *
+ * `tables` and `migrations` are this Botyard's own unless a test gives others. `copy: false` (or
+ * BOTYARD_STORE_NO_COPY=1) runs migrations without the copy.
  */
-export function openStore(file) {
+export function openStore(file, { tables = TABLES, migrations = MIGRATIONS, log = (line) => console.log(`[store] ${line}`), copy = process.env.BOTYARD_STORE_NO_COPY !== '1', statfs, now } = {}) {
+  const newest = newestOf(migrations)
   if (file !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true })
   const db = new DatabaseSync(file)
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;')
-  db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)')
-  const found = db.prepare('SELECT value FROM meta WHERE key = ?').get('schema_version')
-  const version = found ? Number(found.value) : 0
-  if (version > SCHEMA_VERSION) {
+  let at
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;')
+    db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)')
+    at = matchTables(db, { tables, typeOf: sqlType, newest, botyard: BOTYARD, log })
+  } catch (err) {
     db.close()
-    throw new Error(`This store was written by a newer Botyard (schema ${version}, this one knows ${SCHEMA_VERSION})`)
-  }
-  // A table added since the store was made is added on open: making one changes nothing that is there.
-  db.exec('BEGIN')
-  for (const [name, table] of Object.entries(TABLES)) for (const sql of createSql(name, table)) db.exec(sql)
-  // An index a wider one replaced.
-  db.exec('DROP INDEX IF EXISTS "jobs_by_company_id_status"')
-  // Jobs written before the store made their list rows get them once.
-  if (!db.prepare('SELECT value FROM meta WHERE key = ?').get('job_list_rows')) {
-    const set = db.prepare('UPDATE jobs SET list_raw = ? WHERE id = ?')
-    for (const row of db.prepare('SELECT id, raw, last_activity_at FROM jobs WHERE list_raw IS NULL').all()) set.run(JSON.stringify(listRowOf(JSON.parse(row.raw), row.last_activity_at)), row.id)
-    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('job_list_rows', '1')
-  }
-  db.exec('COMMIT')
-  if (version < SCHEMA_VERSION) {
-    // Version 1 is the first: later versions add their steps here, each run once and in order.
-    db.exec('BEGIN')
-    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('schema_version', String(SCHEMA_VERSION))
-    db.exec('COMMIT')
+    throw err
   }
 
   const prepared = new Map()
@@ -336,33 +296,35 @@ export function openStore(file) {
     return prepared.get(sql)
   }
   const known = (name) => {
-    const table = TABLES[name]
+    const table = tables[name]
     if (!table) throw new Error(`The store has no table called ${name}`)
     return table
   }
   let depth = 0
+  /** One transaction; work that asks for one while inside it joins it. */
+  const within = (work, begin = 'BEGIN') => {
+    if (depth > 0) return work()
+    db.exec(begin)
+    depth += 1
+    try {
+      const result = work()
+      db.exec('COMMIT')
+      return result
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    } finally {
+      depth -= 1
+    }
+  }
 
   const store = {
     file,
     db,
-    version: SCHEMA_VERSION,
+    version: newest,
 
     /** Everything inside `work` is written together or not at all. */
-    tx(work) {
-      if (depth > 0) return work()
-      db.exec('BEGIN')
-      depth += 1
-      try {
-        const result = work()
-        db.exec('COMMIT')
-        return result
-      } catch (err) {
-        db.exec('ROLLBACK')
-        throw err
-      } finally {
-        depth -= 1
-      }
-    },
+    tx: (work) => within(work),
 
     /**
      * Write one row from its object. The same key written again replaces the row, so an import can run
@@ -432,7 +394,7 @@ export function openStore(file) {
     count: (name) => statement(`SELECT COUNT(*) AS n FROM "${name}"`).get().n,
     counts() {
       const out = {}
-      for (const name of Object.keys(TABLES)) out[name] = store.count(name)
+      for (const name of Object.keys(tables)) out[name] = store.count(name)
       return out
     },
 
@@ -447,6 +409,14 @@ export function openStore(file) {
       prepared.clear()
       db.close()
     },
+  }
+  if (at.version < newest) {
+    try {
+      runMigrations(store, { db, file, migrations, from: at.version, within: (work) => within(work, 'BEGIN IMMEDIATE'), botyard: BOTYARD, log, copy, statfs, now })
+    } catch (err) {
+      store.close()
+      throw err
+    }
   }
   return store
 }
