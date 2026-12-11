@@ -38,6 +38,14 @@ test('a job that waits says what on, and a summary that is only the start of a r
   assert.match(jobScreen(job({ runs: [], summary: undefined }), { line: null, steps: [] }), /No bot has started on this job yet\./)
 })
 
+test('a job whose start the free pace holds says so, as a wait and not as a failure', () => {
+  const page = jobScreen(job({ run: null, waits: { for: 'pace', since: '2026-12-11T10:00:00Z', why: 'pacing the free allowance: 117 free starts today, 116 allowed by now' } }), { line: null, steps: [] })
+  assert.match(page, /<small>Waits for the free pace, no run is spent: pacing the free allowance: 117 free starts today, 116 allowed by now<\/small>/)
+  // The last run's failure is not shown in its place while the job only waits its turn.
+  const after = jobScreen(job({ run: { live: false, why: 'Too Many Requests' }, waits: { for: 'pace', since: '2026-12-11T10:00:00Z', why: 'pacing' } }), { line: null, steps: [] })
+  assert.doesNotMatch(after, /Too Many Requests/)
+})
+
 test('a tool call is said the way a person would say it, whichever AI ran it', () => {
   assert.deepEqual(toolWords({ name: 'Bash', summary: 'npm test' }), ['Ran', 'npm test'])
   assert.deepEqual(toolWords({ name: 'run_shell_command', summary: 'git status' }), ['Ran', 'git status'])

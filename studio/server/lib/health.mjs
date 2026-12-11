@@ -25,7 +25,7 @@ import { edgeFile, readEdge } from './edge.mjs'
 import { engineBase } from './engine.mjs'
 import { crewDir, dataDir, keysDir, places, runLogs } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
-import { storeFile } from '../engine/names.mjs'
+import { NO_FREE_MODEL, storeFile } from '../engine/names.mjs'
 import { runSettings } from '../engine/boundary.mjs'
 import { probeFile, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
@@ -426,8 +426,68 @@ export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () =>
   },
 })
 
+/**
+ * What the free pace held in the last `within`: wakes still waiting for it (`waiting`, the longest of them in
+ * minutes and why), wakes it held that have started since (`started`, with the minutes they waited in all and the
+ * longest), and the two endings this replaced: runs that slept inside the run and ended held (`asleep`, with their
+ * run-hours), and runs that ended because no free model answered (`noModel`). Read-only.
+ */
+export async function paceWaits(file, now = Date.now(), { within = 24 * 3600_000 } = {}) {
+  const none = { waiting: 0, longest: 0, why: '', started: 0, waited: 0, longestStarted: 0, asleep: 0, asleepHours: 0, noModel: 0 }
+  if (!fs.existsSync(file)) return none
+  const { DatabaseSync } = await import('node:sqlite')
+  const minutes = (from, to) => Math.max(0, Math.round((to - Date.parse(from)) / 60_000))
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const since = new Date(now - within).toISOString()
+    const out = { ...none }
+    // A wake older than a week is not read: the pace holds for hours, not weeks.
+    const held = db.prepare(`SELECT status, json_extract(raw, '$.paceHold.since') AS since, json_extract(raw, '$.paceHold.until') AS until, json_extract(raw, '$.paceHold.why') AS why
+      FROM wakes WHERE requested_at >= ? AND json_extract(raw, '$.paceHold.since') IS NOT NULL ORDER BY since`).all(new Date(now - 7 * 24 * 3600_000).toISOString())
+    for (const wake of held) {
+      if (wake.status === 'queued' && !wake.until) {
+        out.waiting += 1
+        const waited = minutes(wake.since, now)
+        if (waited >= out.longest) { out.longest = waited; out.why ||= wake.why || '' }
+      } else if (wake.until && wake.until >= since) {
+        const waited = minutes(wake.since, Date.parse(wake.until))
+        out.started += 1
+        out.waited += waited
+        out.longestStarted = Math.max(out.longestStarted, waited)
+      }
+    }
+    const asleep = db.prepare("SELECT COUNT(*) AS n, SUM((julianday(finished_at) - julianday(started_at)) * 24) AS hours FROM runs WHERE error_code = 'pace_hold' AND finished_at >= ?").get(since)
+    out.asleep = asleep.n || 0
+    out.asleepHours = Math.round((asleep.hours || 0) * 10) / 10
+    out.noModel = db.prepare('SELECT COUNT(*) AS n FROM runs WHERE error_code = ? AND finished_at >= ?').get(NO_FREE_MODEL, since).n || 0
+    return out
+  } catch { return none } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * A free run that the pace holds waits as a queued wake and costs nothing (engine/free-pace.mjs). This row counts
+ * the wakes held and for how long, and is not ready when a run still slept inside itself and ended held: in the
+ * week to 11 Dec 2026 that was 194 runs and 146 run-hours booked as failures, and nothing on the page counted it.
+ */
+export const paceProbe = ({ waits = () => paceWaits(storeFile(dataDir())) } = {}) => ({
+  id: 'free-pace', title: 'Free runs and the pace', ms: 5000,
+  run: async () => {
+    const title = 'Free runs and the pace'
+    const seen = await waits()
+    const s = (n) => (n === 1 ? '' : 's')
+    const now = seen.waiting ? `The free pace holds ${seen.waiting} wake${s(seen.waiting)}, the longest for ${seen.longest} min${seen.why ? ` (${flat(seen.why, 160)})` : ''}; they stay queued and no run is spent.` : 'No wake waits for the free pace.'
+    const day = seen.started ? ` In the last 24 hours ${seen.started} held wake${s(seen.started)} started after waiting ${seen.waited} min in all (longest ${seen.longestStarted} min).` : ''
+    const noModel = seen.noModel ? ` ${seen.noModel} run${s(seen.noModel)} ended because no free model answered; ${seen.noModel === 1 ? 'it is' : 'they are'} not counted against the bot.` : ''
+    if (!seen.asleep) return row('free-pace', title, 'ready', `${now}${day}${noModel}`)
+    return row('free-pace', title, 'needs_setup', `${seen.asleep} free run${s(seen.asleep)} slept inside the run and ended held by the pace in the last 24 hours (${seen.asleepHours} run-hours). ${now}${day}${noModel}`,
+      'The engine asks the pace before it makes a free run; a run that still waits inside itself was started another way, or by an engine from before this check. Restart Botyard\'s engine so it runs the current one.')
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

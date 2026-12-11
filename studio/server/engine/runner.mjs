@@ -32,7 +32,8 @@ import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
 import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
-import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
+import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
+import { PACE_ASKED_VAR, createPaceAsker, paceGateOf } from './free-pace.mjs'
 
 const run = promisify(execFile)
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -83,6 +84,8 @@ export const realIo = {
   git: (cwd, args) => run('git', ['-C', cwd, ...args], { timeout: 60_000 }).then((r) => r.stdout.trim()),
   /** Is this computer on the internet (reach.mjs)? Asked only after a run failed with a sign that it is not. */
   online: createReach(),
+  /** May a free run of this kind start now (free-pace.mjs)? '' to go, else why the pace holds it. */
+  paceAsk: createPaceAsker(),
 }
 
 // ── who is calling ──────────────────────────────────────────────────────────────────
@@ -412,7 +415,8 @@ function projectFolderMissing(store, job) {
 }
 
 /** Everything a run needs on disk, and its row in the store. @returns the run */
-export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env } = {}) {
+/** `paceAsked`: the free pace was asked for this start (or does not hold it), so the run does not ask it again. */
+export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, paceAsked = false } = {}) {
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '')
   // A replay (evals.mjs) runs with the instructions it names and may not push; every other run gets its bot as it is.
   const agent = forReplay(store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId), job)
@@ -482,6 +486,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     // The names the crew's rules and scripts already use, pointing at this engine.
     ...runVars({ apiUrl, apiKey: token, runId, jobId: job.id, botId: agent.id, studioId: company.id, wakeReason: wake.reason, wakeCommentId: wake.payload?.commentId, cwd, branch: workspace?.branchName, scratch, command }),
     BOTYARD_PACE_STOPPED_FILE: path.join(dataDir, 'pace-stopped'),
+    ...(paceAsked ? { [PACE_ASKED_VAR]: '1' } : {}),
     ...(agent.adapterType === 'opencode_local' ? { OPENCODE_DISABLE_PROJECT_CONFIG: 'true' } : {}),
     // In the desktop app, Node.js is the app's own program run as plain Node: a run started with it has to be told so.
     ...(process.versions.electron && command === process.execPath ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
@@ -563,6 +568,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const status = made.quietStop ? 'cancelled' : result.cancelled ? 'cancelled' : result.timedOut ? 'timed_out' : result.exitCode === 0 && !read.failed ? 'succeeded' : 'failed'
   const held = /Held by the free pace/i.test(log.stderr)
   // The tool never reached its service: the computer was off the network (reach.mjs), which is no fault of the job.
+  // No free model answered (crew/free-runner.py, or OpenCode itself refusing): the bot never got a model to work on.
+  const noFree = status === 'failed' && !held && NO_FREE_SIGN.test(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}`)
   const offline = status === 'failed' && !held && noNetworkSign(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}\n${log.stdout.slice(-2000)}`)
   const why = status === 'succeeded' ? null
     : made.quietStop ? `Stopped: no sign of life for ${made.quietStop.minutes} minutes (no output, no work on the processor)`
@@ -575,7 +582,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const usage = ownShare(agent.adapterType, reported, made.sessionIdBefore ? lastPrinted(store, made.agentId, made.sessionIdBefore, made.createdAt) : null)
   const done = {
     ...made, status, finishedAt: result.finishedAt || iso(now), exitCode: result.exitCode ?? null, signal: result.signal || null,
-    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : 'adapter_failed') : null,
+    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : noFree ? NO_FREE_MODEL : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
     logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: log.stderr, updatedAt: iso(now),
     // How the run was held (run-one.mjs): one line the map shows.
@@ -626,6 +633,17 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
 
 /** A failed run's code when the tool could not reach its service because the computer was off the network. */
 export const OFFLINE = 'offline'
+/** What a free run says when it ends because no free model answered: the runner's two lines, and the engine's own for OpenCode alone. */
+const NO_FREE_SIGN = /No free model answers now|Every free model is out now/i
+
+/**
+ * The free pace holds this wake (free-pace.mjs): it stays queued, with why and since when on it, so the map and
+ * the health check can say so. Written only when the reason changes, not on every turn.
+ */
+function notePaceHold(store, wake, kind, why, now) {
+  if (wake.paceHold?.why === why && !wake.paceHold.until) return
+  store.put('wakes', { ...wake, paceHold: { since: wake.paceHold?.since || iso(now), kind, why }, updatedAt: iso(now) })
+}
 
 /** How many of the job's newest ended runs, counted from the newest, failed for want of the network. */
 function offlineInARow(store, jobId) {
@@ -756,9 +774,18 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     // After a run failed for want of the network, no run on that kind of tool starts until a name answers again:
     // it would fail the same way within the minute. The wake stays queued and starts by itself (reach.mjs).
     if (kindWasOffline(store, agent.adapterType) && !(await online())) { report.offline = (report.offline || 0) + 1; continue }
+    // The free pace is asked before a free run is made, not from inside it: while it holds, the wake stays queued and
+    // costs nothing (free-pace.mjs). The owner's chats are not held by it, like every other limit above.
+    const paced = io.paceAsk ? paceGateOf(agent, botEnv(envForRun(dataDir, agent), env)) : null
+    if (paced && !job?.conversationAgentId) {
+      const why = await io.paceAsk(paced.gate, paced.kind, now)
+      if (why) { notePaceHold(store, wake, paced.kind, why, now); (report.paceHeld ||= []).push({ id: wake.id, why }); continue }
+    }
     if (job?.budgetHold) { const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id); delete fresh.budgetHold; store.put('jobs', fresh) }
+    // A wake the pace held keeps how long it waited (health.mjs paceWaits measures it).
+    const starting = wake.paceHold ? { ...wake, paceHold: { ...wake.paceHold, until: iso(now) } } : wake
     try {
-      report.started.push(await startRun(store, wake, { dataDir, apiUrl, io, now, env }))
+      report.started.push(await startRun(store, starting, { dataDir, apiUrl, io, now, env, paceAsked: Boolean(paced) }))
     } catch (err) {
       const why = err instanceof AdapterError ? err.message : `The run could not be set up: ${err.message}`
       store.put('wakes', { ...wake, status: 'failed', error: why, finishedAt: iso(now), updatedAt: iso(now) })

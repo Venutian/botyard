@@ -501,10 +501,15 @@ def pace_kind(env=None):
 def paced(env=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
     """Asks the studio's pace gate (BOTYARD_FREE_PACE, a command that exits 0 to go and 3 to hold) before the run's
     first model call, so no starter can drain a daily free allowance at once. Waits while it holds, up to PACE_MOST;
-    '' when the run may go, else why it was held. No gate named: the run goes."""
+    '' when the run may go, else why it was held. No gate named: the run goes.
+
+    The engine asks the same gate before it makes the run and holds the wake, not the run, while it says no (the
+    studio's free-pace.mjs: 194 runs slept here and ended as failures in one week, 11 Dec 2026). A run it started that
+    way carries BOTYARD_FREE_PACE_ASKED and is not asked again, so one start is counted once. This check is what is
+    left for a run started any other way."""
     env = env or os.environ
     gate = env.get('BOTYARD_FREE_PACE', '').strip()
-    if not gate or not os.path.isfile(gate):
+    if not gate or not os.path.isfile(gate) or env.get('BOTYARD_FREE_PACE_ASKED') == '1':
         return ''
     begun, told, why = clock(), False, ''
     while True:
