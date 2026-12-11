@@ -152,6 +152,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const sendTraces = exporter({ log })
   let stopped = false
   let lastKept = 0
+  let lastOffline = 0
   // The pace tool named in this engine's own data folder, so an engine on another folder (a test) is never held by the yard's.
   const paceStopped = paceReader({ read: () => throttleState({ tool: throttleTool({ settingsFile: path.join(dir, 'config', 'pc-load.json'), env: {} }) }) })
   /** One turn of the engine's own work: routines whose time has come, runs that ended, wakes that may start. */
@@ -171,6 +172,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
         // Said once per change of the count, not on every turn of a long Stop.
         if (held && report.paced && report.paced !== lastKept) log(`[engine] pace is at Stop: ${report.paced} wake(s) kept, none started (the owner's chats still run); they start when Stop lifts`)
         lastKept = held ? report.paced || 0 : 0
+        if ((report.offline || 0) !== lastOffline) log(report.offline ? `[engine] this computer is off the network: ${report.offline} wake(s) wait and start by themselves when it is back` : '[engine] the network is back: the waiting wakes start')
+        lastOffline = report.offline || 0
         for (const skip of report.skipped) log(`[engine] wake ${skip.id} not started: ${skip.why}`)
         // Runs already going are paused at Stop (SIGSTOP) and continued when it lifts (hold-runs.mjs); never replaced.
         try {

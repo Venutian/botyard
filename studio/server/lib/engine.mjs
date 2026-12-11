@@ -37,6 +37,7 @@ import { keysDir } from './home.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
+import { KEPT_CODES } from '../engine/names.mjs'
 
 export const MAX_TITLE = 200
 export const MAX_TEXT = 8000
@@ -51,7 +52,6 @@ const PREVIEW_LOOKBACK = 5
 const PREVIEW_CHARS = 140
 const PRIORITIES = new Set(['critical', 'high', 'medium', 'low'])
 const FAILED_RUNS = new Set(['failed', 'timed_out'])
-const PACE_HOLD = 'pace_hold'
 const SHOWN_RUNS = 50
 const MAX_ANSWERS = 20
 const REPORT_MS = 24 * 60 * 60 * 1000
@@ -485,7 +485,7 @@ function cardView(interaction, chat) {
 function runView(runs, live, names) {
   const latest = live[0] || runs.find((r) => r.issueId)
   if (!latest) return null
-  const failed = !live.length && FAILED_RUNS.has(latest.status) && latest.errorCode !== PACE_HOLD
+  const failed = !live.length && FAILED_RUNS.has(latest.status) && !KEPT_CODES.includes(latest.errorCode)
   return {
     id: latest.id,
     live: live.length > 0,

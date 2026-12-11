@@ -694,3 +694,85 @@ test('the health check names a chat whose message waits with no run, and is quie
   store.close?.()
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('a run that failed for want of the network is started again by itself, and waits until a name answers', async () => {
+  const { networkProbe, offlineRuns } = await import('../server/lib/health.mjs')
+  const flag = path.join(os.tmpdir(), `network-up-${process.pid}-${Date.now()}`)
+  const s = studio({ script: `if [ -f "${flag}" ]; then echo '{"type":"result","subtype":"success","result":"Built.","usage":{}}'; else echo "API Error: getaddrinfo EAI_AGAIN api.example.invalid" >&2; exit 1; fi` })
+  let up = false
+  let asked = 0
+  const io = { ...(await import('../server/engine/runner.mjs')).realIo, online: async () => { asked += 1; return up } }
+  const turn = () => tick(s.store, { ...s.opts(), io })
+  const job = createJob(s.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const other = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  assert.equal((await turn()).started.length, 2, 'nothing has failed yet: both start')
+  assert.equal(asked, 0, 'and the network is not asked about')
+  const end = Date.now() + 15000
+  let report
+  for (;;) { report = await turn(); if (!s.store.rows("SELECT id FROM runs WHERE status = 'running'").length) break; assert.ok(Date.now() < end); await sleep(80) }
+  const failed = s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0].errorCode, 'offline')
+  // Each failed run left a wake of its own, and none starts while no name answers.
+  assert.equal(s.store.rows("SELECT id FROM wakes WHERE status = 'queued' AND reason = 'retry_after_offline'").length, 2)
+  report = await turn()
+  assert.equal(report.started.length, 0)
+  assert.equal(report.offline, 2)
+  assert.ok(asked > 0)
+  const file = path.join(s.dir, 'copy.db')
+  const seen = { failed: 2, waiting: 2, last: new Date().toISOString() }
+  assert.deepEqual(await offlineRuns(file), { failed: 0, waiting: 0, last: '' }, 'no store, nothing counted')
+  const row = await networkProbe({ online: async () => false, runs: async () => seen }).run()
+  assert.equal(row.state, 'needs_setup')
+  assert.match(row.detail, /2 runs ended for want of it.*2 runs wait/)
+  assert.equal((await networkProbe({ online: async () => true, runs: async () => seen }).run()).state, 'ready')
+  // The network is back: both start again by themselves and end well.
+  up = true
+  fs.writeFileSync(flag, '')
+  assert.equal((await turn()).started.length, 2)
+  for (;;) { await turn(); if (!s.store.rows("SELECT id FROM runs WHERE status = 'running'").length) break; assert.ok(Date.now() < end + 15000); await sleep(80) }
+  assert.deepEqual(s.store.objects('SELECT raw FROM runs WHERE job_id = ? ORDER BY started_at', other.id).map((r) => r.status), ['failed', 'succeeded'])
+  assert.equal(s.store.rows("SELECT id FROM wakes WHERE status = 'queued'").length, 0)
+  fs.rmSync(flag, { force: true })
+})
+
+test('a service that stays unreachable while the network is there is tried three more times on a job, not forever', async () => {
+  const s = studio({ script: 'echo "getaddrinfo ENOTFOUND api.example.invalid" >&2; exit 1' })
+  const io = { ...(await import('../server/engine/runner.mjs')).realIo, online: async () => true }
+  createJob(s.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const end = Date.now() + 30000
+  for (;;) {
+    await tick(s.store, { ...s.opts(), io })
+    if (!s.store.rows("SELECT id FROM runs WHERE status = 'running'").length && !s.store.rows("SELECT id FROM wakes WHERE status = 'queued'").length) break
+    assert.ok(Date.now() < end, 'it stops')
+    await sleep(60)
+  }
+  assert.equal(s.store.rows('SELECT id FROM runs').length, 4, 'the first run and three more')
+})
+
+test('the network question is a name lookup, kept for a while, and any one name answering is enough', async () => {
+  const { createReach, noNetworkSign } = await import('../server/engine/reach.mjs')
+  let asks = 0
+  let clock = 0
+  const online = createReach({ names: ['a.invalid', 'b.invalid'], keepMs: 1000, now: () => clock, lookup: async (name) => { asks += 1; if (name === 'a.invalid') throw new Error('EAI_AGAIN'); return {} } })
+  assert.equal(await online(), true)
+  assert.equal(await online(), true)
+  assert.equal(asks, 2, 'asked once, then kept')
+  clock = 2000
+  await online()
+  assert.equal(asks, 4)
+  assert.equal(await createReach({ names: ['a.invalid'], lookup: async () => { throw new Error('no') } })(), false)
+  assert.equal(await createReach({ names: ['a.invalid'], ms: 30, lookup: () => new Promise(() => {}) })(), false, 'a lookup that hangs is a no')
+  assert.ok(noNetworkSign('getaddrinfo EAI_AGAIN api.example.invalid'))
+  assert.ok(noNetworkSign("API Error: Can't reach the API server"))
+  assert.ok(!noNetworkSign('You have hit your usage limit'))
+})
+
+test('a run that failed for want of the network is not counted as the bot failing', async () => {
+  const { runRow } = await import('../server/lib/crew.mjs')
+  const run = { id: 'r1', agentId: 'b', issueId: 'j', status: 'failed', startedAt: '2026-11-12T12:00:00Z', finishedAt: '2026-11-12T12:01:00Z' }
+  const jobs = new Map()
+  assert.equal(runRow({ ...run, errorCode: 'adapter_failed' }, new Map(), jobs).failed, true)
+  assert.equal(runRow({ ...run, errorCode: 'offline' }, new Map(), jobs).failed, false)
+  assert.equal(runRow({ ...run, errorCode: 'pace_hold' }, new Map(), jobs).failed, false)
+})

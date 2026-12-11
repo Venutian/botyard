@@ -31,6 +31,7 @@ import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
 import { forReplay } from './evals.mjs'
+import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
 
 const run = promisify(execFile)
@@ -80,6 +81,8 @@ export const realIo = {
   // Windows has no signals: the keeper and its tool are ended as one tree.
   stop(pid) { if (process.platform === 'win32') stopTree(pid); else try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ } },
   git: (cwd, args) => run('git', ['-C', cwd, ...args], { timeout: 60_000 }).then((r) => r.stdout.trim()),
+  /** Is this computer on the internet (reach.mjs)? Asked only after a run failed with a sign that it is not. */
+  online: createReach(),
 }
 
 // ── who is calling ──────────────────────────────────────────────────────────────────
@@ -537,6 +540,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const read = readOutput(agent.adapterType, log.lines)
   const status = made.quietStop ? 'cancelled' : result.cancelled ? 'cancelled' : result.timedOut ? 'timed_out' : result.exitCode === 0 && !read.failed ? 'succeeded' : 'failed'
   const held = /Held by the free pace/i.test(log.stderr)
+  // The tool never reached its service: the computer was off the network (reach.mjs), which is no fault of the job.
+  const offline = status === 'failed' && !held && noNetworkSign(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}\n${log.stdout.slice(-2000)}`)
   const why = status === 'succeeded' ? null
     : made.quietStop ? `Stopped: no sign of life for ${made.quietStop.minutes} minutes (no output, no work on the processor)`
     : result.cancelled ? 'Cancelled'
@@ -548,7 +553,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const usage = ownShare(agent.adapterType, reported, made.sessionIdBefore ? lastPrinted(store, made.agentId, made.sessionIdBefore, made.createdAt) : null)
   const done = {
     ...made, status, finishedAt: result.finishedAt || iso(now), exitCode: result.exitCode ?? null, signal: result.signal || null,
-    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : 'adapter_failed') : null,
+    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
     logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: log.stderr, updatedAt: iso(now),
     // How the run was held (run-one.mjs): one line the map shows.
@@ -574,6 +579,15 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   dropToken(store, made.id)
   answerInChat(store, made, job, status, read.said, now)
   if (made.quietStop) afterQuietStop(store, made, job, now)
+  // A run that failed for want of the network is started again by itself; its wake waits in `tick` until the network is back.
+  if (offline && job && (job.conversationAgentId || !['done', 'cancelled', 'blocked'].includes(job.status)) && offlineInARow(store, made.issueId) <= MOST_OFFLINE_RETRIES) {
+    store.put('wakes', {
+      id: randomUUID(), companyId: made.companyId, agentId: made.agentId, source: 'automation', reason: 'retry_after_offline', status: 'queued', coalescedCount: 0,
+      payload: { issueId: made.issueId, failedRunId: made.id }, requestedByActorType: 'system', requestedByActorId: 'engine',
+      runId: null, requestedAt: iso(now), claimedAt: null, finishedAt: null, error: null, createdAt: iso(now), updatedAt: iso(now),
+    })
+    return done
+  }
   // A run that failed because the session it was to carry on is gone is tried once more from a fresh one.
   if (status === 'failed' && made.sessionIdBefore && !read.session && sessionIsGone(`${why}\n${log.stderr}\n${log.stdout}`) && job && !['done', 'cancelled'].includes(job.status)) {
     store.tx(() => {
@@ -586,6 +600,22 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     })
   }
   return done
+}
+
+/** A failed run's code when the tool could not reach its service because the computer was off the network. */
+export const OFFLINE = 'offline'
+
+/** How many of the job's newest ended runs, counted from the newest, failed for want of the network. */
+function offlineInARow(store, jobId) {
+  const codes = store.rows('SELECT error_code AS code FROM runs WHERE job_id = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT ?', jobId, MOST_OFFLINE_RETRIES + 1)
+  const first = codes.findIndex((r) => r.code !== OFFLINE)
+  return first < 0 ? codes.length : first
+}
+
+/** True when the newest ended run of a bot on this kind of tool failed for want of the network. */
+function kindWasOffline(store, adapterType) {
+  const last = store.rows('SELECT r.error_code AS code FROM runs r JOIN agents a ON a.id = r.agent_id WHERE a.adapter_type = ? AND r.finished_at IS NOT NULL ORDER BY r.finished_at DESC LIMIT 1', adapterType || '')
+  return last[0]?.code === OFFLINE
 }
 
 /**
@@ -664,6 +694,8 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
   // The owner's conversation with a bot goes first: a message from the owner is not left behind the bot's queued
   // jobs (18 Nov: a question waited eleven minutes behind four crew jobs). Otherwise, oldest first.
   const most = maxRunsOf(settings)
+  let net = null
+  const online = async () => (net ??= io.online ? await io.online() : true)
   const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued' ORDER BY requested_at")
     .map((wake) => ({ wake, job: store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '') }))
     .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)))
@@ -685,6 +717,9 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
     if (most > 0 && !job?.conversationAgentId && liveCount(store, '1 = 1') >= most) { report.waiting = (report.waiting || 0) + 1; continue }
+    // After a run failed for want of the network, no run on that kind of tool starts until a name answers again:
+    // it would fail the same way within the minute. The wake stays queued and starts by itself (reach.mjs).
+    if (kindWasOffline(store, agent.adapterType) && !(await online())) { report.offline = (report.offline || 0) + 1; continue }
     if (job?.budgetHold) { const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id); delete fresh.budgetHold; store.put('jobs', fresh) }
     try {
       report.started.push(await startRun(store, wake, { dataDir, apiUrl, io, now, env }))

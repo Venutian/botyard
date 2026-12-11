@@ -186,7 +186,7 @@ export function crewBlocks({ q, health, timers, own = [], evals = [], now }) {
   const bots = q(`select a.id, a.name, a.status,
       (select max(coalesce(r.finished_at, r.started_at)) from runs r where r.agent_id = a.id) last,
       (select count(*) from runs r where r.agent_id = a.id and r.created_at >= ? and r.status = 'succeeded') ok,
-      (select count(*) from runs r where r.agent_id = a.id and r.created_at >= ? and r.status in ('failed','timed_out') and coalesce(r.error_code, '') <> 'pace_hold') bad,
+      (select count(*) from runs r where r.agent_id = a.id and r.created_at >= ? and r.status in ('failed','timed_out') and coalesce(r.error_code, '') not in ('pace_hold', 'offline')) bad,
       (select count(*) from jobs j where j.assignee_agent_id = a.id and j.status = 'todo' and j.hidden_at is null and j.title not like 'Chat with%') todo
     from agents a where a.status <> 'terminated' order by a.name`, since, since)
   const busy = new Set(live.map((r) => r.name))
@@ -224,7 +224,7 @@ export function crewBlocks({ q, health, timers, own = [], evals = [], now }) {
   const weekSince = `${days[0]}T00:00:00`
   const perDay = (rows) => Object.fromEntries(rows.map((r) => [r.d, r.n]))
   const ok = perDay(q("select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status = 'succeeded' group by d", weekSince))
-  const bad = perDay(q("select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status in ('failed','timed_out') and coalesce(error_code, '') <> 'pace_hold' group by d", weekSince))
+  const bad = perDay(q("select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status in ('failed','timed_out') and coalesce(error_code, '') not in ('pace_hold', 'offline') group by d", weekSince))
   const done = perDay(q("select substr(completed_at, 1, 10) d, count(*) n from jobs where completed_at >= ? and status = 'done' group by d", weekSince))
   blocks.push({ kind: 'heading', text: 'The last seven days' })
   blocks.push(scoreboardBlock(scoreboard(q, t)))

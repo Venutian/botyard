@@ -46,6 +46,9 @@ export function runVars(values = {}) {
 export const PASS_PREFIX = 'stu_'
 
 /** The yard's own folder inside a project's repository, and a job's own folder in it. */
+/** Codes of a failed run that the bot did not fail: the pace kept it from running, or the computer was off the network. Not counted against the bot. */
+export const KEPT_CODES = ['pace_hold', 'offline']
+
 export const YARD_FOLDER = '.botyard'
 export const worktreeDir = (repo, name) => path.join(repo, YARD_FOLDER, 'worktrees', name)
 

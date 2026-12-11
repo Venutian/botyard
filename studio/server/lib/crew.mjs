@@ -18,6 +18,7 @@ import { copyGroups, runningCopy } from './copies.mjs'
 import { runFeed, scrub, toolLine } from './run-feed.mjs'
 import { botEvals, evalBoard, resultsIn } from '../engine/eval-board.mjs'
 import { askReplays } from '../engine/evals.mjs'
+import { KEPT_CODES } from '../engine/names.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -227,7 +228,7 @@ export function runRow(run, names, jobs) {
   const job = jobs.get(run.issueId)
   const start = stamp(run.startedAt || run.createdAt)
   const end = stamp(run.finishedAt)
-  const failed = FAILED.has(run.status) && run.errorCode !== 'pace_hold'
+  const failed = FAILED.has(run.status) && !KEPT_CODES.includes(run.errorCode)
   return {
     id: run.id,
     bot: names.get(run.agentId) || 'A bot',
@@ -419,7 +420,7 @@ export async function runList({ bot = '', status = '', page = 0, ...options } = 
   const nameOf = new Map(agents.map((a) => [a.id, a.name]))
   const looks = crewLooks(agents)
   const rows = runs.filter((r) => nameOf.has(r.agentId))
-    .filter((r) => !status || (status === 'failed' ? FAILED.has(r.status) && r.errorCode !== 'pace_hold' : status === 'running' ? ['running', 'queued'].includes(r.status) : r.status === status))
+    .filter((r) => !status || (status === 'failed' ? FAILED.has(r.status) && !KEPT_CODES.includes(r.errorCode) : status === 'running' ? ['running', 'queued'].includes(r.status) : r.status === status))
   const from = Math.max(0, Number(page) || 0) * RUNS_PAGE
   return {
     runs: rows.slice(from, from + RUNS_PAGE).map((r) => runRow(r, nameOf, names.jobs)),
@@ -544,7 +545,7 @@ export async function activityPage({ page = 0, bot = '', ...options } = {}) {
   }
   for (const span of timeline?.spans || []) {
     if (!FAILED.has(span.status) || (bot && span.actorId !== `agent:${bot}`)) continue
-    if (span.errorCode === 'pace_hold') continue
+    if (KEPT_CODES.includes(span.errorCode)) continue
     const job = names.jobs.get(span.issueId)
     items.push({ at: stamp(span.end || span.start), who: actors.get(span.actorId) || 'A bot', what: span.status === 'cancelled' ? 'had a run stopped on' : 'had a run fail on', to: '', job: job ? { id: job.id, ref: job.ref, title: job.title } : { id: span.issueId, ref: withRefs(span.issueIdentifier || ''), title: cut(plainTitle(withRefs(span.issueTitle || '')), 90) }, actor: span.actorId, issue: span.issueId, kind: 'failed', run: span.runId, times: 1 })
   }

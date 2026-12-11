@@ -29,6 +29,7 @@ import { storeFile } from '../engine/names.mjs'
 import { runSettings } from '../engine/boundary.mjs'
 import { probeFile, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
+import { createReach } from '../engine/reach.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -393,8 +394,40 @@ export const chatProbe = ({ waiting = () => waitingChats(storeFile(dataDir())) }
   },
 })
 
+/** Runs that ended for want of the network since `since`, and wakes that wait: `{ failed, waiting, last }`, read-only. */
+export async function offlineRuns(file, now = Date.now(), { within = 6 * 3600_000 } = {}) {
+  const none = { failed: 0, waiting: 0, last: '' }
+  if (!fs.existsSync(file)) return none
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const got = db.prepare("SELECT COUNT(*) AS n, MAX(finished_at) AS last FROM runs WHERE error_code = 'offline' AND finished_at >= ?").get(new Date(now - within).toISOString())
+    const waiting = db.prepare("SELECT COUNT(*) AS n FROM wakes WHERE status = 'queued' AND reason = 'retry_after_offline'").get()
+    return { failed: got.n || 0, waiting: waiting.n || 0, last: got.last || '' }
+  } catch { return none } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * This computer is on the internet. Bots on an AI service cannot run without it, and the engine keeps their runs
+ * waiting rather than failing them (engine/reach.mjs); this row says so while it lasts and counts what it cost.
+ * One night without Wi-Fi ended 236 runs and nothing on the page said why (11 Dec 2026).
+ */
+export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () => offlineRuns(storeFile(dataDir())), now = Date.now } = {}) => ({
+  id: 'network', title: 'Internet', ms: 8000,
+  run: async () => {
+    const title = 'Internet'
+    const [up, seen] = await Promise.all([online(), runs()])
+    const cost = seen.failed ? ` ${seen.failed} run${seen.failed === 1 ? '' : 's'} ended for want of it in the last six hours, the last ${Math.max(0, Math.round((now() - Date.parse(seen.last)) / 60_000))} min ago; each is started again by itself.` : ''
+    if (up) return row('network', title, 'ready', `This computer reaches the internet.${cost}`)
+    return row('network', title, 'needs_setup', `This computer does not reach the internet: no name answers.${cost}${seen.waiting ? ` ${seen.waiting} run${seen.waiting === 1 ? ' waits' : 's wait'} for it.` : ''}`,
+      'Check the Wi-Fi or the cable. Runs on an AI service wait and start by themselves when it is back; bots that run on this computer alone go on.')
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
