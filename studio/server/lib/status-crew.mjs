@@ -75,6 +75,7 @@ const ACTIONS = {
   'heartbeat.failed': 'a run failed', 'heartbeat.timed_out': 'a run hit its time limit', 'agent.paused': 'paused a bot', 'agent.resumed': 'resumed a bot',
   'blocked.swept': 'swept the blocked jobs', 'trip.land_refused': 'a landing was refused', 'trip.waived': 'a check was waived', mend: 'mended by itself',
   'helper.first_failure': 'a timer failed', 'helper.switched_off': 'a timer was switched off',
+  'breaker.stopped': 'stopped a job whose runs changed nothing',
 }
 const STARTER = { bot: 'A bot', script: 'A script', helper: 'A timer', engine: 'Botyard' }
 

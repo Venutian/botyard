@@ -171,6 +171,10 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
 - **Quiet runs.** A run is alive while its log grows or its programs use the processor. One with no sign
   of life for `quietMinutes` (45) is stopped and started again once on the same job, folder and session; a
   second quiet stop on the job within a day blocks the job with the reason, for the lead. 0 turns it off.
+- **Runs that change nothing.** What each run left is measured when it ends: a commit, a new status, a
+  document, a card, another job, a job started to outlive it. After `breaker.runs` (4) runs in a row that
+  ended well and left none of these, with no news since, the job is blocked and says why; and a script's
+  second note on a job its bot put aside starts no run at all. See [breaker.md](../../docs/breaker.md).
 
 Settings are in `config/runs.json` in Botyard's home, all optional:
 
@@ -178,7 +182,8 @@ Settings are in `config/runs.json` in Botyard's home, all optional:
 { "memoryGb": 12, "swapGb": 2, "tasks": 8192, "browsers": 8, "endGraceSec": 30, "maxRuns": 0,
   "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] },
   "showTo": { "~/private": ["Name Of One Bot"] }, "bounded": true, "quietMinutes": 45,
-  "budgets": { "job": 20000000, "track": 60000000, "bot": 50000000, "botHours": 24, "liftAt": ["sprint"] } }
+  "budgets": { "job": 20000000, "track": 60000000, "bot": 50000000, "botHours": 24, "liftAt": ["sprint"] },
+  "breaker": { "runs": 4, "skipRepeats": true } }
 ```
 
 `showTo` leaves a hidden place open to the bots named for it, by exact name: the one bot whose job

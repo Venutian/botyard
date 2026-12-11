@@ -2,7 +2,8 @@
  * The crew's signals and the blocked-jobs sweep: plain counts from the store, no AI.
  *
  * `crewSignals` answers "is the crew getting wasteful?": runs per finished job and per finished request, retries,
- * stale track steps (a round somebody started and nobody used), and the jobs that took the most runs. The crew
+ * stale track steps (a round somebody started and nobody used), the jobs that took the most runs, and what the
+ * breaker stopped or did not start (breaker.mjs). The crew
  * doctor reads it once a day (GET /companies/:id/signals?hours=24).
  *
  * `blockedSweep` looks at every job blocked for more than a day and sorts it: a track step whose trip has moved
@@ -12,6 +13,7 @@
  */
 import { ownerOrScript } from './caller.mjs'
 import { Refused, addComment, note, patchJob } from './write.mjs'
+import { breakerSignals } from './breaker.mjs'
 
 const HOUR = 3_600_000
 const ENGINE = { user: 'engine:sweep' }
@@ -48,6 +50,8 @@ export function crewSignals(store, { now = Date.now(), hours = 24 } = {}) {
     staleSteps: { total: stale.length, byStep: staleByStep },
     requestsFinished: done.length, runsPerFinishedRequest: done.length ? round(requestRuns / done.length) : null,
     heaviestJobs: heaviest,
+    // Jobs stopped for running without changing anything, and wakes that started no run (breaker.mjs).
+    breaker: breakerSignals(store, { from, to }),
   }
 }
 

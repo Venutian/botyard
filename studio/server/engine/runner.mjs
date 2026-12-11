@@ -30,6 +30,7 @@ import { sandboxSettings } from './sandbox.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
+import { breakerHold, measureRun, noteBreaker } from './breaker.mjs'
 import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
@@ -352,7 +353,9 @@ export const MOST_EMPTY_RUNS = 4
 export function spinning(store, job) {
   if (job.conversationAgentId || ['done', 'cancelled', 'blocked'].includes(job.status)) return false
   const runs = store.objects('SELECT raw FROM runs WHERE job_id = ? AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT ?', job.id, MOST_EMPTY_RUNS)
-  if (runs.length < MOST_EMPTY_RUNS || runs.some((r) => r.status !== 'succeeded')) return false
+  // A run whose progress was measured (breaker.mjs) is judged there, where a commit counts too: this older check
+  // only speaks for runs from before runs were measured.
+  if (runs.length < MOST_EMPTY_RUNS || runs.some((r) => r.status !== 'succeeded' || r.progress)) return false
   const first = runs.at(-1).startedAt
   if (store.row('SELECT COUNT(*) AS n FROM comments WHERE job_id = ? AND created_at >= ? AND deleted_at IS NULL', job.id, first).n) return false
   if (store.row('SELECT COUNT(*) AS n FROM document_versions WHERE job_id = ? AND created_at >= ?', job.id, first).n) return false
@@ -383,7 +386,8 @@ function hold(store, wake, agent, job, ctx = {}) {
   // A budget pauses the work instead of only saying so (watch.mjs): the wake waits until the reason is gone.
   const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
   if (over) return { wait: over.why, budget: over }
-  return {}
+  // Last, so only a wake that would start is judged: runs that change nothing, and wakes that bring nothing new (breaker.mjs).
+  return breakerHold(store, wake, agent, job, ctx) || {}
 }
 
 /**
@@ -735,7 +739,8 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
       if (io.alive(pid) || now - Date.parse(made.startedAt) < LOST_AFTER_MS) continue
       result = { exitCode: null, lost: true, finishedAt: iso(now) }
     }
-    report.finished.push(finishRun(store, made, result, { dataDir, now }))
+    // What the run left is measured as it is booked (breaker.mjs): a commit, a new status, a document, a card.
+    report.finished.push(await measureRun(store, finishRun(store, made, result, { dataDir, now }), { io, dataDir }))
   }
   const settings = runSettings(dataDir)
   // A run with no sign of life for the quiet minutes is stopped; its booking on a later turn starts it again once.
@@ -756,11 +761,12 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
   for (const { wake, job } of queued) {
     const agent = store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId)
     const held = hold(store, wake, agent, job, { dataDir, settings, now })
+    if (held.breaker) noteBreaker(store, wake, job, held.breaker, now)
     if (held.skip) { store.put('wakes', { ...wake, status: 'skipped', error: held.skip, finishedAt: iso(now), updatedAt: iso(now) }); report.skipped.push({ id: wake.id, why: held.skip }); continue }
     if (held.spin) {
       // The job is stopped, with the reason where its step (or its owner) reads it, instead of running a fifth time.
       store.put('wakes', { ...wake, status: 'skipped', error: held.spin, finishedAt: iso(now), updatedAt: iso(now) })
-      addComment(store, job.id, { body: `${held.spin}: no comment, no document, no card. Blocked so that it is not run again for nothing. Say what is missing (or what to do differently), then set it to todo.` }, { now, actor: { user: 'engine:runs' }, quiet: true })
+      addComment(store, job.id, { body: held.say || `${held.spin}: no comment, no document, no card. Blocked so that it is not run again for nothing. Say what is missing (or what to do differently), then set it to todo.` }, { now, actor: { user: 'engine:runs' }, quiet: true })
       patchJob(store, job.id, { status: 'blocked' }, { now, actor: { user: 'engine:runs' } })
       report.skipped.push({ id: wake.id, why: held.spin })
       continue

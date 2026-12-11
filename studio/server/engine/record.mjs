@@ -41,6 +41,7 @@ const WORDS = {
   'agent.instructions_saved': 'saved a bot\'s instructions', 'agent.config_rolled_back': 'took a bot\'s settings back',
   'project.created': 'added a project', 'project.updated': 'changed a project', 'project.archived': 'shelved a project',
   'blocked.swept': 'swept the blocked jobs', 'track.saved': 'saved a track', 'request.started': 'started a request', 'trip.land_refused': 'a landing was refused', 'trip.waived': 'a check was waived',
+  'breaker.stopped': 'stopped a job whose runs changed nothing', 'breaker.skipped': 'did not start a run that had nothing new', 'breaker.restarted': 'a stopped job started again',
   'helper.first_failure': 'a helper failed', 'helper.switched_off': 'a helper was switched off', 'mend': 'mended by itself',
 }
 export const wordsFor = (action) => WORDS[action] || String(action || '').replace(/[._]/g, ' ')
