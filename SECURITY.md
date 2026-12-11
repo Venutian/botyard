@@ -74,8 +74,10 @@ keeps working: on the first start after the update, the lead and every bot that 
 projects keep it, and Status says who for a week. No bot, with the permission or without, can give
 a project Botyard's own data folder, its keys folder, a folder inside either or one that holds
 either (a link to one counts as the folder itself); the one exception is the `projects` folder
-inside the data folder, where Botyard puts a project it fetched. A bot's own process is also
-refused on the map's port where it changes bots or projects, since the map calls the engine as you.
+inside the data folder, where Botyard puts a project it fetched. The map's port calls the engine
+as you, so on Linux, where Botyard can look up which program called, a bot's own process is refused
+there where bots or projects are changed. On macOS and Windows it cannot tell, and nothing refuses
+a bot's run that calls the map's port there.
 
 Free models are run by providers you did not choose one by one. Do not give a free-model bot a
 project with secrets in it.

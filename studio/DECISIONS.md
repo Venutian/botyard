@@ -60,7 +60,9 @@ the owner, the crew's scripts, and a bot whose settings say **May shape projects
 (`server/engine/project-shape.mjs`, asked once at the top of each of those paths). The bot made to
 lead starts with it; no other does. A yard from before the setting is brought over once: the lead
 and each bot that had used those paths keep it, and Status says who. For every bot, a project's
-folder is never Botyard's data folder or keys folder, inside either, or around either.
+folder is never Botyard's data folder or keys folder, inside either, or around either. On the map's port,
+which calls the engine as the owner, a bot's own process is refused where bots and projects are
+changed; that lookup works on Linux only.
 
 Why: a folder on a project is a folder the crew can be given work in. A bot that can add one can
 point a run at any folder its owner can read, the keys included, and the bot's own limits are set

@@ -155,6 +155,8 @@ export async function botSettings(botId, { connectors = null, ...options } = {})
     does: agent.capabilities || '',
     reportsTo: agent.reportsTo || '',
     paused: agent.status === 'paused',
+    // Whether it may make and change projects and their folders (engine/project-shape.mjs): the owner's to give.
+    shapesProjects: agent.permissions?.shapeProjects === true,
     ai,
     model,
     effort: kind?.effortKey ? String(config[kind.effortKey] || '') : '',
@@ -163,8 +165,6 @@ export async function botSettings(botId, { connectors = null, ...options } = {})
     atOnce: Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1,
     mayNot: mayNotNow(config),
     mayNotKept: ai === 'claude',
-    // Whether it may make and change projects and their folders (engine/project-shape.mjs): the owner's to give.
-    shapesProjects: agent.permissions?.shapeProjects === true,
     skills: skillsOf(agent, options),
     variables: variablesOf(config.env),
     openJobs,

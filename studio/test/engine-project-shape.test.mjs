@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { startEngine } from '../server/engine/main.mjs'
+import { ownerKeyHeaders } from '../server/engine/caller.mjs'
 import { openStore } from '../server/engine/store.mjs'
 import { storeFile } from '../server/engine/names.mjs'
 import { SHAPE_ACTIONS, UPGRADE_KEY, keepShapers, refusalFor, upgradeNote, yardFolderProblem } from '../server/engine/project-shape.mjs'
@@ -35,7 +36,7 @@ async function yard(t, { keysDir = '' } = {}) {
   const keys = keysDir || path.join(dataDir, 'keys')
   const key = (name) => fs.readFileSync(path.join(keys, name), 'utf8').trim()
   const as = {
-    owner: { 'x-botyard-key': key('engine-owner.key') },
+    owner: ownerKeyHeaders(keys),
     script: { 'x-botyard-key': key('engine-scripts.key'), 'x-botyard-script': 'find-projects' },
   }
   const ask = async (who, method, url, body) => {
