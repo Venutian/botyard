@@ -104,6 +104,15 @@ const changed = (res, status, body) => { staleStudioView(); return send(res, sta
 /** The cards the engine's summary lists, read through the flow's ten-second keep (lib/flow.mjs). */
 const needsNow = () => needsList({ read: async () => (await studioSummary()).needsYou })
 
+/**
+ * Paths of the map where a change is the owner's alone, even from this computer: who the bots are and what they
+ * may do, and which projects and folders the crew works in (engine/project-shape.mjs says which bots may shape
+ * projects; they do it through the engine, as themselves).
+ */
+const OWNERS_ALONE = new Set(['/api/studio/bot', '/api/studio/project', '/api/studio/find-projects'])
+/** Off only on a test's own server in a temp yard, as in studio.mjs: the crew's bots run the tests. */
+const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off'
+
 /** The request came over loopback — from this computer, not another device on the network. */
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const fromThisMachine = (req) => LOOPBACK.has(req.socket?.remoteAddress)
@@ -248,6 +257,9 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/tray/questions' && read) return send(res, 200, await waitingQuestions({ job: q('job'), bot: q('bot') }))
     if (read) return send(res, 404, { error: 'Unknown endpoint' })
     if (!fromThisMachine(req)) return send(res, 403, { ok: false, error: 'The crew only takes orders from the computer Botyard runs on' })
+    // Bots and projects are the owner's to shape here: the map calls the engine with the owner's key, so a bot's own
+    // process asking on this port would be the owner. It is refused, and asks the engine with its run's pass instead.
+    if (OWNERS_ALONE.has(url.pathname) && refuseBots() && botBehind(req)) return send(res, 403, { ok: false, error: 'This is the owner\'s to change on the map, not a bot\'s. Ask your lead, or ask the owner on a card' })
     // Every write below changes a job, a comment, a card or a bot: the kept flow and cards go with it.
     dropFlow()
     // A file for a job comes as its own bytes, named in the address.

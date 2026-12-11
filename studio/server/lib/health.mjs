@@ -431,6 +431,43 @@ export async function waitingChats(file, now = Date.now(), { after = 5 * 60_000 
   } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
 }
 
+/** What the engine wrote down when it brought this yard over to per-bot project permissions; null when it never had to. */
+export async function shapersKept(file) {
+  if (!fs.existsSync(file)) return null
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const kept = JSON.parse(db.prepare('SELECT value FROM meta WHERE key = ?').get('upgrade:shape-projects')?.value || 'null')
+    return kept && kept.decided ? kept : null
+  } catch { return null } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/** How long the note about the upgrade stays on the checklist. */
+export const SHAPERS_SAID_FOR_MS = 7 * 24 * 3600_000
+
+/**
+ * Said once, for a week after the upgrade: making and changing projects became a setting on each bot
+ * (engine/project-shape.mjs), and these bots kept it because they lead the crew or had done it before.
+ * A yard that started with the setting never sees this row.
+ */
+export const shapersProbe = ({ kept = () => shapersKept(storeFile(dataDir())), now = Date.now } = {}) => ({
+  id: 'shape-projects', title: 'Who may shape projects',
+  run: async () => {
+    const note = await kept()
+    const until = note ? Date.parse(note.at) + SHAPERS_SAID_FOR_MS : 0
+    if (!note || !(now() < until)) return null
+    const why = (k) => (k.leads ? 'leads the crew' : `changed projects ${k.times} time${k.times === 1 ? '' : 's'}`)
+    const names = note.kept.slice(0, 4).map((k) => `${k.name} (${why(k)})`).join(', ') + (note.kept.length > 4 ? ` and ${note.kept.length - 4} more` : '')
+    const day = new Date(until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+    return row('shape-projects', 'Who may shape projects', 'ready', `Making and changing projects and their folders is now a setting on each bot. Kept on upgrade: ${names || 'no bot'}. Every other bot asks its lead or you. Change it in a bot's settings, under Projects. This note is shown until ${day}.`)
+  },
+})
+
+/** Notes for a while after an upgrade, shown after every check. A probe here gives no row once its time is over. */
+export const upgradeNotes = () => [shapersProbe()]
+
 /**
  * A word of the owner's in a chat reaches the bot: no message waits unanswered with no run on it. A chat is started
  * beside the bot's own work (engine/runner.mjs), so one that waits means something holds it that should not; on
@@ -646,7 +683,7 @@ async function runProbe(probe, at) {
  * A checklist over these probes. `rows()` is the kept list (asked again once a minute old),
  * `check()` asks every probe now, `ready()` answers fast from the three core rows.
  */
-export function createHealth({ probes = defaultProbes(), keepMs = KEEP_MS, now = Date.now } = {}) {
+export function createHealth({ probes = [...defaultProbes(), ...upgradeNotes()], keepMs = KEEP_MS, now = Date.now } = {}) {
   let kept = null
   let running = null
   let core = null

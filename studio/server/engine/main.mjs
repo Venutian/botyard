@@ -35,6 +35,7 @@ import { unitSweeper } from './boundary.mjs'
 import { blockerSweeper } from './write.mjs'
 import { listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
+import { keepShapers } from './project-shape.mjs'
 import { resumeTrips } from './journal.mjs'
 import { tracer } from './trace.mjs'
 import { exporter } from './trace-export.mjs'
@@ -68,6 +69,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   // Trips still moving go on from the last step that ended; the step journal says so (journal.mjs).
   const resumed = tracks ? resumeTrips(store) : []
   if (resumed.length) log(`[engine] ${resumed.length} trip(s) go on from where they were`)
+  // A yard from before bots needed a permission to shape projects: the ones that did keep it (project-shape.mjs).
+  const shapers = keepShapers(store)
+  if (shapers?.decided) log(`[engine] "May shape projects" is now a setting on each bot. Kept by: ${shapers.kept.map((k) => k.name).join(', ') || 'no bot'}. Every other bot asks its lead or the owner.`)
 
   /**
    * Answer one call in-process: `{ method, url, headers, body, raw }` → `{ status, body }`, or
@@ -80,7 +84,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const handle = async (req = {}, caller = null) => {
     const call = { method: 'GET', url: '/', headers: {}, body: {}, ...req }
     try {
-      return call.notJson ? { status: 400, body: { error: 'That was not JSON' } } : answer(store, call, { dataDir: dir, caller, keyMode })
+      return call.notJson ? { status: 400, body: { error: 'That was not JSON' } } : answer(store, call, { dataDir: dir, keysDir: keysDir || keysIn(dir), caller, keyMode })
     } catch (err) {
       return { status: 500, body: { error: `The engine failed on this call: ${String(err?.message || err).slice(0, 160)}` } }
     }

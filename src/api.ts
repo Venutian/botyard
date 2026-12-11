@@ -845,12 +845,14 @@ export type BotFields = {
 export type BotSkills = { mode: 'set' | 'all' | 'list'; all: { name: string; about: string; on: boolean }[] };
 export type BotSettings = BotFields & {
   id: string; paused: boolean; mayNotKept: boolean; skills: BotSkills | null; look?: Look;
+  /** Whether it may make and change projects and their folders. A door from before the setting does not send it. */
+  shapesProjects?: boolean;
   /** A variable's value never leaves the PC: the phone sees its name and that it is set. */
   variables: { name: string; secret: boolean; set: boolean }[];
   openJobs: number; reports: string[]; connectors: { id: string; name: string; level: 'off' | 'read' | 'write' }[]; choices: BotChoices;
 };
 /** Only the fields that changed. A new `ai` always comes with its `model`. */
-export type BotChange = Partial<Omit<BotFields, 'mayNot'>> & { mayNot?: string[]; skills?: 'set' | 'all' | string[] };
+export type BotChange = Partial<Omit<BotFields, 'mayNot'>> & { mayNot?: string[]; skills?: 'set' | 'all' | string[]; shapesProjects?: boolean };
 export type BotInstructions = { file: string; managed: boolean; content: string; revisionId: string | null; history: { id: string; at: string; by: string; bytes: number }[] };
 export type BotTemplate = { id: string; set: string; setName: string; default?: boolean; name: string; title: string; does: string; ai: string; aiName: string; model: string; needs: string; fields: Partial<BotFields> };
 export type NewBotChoices = { choices: BotChoices; lead: string; templates: BotTemplate[] };

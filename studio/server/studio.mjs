@@ -33,6 +33,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { builtPage } from './lib/built-page.mjs'
 import { botBehind, ownerKeyHeaders } from './engine/caller.mjs'
 import { fromThisComputer } from './lib/local-call.mjs'
+import { createGate, ensurePhrase, loopbackOnly, madePhrase, setPhrase, signInFile, signInState } from './lib/map-signin.mjs'
 import { devicesFile, readDevices } from './lib/devices.mjs'
 import { configDir, dataDir, keysDir, studioRoot } from './lib/home.mjs'
 import { DOOR_PORT, doorFile, localAddresses, pairPhone, readDoor } from './lib/pairing.mjs'
@@ -343,10 +344,39 @@ export async function createStudio({ env = process.env, demo = false, engine = t
     })
   }
 
-  /** Everything under /api; anything else is `next()`'s. */
+  // Off this computer the map needs a sign-in (lib/map-signin.mjs); on it, nothing changes.
+  const gate = createGate({ file: signInFile(env), log })
+
+  /**
+   * The sign-in, for Settings. GET, for whoever has the map open: whether the map listens past this computer, whether a
+   * pass phrase is set, how many devices are signed in, and whether this device is one of them. POST `{ action: 'new' }`,
+   * for the person at this computer and never a bot: a new pass phrase, given back this once; every device is signed out.
+   */
+  async function mapPass(req, res) {
+    const file = signInFile(env)
+    const here = fromThisComputer(req)
+    if (req.method === 'GET') {
+      if (!here && !req.signedInToMap) return send(res, 403, { error: 'Botyard only answers its own page' })
+      return send(res, 200, { open: !loopbackOnly(env.BOTYARD_HOST), ...signInState(file), signedIn: Boolean(req.signedInToMap), here })
+    }
+    if (req.method !== 'POST') return send(res, 405, { error: 'Use GET or POST' })
+    if (!here) return send(res, 403, { error: 'The pass phrase is set on the computer Botyard runs on' })
+    if (req.headers.authorization || req.headers['x-botyard-script'] || refuseBots() && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+    try {
+      const body = await readBody(req)
+      if (body.action !== 'new') return send(res, 400, { error: 'Unknown action' })
+      const phrase = madePhrase()
+      await setPhrase(phrase, { file })
+      return send(res, 200, { phrase, ...signInState(file) })
+    } catch (err) { return send(res, err.status || 400, { error: String(err?.message || err).slice(0, 200) }) }
+  }
+
+  /** Everything under /api; anything else is `next()`'s. A request from another device passes the sign-in first, the page's files too. */
   const middleware = (req, res, next) => {
+    if (gate(req, res)) return undefined
     const url = new URL(req.url, 'http://x')
     if (url.pathname.slice(0, 5) !== '/api/') return next ? next() : send(res, 404, { error: 'Nothing is here' })
+    if (url.pathname === '/api/studio/map-pass') return mapPass(req, res)
     const owner = whose(url.pathname)
     if (owner === 'mine') return mine(req, res, url, door)
     if (owner === 'map') {
@@ -376,6 +406,13 @@ export async function startStudio({ env = process.env, log = console.log, ...opt
   try { await listen(server, port, host) } catch (err) { await studio.close(); throw err.code === 'EADDRINUSE' ? inUse('Botyard', port, 'PORT') : err }
   const url = `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${server.address().port}`
   log(`Botyard → ${url}${demo ? ' (the demo: a made-up yard, gone when you stop it)' : ''}`)
+  // Listening past this computer: anyone on that network can reach the port, so they sign in.
+  if (!loopbackOnly(host)) {
+    const made = await ensurePhrase({ file: signInFile(env) })
+    log(`The map also answers other devices on the network (BOTYARD_HOST=${host}). They sign in with a pass phrase; this computer needs none.`)
+    if (made) log(`The pass phrase, shown this once:  ${made}\nIt is kept only as a hash. To set your own, run \`npm run map-pass\` in the studio folder.`)
+    else log('The pass phrase is the one already set. `npm run map-pass` in the studio folder sets a new one.')
+  }
   return {
     ...studio, server, url,
     close: async () => {

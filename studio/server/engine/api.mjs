@@ -75,7 +75,7 @@ const WRITES = [
   route('PUT', `/agents/${one}/instructions-bundle/file`, (s, p, b, c) => { instructionsFile(s, p[0], b.path === undefined || b.path === null ? {} : { path: b.path }, c); return [200, saveInstructions(s, p[0], { content: b.content, baseRevisionId: b.baseRevisionId ?? null }, c)] }),
   route('POST', `/agents/${one}/instructions-bundle/restore`, (s, p, b, c) => [200, restoreInstructions(s, p[0], { revisionId: b.revisionId, baseRevisionId: b.baseRevisionId ?? null }, c)]),
   route('PUT', `/agents/${one}/instructions`, (s, p, b, c) => [200, saveInstructions(s, p[0], { content: b.content, baseRevisionId: b.baseRevisionId ?? null }, c)]),
-  // Projects and the folders they are worked in.
+  // Projects and the folders they are worked in: the owner's, a script's, or a bot's that may shape projects (project-shape.mjs).
   route('POST', `/companies/${one}/projects`, (s, p, b, c) => [201, createProject(s, p[0], b, c)]),
   route('DELETE', `/projects/${one}`, (s, p, b, c) => [200, archiveProject(s, p[0], c)]),
   route('POST', `/projects/${one}/workspaces`, (s, p, b, c) => [201, addWorkspace(s, p[0], b, c)]),
@@ -157,7 +157,7 @@ export function answer(store, request = {}, options = {}) {
   return out
 }
 
-function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, raw = null } = {}, { dataDir, now = Date.now(), actor: known = null, caller = null, keyMode = 'log' } = {}) {
+function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, raw = null } = {}, { dataDir, keysDir = '', now = Date.now(), actor: known = null, caller = null, keyMode = 'log' } = {}) {
   const verb = String(method).toUpperCase()
   let at
   try { at = new URL(url, 'http://engine.local') } catch { return { status: 400, body: { error: 'Not a path' } } }
@@ -168,7 +168,7 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
   // No pass: the owner's key, a script's key, or (while the keys roll out) nothing. See caller.mjs.
   const actor = known || (bot ? { agent: bot.agentId, run: bot.runId } : actorOf(caller, keyMode))
   if (!actor) return { status: 401, body: { error: caller?.kind === 'wrong' ? 'That key is not one of this engine\'s keys' : 'Say who is calling: a run\'s pass, or the owner\'s or a script\'s key' } }
-  const ctx = { now, actor, dataDir }
+  const ctx = { now, actor, dataDir, keysDir }
   try {
     // "me" is the bot whose run is calling.
     if (/^\/agents\/me(\/|$)/.test(where)) {
