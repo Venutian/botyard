@@ -783,6 +783,17 @@ def with_model(args, model, session):
     return args
 
 
+def hand_prompt(child, prompt):
+    """Write the prompt to the tool and close its input. A tool that ended before it read the prompt (it could not
+    start, or it refused its arguments) closes the pipe first: that is not this runner's failure, and the tool's own
+    exit and output say why, so the run carries on to read them instead of ending in a traceback."""
+    for step in (lambda: child.stdin.write(prompt), child.stdin.close):
+        try:
+            step()
+        except BrokenPipeError:
+            pass
+
+
 def say_model(model, out=None):
     """One line on the run's own output naming the model this start runs on: the engine books the run on the model
     that actually ran (every one, after a switch), not on the bot's set model (a run booked on the set model sends
@@ -991,8 +1002,7 @@ def main():
         say_model(model)
         child = subprocess.Popen([bots.OPENCODE, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                  start_new_session=True)
-        child.stdin.write(prompt)
-        child.stdin.close()
+        hand_prompt(child, prompt)
         lines = queue.Queue()
         threading.Thread(target=lambda: [lines.put(line) for line in child.stdout] + [lines.put(None)], daemon=True).start()
         heard, ended, ran_out, circling, failed = time.time(), False, False, None, None
