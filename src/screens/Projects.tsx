@@ -314,7 +314,7 @@ export function ProjectScreen({ id, connection, nav }: { id: string; connection:
           </Group>
 
           <Label>This week</Label>
-          <Txt size={14} color={t.ink2}>{p.spend.tokens || p.spend.runs ? `${tokens(p.spend.tokens)} tokens over ${plural(p.spend.runs, 'run')}${p.spend.cents ? `, $${(p.spend.cents / 100).toFixed(2)}` : ''}` : 'Nothing used this week.'}</Txt>
+          <Txt size={14} color={t.ink2}>{p.spend.tokens || p.spend.runs ? `${tokens(p.spend.tokens)} tokens over ${plural(p.spend.runs, 'run')}${p.spend.cents ? `, $${(p.spend.cents / 100).toFixed(2)}` : ''}${p.spend.list?.text ? `; ${p.spend.list.text}` : ''}` : 'Nothing used this week.'}</Txt>
 
           {p.done.length ? (
             <>

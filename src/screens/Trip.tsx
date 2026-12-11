@@ -42,7 +42,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
   const hasWork = Boolean(trip && (trip.commit || trip.steps.some((s) => s.leftNames.includes('commit'))));
   const workJob = gate && trip ? [...trip.steps.slice(0, trip.steps.findIndex((s) => s.id === gate.step))].reverse().find((s) => s.jobId)?.jobId || trip.request.jobId || '' : '';
   return (
-    <Page title={trip?.request.title ?? 'Trip'} note={trip ? `${trip.request.job} · ${trip.track.key} v${trip.track.version} · ${trip.request.cost} for the request` : undefined} onBack={nav.back} onRefresh={load} error={error} loading={!trip}>
+    <Page title={trip?.request.title ?? 'Trip'} note={trip ? `${trip.request.job} · ${trip.track.key} v${trip.track.version} · ${trip.request.cost} at list price for the request` : undefined} onBack={nav.back} onRefresh={load} error={error} loading={!trip}>
       {trip ? (
         <>
           <View style={styles.head}>
@@ -84,7 +84,7 @@ export function TripScreen({ id, connection, nav }: { id: string; connection: Co
               <Line key={s.id} title={`${index + 1}. ${s.title}`}
                 detail={[s.state === 'failed' && s.findings ? s.findings.slice(0, 400) : '', s.note ? `Your note: ${s.note}` : '', ...s.leftNames.filter((k) => !['workdir', 'branch', 'verdict'].includes(k)).map((k) => `${k}: ${k === 'commit' ? String(s.left[k]).slice(0, 10) : String(s.left[k] ?? '').slice(0, 240)}`), s.kind === 'script' && s.summary && s.state !== 'failed' ? s.summary.slice(0, 200) : ''].filter(Boolean).join('\n') || undefined}
                 tone={s.state === 'failed' ? t.bad : undefined}
-                note={[KIND[s.kind], s.job, s.tries > 1 ? `round ${s.tries}` : '', s.costUsd ? s.cost : ''].filter(Boolean).join(' · ')}
+                note={[KIND[s.kind], s.job, s.tries > 1 ? `round ${s.tries}` : '', s.cost && s.cost !== '$0' ? s.cost : ''].filter(Boolean).join(' · ')}
                 right={<Tag text={s.state === 'working' && s.kind === 'gate' ? 'Waits for you' : WORDS[s.state] || s.state} color={tone(s)} />}
                 onPress={s.jobId ? () => nav.push({ name: 'job', id: s.jobId }) : undefined} last={index === trip.steps.length - 1} />
             ))}

@@ -18,6 +18,7 @@ import { crewLooks, roleOf } from './looks.mjs'
 import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { readRested } from './crew.mjs'
 import { pilesOf, startOfToday } from './piles.mjs'
+import { costOf } from './tracks.mjs'
 import { EngineError, call, cancelJob, companyId, crewRecords, jobComments, orElse, plainTitle, refOf, stopJob, withRefs } from './engine.mjs'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -166,7 +167,8 @@ const usd = (n) => (n >= 0.01 ? `$${n.toFixed(2)}` : n > 0 ? '<$0.01' : '$0')
  */
 export function requestLine(r, issue, projectNames, now, names = new Map()) {
   const trip = r.trip || {}
-  const cost = Number(r.cost?.usd) || 0
+  // At list price, every tool counted (tracks.mjs): equivalent cost, not money spent.
+  const cost = costOf(r.cost).costUsd
   const step = trip.currentTitle || ''
   const said = step ? step.charAt(0).toLowerCase() + step.slice(1) : 'its next step'
   const working = !['done', 'not-in-main', 'stopped'].includes(r.status) && !['stopped', 'stuck', 'paused', 'not-in-main', 'done'].includes(trip.status)

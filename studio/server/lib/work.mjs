@@ -23,6 +23,7 @@ import { pcSkill, pcSkillFile, pcSkillRow, pcSkills } from './pc-skills.mjs'
 import { crewFolder } from './models.mjs'
 import { jobSummary } from './job-summary.mjs'
 import { PILES as PILE_KINDS, PILE_ORDER, pilesOf, startOfToday } from './piles.mjs'
+import { addList, listView } from '../engine/prices.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** The engine's own job number, LH-580: what links in the crew's messages carry. */
@@ -219,7 +220,7 @@ export async function jobPage(key, { previews = previewRoot(), previewHost = '12
       const usage = r.usageJson && typeof r.usageJson === 'object' ? r.usageJson : {}
       return runRow({ ...r, id: r.runId || r.id, issueId: jobId, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedInputTokens: usage.cachedInputTokens, costUsd: usage.costUsd }, runNames, all.jobs)
     }),
-    cost: cost ? { tokens: (Number(cost.inputTokens) || 0) + (Number(cost.outputTokens) || 0), cached: Number(cost.cachedInputTokens) || 0, cents: Number(cost.costCents) || 0, runs: Number(cost.runCount) || 0, seconds: Math.round((Number(cost.runtimeMs) || 0) / 1000), withSubJobs: Boolean(cost.includeDescendants) } : null,
+    cost: cost ? { tokens: (Number(cost.inputTokens) || 0) + (Number(cost.outputTokens) || 0), cached: Number(cost.cachedInputTokens) || 0, cents: Number(cost.costCents) || 0, runs: Number(cost.runCount) || 0, seconds: Math.round((Number(cost.runtimeMs) || 0) / 1000), withSubJobs: Boolean(cost.includeDescendants), list: listView(cost.list) } : null,
     branch: workspace ? { name: workspace.branch, folder: tidyPath(workspace.cwd), changes } : null,
     previews: builds,
   }
@@ -339,7 +340,7 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     paused: project.pausedAt ? project.pauseReason || 'Paused' : '',
     archived: Boolean(project.archivedAt),
     routines: routines.filter((r) => r.projectId === projectId && r.status !== 'archived').map((r) => ({ id: r.id, title: r.title, paused: r.status !== 'active', bot: n.bots.get(r.assigneeAgentId) || '', when: scheduleWords(scheduleOf(r)?.cronExpression) })),
-    spend: { tokens: mine.reduce((s, r) => s + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0), runs: mine.reduce((s, r) => s + (Number(r.eventCount) || 0), 0), cents: mine.reduce((s, r) => s + (Number(r.costCents) || 0), 0) },
+    spend: { tokens: mine.reduce((s, r) => s + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0), runs: mine.reduce((s, r) => s + (Number(r.eventCount) || 0), 0), cents: mine.reduce((s, r) => s + (Number(r.costCents) || 0), 0), list: listView(mine.reduce((s, r) => addList(s, r.list), null)) },
     done: done.filter((i) => !n.chats.has(i.id)).map((i) => jobRow(i, n)),
     goal: goalView(project.description, project.status),
     plan: plan ? { ...plan, ref: refOf(newest) } : null,

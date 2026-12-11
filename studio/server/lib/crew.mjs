@@ -19,6 +19,7 @@ import { runFeed, scrub, toolLine } from './run-feed.mjs'
 import { botEvals, evalBoard, resultsIn } from '../engine/eval-board.mjs'
 import { askReplays } from '../engine/evals.mjs'
 import { KEPT_CODES } from '../engine/names.mjs'
+import { LIST_NOTE, addList, listView } from '../engine/prices.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -242,6 +243,8 @@ export function runRow(run, names, jobs) {
     tokens: tokensOf(run),
     cached: num(run.cachedInputTokens),
     usd: num(run.costUsd),
+    // What the run would cost at list price: `{ cents, text }`, text as "$0.66 at list price" or "not priced: some-model"; null when it used nothing.
+    list: run.list ? listView(run.list) : null,
     why: failed ? plainError(run.error || run.errorCode || '') || 'It stopped without saying why' : '',
   }
 }
@@ -375,7 +378,7 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
   const job = live.find((r) => r.agentId === botId)
   const current = job ? names.jobs.get(job.issueId) : null
   const cost = (rows) => rows.find((r) => r.agentId === botId) || {}
-  const spend = (row) => ({ tokens: tokensOf(row), cached: num(row.cachedInputTokens), cents: num(row.costCents), runs: num(row.eventCount) })
+  const spend = (row) => ({ tokens: tokensOf(row), cached: num(row.cachedInputTokens), cents: num(row.costCents), runs: num(row.eventCount), list: listView(row.list) })
   return {
     id: agent.id,
     name: agent.name,
@@ -572,7 +575,8 @@ export async function activityPage({ page = 0, bot = '', ...options } = {}) {
 
 const PROVIDER_NAMES = { anthropic: 'Claude', openai: 'Codex', opencode: 'OpenCode free', openrouter: 'OpenRouter free', nvidia: 'NVIDIA', acpx: 'Antigravity', google: 'Antigravity', gemini: 'Antigravity', cloudflare: 'Cloudflare' }
 const providerName = (p) => PROVIDER_NAMES[p] || (p ? p[0].toUpperCase() + p.slice(1) : 'Unknown')
-const spendRow = (r) => ({ tokens: tokensOf(r), cached: num(r.cachedInputTokens), cents: num(r.costCents), runs: num(r.eventCount) })
+// `cents` is money billed (none on a subscription); `list` is what the tokens would cost at list price (engine/prices.mjs).
+const spendRow = (r) => ({ tokens: tokensOf(r), cached: num(r.cachedInputTokens), cents: num(r.costCents), runs: num(r.eventCount), list: listView(r.list) })
 
 /** The engine's tokens by provider and window as one row a provider: `{ name, '5h', '24h', '7d' }`, busiest first. */
 function windowRows(windowsSpend) {
@@ -597,12 +601,13 @@ function byName(rows, nameOf) {
   const out = new Map()
   for (const r of rows) {
     const name = nameOf(r)
-    const row = out.get(name) || { name, tokens: 0, cached: 0, cents: 0, runs: 0 }
+    const row = out.get(name) || { name, tokens: 0, cached: 0, cents: 0, runs: 0, list: null }
     const add = spendRow(r)
     for (const k of ['tokens', 'cached', 'cents', 'runs']) row[k] += add[k]
+    row.list = addList(row.list, r.list)
     out.set(name, row)
   }
-  return [...out.values()].filter((r) => r.tokens || r.cents).sort((a, b) => b.tokens - a.tokens)
+  return [...out.values()].filter((r) => r.tokens || r.cents).map((r) => ({ ...r, list: listView(r.list) })).sort((a, b) => b.tokens - a.tokens)
 }
 
 /** What the crew used since midnight here, all bots together: `{ cents, tokens }`. The home-screen widget shows it. */
@@ -660,6 +665,9 @@ export async function moneyView({ folder = crewFolder(), now = Date.now(), ...op
       at: num(pace.at) * 1000 || null,
     } : null,
     priced: [...weekBots].some((r) => num(r.costCents) > 0),
+    // The week at list price, all bots together, and what that figure is.
+    list: listView(weekBots.reduce((sum, r) => addList(sum, r.list), null)),
+    listNote: LIST_NOTE,
     at: now,
   }
 }
