@@ -33,7 +33,7 @@ import { careHold, guardRun } from './guard.mjs'
 import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
-import { PACE_ASKED_VAR, createPaceAsker, paceGateOf } from './free-pace.mjs'
+import { MODEL_LOOK_BACK_MS, PACE_ASKED_VAR, createPaceAsker, modelRest, paceGateOf, paceKind } from './free-pace.mjs'
 
 const run = promisify(execFile)
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -640,9 +640,26 @@ const NO_FREE_SIGN = /No free model answers now|Every free model is out now/i
  * The free pace holds this wake (free-pace.mjs): it stays queued, with why and since when on it, so the map and
  * the health check can say so. Written only when the reason changes, not on every turn.
  */
-function notePaceHold(store, wake, kind, why, now) {
+function notePaceHold(store, wake, kind, why, now, waitsFor = 'pace') {
   if (wake.paceHold?.why === why && !wake.paceHold.until) return
-  store.put('wakes', { ...wake, paceHold: { since: wake.paceHold?.since || iso(now), kind, why }, updatedAt: iso(now) })
+  store.put('wakes', { ...wake, paceHold: { since: wake.paceHold?.since || iso(now), kind, why, ...(waitsFor === 'pace' ? {} : { for: waitsFor }) }, updatedAt: iso(now) })
+}
+
+/**
+ * The free-model bots' runs of the last hour, by the kind of start each bot's runs are (build, check, scout):
+ * what modelRest (free-pace.mjs) reads to rest a kind after a "no free model" ending.
+ */
+function freeRunsByKind(store, { dataDir, env, now }) {
+  const kinds = new Map()
+  // Read by when the run was made (the index), six times as far back: a run that worked for hours can end this way too.
+  const since = iso(now - 6 * MODEL_LOOK_BACK_MS)
+  for (const bot of store.objects("SELECT raw FROM agents WHERE adapter_type = 'opencode_local'")) {
+    const kind = paceKind(botEnv(envForRun(dataDir, bot), env))
+    const runs = store.rows('SELECT started_at AS startedAt, finished_at AS finishedAt, error_code AS code FROM runs WHERE agent_id = ? AND created_at >= ?', bot.id, since)
+    kinds.set(bot.id, kind)
+    kinds.set(kind, [...(kinds.get(kind) || []), ...runs])
+  }
+  return kinds
 }
 
 /** How many of the job's newest ended runs, counted from the newest, failed for want of the network. */
@@ -750,6 +767,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
   const most = maxRunsOf(settings)
   let net = null
   const online = async () => (net ??= io.online ? await io.online() : true)
+  let freeRuns = null
   const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued' ORDER BY requested_at")
     .map((wake) => ({ wake, job: store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '') }))
     .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)) || startOrder(a, now) - startOrder(b, now))
@@ -776,6 +794,13 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     if (kindWasOffline(store, agent.adapterType) && !(await online())) { report.offline = (report.offline || 0) + 1; continue }
     // The free pace is asked before a free run is made, not from inside it: while it holds, the wake stays queued and
     // costs nothing (free-pace.mjs). The owner's chats are not held by it, like every other limit above.
+    // After a run ended because no free model answered, free runs of that kind rest, and then one goes first
+    // (free-pace.mjs modelRest). Before the pace, so that a start that waits is not counted by it.
+    if (agent?.adapterType === 'opencode_local' && !job?.conversationAgentId) {
+      const kind = (freeRuns ??= freeRunsByKind(store, { dataDir, env, now })).get(agent.id)
+      const why = modelRest(freeRuns.get(kind) || [], now)
+      if (why) { notePaceHold(store, wake, kind, why, now, 'model'); (report.modelHeld ||= []).push({ id: wake.id, why }); continue }
+    }
     const paced = io.paceAsk ? paceGateOf(agent, botEnv(envForRun(dataDir, agent), env)) : null
     if (paced && !job?.conversationAgentId) {
       const why = await io.paceAsk(paced.gate, paced.kind, now)
@@ -786,6 +811,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     const starting = wake.paceHold ? { ...wake, paceHold: { ...wake.paceHold, until: iso(now) } } : wake
     try {
       report.started.push(await startRun(store, starting, { dataDir, apiUrl, io, now, env, paceAsked: Boolean(paced) }))
+      freeRuns = null
     } catch (err) {
       const why = err instanceof AdapterError ? err.message : `The run could not be set up: ${err.message}`
       store.put('wakes', { ...wake, status: 'failed', error: why, finishedAt: iso(now), updatedAt: iso(now) })

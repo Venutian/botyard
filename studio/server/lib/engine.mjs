@@ -518,7 +518,7 @@ export async function jobDetail(jobId, options) {
     description: issue.description || '',
     run: runView(runs.filter((r) => r.issueId === jobId), live, names),
     // Its start waits for the free pace (engine/free-pace.mjs): no run is made until the pace opens.
-    ...(issue.paceHold && !live.length ? { waits: { for: 'pace', since: issue.paceHold.since, why: issue.paceHold.why } } : {}),
+    ...(issue.paceHold && !live.length ? { waits: { for: issue.paceHold.for || 'pace', since: issue.paceHold.since, why: issue.paceHold.why } } : {}),
     questions: interactions.filter((i) => i.status === 'pending').map(questionView).filter(Boolean),
     proof: attachments.filter((a) => PROOF_TYPES.has(a.contentType)).map((a) => ({ id: a.id, name: a.originalFilename || 'Screenshot' })),
     comments: comments.map((c) => ({

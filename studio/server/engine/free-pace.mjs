@@ -12,6 +12,7 @@
  */
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
+import { NO_FREE_MODEL } from './names.mjs'
 
 /** The bot's variable that names its pace gate, and the one that tells its run the engine already asked it. */
 export const PACE_VAR = 'BOTYARD_FREE_PACE'
@@ -65,4 +66,32 @@ export function createPaceAsker({ run = runGate, againMs = ASK_AGAIN_MS } = {}) 
     held.set(key, { at: now, why })
     return why
   }
+}
+
+/**
+ * After a run ended because no free model answered, the next free run would ask the same models and end the same
+ * way: in the week to 11 Dec 2026, 155 of 236 such runs started within ten minutes of another one's end, about 12
+ * minutes each. So free runs of that kind rest for MODEL_REST_MS, and then one goes first: the others wait until it
+ * has ended some other way or has worked for MODEL_TASTE_MS (it has a model), or ended the same way (a new rest).
+ */
+export const MODEL_REST_MS = 10 * 60_000
+export const MODEL_TASTE_MS = 6 * 60_000
+/** How far back a "no free model" ending is looked for. */
+export const MODEL_LOOK_BACK_MS = 60 * 60_000
+
+const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
+
+/**
+ * Why a free run of one kind does not start now, or ''. `runs` are that kind's recent runs:
+ * `{ startedAt, finishedAt, code }`. Pure.
+ */
+export function modelRest(runs, now, { restMs = MODEL_REST_MS, tasteMs = MODEL_TASTE_MS, lookBackMs = MODEL_LOOK_BACK_MS } = {}) {
+  const last = Math.max(-1, ...runs.filter((run) => run.code === NO_FREE_MODEL && run.finishedAt).map((run) => Date.parse(run.finishedAt)))
+  if (last < 0 || last > now || now - last > lookBackMs) return ''
+  const after = runs.filter((run) => Date.parse(run.startedAt) >= last)
+  // A run started since then got a model: it ended another way, or it is still working past the time the asking takes.
+  if (after.some((run) => (run.finishedAt ? run.code !== NO_FREE_MODEL : now - Date.parse(run.startedAt) >= tasteMs))) return ''
+  if (now - last < restMs) return `no free model answered at ${hhmm(last)} UTC; free runs of this kind wait until ${hhmm(last + restMs)} UTC`
+  const first = after.find((run) => !run.finishedAt)
+  return first ? `no free model answered at ${hhmm(last)} UTC; one run asks the models first (since ${hhmm(Date.parse(first.startedAt))} UTC)` : ''
 }

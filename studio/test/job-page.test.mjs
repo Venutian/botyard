@@ -44,6 +44,9 @@ test('a job whose start the free pace holds says so, as a wait and not as a fail
   // The last run's failure is not shown in its place while the job only waits its turn.
   const after = jobScreen(job({ run: { live: false, why: 'Too Many Requests' }, waits: { for: 'pace', since: '2026-12-11T10:00:00Z', why: 'pacing' } }), { line: null, steps: [] })
   assert.doesNotMatch(after, /Too Many Requests/)
+  // A job that waits after a run found no free model says that, not the pace.
+  const resting = jobScreen(job({ run: { live: false, why: 'No free model answers now' }, waits: { for: 'model', since: '2026-12-11T10:00:00Z', why: 'no free model answered at 14:05 UTC; free runs of this kind wait until 14:15 UTC' } }), { line: null, steps: [] })
+  assert.match(resting, /<small>Waits for a free model, no run is spent: no free model answered at 14:05 UTC; free runs of this kind wait until 14:15 UTC<\/small>/)
 })
 
 test('a tool call is said the way a person would say it, whichever AI ran it', () => {
