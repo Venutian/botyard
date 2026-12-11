@@ -15,6 +15,7 @@ work, with the owner's yes at a gate before anything goes to review, goes live o
 | **check** | A small script that reads one cell's true state. Checks run on a timer and on the owner's "Check now". |
 | **readiness** | A product's checklist for its next release: listing, build, signing, payments, monitoring, legal. |
 | **release** | One trip along a release track for one product and version. |
+| **worth it** | Whether what changed since the version that is live earns or earns more, shows players something new, or fixes a live break. Everything else is small, and ships with the next worthwhile release. |
 | **notes** | One release's "what changed": a plain list built by script from the product's own repository (see "What changed"). |
 
 ## What the page shows
@@ -193,6 +194,36 @@ the owner, at the gate above).
 Web products and Botyard's own GitHub releases use a short form: build, tests, preview or draft, the owner's
 gate, publish, check the live version.
 
+## What is worth a release
+
+A release opens for a product only when what changed since the version that is live is **worth it**: it raises the
+app's score or earns money. A change that is only small waits, and ships inside the next worthwhile release.
+
+The rule is data in the launch plan, under `release.worth`, and the owner reads it and changes it there. Each clause
+holds the paths, the words and the commit types it looks for:
+
+| Clause | Worth it when the diff since the live version holds |
+|---|---|
+| `money` | a new or changed price, paywall, trial or in-app purchase: a path under payments or price words in the commit; |
+| `goal` | store listing words or images **with a stated goal** (installs, conversion, retention, revenue): a path under the store pack and a goal word in the commit, or a `needs` line on the product; |
+| `feature` | a user-facing feature: a commit's conventional type `feat`, or a changed screen list in the store notes; |
+| `broken` | a fix for a crash or a store rejection: a `fix` that names a crash, a freeze, a blank screen or a rejection; |
+| the owner asks | one line in the plan (`"ask": "why"` on the product) or the owner pressing **Release it anyway** on the board. |
+
+Everything else is small: `chore`, `docs`, `ci`, `perf`, `refactor`, `style`, `test`, builds and dependency bumps, a
+copy typo, and a change that only touches art or sound. A `feat` that only changes art is small for the same reason.
+
+Where the rule reads from is data too: a product's `since` names its folder and the git range to the commit its live
+version was built from (`"since": { "folder": "~/apps/game", "range": "v1.4" }`; a bare ref is read as `ref..HEAD`,
+and no `since` means the page cannot say, so it says nothing instead of guessing). The verdict is read with `git log`
+when the page checks, kept in `launch-state.json` beside each product, and shown on its row as **Waiting: 6 small
+changes (chore: ...; docs: ...), ships with the next worthwhile release** or **Worth releasing: a user-facing feature**.
+
+Starting a release refuses a range that is only small, saying what it counted, unless the owner asks (the product's
+`ask` line, or **Release it anyway** on the board). The reason then goes onto the request's card, into its words and
+its inputs (`worth`), so the crew building it says why it is worth a release. The check is a script, not a model, and
+it is the same one on the page and at the gate.
+
 ## Starting a release
 
 **Prepare release** on a product's row (page and phone) starts one trip on `release-app` for that product,
@@ -203,6 +234,10 @@ it went. The plan's `release.inputs` name the studio's own bots: `builder`, `wri
 (the listing), `artist` (the store images), `reviewer` (who scores them) and `ruler` (who decides a failure past its
 rounds; the crew's lead when the plan names none). A product's `regions` and `features` go to the store-rules scan. One release runs at a time per product;
 the board follows it to its trip and says when it waits for the owner.
+
+What changed since the live version is read first, and a range that is only small is refused (see "What is worth a
+release" above): the row shows **Release it anyway** instead of **Prepare release**, and pressing it is the owner
+asking for the release. The reason for a worthwhile range goes onto the request's card.
 
 The checks before any upload (`studio/server/lib/release-checks.mjs`): every listing field present and within each
 store's limits, no placeholder text; Play icon 512 x 512, feature graphic 1024 x 500, 2 to 8 phone screenshots; at
@@ -215,8 +250,9 @@ listed as theirs, never failed.
 
 - The plan: `launch-plan.json` in Botyard's data folder (`~/.botyard/`), one entry per product; a studio may
   keep its own copy elsewhere and link it there. Each product's `channels` hold its ids there, and
-  `releaseTo` names where its next release goes (empty until the owner chooses). The Launch page reads and
-  writes this file through the studio's own routes; nothing in it is in git.
+  `releaseTo` names where its next release goes (empty until the owner chooses). It also holds `release.worth`
+  (what is worth a release) and each product's `since` (where its changes since the live version are read
+  from). The Launch page reads and writes this file through the studio's own routes; nothing in it is in git.
 - What the checks read: `launch-state.json` in the same folder, with the history and each product's
   "what changed" beside it.
 - Keys: the key rows Botyard already has for each store; checks and release steps read them, bots do not.
