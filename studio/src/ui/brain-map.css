@@ -389,6 +389,8 @@
   .brainmap .bm-latest { min-height: 40px; }
   .brainmap .bm-row { min-height: 48px; }
   .brainmap .bm-more > summary { min-height: 44px; }
+  /* The dates under the timeline are read at arm's length: 12px, the phone's floor for words. */
+  .brainmap .bm-ticks { font-size: 12px; }
 }
 /* Keyboard focus is as clear on the brain's own marks as on any button. */
 .hud .brainmap .bf-label:focus-visible,
