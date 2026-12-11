@@ -24,6 +24,7 @@ import { sandboxSettings } from './sandbox.mjs'
 import { rootOfJob } from './projects.mjs'
 import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
 import { traceStep } from './trace.mjs'
+import { addList, listOfRuns } from './prices.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -607,8 +608,9 @@ export function verdictOf(text) {
 /** Cost of the given jobs' bot runs: dollars where the tool said them, and tokens. */
 export function costOfJobs(store, jobIds, { from = '', to = '' } = {}) {
   const out = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, runs: 0 }
+  const counted = []
   for (const id of jobIds.filter(Boolean)) {
-    for (const run of store.rows('SELECT usage_json, started_at FROM runs WHERE job_id = ?', id)) {
+    for (const run of store.rows('SELECT id, usage_json, started_at FROM runs WHERE job_id = ?', id)) {
       // A window: the runs of one round on a job that was sent back (a run with no start time counts in the first).
       if ((from && !(run.started_at && run.started_at >= from)) || (to && run.started_at && run.started_at >= to)) continue
       let usage = {}
@@ -618,13 +620,16 @@ export function costOfJobs(store, jobIds, { from = '', to = '' } = {}) {
       out.cachedInputTokens += Number(usage.cachedInputTokens) || 0
       out.outputTokens += Number(usage.outputTokens) || 0
       out.runs += 1
+      counted.push(run.id)
     }
   }
   out.usd = Math.round(out.usd * 10_000) / 10_000
+  // What those runs would cost at list price, every tool counted (prices.mjs); `usd` is only what the tools said themselves.
+  out.list = listOfRuns(store, counted)
   return out
 }
 
-const addCost = (a, b) => ({ usd: Math.round(((a.usd || 0) + (b.usd || 0)) * 10_000) / 10_000, inputTokens: (a.inputTokens || 0) + (b.inputTokens || 0), cachedInputTokens: (a.cachedInputTokens || 0) + (b.cachedInputTokens || 0), outputTokens: (a.outputTokens || 0) + (b.outputTokens || 0), runs: (a.runs || 0) + (b.runs || 0) })
+const addCost = (a, b) => ({ usd: Math.round(((a.usd || 0) + (b.usd || 0)) * 10_000) / 10_000, inputTokens: (a.inputTokens || 0) + (b.inputTokens || 0), cachedInputTokens: (a.cachedInputTokens || 0) + (b.cachedInputTokens || 0), outputTokens: (a.outputTokens || 0) + (b.outputTokens || 0), runs: (a.runs || 0) + (b.runs || 0), list: addList(a.list, b.list) })
 const ZERO = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, runs: 0 }
 
 /** One try of a step, as it costs: its bot job's runs (read now, so a run booked late counts), or what its script said. */
@@ -637,7 +642,9 @@ export function costOfRow(store, row) {
     return costOfJobs(store, [row.jobId], { from: at > 0 ? row.startedAt || '' : '', to: sharers[at + 1]?.startedAt || '' })
   }
   if (row.childTripId) return costOfTrip(store, row.childTripId)
-  return { ...ZERO, usd: Number(row.snapshot?.costUsd) || 0 }
+  // A script's own figure counts at list price as it stands.
+  const usd = Number(row.snapshot?.costUsd) || 0
+  return { ...ZERO, usd, ...(usd > 0 ? { list: { cents: Math.round(usd * 1e6) / 10_000, priced: 1, free: 0, unpriced: [], waiting: 0 } } : {}) }
 }
 export const costOfTrip = (store, tripId) => rowsOf(store, tripId).reduce((sum, row) => addCost(sum, costOfRow(store, row)), { ...ZERO })
 /** What a request cost, across all its trips, steps, rounds and reruns. */

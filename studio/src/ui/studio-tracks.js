@@ -122,7 +122,7 @@ export function tracksScreen({ tracks = [], requests = [] } = {}) {
   const titles = new Map(tracks.map((t) => [t.key, t.title]))
   const rows = [...requests].sort((a, b) => Number(Boolean(b.waitsForOwner)) - Number(Boolean(a.waitsForOwner)))
   const list = requests.length
-    ? `<div class="grid-wrap"><table class="grid requests"><thead><tr><th>Job</th><th>What</th><th>Where it stands</th><th class="n">Cost</th></tr></thead><tbody>${rows.map((r) => requestRowHtml(r, titles)).join('')}</tbody></table></div>`
+    ? `<div class="grid-wrap"><table class="grid requests"><thead><tr><th>Job</th><th>What</th><th>Where it stands</th><th class="n" title="What the tokens would cost at the vendors&#39; list prices. The crew runs on subscriptions and free models: this is not money spent.">At list price</th></tr></thead><tbody>${rows.map((r) => requestRowHtml(r, titles)).join('')}</tbody></table></div>`
     : '<p class="none">No request is on a track yet. One shows here as soon as it is started.</p>'
   return `<h3>Requests${requests.length ? ` <small>${requests.length} on a track${waiting ? `, ${waiting} wait${waiting === 1 ? 's' : ''} for you` : ''}</small>` : ''}</h3>${list}
     <h3>Tracks${tracks.length ? ` <small>${tracks.length} saved</small>` : ''}</h3>
@@ -167,7 +167,7 @@ function stepHtml(s) {
     leftHtml(s),
   ].join('')
   return `<li class="tl-step ${esc(mark)}${s.current ? ' now' : ''}" data-step="${esc(s.id)}">
-    <div class="tl-head"><b>${esc(s.title)}</b><span class="state ${chip}">${esc(word)}</span>${s.costUsd ? `<span class="tl-cost">${esc(s.cost)}</span>` : ''}</div>
+    <div class="tl-head"><b>${esc(s.title)}</b><span class="state ${chip}">${esc(word)}</span>${s.cost && s.cost !== '$0' ? `<span class="tl-cost" title="At list price; not money spent">${esc(s.cost)}</span>` : ''}</div>
     <div class="meta">${meta}</div>
     ${said}
   </li>`
@@ -211,7 +211,7 @@ export function tripScreen(t) {
     ['State', `${state}${now && !t.gate && !over ? `<small>At ${esc(now.title)}</small>` : ''}${t.reason && t.status !== 'stuck' ? `<small>${esc(t.reason)}</small>` : ''}`],
     ['Job', r.jobId ? `<button class="link" data-act="open-job" data-id="${esc(r.jobId)}"><b>${esc(r.job)}</b></button>` : `<b>${esc(r.job)}</b>`],
     ['Track', `${esc(t.track.title || t.track.key)} <code class="track-id">${esc(t.track.key)} v${esc(t.track.version)}</code>`],
-    ['Cost', `<span title="Every step, round and rerun of this request">${esc(r.cost)} for the request</span>`],
+    ['At list price', `<span title="Every step, round and rerun of this request. What the tokens would cost at the vendors&#39; list prices. The crew runs on subscriptions and free models: this is not money spent.">${esc(r.cost)} for the request</span>`],
     ...(t.commit ? [['Commit', `<code>${esc(String(t.commit).slice(0, 10))}</code> ${t.status === 'done' ? 'in' : 'for'} ${esc(t.track.main)}`]] : []),
   ]
   const says = `${t.reason && t.status === 'stuck' ? `<div class="banner bad"><p>${esc(t.reason)}</p></div>` : ''}

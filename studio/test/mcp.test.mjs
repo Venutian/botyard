@@ -91,6 +91,20 @@ test('a job is added, found, read and commented on through the tools, and shows 
     assert.equal(job.title, 'The lamp turns at dusk')
     assert.equal(job.brief, 'Done when the lamp test passes.')
     assert.deepEqual(job.lastComments.map((c) => c.text), ['Use the brass fitting.'])
+    assert.deepEqual([job.cost.runs, job.cost.atListPrice, job.cost.listPriceUsd, job.cost.notPriced, job.cost.moneyBilledUsd], [0, 'nothing used', 0, [], 0])
+    // Two runs on the job: one priced, one on a model the price table does not have. The cost is what the
+    // tokens would cost at list price, the unpriced model is named and not counted as 0, and nothing was billed.
+    const jobId = (await y.owner('GET', `/api/issues/${made.code}`)).id
+    const usage = (id, model, list) => {
+      const at = new Date().toISOString()
+      y.engine.store.put('runs', { id: `run-${id}`, companyId: y.id, agentId: y.lead.id, issueId: jobId, status: 'succeeded', createdAt: at, startedAt: at, finishedAt: at, updatedAt: at, usageJson: { model, inputTokens: 1000, cachedInputTokens: 200, outputTokens: 50 } })
+      y.engine.store.put('usage', { id, companyId: y.id, heartbeatRunId: `run-${id}`, agentId: y.lead.id, issueId: jobId, projectId: y.project.id, provider: 'x', biller: 'x', billingType: 'subscription_included', model, costStatus: 'unpriced', inputTokens: 1000, cachedInputTokens: 200, outputTokens: 50, costCents: 0, occurredAt: at, ...list })
+    }
+    usage('u1', 'claude-opus-5-5', { listStatus: 'priced', listCents: '66.0615', listBasis: 'tool' })
+    usage('u2', 'some-new-model', { listStatus: 'unpriced', listCents: null })
+    const cost = (await tool('get_job', { code: made.code })).cost
+    assert.deepEqual({ ...cost, note: '' }, { runs: 2, tokens: 2100, tokensReadFromCache: 400, atListPrice: '$0.66 at list price; not priced: some-new-model', listPriceUsd: 0.6606, notPriced: [{ model: 'some-new-model', runs: 1 }], runsNotPricedYet: 0, moneyBilledUsd: 0, note: '' })
+    assert.match(cost.note, /list prices.*not money spent/)
     // In the store the job and the comment are the script's, not the owner's and not a bot's.
     const kept = y.engine.store.object('SELECT raw FROM jobs WHERE identifier = ?', (await y.owner('GET', `/api/issues/${made.code}`)).identifier)
     assert.equal(kept.createdByAgentId ?? null, null)

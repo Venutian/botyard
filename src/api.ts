@@ -668,12 +668,18 @@ export const decide = (c: Connection, id: string, decision: 'approve' | 'reject'
 // ── the map's sections, on the phone ─────────────────────────────────────────────────
 
 export type JobLink = { id: string; ref: string; title: string };
+/**
+ * What tokens would cost at the vendors' list prices: equivalent cost, never money spent (the crew runs on
+ * subscriptions and free models). `text` says it in full ("$12.34 at list price; not priced: some-model"),
+ * `short` for a narrow place; a model with no price is named, never counted as 0.
+ */
+export type ListCost = { cents: number; text: string; short: string; unpriced: { model: string; runs: number }[] };
 /** One run as a row: who, which job, how it ended and why in plain words, how long, and what it used. */
-export type RunRow = { id: string; bot: string; botId: string; status: string; state: string; failed: boolean; job: JobLink | null; at: number | null; seconds: number | null; tokens: number; cached: number; usd: number; why: string };
+export type RunRow = { id: string; bot: string; botId: string; status: string; state: string; failed: boolean; job: JobLink | null; at: number | null; seconds: number | null; tokens: number; cached: number; usd: number; list?: ListCost | null; why: string };
 export type Waste = { runs: number; wasted: number; share: number; flagged: boolean; causes: { text: string; count: number }[] };
 export type CrewBot = Looked & { id: string; name: string; title: string; status: string; state: string; resting: boolean; engine: string; model: string; why: string; tokensToday: number; tokensWeek: number; waste: Waste | null; running?: number; copies?: BotCopy[]; on?: string };
 export type CrewList = { bots: CrewBot[]; wasteAt: number | null; wasteStale: boolean; at: number };
-type Spend = { tokens: number; cached: number; cents: number; runs: number };
+type Spend = { tokens: number; cached: number; cents: number; runs: number; list?: ListCost };
 export type BotPage = Omit<CrewBot, 'tokensToday' | 'tokensWeek'> & {
   restingWhy: string; reportsTo: string; reports: string[]; job: JobLink | null; today: Spend; week: Spend;
   runs: RunRow[]; sessions: number; skills: string[]; revisions: { id: string; at: string; by: string; what: string; detail: string }[];
@@ -700,12 +706,12 @@ export type RunDetail = RunRow & {
 };
 export type ActivityItem = { at: number; who: string; what: string; to: string; job: JobLink | null; kind: string; times: number; run?: string };
 export type ActivityPage = { items: ActivityItem[]; total: number; page: number; pages: number; bots: (Looked & { id: string; name: string })[]; since: string | null };
-export type SpendLine = { name: string; tokens: number; cached: number; cents: number; runs: number };
+export type SpendLine = { name: string; tokens: number; cached: number; cents: number; runs: number; list?: ListCost };
 export type SpendView = {
   bots: (SpendLine & { id: string; engine: string; model: string; today: number; waste: number })[];
   models: SpendLine[]; providers: SpendLine[]; projects: SpendLine[];
   pace: { week: number; cap: number | null; perHourNow: number; perHourAllowed: number; resets: number | null; at: number | null } | null;
-  priced: boolean; at: number;
+  priced: boolean; list?: ListCost; at: number;
 };
 /** The piles jobs are sorted into; 'all' is every one. 'active' and 'done' are the older piles. */
 export type JobPile = 'inhand' | 'waiting' | 'backlog' | 'blocked' | 'today' | 'cancelled' | 'all' | 'active' | 'done';
@@ -755,7 +761,7 @@ export type JobMore = {
   files: { id: string; name: string; kind: string; size: number }[];
   products: { id: string; title: string; url: string; summary: string }[];
   runs: RunRow[];
-  cost: { tokens: number; cached: number; cents: number; runs: number; seconds: number; withSubJobs: boolean } | null;
+  cost: { tokens: number; cached: number; cents: number; runs: number; seconds: number; withSubJobs: boolean; list?: ListCost } | null;
 };
 export type RankedProject = ManagerProject & { shelved: boolean };
 export type ProjectList = { projects: RankedProject[]; ranked: string[]; shelved: string[] };
@@ -772,7 +778,7 @@ export type ProjectPage = {
   budget: { metric: string; amount: number; used: number; share: number; window: string } | null;
   counts: ManagerProject | null;
   routines: { id: string; title: string; paused: boolean; bot: string; when: string }[];
-  spend: { tokens: number; runs: number; cents: number };
+  spend: { tokens: number; runs: number; cents: number; list?: ListCost };
   done: JobListRow[];
   bots: (Looked & { id: string; name: string; status: string; model: string; why: string; job: (JobLink & { stage: string }) | null })[];
   lines: WorkLine[];

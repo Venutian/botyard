@@ -21,6 +21,8 @@ and Botyard's own under `botyard.*`.
 A run is traced when it ends, from its log: Claude Code's messages and tool calls, Codex's turns and items,
 OpenCode's steps and tools, and the Gemini client's results. The cost of a run is its own share
 (`run-usage.mjs`); the tool gives cost only for the whole run, so each model call's share is by its tokens.
+Cost here is at list price, not money spent: the tool's own figure, or the price table's where the tool gave
+none ([prices.md](prices.md)).
 A step is traced each time its try changes. Runs and steps of the last eight days that have no trace yet
 are traced a few a minute.
 

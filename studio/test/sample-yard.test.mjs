@@ -57,6 +57,11 @@ test('the sample yard fills an empty store: a named studio, its projects, its cr
   for (const status of ['running', 'succeeded', 'failed']) assert.ok(runs.some((r) => r.status === status), status)
   const spend = await y.get(`/companies/${studio.id}/costs/by-agent?from=${encodeURIComponent(new Date(NOW - 7 * 24 * 3600 * 1000).toISOString())}`)
   assert.ok(spend.reduce((sum, row) => sum + Number(row.inputTokens) + Number(row.outputTokens), 0) > 1_000_000)
+  // Every sample run is priced at list price or on a free model: the sample crew's models are all in the price table.
+  assert.ok(spend.reduce((sum, row) => sum + row.list.cents, 0) > 100, 'the sample week costs dollars at list price')
+  assert.deepEqual(spend.flatMap((row) => row.list.unpriced), [])
+  assert.equal(spend.reduce((sum, row) => sum + row.list.waiting, 0), 0)
+  assert.ok(spend.some((row) => row.list.free > 0), 'and some of it ran on free models')
 
   const checkout = made.jobs.checkout.id
   assert.equal((await y.get(`/issues/${checkout}/documents/plan`)).latestRevisionNumber, 3)

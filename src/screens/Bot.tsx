@@ -92,7 +92,7 @@ export function BotScreen({ botId, connection, crew, nav }: { botId: string; con
                 right={info.resting ? <Tag text="Resting" color={stateTone(info.status, t)} /> : undefined}
                 onPress={info.job ? () => nav.push({ name: 'job', id: info.job!.id }) : undefined} />
               <Row title={`Thinks on ${engineLine(info).what}`} detail={engineLine(info).why || undefined} />
-              <Row title={`${tokens(info.today.tokens)} tokens today, ${tokens(info.week.tokens)} this week`} detail={`${info.week.runs} runs this week${info.reportsTo ? `. Reports to ${info.reportsTo}` : ''}`} />
+              <Row title={`${tokens(info.today.tokens)} tokens today, ${tokens(info.week.tokens)} this week`} detail={`${info.week.runs} runs this week${info.week.list?.text ? `, ${info.week.list.text}` : ''}${info.reportsTo ? `. Reports to ${info.reportsTo}` : ''}`} />
               {info.waste?.flagged ? <Row title={wasteWords(info.waste.share)} detail={info.waste.causes.map((c) => `${c.text} (${c.count})`).join(', ')} /> : null}
             </>
           ) : null}

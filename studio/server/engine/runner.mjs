@@ -32,6 +32,7 @@ import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
 import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
+import { listCost, readPrices } from './prices.mjs'
 import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
 
 const run = promisify(execFile)
@@ -594,7 +595,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
       }, { position: before ? store.row('SELECT position FROM sessions WHERE id = ?', before.id).position : store.row('SELECT COUNT(*) AS n FROM sessions WHERE agent_id = ?', made.agentId).n })
     }
     if (usage.inputTokens || usage.outputTokens || usage.cachedInputTokens) {
-      store.put('usage', { id: randomUUID(), companyId: made.companyId, heartbeatRunId: made.id, agentId: made.agentId, issueId: made.issueId, projectId: job?.projectId || null, provider: providerOf(agent.adapterType), biller: providerOf(agent.adapterType), billingType: 'subscription_included', model: usage.model, costStatus: 'unpriced', inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costCents: 0, occurredAt: iso(now) })
+      // costCents is money billed: none, on a subscription. What the tokens would cost at list price is kept beside it (prices.mjs).
+      store.put('usage', { id: randomUUID(), companyId: made.companyId, heartbeatRunId: made.id, agentId: made.agentId, issueId: made.issueId, projectId: job?.projectId || null, provider: providerOf(agent.adapterType), biller: providerOf(agent.adapterType), billingType: 'subscription_included', model: usage.model, costStatus: 'unpriced', inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costCents: 0, occurredAt: iso(now), ...listCost(usage, readPrices({ dataDir }), iso(now)) })
     }
     store.put('activity', { id: randomUUID(), action: `heartbeat.${status}`, entityType: 'heartbeat_run', entityId: made.id, actorType: 'system', actorId: 'engine', agentId: made.agentId, runId: made.id, details: { issueId: made.issueId }, createdAt: iso(now) })
   })

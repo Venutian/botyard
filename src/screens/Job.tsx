@@ -277,7 +277,7 @@ function JobExtras({ more, nav, job, connection, onChange, face }: { more: JobMo
         </>
       ) : null}
       {more.cost && (more.cost.tokens || more.cost.runs) ? (
-        <Txt size={13} color={t.ink3}>{['Used', `${tokens(more.cost.tokens)} tokens`, more.cost.cached ? `${tokens(more.cost.cached)} cached` : '', plural(more.cost.runs, 'run'), seconds(more.cost.seconds), more.cost.cents ? `$${(more.cost.cents / 100).toFixed(2)}` : '', more.cost.withSubJobs ? 'with its sub-jobs' : ''].filter(Boolean).join(', ').replace('Used, ', 'Used ')}</Txt>
+        <Txt size={13} color={t.ink3}>{['Used', `${tokens(more.cost.tokens)} tokens`, more.cost.cached ? `${tokens(more.cost.cached)} cached` : '', plural(more.cost.runs, 'run'), seconds(more.cost.seconds), more.cost.cents ? `$${(more.cost.cents / 100).toFixed(2)}` : '', more.cost.list?.text ?? '', more.cost.withSubJobs ? 'with its sub-jobs' : ''].filter(Boolean).join(', ').replace('Used, ', 'Used ')}</Txt>
       ) : null}
     </>
   );

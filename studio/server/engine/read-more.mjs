@@ -12,6 +12,7 @@ import { blockers, inbox, jobContext, products, settings } from './extras.mjs'
 import { jobCounts } from './read.mjs'
 import { Refused } from './write.mjs'
 import { record } from './record.mjs'
+import { listOfJobs } from './prices.mjs'
 
 const HOUR = 3_600_000
 const PACE_HOLD = /Held by the free pace/i
@@ -195,6 +196,8 @@ export function costSummary(store, jobRef) {
     }
   }
   out.costUsd = Math.round(out.costUsd * 10_000) / 10_000
+  // What all of it would cost at list price (prices.mjs); costCents above is money billed.
+  out.list = listOfJobs(store, ids)
   return out
 }
 
