@@ -141,7 +141,7 @@ async function main() {
     } else fail('setup answers', `answered ${setup.status}`)
 
     // Every free provider in the crew's list has its key row, read from the clone's own list (a provider added later
-    // showed nowhere until a restart, 6 Dec 2026).
+    // would show nowhere until a restart).
     if (setup.status === 200) {
       let listed = []
       try { listed = JSON.parse(fs.readFileSync(path.join(clone, 'crew', 'free-providers.json'), 'utf8')).providers.filter((p) => p.env && /^https:/.test(p.signup || '')).map((p) => p.id) } catch { listed = [] }

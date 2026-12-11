@@ -44,7 +44,7 @@ const noChecksSec = Math.max(0, Number(env.BOTYARD_PR_NO_CHECKS_SEC ?? 120))
 /**
  * The trial tree is a bare checkout: its dependencies come from its own lockfile (npm ci, scripts off), never from a
  * main checkout. A repo with no lockfile, or a tree that has them, is left as it is; a failed install shows in the tests.
- * (9 Dec 2026: landings were refused because the merged tree's tests could not find the repo's own packages.)
+ * (Without them, landings are refused because the merged tree's tests cannot find the repo's own packages.)
  */
 function installDependencies(dir) {
   if (env.BOTYARD_LAND_INSTALL === '0' || !fs.existsSync(path.join(dir, 'package-lock.json')) || fs.existsSync(path.join(dir, 'node_modules'))) return

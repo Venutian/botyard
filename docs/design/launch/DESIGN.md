@@ -4,7 +4,7 @@
 > [`studio/docs/design.md`](../../../studio/docs/design.md). What follows is the Launch page's own layout and the
 > reasons for it; where its type and colour tables differ from the system, the system wins.
 
-The Launch page, designed again for the owner's three points (18 Nov 2026): the sideways scroll with free width
+The Launch page, designed again for three problems: the sideways scroll with free width
 on the screen, grey on grey with nothing pointing at what waits for the owner, and the noise (a time in every
 cell, a dash for every channel a product is not on, the next step crammed under the name).
 

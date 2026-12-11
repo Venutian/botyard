@@ -101,7 +101,7 @@ async function makeJob(item, action, engine, add) {
 
 /**
  * A small fix is a finding about one named place in a repo: "[project] ..." (or "Improve: [project] ...") with a
- * path. It is decided and built on arrival and never waits for the owner (8 Dec 2026). A finding about a tool,
+ * path. It is decided and built on arrival and never waits for the owner. A finding about a tool,
  * protocol, model or practice from outside has no repo tag and stays on the page for the owner.
  */
 export const isSmallFix = (item = {}) => /^\s*(improve:\s*)?\[[^\]]+\]/i.test(String(item.title || '')) && Boolean(line(item.path))

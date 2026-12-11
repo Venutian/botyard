@@ -89,7 +89,7 @@ export function freeProviderKeys(file = PROVIDERS_FILE) {
   return keyed.map((p) => ({ id: p.id, name: `${p.name} key`, env: p.env, opencode: new RegExp(`\\b${p.name.replace(/\W+/g, '\\W*')}\\b`, 'i'), url: p.signup, ...signIn(p),
     what: `Optional. Adds ${p.name}'s free models to the ones your free bots can use. ${p.free || ''}`.trim() }))
 }
-// Read on every look, so a provider added to crew/free-providers.json shows without a restart (6 Dec 2026).
+// Read on every look, so a provider added to crew/free-providers.json shows without a restart.
 const keysNow = () => freeProviderKeys()
 
 const keyFile = (dir, id) => path.join(dir, `${id}.key`)
@@ -105,7 +105,7 @@ const agoWords = (ms) => { const m = Math.round(ms / 60000); return m < 2 ? 'jus
 /**
  * How a saved key stands, by the scout's last look at its provider: { state, detail }. A key is tested the moment it is
  * saved, so a wrong key, a key under the wrong name or a provider that answers nothing shows here, with the provider's own
- * words, instead of free runs quietly never using it (6 Dec 2026). Times in the state file are seconds.
+ * words, instead of free runs quietly never using it. Times in the state file are seconds.
  */
 export function keyStanding(row, { now = Date.now(), savedAt = 0 } = {}) {
   const answer = (Number(row?.lastAnswerAt) || 0) * 1000

@@ -3,8 +3,8 @@
  *
  * A bot's tool starts servers, headless browsers and workers that leave its process group and outlive it. Finding them
  * afterwards by a variable in their environment (leftovers.mjs) misses the ones that drop it, and nothing limited what
- * they could take: on 28 Nov 2026 about 300 headless browsers left by runs of the week before held 10 GB of swap and
- * the whole service answered too slowly to use.
+ * they could take: hundreds of headless browsers left by old runs can hold gigabytes of swap and
+ * make the whole service too slow to use.
  *
  * On Linux with systemd, each run's tool is started in a scope of its own (`botyard-run-<run id>.scope`). A scope is a
  * control group: every process the tool starts is in it however it detaches, the group has a memory limit, a swap limit

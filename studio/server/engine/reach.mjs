@@ -2,8 +2,8 @@
  * Is this computer on the internet?
  *
  * A run that needs an AI service fails within a minute when the computer is off the network, and a retry fails the
- * same way: one night without Wi-Fi ended 236 runs that way, and each job then stood with a failed run and nobody to
- * start it again (11 Dec 2026). The runner uses this to tell such a failure from a real one, to keep the next run of
+ * same way: a night without Wi-Fi ends every such run that way, and each job then stands with a failed run and nobody to
+ * start it again. The runner uses this to tell such a failure from a real one, to keep the next run of
  * that kind waiting instead of starting it, and to start the failed one again when the network is back.
  *
  * Nothing is asked of the network until a run has failed with a sign of it, so a yard whose bots run on this

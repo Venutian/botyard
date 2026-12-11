@@ -1,5 +1,5 @@
 """A free model is light when its builds pass clearly less often than the crew's, not under a flat 50%: the checks
-fail most builds whatever the model, and with the flat line no free model was strong (23 Nov)."""
+fail most builds whatever the model, and with the flat line no free model is strong."""
 import importlib.util
 import os
 import sys
@@ -11,7 +11,7 @@ spec = importlib.util.spec_from_file_location('setup_bots_tier', os.path.join(CR
 sb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sb)
 
-# The real counts of 23 Nov, shortened: the crew passed 26% of its checked builds.
+# Made-up counts in the shape of a bad week: the crew passes 26% of its checked builds.
 SCORES = {'a/ernie': {'pass': 23, 'fail': 26}, 'b/deepseek': {'pass': 14, 'fail': 15}, 'c/nemotron': {'pass': 2, 'fail': 5},
           'd/flint': {'pass': 1, 'fail': 18}, 'e/hy4': {'pass': 1, 'fail': 51}, 'f/mimo': {'pass': 0, 'fail': 16}}
 

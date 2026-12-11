@@ -350,7 +350,7 @@ test('a service that registers no app is signed in to through the owner\'s own a
 })
 
 test('a service that only reads but marks no tool read-only still gives a reading bot its tools, from the catalogue\'s list', async () => {
-  // DeepWiki, 18 Nov: its server marks none of its tools read-only, so a bot given "read" saw no tools at all.
+  // DeepWiki: its server marks none of its tools read-only, so a bot given "read" saw no tools at all.
   const where = room()
   const tools = [{ name: 'read_wiki_structure', description: 'Topics' }, { name: 'read_wiki_contents', description: 'Docs' }, { name: 'ask_wiki_question', description: 'Ask' }, { name: 'new_tool_that_writes', description: 'A tool the catalogue does not know' }]
   const fetcher = async (url, init = {}) => {
@@ -395,7 +395,7 @@ test('every catalogue entry is whole: one id each, in name order, https addresse
   }
 })
 
-test('the market research sources are in the catalogue at the addresses their own docs give (checked 30 Nov 2026)', () => {
+test('the market research sources are in the catalogue at the addresses their own docs give', () => {
   const catalogue = JSON.parse(fs.readFileSync(new URL('../server/lib/connector-catalogue.json', import.meta.url), 'utf8'))
   const ways = (id) => Object.fromEntries(catalogue.find((a) => a.id === id).ways.map((w) => [w.kind, w]))
   assert.equal(ways('keepa').signin.url, 'https://keepa.com/mcp')

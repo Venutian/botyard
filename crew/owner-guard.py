@@ -206,7 +206,7 @@ def check(event):
             return told
     if SEND_TOOLS.search(tool):
         return TOLD.format(what=tool)
-    # A bot never edits a main checkout in place (20 Nov 2026): job worktrees only.
+    # A bot never edits a main checkout in place: job worktrees only.
     if tool in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'):
         target = given.get('file_path') or given.get('notebook_path')
         if target and main_checkout_of(os.path.join(event.get('cwd') or os.getcwd(), os.path.expanduser(str(target)))):

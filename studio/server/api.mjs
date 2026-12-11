@@ -44,6 +44,7 @@ import { statusView } from './lib/status.mjs'
 import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
 import { addWebhook, removeWebhook, setWebhook } from './lib/webhooks.mjs'
+import { LOOPBACK } from './lib/local-call.mjs'
 import { botBehind } from './engine/caller.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -115,7 +116,6 @@ const OWNERS_ALONE = new Set(['/api/studio/bot', '/api/studio/project', '/api/st
 const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off'
 
 /** The request came over loopback — from this computer, not another device on the network. */
-const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const fromThisMachine = (req) => LOOPBACK.has(req.socket?.remoteAddress)
 
 /**

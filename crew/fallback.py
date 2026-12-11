@@ -77,7 +77,7 @@ def limits():
 
 def free_works(bots, model):
     """Asks a free model for one word. Over its free limit OpenCode does not fail a run, it hangs until
-    the run times out: the lead lost two hours to that on 9 November before anything noticed. A good answer
+    the run times out: the lead can lose hours to that before anything notices. A good answer
     is trusted for ten minutes, so the check itself spends little of the free allowance."""
     try:
         ok = json.load(open(FREE_OK))
@@ -109,8 +109,8 @@ PROVIDER_UP = {'opencode/': 'https://opencode.ai/zen/v1/models', 'nvidia/': 'htt
 
 def outage(bots, model):
     """True when the model's provider cannot be reached at all: the line or the provider is down, not the
-    offer. Around midnight on 10 November four free models were set aside one after another that way.
-    Asking another model instead misled: on the morning of 10 November it was out of its limit too."""
+    offer. Several free models were once set aside one after another that way.
+    Asking another model instead misled: it was out of its limit too."""
     url = next((u for p, u in PROVIDER_UP.items() if model.startswith(p)), 'https://opencode.ai/zen/v1/models')
     try:
         with urllib.request.urlopen(url, timeout=10) as res:
@@ -282,10 +282,10 @@ def keep_free_builder_going():
     """The free builder starts each run on the best free model that answers. His model is asked only while
     he has a run, so an idle builder spends nothing; a set-aside model is tried again an hour later. A move
     onto a better model is made only once that model answers: one set aside, or resting with its wait still
-    running, or one that does not answer, is not worth the rewrite of every bot's model it costs (1 December
-    2026: 35 "moved from" lines in one day, pairs two minutes apart).
+    running, or one that does not answer, is not worth the rewrite of every bot's model it costs (otherwise "moved from" lines pile up, in pairs
+    minutes apart).
 
-    The move itself is debounced (NGE-6023). A model set aside for its limit comes back within minutes, is
+    The move itself is debounced. A model set aside for its limit comes back within minutes, is
     asked one word and answers, and wins as best model again, which moved him off a model that was
     answering and back to it two minutes later, every two minutes all night. So he is never moved onto a
     model that is set aside or whose provider is resting, and not back to one he left less than MOVE_BACK
@@ -332,7 +332,7 @@ def keep_free_builder_going():
             why = f'{want} does not answer'
         print(f'The free builder stays on {now}: {why}')
         return
-    # NGE-6023: a model set aside for its limit comes back within minutes, answers the one word it is asked
+    # Debounce: a model set aside for its limit comes back within minutes, answers the one word it is asked
     # and wins as best model again, which moved him off a model that was answering and back to it two
     # minutes later. So he is not moved back to one he left less than MOVE_BACK ago unless the model he is
     # on has stopped answering: set aside, or its own provider resting after a 429.
@@ -352,8 +352,8 @@ def keep_free_builder_going():
 
 def rerun(agent, run):
     """Starts a stopped run's job again where the bot runs now. The engine will not retry a run stopped
-    partway (only one that failed), so a run that holds a job is woken for that job instead: on
-    9 November that refusal left the free builder's two jobs waiting all night after a model change."""
+    partway (only one that failed), so a run that holds a job is woken for that job instead: otherwise that refusal leaves
+    the free builder's jobs waiting all night after a model change."""
     body = ({'reason': 'issue_assigned', 'payload': {'issueId': run['issueId']}} if run.get('issueId')
             else {'failedRunId': run['id'], 'reason': 'retry_failed_run'})
     call('POST', f"/agents/{agent['id']}/wakeup", body)
@@ -538,8 +538,8 @@ def waiting_jobs(path=None):
 
 def failed_at(call, job, now=None, waiting=()):
     """When this check in progress stopped being worked (epoch seconds), else None. Its newest run failed: at once.
-    Its newest run ended without closing it and it registered no wait: after CHECK_STALLED (10 Dec 2026: a check had
-    run 28 times on free models, each run ending "succeeded" with no verdict). No run at all: not ours to judge."""
+    Its newest run ended without closing it and it registered no wait: after CHECK_STALLED (a check can run many times on free models, each run ending
+    "succeeded" with no verdict). No run at all: not ours to judge."""
     now = now or time.time()
     try:
         runs = call('GET', f"/issues/{job['id']}/runs") or []
@@ -594,8 +594,7 @@ def route_checks(call=call, now=None):
     for agent_id, now_on in ours.items():
         waiting = [(job, None) for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent_id}&status=todo")]
         # A check whose run started and then failed is in progress with no run: it waits for an AI as much as one that
-        # never started, and was woken on the same failing free models for hours (9 Dec 2026, four checks, while Codex
-        # had 90% of its week left).
+        # never started, and was woken on the same failing free models for hours (while a stronger model still had room).
         for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent_id}&status=in_progress") or []:
             if not job.get('executionRunId') and is_check(job.get('title')):
                 failed = failed_at(call, job, now, waiting_now)

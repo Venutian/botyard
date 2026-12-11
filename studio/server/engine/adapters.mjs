@@ -229,8 +229,8 @@ export function readOutput(adapterType, lines) {
         out.cachedInputTokens += whole(t.cache?.read)
         out.outputTokens += whole(t.output) + whole(t.reasoning)
         // A turn that ends cleanly after an error is a run that got past it: the free runner hands a context overflow
-        // to a model that can take it, in the same session (21 Nov 2026: nine such runs finished their job and were
-        // still booked failed). The run is booked by how it ended.
+        // to a model that can take it, in the same session (such a run finishes its job, and booking it
+        // failed would be wrong). The run is booked by how it ended.
         if (e.part?.reason === 'stop') { out.failed = false; out.why = '' }
       }
       if (e.type === 'text' && e.part?.text) out.said = String(e.part.text).trim() || out.said

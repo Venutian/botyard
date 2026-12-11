@@ -278,6 +278,13 @@ fs.writeFileSync(rootsFile, JSON.stringify({
   ],
 }))
 const platesId = readRoots(env).find((r) => path.basename(r.folder) === 'night-plates').id
+// The link checks below need symbolic links, which Windows lets only some accounts make.
+const canLink = (() => { const probe = path.join(yard, 'link-probe'); try { fs.symlinkSync(yard, probe, 'dir'); fs.rmSync(probe); return true } catch { return false } })()
+if (!canLink) {
+  fs.rmSync(yard, { recursive: true, force: true })
+  console.log('project files: ok (the symbolic-link checks are skipped: this account cannot make links)')
+  process.exit(0)
+}
 const away = path.join(yard, 'away')
 fs.mkdirSync(away)
 fs.writeFileSync(path.join(away, 'secret.txt'), 'not in the library')

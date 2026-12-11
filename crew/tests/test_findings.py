@@ -134,20 +134,22 @@ class FindingsTest(unittest.TestCase):
 
 
 
-class RealFails(unittest.TestCase):
-    """The 59 FAIL verdicts a live crew wrote on its checks, rulings and scored reviews (names taken out). Each is a
-    real block: none is read as notes, as a check or as the step that wrote it. Opinions with no proof still are."""
+class MadeUpFails(unittest.TestCase):
+    """59 invented FAIL verdicts in the shapes a crew writes on its checks, rulings and scored reviews: the lengths, the
+    sections, and the kinds of proof (a failing test, a command and its output, an exit code, a count, a search, a
+    screenshot, a fault in how the work stands) are spread as in a live yard, with made-up products and codes. Each is
+    a block: none is read as notes, as a check or as the step that wrote it. Opinions with no proof still are."""
 
     @classmethod
     def setUpClass(cls):
-        with open(os.path.join(CREW, 'tests', 'fixtures', 'real-fails.json'), encoding='utf8') as f:
+        with open(os.path.join(CREW, 'tests', 'fixtures', 'fail-verdicts.json'), encoding='utf8') as f:
             cls.docs = json.load(f)
 
     @staticmethod
     def as_verdict(body):
         return body if findings.VERDICT.search(body) else body + '\nVERDICT: FAIL'
 
-    def test_no_real_fail_is_read_as_notes(self):
+    def test_no_made_up_fail_is_read_as_notes(self):
         self.assertEqual(len(self.docs), 59)
         self.assertEqual({d['kind'] for d in self.docs}, {'check', 'ruling', 'score'})
         for d in self.docs:

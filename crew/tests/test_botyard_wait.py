@@ -201,7 +201,7 @@ def log(path, commands):
 
 
 class OnlyWhatOutlivesTheRun(unittest.TestCase):
-    """9 Dec 2026: every registered wait was for a job started with setsid inside its run, which ended with the run."""
+    """A registered wait must not be for a job started with setsid inside its run, which ends with the run."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()

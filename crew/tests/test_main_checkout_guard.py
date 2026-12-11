@@ -1,4 +1,4 @@
-"""A bot's git refuses to move a repository's main checkout (19 Nov 2026), and still works in a worktree."""
+"""A bot's git refuses to move a repository's main checkout, and still works in a worktree."""
 import os
 import subprocess
 import tempfile

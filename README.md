@@ -204,6 +204,8 @@ not get in with it. The door still accepts a plain key on every way, so an older
 service's version and what it can do, by name. The app decides what to show from those names. An app
 older than the door can serve gets one **Update the app** screen instead of errors.
 
+The phone app (1.x) and the studio and desktop app (2.x) have separate version numbers, because each is released on its own and its number counts only its own releases.
+
 **Away from home.** On your home network pairing is all it needs. From elsewhere there are three ways,
 and the app keeps whichever answers first:
 

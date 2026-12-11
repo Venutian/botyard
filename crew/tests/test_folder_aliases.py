@@ -1,5 +1,5 @@
-"""A folder reached through a link in the crew's folder gets the same rules as its target, in the same order (21 Nov 2026: a bot
-was refused its skills through such a link for a day)."""
+"""A folder reached through a link in the crew's folder gets the same rules as its target, in the same order (a bot
+was once refused its skills through such a link)."""
 import os
 import shutil
 import sys
