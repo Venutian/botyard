@@ -267,6 +267,8 @@ export function mcpServer({ ask, version = '' } = {}) {
       if (!tool) return refuse(id, -32602, `No tool is named "${params.name}"`)
       try {
         const out = await tool(params.arguments && typeof params.arguments === 'object' ? params.arguments : {})
+        // Which tool was used, for the count on the Setup page (engine/script-calls.mjs). An engine that has no such count says no, and that is fine.
+        await ask('POST', '/script-calls', { used: params.name }).catch(() => {})
         return answer(id, { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }] })
       } catch (err) {
         // What the caller got wrong, or what the engine refused, is the tool's answer: the model reads it and tries again.

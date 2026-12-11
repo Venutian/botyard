@@ -18,6 +18,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { answer } from './api.mjs'
 import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse } from './caller.mjs'
+import { CALLS_FILE, scriptCalls } from './script-calls.mjs'
 import { notFromHere } from '../lib/local-call.mjs'
 import { paceReader, markPace } from './pace.mjs'
 import { holdRuns } from './hold-runs.mjs'
@@ -77,6 +78,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
    */
   const keys = ensureKeys(keysDir || keysIn(dir))
   const callersLog = path.join(dir, 'engine-callers.log')
+  // Which scripts call, how often and when last (script-calls.mjs): the MCP server's use is read from it.
+  const calls = scriptCalls(path.join(dir, CALLS_FILE))
   onWouldRefuse((line) => log(`[engine] would refuse: ${line}`))
   const handle = async (req = {}, caller = null) => {
     const call = { method: 'GET', url: '/', headers: {}, body: {}, ...req }
@@ -112,6 +115,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
         logUnkeyed(callersLog, { req, why: 'no key', enginePort })
       }
       const write = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method).toUpperCase())
+      if (caller.kind === 'script') calls.note(caller.script, { write })
       const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
       const plain = write && type !== 'application/json' && type !== 'multipart/form-data'
       const chunks = []
@@ -128,6 +132,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
           if (keyMode === 'enforce') return send(415, { error: 'The engine takes JSON: send Content-Type: application/json' })
           logUnkeyed(callersLog, { req, why: `not JSON (${type || 'no type'})`, enginePort })
         }
+        const tally = notJson ? null : calls.answer({ method: req.method, url: req.url, caller, body })
+        if (tally) return send(tally.status, tally.body)
         const out = await handle({ method: req.method, url: req.url, headers: req.headers, body, raw: form ? raw : null, notJson }, caller)
         if (out.file) {
           res.writeHead(200, { 'Content-Type': out.file.type, 'Content-Length': fs.statSync(out.file.path).size, 'Content-Disposition': `${/[?&]download=1/.test(req.url) ? 'attachment' : 'inline'}; filename="${encodeURIComponent(out.file.name)}"`, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' })
@@ -227,9 +233,10 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
     // A turn that is halfway through finishes before the store closes under it.
     for (let n = 0; ticking && n < 200; n++) await new Promise((resolve) => setTimeout(resolve, 25))
     store.close()
+    calls.stop()
   }
 
-  return { store, server, apiUrl: address, dataDir: dir, keyMode, handle, turn, stop, close: stop }
+  return { store, server, apiUrl: address, dataDir: dir, keyMode, handle, turn, stop, close: stop, calls }
 }
 
 // Run by itself: the engine as its own service.

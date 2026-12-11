@@ -38,11 +38,12 @@ export function guardJob(store, companyId, body, actor, now) {
 }
 
 /** Why a bot's next run waits, or '' when it is under the hour's limit. */
-export function guardRun(store, agent, now) {
+export function guardRun(store, agent, now, { look = false } = {}) {
   const started = store.row('SELECT COUNT(*) AS n FROM runs WHERE agent_id = ? AND created_at >= ?', agent.id, iso(now - HOUR)).n
   if (started < GUARD.runsPerHour) return ''
   const why = `${agent.name || agent.id} started ${started} runs in the last hour; the limit is ${GUARD.runsPerHour}.`
-  tripped(store, agent.companyId, `bot:${agent.id}`, why, now)
+  // A look (the page asking why a job waits) says the same and writes nothing.
+  if (!look) tripped(store, agent.companyId, `bot:${agent.id}`, why, now)
   return `Runaway guard: ${why} The run waits until the hour has room.`
 }
 
