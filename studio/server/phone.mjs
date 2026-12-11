@@ -666,7 +666,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (pathname === '/v1/launch' && req.method === 'GET') return send(res, 200, await launchView())
       if (pathname === '/v1/launch' && req.method === 'POST') {
         const b = await readBody(req)
-        if (b.action === 'release') await startRelease(String(b.product || ''), options)
+        if (b.action === 'release') await startRelease(String(b.product || ''), { ...options, ask: b.ask })
         if (b.action === 'tell') tellState({ product: String(b.product || ''), channel: String(b.channel || ''), state: String(b.state || ''), tone: String(b.tone || ''), next: String(b.next || '') })
         // Where a release goes, and the product's channel list, are the plan's own data (docs/launch.md).
         if (b.action === 'release-to') setReleaseTo({ product: String(b.product || ''), releaseTo: b.releaseTo })

@@ -85,7 +85,16 @@ export function releaseHtml(r) {
     const [tone, says] = x.waits ? ['yours', 'Waits for you'] : x.tripStatus === 'stuck' ? ['bad', 'Stuck'] : ['look', 'On its way']
     return `<span class="release-now"><button class="link release${x.waits ? ' waits' : ''}" type="button" data-act="open-trip" data-id="${esc(x.tripId)}">Release ${esc(x.job)}</button><span class="chip ${tone}">${says}</span>${x.step ? `<small>${x.tripStatus === 'stuck' ? 'Stuck at' : 'Step'}: ${esc(x.step)}</small>` : ''}</span>`
   }
-  return `<span class="release-now"><button class="btn small release" type="button" data-act="launch-release" data-name="${esc(r.name)}" title="${RELEASE_SAYS}">Prepare release</button>${x ? `<small>Last release ${esc(x.job)} ${esc(x.status === 'done' ? 'finished' : 'stopped')}</small>` : ''}</span>`
+  const waits = r.worth && !r.worth.worth && r.worth.readable !== false
+  const says = waits ? `What changed since the live version is small, so it ships with the next worthwhile release. Press this to say you asked for one now. ${esc(r.worth.text)}` : RELEASE_SAYS
+  return `<span class="release-now">${worthHtml(r)}<button class="btn small release${waits ? ' quiet' : ''}" type="button" data-act="launch-release" data-name="${esc(r.name)}"${waits ? ' data-ask="1"' : ''} title="${says}">${waits ? 'Release it anyway' : 'Prepare release'}</button>${x ? `<small>Last release ${esc(x.job)} ${esc(x.status === 'done' ? 'finished' : 'stopped')}</small>` : ''}</span>`
+}
+
+/** Whether what changed since the live version is worth a release, in one line (docs/launch.md). */
+export function worthHtml(r) {
+  const w = r.worth
+  if (!w) return ''
+  return `<p class="worth ${w.worth ? 'yes' : w.readable === false ? 'unknown' : 'no'}">${esc(w.text)}</p>`
 }
 
 const KEEP_USERS = 3
@@ -296,9 +305,9 @@ export function launchMethods({ call }) {
       }
     },
 
-    async _launchRelease(name) {
+    async _launchRelease(name, ask) {
       try {
-        this._launch = await call('/api/studio/launch', { action: 'release', product: name })
+        this._launch = await call('/api/studio/launch', { action: 'release', product: name, ...(ask ? { ask: 1 } : {}) })
         this._launchRedraw()
         this.actions.toast(`Release of ${name} started. Nothing is sent for review before your yes.`)
       } catch (err) {
@@ -355,7 +364,7 @@ export function launchMethods({ call }) {
         return true
       }
       if (act === 'launch-tell') { this._launchTell(el.closest('form')); return true }
-      if (act === 'launch-release') { this._launchRelease(el.dataset.name); return true }
+      if (act === 'launch-release') { this._launchRelease(el.dataset.name, el.dataset.ask); return true }
       if (act === 'launch-release-to') { this._launchReleaseTo(el.closest('form')); return true }
       if (act === 'launch-channel') { this._launchChannel(el); return true }
       if (act === 'launch-channel-pick') { this._launchChannelFields(el.closest('form'), el.value); return true }

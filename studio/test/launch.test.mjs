@@ -302,6 +302,146 @@ test('a release goes where the owner chose: the page shows only those channels, 
   assert.match(launchScreen(chosen), /Release to: Web, GitHub release/)
 })
 
+/** A repo with a `live` tag and the commits given on top of it: [subject, body, files]. */
+function repoWith(commits) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worth-'))
+  for (const args of [['init', '-q', dir], ['-C', dir, 'config', 'user.email', 'studio@test'], ['-C', dir, 'config', 'user.name', 'Studio']]) execFileSync('git', args)
+  let n = 0
+  const write = (file, body) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), body || `${file} ${++n}\n`) }
+  const commit = (subject, body) => { execFileSync('git', ['-C', dir, 'add', '-A']); const args = ['-C', dir, 'commit', '-qm', subject]; if (body) args.push('-m', body); execFileSync('git', args) }
+  write('app.json', '{"version":"1.0.0"}')
+  commit('chore: 1.0 live')
+  execFileSync('git', ['-C', dir, 'tag', 'live'])
+  for (const [subject, body, files] of commits) { for (const f of files) write(f); commit(subject, body) }
+  return dir
+}
+
+test('a release is worth it for money, a goal, a feature or a live break, and small for everything else', async () => {
+  const { sinceRange, worthRange, worthOf, worthText } = await import('../server/lib/release-worth.mjs')
+  const kinds = [
+    ['feat(payments): paywall with a yearly price', '', ['src/paywall/Paywall.tsx'], 'money'],
+    ['feat(store): new screenshots for installs', 'goal: installs', ['store/play/6.png'], 'goal'],
+    ['feat: add an evening check-in screen', '', ['src/screens/Evening.tsx'], 'feature'],
+    ['fix: stop the crash when a day has no log', '', ['src/dayIndex.ts'], 'broken'],
+    ['fix(ios): resolve the App Review rejection of build 34', '', ['ios/Info.plist'], 'broken'],
+    ['chore: bump the font package', '', ['package.json'], ''],
+    ['docs: explain the check-in flow', '', ['docs/check-in.md'], ''],
+    ['perf: cache the day index', '', ['src/dayIndex.ts'], ''],
+    ['refactor(store): rebuild the store folder layout', 'copy unchanged', ['store/play/listing.txt'], ''],
+    ['fix: correct a typo in the copy', '', ['src/copy.ts'], ''],
+    ['feat: add a new app icon', '', ['assets/icon.png'], ''],
+    ['Phase 3 of 3: six localized listings', '', ['store/play/de.md'], ''],
+  ]
+  const dir = repoWith(kinds)
+  const commits = sinceRange(dir, 'live')
+  assert.equal(commits.length, kinds.length)
+  assert.deepEqual(commits.map((c) => c.subject), kinds.map((k) => k[0]))
+  assert.ok(commits.every((c) => /^[0-9a-f]{12}$/.test(c.sha)))
+  assert.deepEqual(commits.find((c) => c.subject.startsWith('feat(payments)')).files, ['src/paywall/Paywall.tsx'])
+  // Each kind on its own: the clause it belongs to, or none at all.
+  for (const [subject, , , id] of kinds) {
+    const one = worthRange(commits.filter((c) => c.subject === subject))
+    assert.equal(one.hits[0]?.id || '', id, subject)
+    assert.equal(one.worth, Boolean(id), subject)
+  }
+  // Together: worth it, with the first reason it read, and the small ones listed.
+  const all = worthRange(commits)
+  assert.equal(all.worth, true)
+  assert.equal(all.reason, 'a new or changed price, paywall, trial or in-app purchase')
+  assert.equal(all.hits.length, 5)
+  assert.equal(all.small.length, 7)
+  assert.match(worthText(all), /^Worth releasing: a new or changed price/)
+  const smallOnly = worthRange(all.small.length ? commits.filter((c) => !all.hits.some((h) => h.subject === c.subject)) : [])
+  assert.equal(smallOnly.worth, false)
+  assert.match(worthText(smallOnly), /^Waiting: 7 small changes \(chore: bump the font package; docs: explain the check-in flow; .*\), ships with the next worthwhile release$/)
+  assert.equal(worthText(worthRange([])), 'Nothing has changed since the live version')
+  // Art on its own is small; a stated goal can also come from the product's own need.
+  assert.equal(worthRange(commits.filter((c) => c.files.some((f) => f.endsWith('.png')))).small.length, 1)
+  assert.equal(worthRange(commits.filter((c) => c.files.some((f) => f.startsWith('store/'))), { needs: 'installs' }).worth, true)
+  // A product with no `since` has no verdict, and a repository that cannot be read says so.
+  assert.equal(worthOf({ name: 'Lamp' }), null)
+  assert.match(worthText(worthOf({ since: { folder: path.join(dir, 'nope'), range: 'live' } })), /cannot be read/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('a range that is only small opens no release; a worthwhile one does, with its reason on the card', async () => {
+  const { startRelease } = await import('../server/lib/launch.mjs')
+  const small = [['chore: bump the font package', '', ['package.json']], ['Phase 3 of 3: six localized listings', '', ['store/play/de.md']], ['feat: add a new app icon', '', ['assets/icon.png']]]
+  const worth = [['feat: add an evening check-in screen', '', ['src/screens/Evening.tsx']], ['chore: bump the font package', '', ['package.json']]]
+  const products = (dir) => ([{ name: 'Lamp', project: 'Harbour', kind: 'app', since: { folder: dir, range: 'live' }, releaseTo: ['play', 'appstore'], channels: { play: { package: 'com.example.lamp' }, appstore: { bundle: 'com.example.lamp' } } }])
+  const asked = []
+  let status = 'working'
+  const fetcher = async (url, init = {}) => {
+    const p = new URL(url).pathname.replace('/api', '')
+    if (init.method === 'POST') asked.push({ p, body: JSON.parse(init.body) })
+    if (p === '/companies') return json([{ id: 'co', status: 'active' }])
+    if (p === '/companies/co/projects') return json([{ id: 'p1', name: 'Harbour' }])
+    if (p === '/companies/co/requests') return json({ id: 'r1', jobCode: 'LH-9' }, 201)
+    if (p === '/requests/r1') return json({ id: 'r1', jobCode: 'LH-9', status })
+    return json({}, 404)
+  }
+  const run = async (dir, extra = {}) => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'launch-rel-')), 's.json')
+    const plan = { found: true, release: { track: 'release-app', inputs: { builder: 'Builder' } }, products: products(dir) }
+    asked.length = 0
+    return startRelease('Lamp', { plan, file, fetcher, now: NOW, ...extra })
+  }
+  // Small only: no request is made at all, and the refusal says what it counted.
+  const smallDir = repoWith(small)
+  await assert.rejects(run(smallDir), /Lamp is not worth a release yet: Waiting: 3 small changes \(chore: bump the font package; Phase 3 of 3: six localized listings; feat: add a new app icon\), ships with the next worthwhile release/)
+  assert.equal(asked.length, 0)
+  // The owner asks for it anyway: it opens, and the reason says who asked.
+  const anyway = await run(smallDir, { ask: 1 })
+  assert.equal(anyway.jobCode, 'LH-9')
+  assert.equal(asked[0].body.inputs.worth, 'the owner asked for it')
+  assert.match(asked[0].body.words, /Why it is worth a release: the owner asked for it/)
+  // Worth it: the release opens with the rule's reason, its hits and the state that keeps them.
+  const worthDir = repoWith(worth)
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'launch-rel-')), 's.json')
+  const plan = { found: true, release: { track: 'release-app', inputs: {} }, products: products(worthDir) }
+  asked.length = 0
+  const made = await startRelease('Lamp', { plan, file, fetcher, now: NOW })
+  assert.equal(made.jobCode, 'LH-9')
+  assert.equal(asked[0].body.inputs.worth, 'a user-facing feature')
+  assert.match(asked[0].body.inputs.worthCommits, /feat: add an evening check-in screen \(feature\)/)
+  assert.match(asked[0].body.words, /Why it is worth a release: a user-facing feature/)
+  assert.match(readState(file).worth.Lamp.text, /^Worth releasing: a user-facing feature/)
+  assert.match(readState(file).releases.Lamp.why, /a user-facing feature/)
+  for (const dir of [smallDir, worthDir]) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('the page keeps each product\'s verdict and the board shows whether it waits or is worth it', async () => {
+  const { checkAll, launchPage, worthsOf } = await import('../server/lib/launch.mjs')
+  const { launchScreen, productScreen } = await import('../src/ui/studio-launch.js')
+  const dir = repoWith([['chore: bump the font package', '', ['package.json']], ['Phase 3 of 3: six localized listings', '', ['store/play/de.md']]])
+  const plan = { found: true, release: { track: 'release-app', inputs: {} }, products: [{ name: 'Lamp', kind: 'app', since: { folder: dir, range: 'live' }, channels: { play: { package: 'com.example.lamp' } } }] }
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'launch-w-')), 's.json')
+  const state = await checkAll({ fetcher: async () => json({}, 404), useGh: false, now: NOW, plan, file, keys: {} })
+  assert.equal(state.worth.Lamp.worth, false)
+  assert.match(state.worth.Lamp.text, /^Waiting: 2 small changes \(chore: bump the font package; Phase 3 of 3: six localized listings\), ships with the next worthwhile release$/)
+  assert.deepEqual(Object.keys(worthsOf(plan)), ['Lamp'])
+  const page = launchPage({ plan, state, keys: {}, now: NOW })
+  const lamp = { ...page.rows.find((r) => r.name === 'Lamp'), cells: { play: { state: 'Live 1.0', how: 'read', tone: 'ok' } }, next: null, readiness: [], history: [] }
+  assert.equal(lamp.worth.worth, false)
+  // The board: the waiting line, and the button that is the owner asking for a release anyway.
+  const board = launchScreen({ planFound: true, channels: [{ id: 'play', name: 'Google Play' }], rows: [lamp] }, { now: NOW })
+  assert.match(board, /Waiting: 2 small changes \(chore: bump the font package; Phase 3 of 3: six localized listings\), ships with the next worthwhile release/)
+  assert.match(board, /data-act="launch-release" data-name="Lamp" data-ask="1"[^>]*>Release it anyway</)
+  assert.doesNotMatch(board, /Prepare release/)
+  // Worth it: the reason, and the plain Prepare release button.
+  const yes = { ...lamp, worth: { worth: true, text: 'Worth releasing: a user-facing feature', reason: 'a user-facing feature' } }
+  const shown = launchScreen({ planFound: true, channels: [{ id: 'play', name: 'Google Play' }], rows: [yes] }, { now: NOW })
+  assert.match(shown, /Worth releasing: a user-facing feature/)
+  assert.match(shown, /data-act="launch-release" data-name="Lamp" title="The crew builds it/)
+  assert.doesNotMatch(shown, /Release it anyway/)
+  // The product's own page says the same thing.
+  assert.match(productScreen(page, 'Lamp'), /Waiting: 2 small changes \(chore: bump the font package; Phase 3 of 3: six localized listings\), ships with the next worthwhile release/)
+  // A product the plan says nowhere to read from says nothing.
+  const none = launchScreen({ planFound: true, channels: [{ id: 'play', name: 'Google Play' }], rows: [{ ...lamp, worth: null }] }, { now: NOW })
+  assert.doesNotMatch(none, /Waiting:/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 test('"what changed" is read from a product\'s own repository, keyed by its name, and kept when its repository is not here', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-notes-'))
   const file = path.join(dir, 'state.json')

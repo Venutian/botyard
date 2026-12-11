@@ -77,6 +77,11 @@
 .hud table.grid.launch td small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; margin: 2px 0 0 19px; color: var(--muted); line-height: 1.4; }
 .hud table.grid.launch td small.old { color: var(--amber); font-weight: 500; }
 
+/* What changed since the live version: worth a release, or waiting for one that is. */
+.hud .worth { flex-basis: 100%; margin: 0; color: var(--muted); font-size: var(--t-caption); line-height: 1.4; }
+.hud .worth.yes { color: var(--text); font-weight: 600; }
+.hud .btn.release.quiet { border-style: dashed; }
+
 /* A release: the button that starts one, or the one on its way with where it stands. */
 .hud .release-now { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
 .hud .release-now small { display: block; flex-basis: 100%; margin: 0; color: var(--muted); font-size: var(--t-caption); font-weight: 400; line-height: 1.4; }
