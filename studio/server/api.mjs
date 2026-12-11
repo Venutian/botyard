@@ -43,6 +43,7 @@ import { channelAct, launchView, setReleaseTo, startRelease, tellState } from '.
 import { statusView } from './lib/status.mjs'
 import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { LOOPBACK } from './lib/local-call.mjs'
 import { botBehind } from './engine/caller.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -105,7 +106,6 @@ const changed = (res, status, body) => { staleStudioView(); return send(res, sta
 const needsNow = () => needsList({ read: async () => (await studioSummary()).needsYou })
 
 /** The request came over loopback — from this computer, not another device on the network. */
-const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const fromThisMachine = (req) => LOOPBACK.has(req.socket?.remoteAddress)
 
 /**
