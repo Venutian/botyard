@@ -272,6 +272,10 @@ export async function createStudio({ env = process.env, demo = false, engine = t
       engineUrl = running.apiUrl
       // One name says where the engine is: the map's client, the timetable's helpers and every run read it.
       env.BOTYARD_API_URL = engineUrl
+      // The map and the phone's door are in this process too: they ask the engine without its port (engine/direct.mjs).
+      const [{ useEngine }, { directAsk }] = await Promise.all([import('./lib/engine.mjs'), import('./engine/direct.mjs')])
+      useEngine({ url: engineUrl, ask: directAsk(running, { keysDir: keysDir(env), log }) })
+      closers.push(async () => useEngine(null))
     }
   }
 
