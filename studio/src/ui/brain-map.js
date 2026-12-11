@@ -169,6 +169,7 @@ export class BrainMap {
     this.el = document.createElement('section')
     this.el.className = 'brainmap'
     this.el.hidden = true
+    this.el.setAttribute('role', 'main')
     this.el.setAttribute('aria-label', 'Engram')
     this.el.innerHTML = `<header class="bm-bar">
         <div class="bm-head">
