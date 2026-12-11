@@ -34,7 +34,8 @@ async function yard(keyMode) {
     req.on('error', reject)
     req.end(text)
   })
-  const owner = () => ({ 'x-botyard-key': key(OWNER_KEY_FILE) })
+  // The owner key is in the service's memory, not in a file: the owner's side asks for it there.
+  const owner = () => ownerKeyHeaders(keysDir)
   const script = (name) => ({ 'x-botyard-key': key(SCRIPTS_KEY_FILE), 'x-botyard-script': name })
   const id = (await ask('GET', '/api/companies', undefined, owner())).body[0].id
   const bot = (await ask('POST', `/api/companies/${id}/agents`, { name: 'Ada', adapterType: 'claude_local' }, owner())).body
@@ -45,16 +46,26 @@ async function yard(keyMode) {
   return { engine, ask, owner, script, pass, id, bot, job, card, lines, dataDir, keysDir, port }
 }
 
-test('the keys are made on the first start, readable by this user alone', async () => {
+test('the keys are made on the first start: the scripts key in a file readable by this user alone, the owner key in no file', async () => {
   const s = await yard('log')
-  for (const name of [OWNER_KEY_FILE, SCRIPTS_KEY_FILE]) {
-    const stat = fs.statSync(path.join(s.keysDir, name))
-    assert.equal(stat.mode & 0o777, 0o600, name)
-    assert.ok(fs.readFileSync(path.join(s.keysDir, name), 'utf8').trim().length >= 40)
-  }
+  const stat = fs.statSync(path.join(s.keysDir, SCRIPTS_KEY_FILE))
+  assert.equal(stat.mode & 0o777, 0o600)
+  assert.ok(fs.readFileSync(path.join(s.keysDir, SCRIPTS_KEY_FILE), 'utf8').trim().length >= 40)
   assert.equal((fs.statSync(s.keysDir).mode & 0o777), 0o700)
+  assert.equal(fs.existsSync(path.join(s.keysDir, OWNER_KEY_FILE)), false, 'there is nothing for a bot\'s run to read')
   assert.deepEqual(Object.keys(ownerKeyHeaders(s.keysDir)), ['x-botyard-key'])
+  assert.ok(ownerKeyHeaders(s.keysDir)['x-botyard-key'].length >= 40)
   await s.engine.stop()
+})
+
+test('an owner who asks for the key in a file gets one, readable by this user alone', async () => {
+  const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-keys-file-')), 'data')
+  const engine = await startEngine({ dataDir, port: 0, runs: false, log: () => {}, ownerKey: 'file' })
+  const file = path.join(dataDir, 'keys', OWNER_KEY_FILE)
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  assert.equal(fs.readFileSync(file, 'utf8').trim(), ownerKeyHeaders(path.join(dataDir, 'keys'))['x-botyard-key'])
+  assert.equal(engine.ownerKey, 'file')
+  await engine.stop()
 })
 
 test('a foreign Host or a page elsewhere gets 403, whatever key it carries', async () => {

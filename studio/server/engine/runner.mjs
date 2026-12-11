@@ -27,6 +27,7 @@ import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
 import { sandboxSettings } from './sandbox.mjs'
+import { openCodePermission, rulesForRun } from './key-rules.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
@@ -200,7 +201,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
  * gave it; the bot's own settings file (its skills, its connectors) still applies on top, and what a
  * bot may not do is refused by the crew's guards, not by a prompt nobody answers.
  */
-function openCodeSettings(scratch, env) {
+function openCodeSettings(scratch, env, guarded = []) {
   const home = path.join(scratch, 'config')
   const mine = path.join(home, 'opencode')
   fs.mkdirSync(mine, { recursive: true })
@@ -211,7 +212,8 @@ function openCodeSettings(scratch, env) {
   const file = path.join(mine, 'opencode.json')
   let had = {}
   try { had = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* none, or not JSON */ }
-  fs.writeFileSync(file, `${JSON.stringify({ ...(had && typeof had === 'object' && !Array.isArray(had) ? had : {}), permission: 'allow' }, null, 2)}\n`)
+  // Everything allowed without a prompt, except Botyard's keys and settings folders (key-rules.mjs).
+  fs.writeFileSync(file, `${JSON.stringify({ ...(had && typeof had === 'object' && !Array.isArray(had) ? had : {}), permission: openCodePermission(guarded, { home: env.HOME || os.homedir() }) }, null, 2)}\n`)
   return home
 }
 
@@ -462,7 +464,9 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
 
   const token = issueToken(store, runId, agent.id)
   const mayNot = mayNotOf(agent)
-  const { command, args: toolArgs, heldArgs, env: toolEnv = {} } = commandFor(agent, { model, session, cwd, instructionsFile: instructionsOf(agent).file, mcpConfig, mayNot, readDirs: files.length ? [path.join(scratch, 'files')] : [] })
+  // Each tool's own rules against reading Botyard's keys and settings (key-rules.mjs): the floor under the sandbox.
+  const guard = rulesForRun({ agent, dataDir, runDir, env })
+  const { command, args: toolArgs, heldArgs, env: toolEnv = {} } = commandFor(agent, { model, session, cwd, instructionsFile: instructionsOf(agent).file, mcpConfig, mayNot, guard, readDirs: files.length ? [path.join(scratch, 'files')] : [] })
   // OpenCode's own log on stderr is how a used-up free allowance is seen (it then retries in silence).
   const args = bareOpenCode ? [...toolArgs.slice(0, 1), '--print-logs', ...toolArgs.slice(1)] : toolArgs
   const runEnv = {
@@ -486,7 +490,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     // In the desktop app, Node.js is the app's own program run as plain Node: a run started with it has to be told so.
     ...(process.versions.electron && command === process.execPath ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
   }
-  if (agent.adapterType === 'opencode_local') runEnv.XDG_CONFIG_HOME = openCodeSettings(scratch, env)
+  if (agent.adapterType === 'opencode_local') runEnv.XDG_CONFIG_HOME = openCodeSettings(scratch, env, guard.places)
   if (runEnv.GIT_CONFIG_GLOBAL) runEnv.GIT_CONFIG_GLOBAL = runGitConfig(scratch, runEnv.GIT_CONFIG_GLOBAL)
   if (mayNot.length) {
     runEnv[MAY_NOT_VAR] = mayNot.join(',')

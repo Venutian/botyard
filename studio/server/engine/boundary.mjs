@@ -13,7 +13,9 @@
  *
  * The same start can keep named files and folders out of the run's sight (the keys folder, and whatever the owner
  * lists), with bubblewrap when it is installed: inside the run those places are empty. This is the system refusing, not
- * a rule the bot is asked to follow.
+ * a rule the bot is asked to follow. It holds with the run sandbox switched off too, and without a scope. Where there
+ * is no bubblewrap (macOS, Windows), each tool's own rules are all there is (key-rules.mjs), and the owner key is not
+ * in a file at all (caller.mjs).
  *
  * Settings: `config/runs.json` in Botyard's home ({ memoryGb, swapGb, tasks, browsers, endGraceSec, maxRuns, hide,
  * hideFrom, showTo, bounded }), and `limits` in a bot's own settings for the first five. 0 means no limit.
@@ -94,7 +96,7 @@ const full = (place, home) => {
 
 /**
  * The places a run of this kind of bot must not see: every file in the keys folder but the scripts' own key (the
- * crew's launchers call the engine with it from inside a run), and what the owner's settings list (`hide` for every
+ * crew's launchers call the engine with it from inside a run), Botyard's settings folder, and what the owner's settings list (`hide` for every
  * bot, `hideFrom[<adapter type>]` for one kind). `showTo[<place>]` names the bots a listed place stays open to: the one
  * bot whose job needs it, by its exact name, so a lane of it on another AI is not one. A key is never opened this way.
  * Places that are not there are left out.
@@ -108,6 +110,9 @@ export function hiddenFor({ dataDir, adapterType = '', agentName = '', settings 
     try { names = list(keys) } catch { names = [] }
     for (const name of names.sort()) if (!keep.includes(name)) out.push(path.join(keys, name))
   }
+  // The settings folder too: the run limits and the sandbox's own switch, the phone door's token. No run reads it.
+  const config = dataDir ? path.join(dataDir, 'config') : ''
+  if (config && exists(config)) out.push(config)
   const listed = [...(Array.isArray(settings.hide) ? settings.hide : []), ...(Array.isArray(settings.hideFrom?.[adapterType]) ? settings.hideFrom[adapterType] : [])]
   const open = new Set()
   if (agentName && settings.showTo && typeof settings.showTo === 'object') {
@@ -152,7 +157,9 @@ export function bounded(command, args, { runId, unit: unitName = '', limits = {}
     words = [...sandbox.words, '--', ...inner, ...words]
     cmd = bwrap
     hidden = [...(sandbox.hidden || [])]
-  } else if (hide.length && bwrap && can.ok) {
+  } else if (hide.length && bwrap) {
+    // No sandbox holds this run (switched off, or its layout cannot be built here): the hidden places are hidden all
+    // the same, with or without a scope around the run. The keeper gives `bwrap` only where it can do this much.
     words = [...hideWords(hide, { isDir }), '--', cmd, ...words]
     cmd = bwrap
     hidden = [...hide]

@@ -17,7 +17,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { answer } from './api.mjs'
-import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse } from './caller.mjs'
+import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse, ownerKeyPlace } from './caller.mjs'
 import { notFromHere } from '../lib/local-call.mjs'
 import { paceReader, markPace } from './pace.mjs'
 import { holdRuns } from './hold-runs.mjs'
@@ -57,7 +57,7 @@ const MAX_BODY = 12 * 1024 * 1024
  * @param {'log'|'enforce'} [options.keyMode]  a call with no pass and no key: still the owner and written down, or refused (caller.mjs)
  * @returns {Promise<{ store, server: http.Server|null, apiUrl: string, handle: (req) => Promise<object>, turn: () => Promise<void>, stop: () => Promise<void> }>}
  */
-export async function startEngine({ dataDir, port = null, runs = true, tracks = runs, log = console.log, apiUrl = '', tickMs = TICK_MS, keysDir = '', keyMode = modeFromEnv() } = {}) {
+export async function startEngine({ dataDir, port = null, runs = true, tracks = runs, log = console.log, apiUrl = '', tickMs = TICK_MS, keysDir = '', keyMode = modeFromEnv(), ownerKey = ownerKeyPlace() } = {}) {
   if (!dataDir) throw new Error('The engine needs its data folder')
   const dir = path.resolve(dataDir)
   // The yard's limits on the crew's own upkeep and on repeated work (lib/work-mix.mjs), read by the job guard.
@@ -75,7 +75,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
    * Answer one call in-process: `{ method, url, headers, body, raw }` → `{ status, body }`, or
    * `{ status, file }` for a file's own bytes. `headers` are lower-cased; `raw` is an upload's bytes.
    */
-  const keys = ensureKeys(keysDir || keysIn(dir))
+  // The owner key is held here, in memory, unless the owner chose a file (caller.mjs).
+  const keys = ensureKeys(keysDir || keysIn(dir), { ownerKey })
   const callersLog = path.join(dir, 'engine-callers.log')
   onWouldRefuse((line) => log(`[engine] would refuse: ${line}`))
   const handle = async (req = {}, caller = null) => {
@@ -229,7 +230,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
     store.close()
   }
 
-  return { store, server, apiUrl: address, dataDir: dir, keyMode, handle, turn, stop, close: stop }
+  return { store, server, apiUrl: address, dataDir: dir, keyMode, ownerKey: keys.ownerKey, handle, turn, stop, close: stop }
 }
 
 // Run by itself: the engine as its own service.
@@ -237,7 +238,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   const dataDir = path.resolve(process.env[ENGINE_VARS.dataDir] || defaultDataDir())
   const port = Number(process.env[ENGINE_VARS.port]) || DEFAULT_PORT
   const runs = process.env[ENGINE_VARS.runs] !== 'off'
-  const engine = await startEngine({ dataDir, port, runs })
+  // By itself the engine has no map or door in its process to hold the owner key for: it is kept in a file, as
+  // whatever calls it as the owner is another program. BOTYARD_OWNER_KEY=memory says no such program is wanted.
+  const engine = await startEngine({ dataDir, port, runs, ownerKey: process.env.BOTYARD_OWNER_KEY ? ownerKeyPlace() : 'file' })
   console.log(`Botyard engine → ${engine.apiUrl} (${runs ? 'running bots' : 'reading only'}), store ${storeFile(dataDir)}`)
+  if (engine.ownerKey === 'file') console.log('The owner key is kept in keys/engine-owner.key, for the program that calls this engine as the owner. Only the run sandbox keeps a bot from reading it there.')
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { engine.stop().finally(() => process.exit(0)) })
 }

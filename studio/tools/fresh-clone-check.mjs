@@ -120,6 +120,9 @@ async function main() {
       PORT: String(port), BOTYARD_ENGINE_PORT: String(enginePort), BOTYARD_PHONE_PORT: String(await freePort()),
       // The crew's helper scripts are not part of this check, and must never be started beside a real yard's.
       BOTYARD_TIMETABLE: 'off', NODE_NO_WARNINGS: '1',
+      // This check acts as the owner of its own temp yard. When a bot runs it, the check is a bot's run too, and the
+      // service would refuse it the owner's calls (studio.mjs): this yard is the check's own, so that is switched off.
+      BOTYARD_REFUSE_BOTS: 'off',
     }
     const at = `http://127.0.0.1:${port}`
     service = await startStudio(studio, env)

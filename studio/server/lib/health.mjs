@@ -27,7 +27,9 @@ import { crewDir, dataDir, keysDir, places, runLogs } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { storeFile } from '../engine/names.mjs'
 import { runSettings } from '../engine/boundary.mjs'
-import { probeFile, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
+import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
+import { OWNER_KEY_FILE } from '../engine/caller.mjs'
+import { codexHeld, codexProbeFile, guardedPlaces, keysStanding, memoryOf } from '../engine/key-rules.mjs'
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
 
@@ -426,8 +428,55 @@ export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () =>
   },
 })
 
+/** The crew as the store has it, read-only: [{ name, adapterType, adapterConfig }]. Retired and removed bots are left out. */
+export async function botsIn(file) {
+  if (!fs.existsSync(file)) return []
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return db.prepare('SELECT raw FROM agents').all().map((r) => { try { return JSON.parse(r.raw) } catch { return null } })
+      .filter((a) => a && a.status !== 'terminated').map((a) => ({ name: String(a.name || ''), adapterType: a.adapterType || '', adapterConfig: a.adapterConfig || {} }))
+  } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * What keeps a bot's run from acting as the owner, said as it is on this computer (engine/key-rules.mjs): whether the
+ * owner key is hidden from bots, whether Botyard's keys and settings folders are, and whether the map's port can tell
+ * a bot's run from the owner. Each answer starts with Yes, Only by the tool's own rules, or No. A row is green only
+ * for Yes; on a system where nothing can be set up to change the answer it is shown as not checked, with the answer
+ * in words. The owner key is in a file only when the service was started with BOTYARD_OWNER_KEY=file (or the engine
+ * by itself): the file being there is what a run could read, so that is what is looked at.
+ */
+const ANSWERS = { yes: 'Yes', tool: 'Only by the tool\'s own rules', no: 'No' }
+export const ownerKeyProbe = ({
+  platform = process.platform, place = () => (fs.existsSync(path.join(keysDir(), OWNER_KEY_FILE)) ? 'file' : 'memory'), check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()),
+  bots = () => botsIn(storeFile(dataDir())), codexOf = (bot) => codexHeld(bot.adapterConfig?.command || 'codex', guardedPlaces(dataDir()), { file: codexProbeFile(dataDir()) }),
+  hides = () => refusedHides(probeFile(dataDir())), memory = () => memoryOf(platform),
+} = {}) => ({
+  id: 'owner-key', title: 'The owner key is hidden from bots', ms: 12_000,
+  run: async () => {
+    const set = settings() || {}
+    const standing = keysStanding({
+      // bubblewrap that started for the check but could not hide the keys from a run in the last day does not count.
+      platform, place: place(), memory: memory(), bwrap: check().ok && !hides().length, hidden: sandboxSettings(set).on || set.hide !== false,
+      bots: await bots(), codexOf: (bot) => (bot.adapterType === 'codex_local' ? codexOf(bot) : null),
+    })
+    const state = (part, fixable) => (part.answer === 'yes' ? 'ready' : fixable ? 'needs_setup' : 'not_checked')
+    const said = (id, title, part, fixable) => ({ ...row(id, title, state(part, fixable), part.detail, part.fix), answer: ANSWERS[part.answer] })
+    const onLinux = platform === 'linux'
+    return [
+      // The key in a file is the owner's own choice, which the owner can take back on any system.
+      said('owner-key', 'The owner key is hidden from bots', standing.owner, true),
+      said('bot-keys', 'Botyard\'s keys and settings are hidden from bots', standing.folders, onLinux),
+      said('map-port', 'The map\'s port tells a bot\'s run from you', standing.port, false),
+    ]
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
@@ -444,7 +493,7 @@ async function runProbe(probe, at) {
   } finally { clearTimeout(timer) }
   if (out === 'late') out = row(probe.id, probe.title || probe.id, 'needs_setup', `No answer within ${Math.round(ms / 1000)} seconds.`, 'Check again. A check that keeps taking this long points at what is slow.')
   const rows = (Array.isArray(out) ? out : out ? [out] : []).filter((r) => r && STATES.includes(r.state))
-  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' ? null : at }))
+  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' && !r.answer ? null : at, ...(r.answer ? { answer: flat(r.answer, 60) } : {}) }))
 }
 
 /**

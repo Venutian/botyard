@@ -43,6 +43,8 @@ test('hidden: every key but the scripts\' own, plus what the owner lists for all
   assert.deepEqual(hiddenFor({ ...opts, settings, adapterType: 'claude_local' }), ['/d/keys/connectors.json', '/d/keys/engine-owner.key', '/h/bank'])
   assert.deepEqual(hiddenFor({ ...opts, settings, adapterType: 'opencode_local' }).slice(-2), ['/h/bank', '/h/notes/private'])
   assert.deepEqual(hiddenFor({ ...opts, settings: { hide: false } }), [], 'the owner can switch hiding off')
+  // The settings folder is hidden with the keys: the run limits, the sandbox's own switch, the phone door's token.
+  assert.deepEqual(hiddenFor({ ...opts, exists: (p) => there.has(p) || p === '/d/config', settings: {} }), ['/d/keys/connectors.json', '/d/keys/engine-owner.key', '/d/config'])
   // A place can be left open to the bots named for it: the one bot whose job needs it, and nobody else.
   const open = { ...settings, showTo: { '~/bank': ['Lead Bot'] } }
   assert.ok(!hiddenFor({ ...opts, settings: open, adapterType: 'claude_local', agentName: 'Lead Bot' }).includes('/h/bank'))
@@ -52,7 +54,7 @@ test('hidden: every key but the scripts\' own, plus what the owner lists for all
   assert.deepEqual(hideWords(['/d/keys/a.key', '/h/bank'], { isDir: (p) => p === '/h/bank' }), ['--dev-bind', '/', '/', '--ro-bind', '/dev/null', '/d/keys/a.key', '--tmpfs', '/h/bank'])
 })
 
-test('the start: a scope with the limits and the hiding inside it; with no scope, the command as it was', () => {
+test('the start: a scope with the limits and the hiding inside it; with no scope, the hiding alone; with neither, the command as it was', () => {
   const limits = limitsOf({}, {}, { totalMem: 32 * GB })
   const got = bounded('claude', ['-p'], { runId: 'ab-12', limits, hide: ['/d/keys/a.key'], can: { ok: true }, bwrap: '/usr/bin/bwrap', isDir: () => false })
   assert.equal(got.command, 'systemd-run')
@@ -64,7 +66,9 @@ test('the start: a scope with the limits and the hiding inside it; with no scope
   assert.deepEqual(got.args.slice(at + 1), ['/usr/bin/bwrap', '--dev-bind', '/', '/', '--ro-bind', '/dev/null', '/d/keys/a.key', '--', 'claude', '-p'])
   assert.deepEqual(got.hidden, ['/d/keys/a.key'])
   assert.ok(bounded('x', [], { runId: 'r', limits: { ...limits, swapMax: 0 }, can: { ok: true }, bwrap: '' }).args.includes('MemorySwapMax=infinity'))
-  assert.deepEqual(bounded('claude', ['-p'], { runId: 'r', limits, hide: ['/k'], can: { ok: false }, bwrap: '/usr/bin/bwrap' }), { command: 'claude', args: ['-p'], unit: '', hidden: [] })
+  // With no scope the hidden places are hidden all the same, where bubblewrap is there to do it.
+  assert.deepEqual(bounded('claude', ['-p'], { runId: 'r', limits, hide: ['/k'], can: { ok: false }, bwrap: '/usr/bin/bwrap', isDir: () => false }), { command: '/usr/bin/bwrap', args: ['--dev-bind', '/', '/', '--ro-bind', '/dev/null', '/k', '--', 'claude', '-p'], unit: '', hidden: ['/k'] })
+  assert.deepEqual(bounded('claude', ['-p'], { runId: 'r', limits, hide: ['/k'], can: { ok: false }, bwrap: '' }), { command: 'claude', args: ['-p'], unit: '', hidden: [] })
   assert.deepEqual(bounded('claude', ['-p'], { runId: 'r', limits, hide: ['/k'], can: { ok: true }, bwrap: '' }).hidden, [], 'no bubblewrap: nothing is said to be hidden')
 })
 
