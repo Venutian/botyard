@@ -345,7 +345,9 @@ async function yard({ edge = null } = {}) {
   const { startEngine } = await import('../server/engine/main.mjs')
   const home = tmp('hooks-yard')
   const engine = await startEngine({ dataDir: path.join(home, 'data'), port: 0, runs: false, keyMode: 'enforce', log: () => {} })
-  const ownerKey = fs.readFileSync(path.join(home, 'data', 'keys', 'engine-owner.key'), 'utf8').trim()
+  // The owner's key is kept in the service's memory, not in a file a run could read (caller.mjs).
+  const { ownerKeyHeaders } = await import('../server/engine/caller.mjs')
+  const ownerKey = ownerKeyHeaders(path.join(home, 'data', 'keys'))['x-botyard-key']
   // The door calls the engine as the service does: over HTTP, with the owner's key.
   const calls = []
   const fetcher = (url, init = {}) => {
