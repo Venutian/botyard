@@ -15,6 +15,7 @@ import { engineBody, engineCode, withDisplay } from './codes.mjs'
 import { attach, fileOf, fileOfForm } from './files.mjs'
 import { handle } from './http.mjs'
 import { actorOf } from './caller.mjs'
+import { load, whoOf } from '../lib/load.mjs'
 import { more } from './read-more.mjs'
 import { instructionsFile, restoreInstructions, rollbackAgent, saveInstructions, terminateAgent } from './bots.mjs'
 import { addWorkspace, archiveProject, createProject, patchWorkspace, removeWorkspace } from './projects.mjs'
@@ -31,6 +32,7 @@ import { Refused, addComment, createCard, createJob, openChat, patchJob, patchPr
 import { runLogsDir } from './names.mjs'
 import { runLogPiece, runLogSize } from './run-log.mjs'
 import { addLine } from './record.mjs'
+import { isKeptPath, keptText, textAnswer } from './kept.mjs'
 
 const one = '([^/]+)'
 const route = (method, pattern, act) => [method, new RegExp(`^${pattern}$`), act]
@@ -145,6 +147,19 @@ function runLog(store, runId, query, { dataDir }) {
  * @returns {{ status: number, body?: unknown, file?: { path: string, type: string, name: string } }}
  */
 export function answer(store, request = {}, options = {}) {
+  // Every answer is booked by the service's own meter (lib/load.mjs): which paths hold the thread, and for how long.
+  const began = performance.now()
+  let status = 500
+  try {
+    const out = answerAs(store, request, options)
+    status = out.status
+    return out
+  } finally {
+    load().note('engine', request.method, request.url, performance.now() - began, { status, who: whoOf(options.caller) })
+  }
+}
+
+function answerAs(store, request, options) {
   // A job named by its project's letters (QRY-326) is the job the engine knows as YRD-326.
   const asked = { ...request }
   if (typeof asked.url === 'string') asked.url = asked.url.replace(/^([^?#]*)/, (path) => path.split('/').map((part) => { try { return /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(part) ? engineCode(store, part) : part } catch { return part } }).join('/'))
@@ -160,7 +175,7 @@ export function answer(store, request = {}, options = {}) {
   return out
 }
 
-function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, raw = null } = {}, { dataDir, keysDir = '', now = Date.now(), actor: known = null, caller = null, keyMode = 'log' } = {}) {
+function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, raw = null } = {}, { dataDir, keysDir = '', now = Date.now(), actor: known = null, caller = null, keyMode = 'log', fresh = false } = {}) {
   const verb = String(method).toUpperCase()
   let at
   try { at = new URL(url, 'http://engine.local') } catch { return { status: 400, body: { error: 'Not a path' } } }
@@ -181,6 +196,16 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
     }
     if (verb === 'GET') {
       if (where === '/health') return { status: 200, body: { status: 'ok', engine: 'studio', live: true, setUp: isSetUp(store) } }
+      // A list that is the same for every caller is worked out once and kept until the store changes (kept.mjs).
+      if (!fresh && isKeptPath(where)) {
+        let made = null
+        const text = keptText(store, `${where}${at.search}`, () => {
+          made = answerOne(store, { method, url, headers, body, raw }, { dataDir, keysDir, now, actor, keyMode, fresh: true })
+          if (made.status !== 200 || made.file) return null
+          return typeof made.text === 'string' ? made.text : JSON.stringify(made.body && typeof made.body === 'object' ? withDisplay(store, made.body) : made.body)
+        }, { now })
+        return text === null ? made : textAnswer(200, text)
+      }
       // A file's own bytes: the caller sends them on as they are.
       const content = new RegExp(`^/attachments/${one}/content$`).exec(where)
       if (content) return { status: 200, file: fileOf(store, content[1], ctx) }

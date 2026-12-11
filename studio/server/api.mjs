@@ -46,6 +46,9 @@ import { brainRoute } from './lib/brain.mjs'
 import { addWebhook, removeWebhook, setWebhook } from './lib/webhooks.mjs'
 import { LOOPBACK } from './lib/local-call.mjs'
 import { botBehind } from './engine/caller.mjs'
+import { keptCounts } from './engine/kept.mjs'
+import { sharedCounts } from './engine/direct.mjs'
+import { load, pageCaller, watch } from './lib/load.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.BOTYARD_DATA || dataDir()
@@ -132,6 +135,8 @@ async function studioRoute(req, res, url) {
   try {
     // The map draws the yard's own crew and nothing else: the engine knows its own runs.
     if (url.pathname === '/api/studio' && read) return send(res, 200, await studioView())
+    // The service's own load over the last hour (lib/load.mjs); `?mix=1` is the same hour as asks for tools/replay-mix.mjs.
+    if (url.pathname === '/api/studio/load' && read) return send(res, 200, url.searchParams.get('mix') ? load().mix() : { ...load().view({ top: 25 }), kept: keptCounts(), shared: sharedCounts() })
     if (url.pathname === '/api/studio/chat' && read) return send(res, 200, await chatThread(url.searchParams.get('bot') || ''))
     if (url.pathname === '/api/studio/routines' && read) return send(res, 200, { routines: await routineList() })
     if (url.pathname === '/api/studio/tracks' && read) return send(res, 200, await tracksPage())
@@ -503,6 +508,7 @@ export async function apiMiddleware(req, res, next) {
   const url = { pathname, searchParams: new URL(req.url, 'http://x').searchParams }
   if (pathname.slice(0, 5) !== '/api/') return next ? next() : send(res, 404, { error: 'Nothing is here' })
   req.startedAt = Date.now()
+  watch('page', req, res, { who: pageCaller(req) })
 
   // A bot's call to a connector carries no Origin (it is not a page); its pass is what lets it in,
   // and it must still name this computer, so a tunnel's name or a rebound name is refused.

@@ -25,6 +25,13 @@ stops, for when you want to keep one to try things on (`BOTYARD_HOME=<folder> BO
 | `npm run install-service` | Keeps Botyard running: a service on Linux, a launch agent on macOS; on Windows it names the shortcut installer, `tools\install-windows.ps1` (`-- --dry` prints it, `-- --remove` takes it away) |
 | `npm run shots` | Retakes the front page's pictures from the demo with a headless browser, into `docs/images/` (see the top of `tools/shots.mjs`) |
 
+The service is one process on one thread, so it measures itself: the health page has a row for its share of
+one processor over the last hour and the asks that held it longest, and `GET /api/studio/load` gives the same
+hour in full. `node tools/replay-mix.mjs --from http://127.0.0.1:5274 --page <a copy's page> --engine <a copy's engine>`
+asks a copy of a yard what the last hour asked the real one, at the same rate, and prints what each path cost and
+the share of a processor the copy's service used (`--mix tools/mixes/sample.json` is a made-up busy yard). Run it
+before and after a change to the engine.
+
 Ports, all changeable where Botyard is started:
 
 | Variable | Default | |

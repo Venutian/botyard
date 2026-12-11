@@ -76,6 +76,7 @@ import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
 import { FEATURES, appTooOld, serviceVersion } from './lib/app-versions.mjs'
 import { addWebhook, removeWebhook, setWebhook, takeEvent } from './lib/webhooks.mjs'
+import { watch } from './lib/load.mjs'
 
 const MIN_TOKEN = 32
 const MAX_BODY = 16 * 1024
@@ -933,6 +934,9 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
   return handler
 }
 
+/** The door's server for a handler: every answer is booked by the service's own meter (lib/load.mjs); the live line is counted, not timed. */
+export const doorServer = (handler) => http.createServer((req, res) => { watch('phone', req, res, { who: 'phone' }); return handler(req, res) })
+
 export function startPhoneDoor(env = process.env) {
   const token = env.BOTYARD_PHONE_TOKEN || ''
   if (token.length < MIN_TOKEN) {
@@ -942,7 +946,7 @@ export function startPhoneDoor(env = process.env) {
   const port = Number(env.BOTYARD_PHONE_PORT) || 5288
   const previews = previewRoot(env)
   const previewPort = Number(env.BOTYARD_PREVIEW_PORT) || PREVIEW_PORT
-  const server = http.createServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port, ntfy: ntfyFile(env) }))
+  const server = doorServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port, ntfy: ntfyFile(env) }))
   server.listen(port, host, () => console.log(`Botyard phone door → http://${host}:${port}`))
   startPreviews({ root: previews, host, port: previewPort })
   return server

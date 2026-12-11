@@ -26,6 +26,8 @@ import { engineBase } from './engine.mjs'
 import { crewDir, crewScripts, dataDir, keysDir, places, runLogs } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { NO_FREE_MODEL, storeFile } from '../engine/names.mjs'
+import { keptCounts } from '../engine/kept.mjs'
+import { askWords, load } from './load.mjs'
 import { runSettings } from '../engine/boundary.mjs'
 import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { OWNER_KEY_FILE } from '../engine/caller.mjs'
@@ -198,6 +200,39 @@ export const diskProbe = ({ folder = () => places().home, statfs = (dir) => fs.s
     const words = `${size(free)} left of ${size(total)} on the disk Botyard's home is on.`
     if (free < 2 * GB || (total && free / total < 0.03)) return row('disk', title, 'needs_setup', words, 'Free some space: runs/ and run-logs/ in the home folder hold old runs, and projects/ holds fetched projects.')
     return row('disk', title, 'ready', words)
+  },
+})
+
+/**
+ * The share of one processor, over the hour, above which the service itself is the slow part. It is one thread:
+ * at 52% (11 December 2026) the page's lists already took three to seven seconds, behind the answers ahead of them.
+ */
+export const LOAD_HIGH = 40
+
+/**
+ * The service's own load over the last hour (lib/load.mjs): its share of one processor, and the asks that held it
+ * longest. It is one thread, so past `LOAD_HIGH` percent the page, the phone and the crew's scripts all wait.
+ */
+export const loadProbe = ({ view = () => load().view({ top: 3 }), kept = keptCounts } = {}) => ({
+  id: 'load', title: 'The service\'s own load',
+  run: async () => {
+    const title = 'The service\'s own load'
+    const seen = view()
+    if (!seen.cpu) return row('load', title, 'not_checked', 'Measured from the first ask the service answers: nothing yet.', '')
+    const { share, peak } = seen.cpu
+    const span = seen.minutes >= 60 ? 'the last hour' : seen.minutes < 1 ? 'its first minute' : `the last ${seen.minutes} ${seen.minutes === 1 ? 'minute' : 'minutes'}`
+    const held = seen.engine.filter((ask) => ask.ms >= 1000).map(askWords)
+    const slow = seen.page.filter((ask) => ask.ms >= 1000).slice(0, 2).map(askWords)
+    const counts = kept()
+    const words = [
+      `${share}% of one processor over ${span}${peak ? `, ${peak.share}% in its busiest minute` : ''}.`,
+      held.length ? `Held the engine longest: ${held.join('; ')}.` : '',
+      slow.length ? `Slowest on the page: ${slow.join('; ')}.` : '',
+      counts.asked ? `${Math.round((counts.kept / counts.asked) * 100)}% of repeated lists answered from the kept text.` : '',
+    ].filter(Boolean).join(' ')
+    // A first minute is the start itself (the store read in, every list worked out once): not a state to fix.
+    if (share >= LOAD_HIGH && seen.minutes >= 5) return row('load', title, 'needs_setup', words, 'The service is one thread, so every answer waits behind the asks named here: they are where to look. tools/replay-mix.mjs asks a copy of the yard what this hour asked, and prints what each path cost, before and after a change.')
+    return row('load', title, 'ready', words)
   },
 })
 
@@ -665,7 +700,7 @@ export const ownerKeyProbe = ({
 })
 
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), breakerProbe(), diskProbe(), storageProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

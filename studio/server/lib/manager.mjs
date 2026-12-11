@@ -19,6 +19,7 @@ import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { readRested } from './crew.mjs'
 import { pilesOf, startOfToday } from './piles.mjs'
 import { costOf } from './tracks.mjs'
+import { frozen } from '../engine/direct.mjs'
 import { EngineError, call, cancelJob, companyId, crewRecords, jobComments, orElse, plainTitle, refOf, stopJob, withRefs } from './engine.mjs'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -726,15 +727,66 @@ async function repoState(project, now) {
   const seen = gitSeen.get(cwd)
   if (seen && now - seen.at < GIT_TTL_MS) return seen.state
   const ask = (args) => git(cwd, args).catch(() => null)
+  const state = (await repoStateInOne(cwd, ask)) || await repoStateInFour(ask)
+  gitSeen.set(cwd, { at: now, state })
+  return state
+}
+
+/** The four asks, one git each: for a folder whose main is `master`, that has no remote, or an older git. */
+export async function repoStateInFour(ask) {
   const main = (await ask(['rev-parse', '--verify', '-q', 'main'])) === null ? 'master' : 'main'
   const [count, merged, pushed] = await Promise.all([
     ask(['rev-list', '--count', `origin/${main}..${main}`]),
     ask(['branch', '--merged', main]),
     ask(['branch', '--merged', `origin/${main}`]),
   ])
-  const state = { unpushed: count === null ? null : Number(count.trim()), remote: count !== null, merged: jobsOn(merged || ''), pushed: jobsOn(pushed || '') }
-  gitSeen.set(cwd, { at: now, state })
-  return state
+  return { unpushed: count === null ? null : Number(count.trim()), remote: count !== null, merged: jobsOn(merged || ''), pushed: jobsOn(pushed || '') }
+}
+
+// The ways one ask can be put, tried in this order: main or master, with a remote or without.
+const ONE_ASK_WAYS = [{ main: 'main', remote: true }, { main: 'main', remote: false }, { main: 'master', remote: true }, { main: 'master', remote: false }]
+const oneAsk = ({ main, remote }) => ['for-each-ref', `--format=%(refname:short)%09%(ahead-behind:${main})${remote ? `%09%(ahead-behind:origin/${main})` : ''}`, 'refs/heads']
+// Which way worked in a folder, and when the first way was last tried there: again after ten minutes, since a remote may have been added.
+const ONE_ASK_AGAIN_MS = 10 * 60_000
+const oneAskWay = new Map()
+
+/** The lines `git for-each-ref` gives for one of `ONE_ASK_WAYS`, as the state the four asks give. Pure, so the tests can pin it. */
+export function stateOfRefs(text, { main = 'main', remote = true } = {}) {
+  const merged = []
+  const pushed = []
+  let unpushed = null
+  // A branch is in main when it has no commit main lacks: what `git branch --merged` lists.
+  const ahead = (cell) => (/^\d+ \d+$/.test(String(cell || '').trim()) ? Number(String(cell).trim().split(' ')[0]) : NaN)
+  for (const line of String(text).split('\n')) {
+    const [name, toMain, toRemote] = line.split('\t')
+    if (!name) continue
+    if (ahead(toMain) === 0) merged.push(name)
+    if (remote && ahead(toRemote) === 0) pushed.push(name)
+    if (remote && name === main) unpushed = ahead(toRemote)
+  }
+  if (remote && (unpushed === null || Number.isNaN(unpushed))) return null
+  return { unpushed, remote, merged: jobsOn(merged.join('\n')), pushed: jobsOn(pushed.join('\n')) }
+}
+
+/**
+ * The same state from one git instead of four. Starting a program holds this whole service for about 60 ms
+ * (measured 11 December 2026, with the store's 8,000 jobs in memory), and fifteen folders asked four times a
+ * minute was a tenth of its processor time. Null where git cannot answer in one ask (a git older than 2.41,
+ * or a folder that is not a repository): the four asks are made then.
+ */
+export async function repoStateInOne(cwd, ask, now = Date.now()) {
+  const known = oneAskWay.get(cwd)
+  const from = known && now - known.at < ONE_ASK_AGAIN_MS ? known.way : 0
+  if (from === -1) return null
+  for (let way = from; way < ONE_ASK_WAYS.length; way++) {
+    const text = await ask(oneAsk(ONE_ASK_WAYS[way]))
+    const state = text === null ? null : stateOfRefs(text, ONE_ASK_WAYS[way])
+    if (!state) continue
+    oneAskWay.set(cwd, { way, at: from === 0 ? now : known.at })
+    return state
+  }
+  oneAskWay.set(cwd, { way: -1, at: now })
+  return null
 }
 
 /** The manager's view, read fresh. */
@@ -750,8 +802,33 @@ export async function managerWithRecords({ folder = crewFolder(), now = Date.now
     // How many jobs each pile holds: the Work sheet's tabs. An engine without counts has none, and no tabs show.
     companyId(options).then((co) => orElse(call(`/companies/${co}/job-counts?since=${encodeURIComponent(startOfToday(now))}`, options), null)),
   ])
-  return { manager: buildManager({ ...records, files, verdicts, repos: new Map(repos), requests, counts, now }), records }
+  // The same records, files and git state as the last time give the same view: it is not worked out again.
+  const from = {
+    issues: records.issues, repos: repos.map(([, state]) => state), verdicts: verdicts.size, slot: Math.floor(now / MANAGER_KEPT_MS),
+    rest: JSON.stringify([records.name, records.agents, records.projects, records.live, records.runs, requests, counts, files], (key, value) => (value instanceof Map || value instanceof Set ? [...value] : value)),
+  }
+  const same = lastView && lastView.from.issues === from.issues && lastView.from.verdicts === from.verdicts && lastView.from.slot === from.slot
+    && lastView.from.rest === from.rest && lastView.from.repos.length === from.repos.length && from.repos.every((state, i) => state === lastView.from.repos[i])
+  if (same) return lastView.out
+  const out = { manager: buildManager({ ...records, files, verdicts, repos: new Map(repos), requests, counts, now }), records }
+  // One view is given to every asker until it changes: under the test runner it is frozen, so an asker that changes it fails its test.
+  if (process.env.NODE_TEST_CONTEXT) frozen(out.manager)
+  lastView = { from, out }
+  return out
 }
+
+/**
+ * The last view and what it was worked out from. Working it out reads every job the yard has ever had (a third of
+ * a second with 8,000 of them), and the map, the Work list and the phone each asked for it every few seconds:
+ * about twenty times a minute on 11 December 2026, for a view that had changed in few of them. It is worked out
+ * again when anything it reads has changed, and at least every `MANAGER_KEPT_MS`, because parts of it count from
+ * the clock (what is recent, how long a job has waited). The job list is the same list only while the engine
+ * gives the same reading of it (engine/direct.mjs): a caller with its own engine is always worked out afresh.
+ */
+const MANAGER_KEPT_MS = 10_000
+let lastView = null
+/** For tests: start from nothing, as after a restart. */
+export function forgetManagerView() { lastView = null }
 
 export const managerSummary = async (options) => (await managerWithRecords(options)).manager
 

@@ -32,7 +32,8 @@ const TIME_LIMIT_MS = 10_000
 import { ownerKeyHeaders } from '../engine/caller.mjs'
 import { kindWords, ruleKindOf } from '../engine/card-kind.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
-import { keysDir } from './home.mjs'
+import { keysDir, places } from './home.mjs'
+import { readAnswer } from '../engine/direct.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
@@ -64,7 +65,15 @@ export const PROOF_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'im
 const MAX_PROOF_BYTES = 12 * 1024 * 1024
 
 /** The owner's side of Botyard calls the engine with the owner's key (engine/caller.mjs). */
-const ownerKey = () => { try { return ownerKeyHeaders(keysDir()) } catch { return {} } }
+// The keys folder is made and closed to others once per folder, not on every call: that was two system calls an ask.
+const keysMade = new Set()
+const ownerKey = () => {
+  try {
+    const dir = places().keys
+    if (!keysMade.has(dir)) { keysDir(); keysMade.add(dir) }
+    return ownerKeyHeaders(dir)
+  } catch { return {} }
+}
 
 export class EngineError extends Error {
   constructor(status, message) {
@@ -83,7 +92,34 @@ export async function crewOf(id, options) {
   return retired.size ? agents.filter((agent) => !retired.has(agent.name)) : agents
 }
 
-export async function call(path, { method = 'GET', body, fetcher = fetch } = {}) {
+/**
+ * The engine in this same process, when there is one: asked without its port (engine/direct.mjs).
+ * `studio.mjs` names it when it starts the engine beside the map, and takes it away when it stops.
+ */
+let inProcess = null
+export function useEngine(engine) {
+  inProcess = engine?.ask ? { url: String(engine.url || '').replace(/\/+$/, '').replace(/\/api$/, ''), ask: engine.ask } : null
+}
+const OVER_THE_PORT = Symbol('over the port')
+
+/** One call answered in this process: the same answer and the same errors as over the port. */
+async function callDirect(path, method, body) {
+  // Each ask takes its own turn, as an ask over the port did: a screen of ten asks does not hold every other caller until all ten are answered.
+  await new Promise((resolve) => setImmediate(resolve))
+  const out = await inProcess.ask({ method, url: `/api${path}`, headers: { 'Content-Type': 'application/json', ...ownerKey() }, body })
+  // A file's own bytes still go over the port.
+  if (out.file) return OVER_THE_PORT
+  if (out.status >= 400) throw new EngineError(out.status, out.body?.error || `The crew's engine answered ${out.status}`)
+  if (typeof out.text === 'string') return out.text ? readAnswer(out.text, { key: path }) : null
+  return out.body === undefined ? null : readAnswer(JSON.stringify(out.body), { key: path })
+}
+
+export async function call(path, { method = 'GET', body, fetcher } = {}) {
+  if (inProcess && !fetcher && engineBase() === inProcess.url) {
+    const answered = await callDirect(path, method, body)
+    if (answered !== OVER_THE_PORT) return answered
+  }
+  fetcher ||= fetch
   let res
   const ask = (base) => fetcher(`${base}/api${path}`, {
     method,

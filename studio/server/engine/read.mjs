@@ -328,7 +328,7 @@ const LIST_KEPT = 8
 const listTexts = new WeakMap()
 
 /** A number that moves whenever anything is written to the store, by this engine or by another program. */
-function storeStamp(store) {
+export function storeStamp(store) {
   const row = store.row('SELECT total_changes() AS own')
   const other = store.row('PRAGMA data_version')
   return `${row?.own ?? ''}:${other ? Object.values(other)[0] : ''}`
