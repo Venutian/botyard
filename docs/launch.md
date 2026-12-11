@@ -250,9 +250,9 @@ listed as theirs, never failed.
 
 - The plan: `launch-plan.json` in Botyard's data folder (`~/.botyard/`), one entry per product; a studio may
   keep its own copy elsewhere and link it there. Each product's `channels` hold its ids there, and
-  `releaseTo` names where its next release goes (empty until the owner chooses). It also holds `release.worth` (what is worth a release) and each
-  product's `since` (where its changes since the live version are read from). The Launch page reads and
-  writes this file through the studio's own routes; nothing in it is in git.
+  `releaseTo` names where its next release goes (empty until the owner chooses). It also holds `release.worth`
+  (what is worth a release) and each product's `since` (where its changes since the live version are read
+  from). The Launch page reads and writes this file through the studio's own routes; nothing in it is in git.
 - What the checks read: `launch-state.json` in the same folder, with the history and each product's
   "what changed" beside it.
 - Keys: the key rows Botyard already has for each store; checks and release steps read them, bots do not.

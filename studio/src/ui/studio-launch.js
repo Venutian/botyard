@@ -86,8 +86,7 @@ export function releaseHtml(r) {
     return `<span class="release-now"><button class="link release${x.waits ? ' waits' : ''}" type="button" data-act="open-trip" data-id="${esc(x.tripId)}">Release ${esc(x.job)}</button><span class="chip ${tone}">${says}</span>${x.step ? `<small>${x.tripStatus === 'stuck' ? 'Stuck at' : 'Step'}: ${esc(x.step)}</small>` : ''}</span>`
   }
   const waits = r.worth && !r.worth.worth && r.worth.readable !== false
-  const says = waits ? `What changed since the live version is small, so it ships with the next worthwhile release. Press this to say you asked for one now. ${esc(r.worth.text)}` : RELEASE_SAYS
-  return `<span class="release-now">${worthHtml(r)}<button class="btn small release${waits ? ' quiet' : ''}" type="button" data-act="launch-release" data-name="${esc(r.name)}"${waits ? ' data-ask="1"' : ''} title="${says}">${waits ? 'Release it anyway' : 'Prepare release'}</button>${x ? `<small>Last release ${esc(x.job)} ${esc(x.status === 'done' ? 'finished' : 'stopped')}</small>` : ''}</span>`
+  return `${worthHtml(r)}<span class="release-now"><button class="btn small release${waits ? ' quiet' : ''}" type="button" data-act="launch-release" data-name="${esc(r.name)}"${waits ? ' data-ask="1"' : ''} title="${waits ? `What changed since the live version is small, so it ships with the next worthwhile release. Press this to say you asked for one now. ${esc(r.worth.text)}` : RELEASE_SAYS}">${waits ? 'Release it anyway' : 'Prepare release'}</button>${x ? `<small>Last release ${esc(x.job)} ${esc(x.status === 'done' ? 'finished' : 'stopped')}</small>` : ''}</span>`
 }
 
 /** Whether what changed since the live version is worth a release, in one line (docs/launch.md). */

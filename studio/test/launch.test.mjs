@@ -414,7 +414,7 @@ test('the page keeps each product\'s verdict and the board shows whether it wait
   const { checkAll, launchPage, worthsOf } = await import('../server/lib/launch.mjs')
   const { launchScreen, productScreen } = await import('../src/ui/studio-launch.js')
   const dir = repoWith([['chore: bump the font package', '', ['package.json']], ['Phase 3 of 3: six localized listings', '', ['store/play/de.md']]])
-  const plan = { found: true, release: { track: 'release-app', inputs: {} }, products: [{ name: 'Lamp', kind: 'app', since: { folder: dir, range: 'live' }, channels: { play: { package: 'com.example.lamp' } } }] }
+  const plan = { found: true, release: { track: 'release-app', inputs: {} }, products: [{ name: 'Lamp', kind: 'app', since: { folder: dir, range: 'live' }, releaseTo: ['play', 'appstore'], channels: { play: { package: 'com.example.lamp' } } }] }
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'launch-w-')), 's.json')
   const state = await checkAll({ fetcher: async () => json({}, 404), useGh: false, now: NOW, plan, file, keys: {} })
   assert.equal(state.worth.Lamp.worth, false)

@@ -5,9 +5,9 @@
  * is never shown as live when it was not read.
  *
  * The plan (which products, which channels, their ids, and where each product's next release goes) is
- * `launch-plan.json` in Botyard's data folder; what the checks found, the history of every change, each product's
- * "what changed" read from its own repository (lib/release-notes.mjs) and its release-worth verdict read from it too
- * (lib/release-worth.mjs), is `launch-state.json` beside it.
+ * `launch-plan.json` in Botyard's data folder; what the checks found, the history of every change, each
+ * product's "what changed" read from its own repository (lib/release-notes.mjs) and its release-worth verdict
+ * read from it too (lib/release-worth.mjs), is `launch-state.json` beside it.
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -424,7 +424,7 @@ export async function startRelease(name, { plan = readPlan(), file = stateFile()
   if (!to.length) throw new EngineError(400, 'Choose where this release goes first: tick its channels under "Release to" on its page')
   const play = product.channels?.play?.package || ''
   const bundle = product.channels?.appstore?.bundle || ''
-  // What changed since the live version is read first; the owner's ask travels with the read.
+  // The owner's ask travels with the read, so the verdict itself says who asked and the card shows that reason.
   const worth = worthOf(product, { rule: plan.worth, ask })
   if (worth && !worth.worth && !String(ask || '').trim()) throw new EngineError(409, `${name} is not worth a release yet: ${worthText(worth)}. These ship with the next worthwhile release, or press Release it anyway to say you asked for one now.`)
   const why = worth && (worth.worth || String(ask || '').trim()) ? worth.reason : ''
@@ -497,9 +497,9 @@ export function launchPage({ plan = readPlan(), state = readState(), keys = {}, 
     const waiting = Object.entries(cells).filter(([, x]) => x?.next).sort(([, a], [, b]) => ORDER[a.waits || ''] - ORDER[b.waits || ''])[0]
     return {
       name: p.name, project: p.project || '', kind: p.kind || '', note: p.note || '', first: Boolean(p.first), cells,
-      worth: state.worth[p.name] || null,
       releaseTo: releaseToOf(p),
       plan: Object.keys(p.channels || {}).filter((id) => CHANNEL.has(id)).map((id) => ({ id, name: CHANNEL.get(id).name, ids: p.channels[id] || {}, problem: channelProblem(id, p.channels[id]) })),
+      worth: state.worth[p.name] || null,
       canRelease: Boolean(Object.keys(p.channels || {}).length), release: releases[p.name] || null,
       next: waiting ? { channel: CHANNEL.get(waiting[0]).name, text: waiting[1].next, waits: WAITS[waiting[1].waits] || '' } : null,
       readiness: readinessOf(p, cells, keys),
