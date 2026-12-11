@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ALL_JOBS, EngineError, call, companyId, crewOf, orElse, plainTitle, refOf, withRefs } from './engine.mjs'
+import { laneOf, laneView } from './lane.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
 import { crewLooks } from './looks.mjs'
 import { copyGroups, runningCopy } from './copies.mjs'
@@ -359,7 +360,7 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
   if (!ID.test(botId)) throw new EngineError(400, 'That is not a bot id')
   const id = await companyId(options)
   const { today, week } = windows(now)
-  const [agent, agents, live, runs, sessions, skills, revisions, instructions, names, dayCost, weekCost] = await Promise.all([
+  const [agent, agents, live, runs, sessions, skills, revisions, instructions, names, dayCost, weekCost, lane] = await Promise.all([
     call(`/agents/${botId}`, options),
     crewOf(id, options),
     orElse(call(`/companies/${id}/live-runs`, options), []),
@@ -372,6 +373,7 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
     jobNames(id, options),
     costRange(id, today, options),
     costRange(id, week, options),
+    laneView(options),
   ])
   const files = crewFiles(folder, now)
   const nameOf = new Map(agents.map((a) => [a.id, a.name]))
@@ -393,6 +395,8 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
     today: spend(cost(dayCost)),
     week: spend(cost(weekCost)),
     waste: files.waste.bots[agent.name] || null,
+    // What it was refused this week because it is outside its lane (lib/lane.mjs): null when nothing.
+    lane: laneOf(lane, agent.id),
     runs: runs.slice(0, SHOWN_BOT_RUNS).map((r) => runRow(r, nameOf, names.jobs)),
     sessions: sessions.length,
     skills: skillsOf(skills),

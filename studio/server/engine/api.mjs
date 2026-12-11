@@ -22,6 +22,8 @@ import { addWorkspace, archiveProject, createProject, patchWorkspace, removeWork
 import { addTrigger, createRoutine, fireHook, patchRoutine, patchTrigger, removeRoutine, removeTrigger, runRoutine } from './routines.mjs'
 import { createCompany, isSetUp, patchCompany } from './studio.mjs'
 import { cancelRun, whoHolds } from './runner.mjs'
+import { startLine } from './start-line.mjs'
+import { noteRefusedCall, refusals } from './refusals.mjs'
 import { TRACK_WRITES, readTracks } from './tracks.mjs'
 import { readTrace } from './trace.mjs'
 import { SIGNAL_WRITES, readSignals } from './signals.mjs'
@@ -224,6 +226,10 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
       if (rules) return rules
       const marked = readMarks(store, where, Object.fromEntries(at.searchParams))
       if (marked) return marked
+      // What bots were refused lately, by bot (refusals.mjs). Read only.
+      if (new RegExp(`^/companies/${one}/refusals$`).test(where)) return { status: 200, body: refusals(store, { days: at.searchParams.get('days'), now }) }
+      // The line of waiting runs: why each waits, its place, what is ahead (start-line.mjs). Read only.
+      if (new RegExp(`^/companies/${one}/start-line$`).test(where)) return { status: 200, body: startLine(store, { dataDir, now }) }
       const extra = more(store, where, Object.fromEntries(at.searchParams), ctx)
       if (extra) return extra
       return handle(store, 'GET', url, { now })
@@ -239,6 +245,8 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
     }
     return { status: 404, body: { error: 'API route not found' } }
   } catch (err) {
+    // A bot refused what is the owner's to do is written down (refusals.mjs): the owner sees who tried what.
+    if (err instanceof Refused && err.status === 403 && actor.agent && /^Only the owner\b/.test(err.message)) noteRefusedCall(store, actor, { method: verb, path: where, why: err.message }, now)
     if (err instanceof Refused) return { status: err.status, body: { error: err.message } }
     return { status: 500, body: { error: 'Internal server error' } }
   }

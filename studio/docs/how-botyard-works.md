@@ -32,6 +32,11 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
 1. A job is made (on the map, in the phone app, by a routine, or by a bot through the API) and
    given to a bot. The engine puts a wake for that bot in its queue.
 2. On its next turn (every five seconds) the engine starts the wake if the bot is on and has room.
+   Waiting wakes start in order: your chats first, then by the job's priority, one step better for every
+   half hour waited, oldest first among equals. `server/engine/start-line.mjs` says that order in words
+   (`GET /api/companies/:id/start-line`): for each waiting run why it waits, its place among the ones waiting
+   for the same room, and what is ahead of it. The job's page, the Work list, Status, the phone and the MCP
+   server show those words; none of them works the order out again. The job's page sets a priority in one click.
    It makes the job its own folder and branch inside the project,
    `<project>/.botyard/worktrees/<job id>-<title>`, so no bot ever works in your own checkout.
 3. The bot's AI tool is started in that folder by a small **keeper** process of its own. The keeper

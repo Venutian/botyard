@@ -145,8 +145,9 @@ async function studioRoute(req, res, url) {
     // Status (docs/status.md): every project's progress, read by its own reader script.
     // With the crew's sections and what the owner's own pages add to it (lib/status-crew.mjs).
     if (url.pathname === '/api/studio/status' && read) {
-      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1' }), crewStatus()])
-      return send(res, 200, { ...view, blocks })
+      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1', quick: url.searchParams.get('quick') === '1' }), crewStatus()])
+      // With the runs waiting to start and what bots were refused, which only the engine knows (lib/line.mjs).
+      return send(res, 200, { ...view, blocks: await (await import('./lib/line.mjs')).withYardBlocks(blocks) })
     }
     // Trace: a run's timeline, a trip's steps, and where the week went (lib/trace-view.mjs), in the phone's view format.
     if (url.pathname === '/api/studio/trace' && read) return send(res, 200, await traceView(Object.fromEntries(url.searchParams)))
@@ -212,6 +213,12 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/bot/new' && read) return send(res, 200, await newBotChoices())
     if (url.pathname === '/api/studio/first-run' && read) return send(res, 200, await firstRun({ file: FIRST_RUN_FILE }))
     if (url.pathname === '/api/studio/setup-rows' && read) return send(res, 200, await setupState({ fresh: q('fresh') === '1' }))
+    // Botyard as an MCP server: the text that connects a tool, its tools, and whether it was used (lib/mcp-setup.mjs).
+    if (url.pathname === '/api/studio/mcp' && read) return send(res, 200, await (await import('./lib/mcp-setup.mjs')).mcpSetup())
+    // The line of waiting runs: how many wait for what, and the first to start (lib/line.mjs).
+    if (url.pathname === '/api/studio/line' && read) { const line = await import('./lib/line.mjs'); return send(res, 200, line.lineView(await line.startLine()) || { missing: true }) }
+    // What bots were refused lately, outside their lane (engine/refusals.mjs), by bot.
+    if (url.pathname === '/api/studio/lane' && read) return send(res, 200, await (await import('./lib/lane.mjs')).laneView({ days: Number(q('days')) || 7 }) || { missing: true })
     if (url.pathname === '/api/studio/helpers' && read) return send(res, 200, await helperTimetable())
     if (url.pathname === '/api/studio/instructions/diff' && read) return send(res, 200, await instructionsDiff(q('bot'), q('from'), q('to')))
     // Jobs and projects in full, routines and timers, and the library.

@@ -182,6 +182,12 @@ test('while the page reads again the last answer stays, and a read that failed s
   assert.match(reading, /Reading every project…/)
   assert.match(reading, /data-act="status-check" disabled/)
   assert.match(reading, /Lamp/)
+  // The first answer comes before the readers have run: no rows yet is not "no project", and the crew's part shows.
+  const first = statusScreen({ rows: [], mix: null, noReader: [], checkedAt: 0, reading: true, blocks: [{ kind: 'hero', value: 'Working: 2 runs', tone: 'good', note: 'Lead' }, { kind: 'projects' }] }, { reading: true })
+  assert.match(first, /Reading every project…/)
+  assert.match(first, /st-health/)
+  assert.doesNotMatch(first, /No project yet/)
+  assert.match(statusScreen({ rows: [], blocks: [] }), /No project yet/)
   const failed = statusScreen(view, { failed: 'no answer' })
   assert.match(failed, /Could not read again: no answer\./)
   assert.match(failed, /Lamp/)

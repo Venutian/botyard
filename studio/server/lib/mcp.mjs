@@ -50,7 +50,7 @@ export const TOOLS = [
   },
   {
     name: 'get_job',
-    description: 'One job by its code (such as BAL-12): its state, bot, brief, what it waits on, its last comments, its last runs with how each ended, and what it cost at list price (the job, the jobs under it and every round; equivalent cost, not money spent).',
+    description: 'One job by its code (such as BAL-12): its state, bot, brief, what it waits on, its place in line when a run on it waits to start, its last comments, its last runs with how each ended, and what it cost at list price (the job, the jobs under it and every round; equivalent cost, not money spent).',
     inputSchema: { type: 'object', properties: { code: { type: 'string' }, comments: { type: 'integer', minimum: 0, maximum: 20, description: 'How many of the latest comments to include. Default 5' } }, required: ['code'], additionalProperties: false },
   },
   {
@@ -166,16 +166,20 @@ export function mcpServer({ ask, version = '' } = {}) {
       const job = await jobByCode(code)
       const { botName, projectName } = await names()
       const want = Math.min(20, Math.max(0, Number(comments) || 0))
-      const [said, runs, cards, used] = await Promise.all([
+      const [said, runs, cards, used, line] = await Promise.all([
         want ? ask('GET', `/issues/${job.id}/comments?limit=${want}`) : [],
         job.assigneeAgentId ? ask('GET', `/companies/${await yard()}/heartbeat-runs?agentId=${job.assigneeAgentId}&limit=60&summary=true`).catch(() => []) : [],
         ask('GET', `/issues/${job.id}/interactions`).catch(() => []),
         ask('GET', `/issues/${job.id}/cost-summary`).catch(() => null),
+        // Its place in the line of waiting runs, in the engine's own words (engine/start-line.mjs). An older engine has none.
+        ask('GET', `/companies/${await yard()}/start-line`).catch(() => null),
       ])
+      const place = (line?.waiting || []).find((w) => w.jobId === job.id && !w.chat)
       return {
         ...jobRow(job, botName, projectName),
         title: job.title,
         brief: short(job.description, 4000),
+        ...(place ? { startOrder: { place: place.head, why: place.why, aheadOfIt: (place.ahead || []).map((a) => `${a.ref}: ${a.why}`), priorityNow: place.rankNote || '' } } : {}),
         waitsOn: (job.blockedBy || []).map((b) => ({ code: codeOf(b), title: short(b.title, 100), state: b.status })),
         cardsWaiting: (cards || []).filter((c) => c.status === 'pending').map(cardRow),
         lastRuns: (Array.isArray(runs) ? runs : []).filter((r) => r.issueId === job.id).slice(0, 5)
@@ -282,6 +286,8 @@ export function mcpServer({ ask, version = '' } = {}) {
       if (!tool) return refuse(id, -32602, `No tool is named "${params.name}"`)
       try {
         const out = await tool(params.arguments && typeof params.arguments === 'object' ? params.arguments : {})
+        // Which tool was used, for the count on the Setup page (engine/script-calls.mjs). An engine that has no such count says no, and that is fine.
+        await ask('POST', '/script-calls', { used: params.name }).catch(() => {})
         return answer(id, { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }] })
       } catch (err) {
         // What the caller got wrong, or what the engine refused, is the tool's answer: the model reads it and tries again.

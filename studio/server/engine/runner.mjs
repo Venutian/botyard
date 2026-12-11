@@ -26,6 +26,7 @@ import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
+import { noteRefusedInRun } from './refusals.mjs'
 import { sandboxSettings } from './sandbox.mjs'
 import { openCodePermission, rulesForRun } from './key-rules.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
@@ -338,7 +339,7 @@ export function providerKeys(dataDir) {
 
 // ── starting ────────────────────────────────────────────────────────────────────────
 
-const limitOf = (agent) => Math.min(50, Math.max(1, Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1))
+export const limitOf = (agent) => Math.min(50, Math.max(1, Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1))
 const liveRuns = (store, where, ...params) => store.objects(`SELECT raw FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params)
 /** A run on a job that is not the owner's chat with a bot. */
 const NOT_A_CHAT = 'job_id NOT IN (SELECT id FROM jobs WHERE conversation_agent_id IS NOT NULL)'
@@ -367,7 +368,8 @@ export function spinning(store, job) {
   return true
 }
 
-function hold(store, wake, agent, job, ctx = {}) {
+/** `ctx.look`: asked only to say why (start-line.mjs); nothing is written, the runaway guard's card included. */
+export function hold(store, wake, agent, job, ctx = {}) {
   if (!agent) return { skip: 'That bot no longer exists' }
   if (agent.status === 'terminated') return { skip: 'That bot was removed' }
   if (!canRun(agent)) return { skip: `Botyard's engine cannot start a ${agent.adapterType} bot yet` }
@@ -382,7 +384,7 @@ function hold(store, wake, agent, job, ctx = {}) {
   // waited behind its long plan. One chat run at a time is the rule above (one run a job).
   if (!job.conversationAgentId && liveCount(store, `agent_id = ? AND ${NOT_A_CHAT}`, agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
   // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
-  const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
+  const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now(), { look: ctx.look === true })
   if (runaway) return { wait: runaway }
   const frozen = careHold(store, job)
   if (frozen) return { wait: frozen, care: true }
@@ -616,6 +618,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     store.put('activity', { id: randomUUID(), action: `heartbeat.${status}`, entityType: 'heartbeat_run', entityId: made.id, actorType: 'system', actorId: 'engine', agentId: made.agentId, runId: made.id, details: { issueId: made.issueId }, createdAt: iso(now) })
   })
   dropToken(store, made.id)
+  // A push, a commit or a change on GitHub the guards refused this run is written down for the owner (refusals.mjs).
+  noteRefusedInRun(store, made, log.lines, now)
   answerInChat(store, made, job, status, read.said, now)
   if (made.quietStop) afterQuietStop(store, made, job, now)
   // A run that failed for want of the network is started again by itself; its wake waits in `tick` until the network is back.

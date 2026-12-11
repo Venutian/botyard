@@ -253,9 +253,12 @@ async function engineJobs(id, now) {
 
 let cached = { at: 0, view: null }
 
-/** Every project's row, with the readers run at most once a minute. */
-export async function statusView({ force = false, now = Date.now() } = {}) {
+/** Every project's row, with the readers run at most once a minute. `quick` never runs them: it answers at once. */
+export async function statusView({ force = false, quick = false, now = Date.now() } = {}) {
   if (!force && cached.view && now - cached.at < FRESH_MS) return cached.view
+  // The page's first ask does not wait for the readers (ten seconds on a yard with many projects): it is given
+  // the last answer however old, or no rows yet, marked as being read again, and asks once more for the fresh one.
+  if (quick && !force) return { ...(cached.view || { rows: [], mix: null, noReader: [], checkedAt: 0 }), reading: true }
   const id = await companyId().catch(() => '')
   const projects = id ? await call(`/companies/${id}/projects`).catch(() => []) : []
   // The rows still come when the job lists do not answer: each then says its jobs were not read.
