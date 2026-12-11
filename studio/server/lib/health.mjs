@@ -426,8 +426,43 @@ export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () =>
   },
 })
 
+/** What the breaker (engine/breaker.mjs) holds and did: `{ stopped: [{ job, runs, hours }], day: { stopped, skipped, restarted } }`, read-only. */
+export async function breakerState(file, now = Date.now(), { within = 24 * 3600_000 } = {}) {
+  const none = { stopped: [], day: { stopped: 0, skipped: 0, restarted: 0 } }
+  if (!fs.existsSync(file)) return none
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const stopped = db.prepare("SELECT identifier AS job, json_extract(raw, '$.breaker.at') AS at, json_extract(raw, '$.breaker.runs') AS runs FROM jobs WHERE status = 'blocked' AND json_extract(raw, '$.breaker.at') IS NOT NULL ORDER BY at").all()
+      .map((r) => ({ job: r.job, runs: r.runs || 0, hours: Math.max(0, Math.round((now - Date.parse(r.at)) / 3_600_000)) }))
+    const day = { ...none.day }
+    for (const r of db.prepare("SELECT action, COUNT(*) AS n FROM activity WHERE created_at >= ? AND action IN ('breaker.stopped', 'breaker.skipped', 'breaker.restarted') GROUP BY action").all(new Date(now - within).toISOString())) day[r.action.slice(8)] = r.n
+    return { stopped, day }
+  } catch { return none } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * No job is run again and again without anything changing. The engine stops such a job and does not start a wake
+ * that brings nothing new (engine/breaker.mjs); this row names what it holds, so a stopped job never sits unseen.
+ */
+export const breakerProbe = ({ state = () => breakerState(storeFile(dataDir())) } = {}) => ({
+  id: 'breaker', title: 'Jobs that run without changing anything', ms: 5000,
+  run: async () => {
+    const title = 'Jobs that run without changing anything'
+    const { stopped, day } = await state()
+    const saved = day.skipped ? ` In the last day ${day.skipped} wake${day.skipped === 1 ? '' : 's'} that brought nothing new started no run.` : ''
+    const again = day.restarted ? ` ${day.restarted} stopped job${day.restarted === 1 ? '' : 's'} started again on news.` : ''
+    if (!stopped.length) return row('breaker', title, 'ready', `No job is stopped for running without changing anything.${saved}${again}`)
+    const names = stopped.slice(0, 8).map((j) => `${j.job} (${j.runs} run${j.runs === 1 ? '' : 's'}, ${j.hours} h ago)`).join(', ')
+    return row('breaker', title, 'needs_setup', `${stopped.length} job${stopped.length === 1 ? ' is' : 's are'} stopped because the last runs changed nothing: ${names}${stopped.length > 8 ? ', and more' : ''}.${saved}${again}`,
+      'Open the job and read its last note. Write on it what is missing, set it to todo, or give it to another bot: it starts again by itself. The limit is "breaker" in config/runs.json.')
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), breakerProbe(), diskProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
