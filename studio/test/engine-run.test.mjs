@@ -927,7 +927,7 @@ test('a free run the pace holds is a queued wake, not a run: no run row, the rea
   row = await paceProbe({ waits: async () => ({ ...after, asleep: 3, asleepHours: 2.2 }) }).run()
   assert.equal(row.state, 'needs_setup')
   assert.match(row.detail, /3 free runs slept inside the run and ended held by the pace in the last 24 hours \(2\.2 run-hours\)/)
-  assert.deepEqual(await paceWaits(path.join(s.dir, 'none.db')), { waiting: 0, longest: 0, why: '', started: 0, waited: 0, longestStarted: 0, asleep: 0, asleepHours: 0, noModel: 0 })
+  assert.deepEqual(await paceWaits(path.join(s.dir, 'none.db')), { waiting: 0, longest: 0, why: '', started: 0, waited: 0, longestStarted: 0, asleep: 0, asleepHours: 0, noModel: 0, resting: 0, restingLongest: 0 })
 })
 
 test('the pace gate is a real script: it holds every free wake of a kind with one question, counts each start once, and never holds the owner\'s chat', async () => {
@@ -968,6 +968,82 @@ test('the pace gate is a real script: it holds every free wake of a kind with on
   assert.deepEqual([{}, { BOTYARD_CHECKER: '1' }, { BOTYARD_FREE_TIER: 'light' }, { BOTYARD_PACE_KIND: 'scout', BOTYARD_CHECKER: '1' }, { BOTYARD_PACE_KIND: 'nonsense' }].map(paceKind), ['build', 'check', 'scout', 'scout', 'build'])
   assert.equal(paceGateOf({ adapterType: 'claude_local' }, { BOTYARD_FREE_PACE: gate }), null)
   assert.equal(paceGateOf({ adapterType: 'opencode_local' }, {}), null)
+})
+
+test('after a run found no free model, free runs of that kind rest and then one goes first: no run is spent asking the same models again', async () => {
+  const read = await import('../server/engine/read.mjs')
+  const { paceWaits, paceProbe } = await import('../server/lib/health.mjs')
+  const { MODEL_REST_MS } = await import('../server/engine/free-pace.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-model-'))
+  const [out, slow] = [path.join(dir, 'out'), path.join(dir, 'slow')]
+  const s = studio({ limit: 3, file: true, script: `if [ -e ${out} ]; then echo "No free model answers now: each one asked was busy or did not reply (2 asked)." >&2; exit 1; fi\nwhile [ -e ${slow} ]; do sleep 0.1; done\n${DONE}` })
+  fs.writeFileSync(out, '')
+  const first = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  await tick(s.store, s.opts())
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  const ended = s.store.objects('SELECT raw FROM runs WHERE job_id = ?', first.id)[0]
+  assert.equal(ended.errorCode, 'no_free_model')
+  const F = Date.parse(ended.finishedAt)
+  const jobs = ['One', 'Two'].map((title) => createJob(s.store, COMPANY, { title, projectId: 'p-game', assigneeAgentId: 'bot-free' }))
+  const paid = createJob(s.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const freeRuns = () => s.store.rows("SELECT r.id FROM runs r JOIN agents a ON a.id = r.agent_id WHERE a.adapter_type = 'opencode_local'").length
+  const waiting = () => s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'")
+  // Inside the rest nothing free starts: the wakes stay queued, saying what they wait for. A paid bot is not held.
+  let report = await tick(s.store, s.opts(F + 60_000))
+  assert.deepEqual(report.started.map((r) => r.issueId), [paid.id])
+  assert.equal(report.modelHeld.length, waiting().length)
+  assert.ok(report.modelHeld.length >= 2)
+  assert.equal(freeRuns(), 1, 'no run was made to ask the same models again')
+  const held = waiting().find((wake) => wake.payload.issueId === jobs[0].id)
+  assert.equal(held.paceHold.for, 'model')
+  assert.match(held.paceHold.why, /^no free model answered at \d\d:\d\d UTC; free runs of this kind wait until \d\d:\d\d UTC$/)
+  assert.deepEqual(read.job(s.store, jobs[0].id).paceHold, { since: new Date(F + 60_000).toISOString(), why: held.paceHold.why, for: 'model' })
+  const seen = await paceWaits(path.join(s.dir, 'studio.db'), F + 5 * 60_000)
+  assert.deepEqual({ waiting: seen.waiting, resting: seen.resting, restingLongest: seen.restingLongest, noModel: seen.noModel }, { waiting: 0, resting: report.modelHeld.length, restingLongest: 4, noModel: 1 })
+  const row = await paceProbe({ waits: async () => seen }).run()
+  assert.equal(row.state, 'ready')
+  assert.match(row.detail, /wakes wait for a free model after such an ending, the longest for 4 min; no run is spent asking again\./)
+  // The rest is over: one run goes first, and the others wait for it instead of all asking at once.
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  fs.rmSync(out)
+  fs.writeFileSync(slow, '')
+  const queuedBefore = waiting().length
+  report = await tick(s.store, s.opts(F + MODEL_REST_MS + 1000))
+  assert.equal(report.started.length, 1)
+  assert.equal(report.modelHeld.length, queuedBefore - 1)
+  assert.match(report.modelHeld[0].why, /one run asks the models first \(since \d\d:\d\d UTC\)$/)
+  assert.equal(freeRuns(), 2)
+  // It got a model and ended well: the others start.
+  fs.rmSync(slow)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  assert.equal(s.store.rows("SELECT id FROM runs WHERE status = 'succeeded'").length >= 2, true)
+  report = await tick(s.store, s.opts(F + MODEL_REST_MS + 2000))
+  assert.equal(report.modelHeld, undefined)
+  assert.equal(waiting().length, 0)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+})
+
+test('the rest after a no-model ending: ten minutes for that kind, then one run first, over once a run has a model', async () => {
+  const { modelRest, MODEL_REST_MS, MODEL_TASTE_MS } = await import('../server/engine/free-pace.mjs')
+  const T = Date.parse('2026-12-11T14:05:00Z')
+  const at = (ms) => new Date(T + ms).toISOString()
+  const none = { startedAt: at(-300_000), finishedAt: at(0), code: 'no_free_model' }
+  assert.equal(modelRest([], T), '')
+  assert.equal(modelRest([{ startedAt: at(-60_000), finishedAt: at(0), code: 'adapter_failed' }, { startedAt: at(-60_000), finishedAt: null, code: null }], T + 1000), '')
+  assert.equal(modelRest([none], T + 1000), 'no free model answered at 14:05 UTC; free runs of this kind wait until 14:15 UTC')
+  assert.equal(modelRest([none], T + MODEL_REST_MS), '', 'the rest is over: the next run goes')
+  // That run is the one that asks first; a run already going before the ending says nothing about a model being free.
+  const first = { startedAt: at(MODEL_REST_MS), finishedAt: null, code: null }
+  const older = { startedAt: at(-3600_000), finishedAt: null, code: null }
+  assert.equal(modelRest([none, older, first], T + MODEL_REST_MS + 5000), 'no free model answered at 14:05 UTC; one run asks the models first (since 14:15 UTC)')
+  assert.equal(modelRest([none, older], T + MODEL_REST_MS + 5000), '')
+  // It has worked past the time the asking takes, or ended another way: it has a model, the others go.
+  assert.equal(modelRest([none, first], T + MODEL_REST_MS + MODEL_TASTE_MS), '')
+  assert.equal(modelRest([none, { ...first, finishedAt: at(MODEL_REST_MS + 30_000) }], T + MODEL_REST_MS + 31_000), '')
+  // An ending over an hour old holds nothing, whatever started since.
+  assert.equal(modelRest([none, { startedAt: at(2 * 3600_000), finishedAt: null, code: null }], T + 2 * 3600_000 + 5000), '')
+  // It found none either: a new rest from its ending.
+  assert.equal(modelRest([none, { ...first, finishedAt: at(MODEL_REST_MS + 120_000), code: 'no_free_model' }], T + MODEL_REST_MS + 130_000), 'no free model answered at 14:17 UTC; free runs of this kind wait until 14:27 UTC')
 })
 
 test('a run that ended because no free model answered has its own code, and is not counted as the bot failing', async () => {
