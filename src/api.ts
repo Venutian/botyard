@@ -656,7 +656,7 @@ export const ownCall = <T>(c: Connection, path: string, method = 'GET', body?: u
   return call<T>(c, path, method, body);
 };
 /** The Status page (studio server/lib/status-crew.mjs): Botyard now, every project, the crew; drawn like an own page's view. */
-export const getStatus = async (c: Connection) => readView(await call<unknown>(c, '/status'));
+export const getStatus = async (c: Connection, { quick = false } = {}) => readView(await call<unknown>(c, quick ? '/status?quick=1' : '/status'));
 /** The Trace view (studio server/lib/trace-view.mjs): a run's timeline, a trip's steps, or where the week went; drawn like an own page's view. */
 export const getTrace = async (c: Connection, choices: Record<string, string>) =>
   readView(await call<unknown>(c, `/trace${viewPath(choices).replace(/^\/phone/, '')}`));

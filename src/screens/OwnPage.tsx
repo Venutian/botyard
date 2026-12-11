@@ -25,6 +25,13 @@ export function OwnPageScreen({ connection, nav, page, title, read }: { connecti
   const before = useRef<Record<string, string>[]>([]);
   const [depth, setDepth] = useState(0);
   const { data, error, load } = useLoad(() => (read ? read(choices) : getOwnView(connection, page, choices)), [connection, page, choices, read]);
+  // A first answer that says the fresh one is still being read: read again, and keep what is shown until it comes.
+  // Asked once per first answer, so a view that always says `reading` is not read in a loop.
+  const again = useRef(false);
+  useEffect(() => {
+    if (!data?.reading) again.current = false;
+    else if (!again.current) { again.current = true; load(); }
+  }, [data, load]);
   // Every new view keeps the one before it, so Back can return to it.
   const now = useRef(choices);
   now.current = choices;
@@ -69,7 +76,14 @@ export function OwnPageScreen({ connection, nav, page, title, read }: { connecti
  * phone shows what the PC's Status page shows. A page that only adds to Status opens this too (App.tsx).
  */
 export function StatusScreen({ connection, nav }: { connection: Connection; nav: Nav }) {
-  const read = useCallback(() => getStatus(connection), [connection]);
+  // The first read asks for the quick answer (the crew's part, the projects as last read); the screen then reads
+  // the fresh one, which waits for every project's reader. An older door answers the first in full.
+  const first = useRef(true);
+  const read = useCallback(() => {
+    const quick = first.current;
+    first.current = false;
+    return getStatus(connection, { quick });
+  }, [connection]);
   return <OwnPageScreen connection={connection} nav={nav} page="" title="Status" read={read} />;
 }
 

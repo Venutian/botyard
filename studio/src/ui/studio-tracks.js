@@ -107,7 +107,9 @@ function requestRowHtml(r, titles) {
   const stands = r.waitsForOwner ? '<span class="state yours">Waits for you</span>' : `<span class="state ${TRIP_CLASS[r.tripStatus] || ''}">${esc(r.state)}</span>`
   // The chip says it waits for the owner: the step's name does not say it a second time.
   const where = r.at && r.status === 'working' ? String(r.at).replace(/ \(waits for you\)$/, '') : ''
-  const why = r.reason && r.tripStatus === 'stuck' ? r.reason : r.refused && r.status === 'working' ? r.refused : ''
+  // Why it is stuck, and why it was stopped (a reject at the gate, a ruling, the spin breaker): the engine keeps
+  // both, and a row that only said "Stopped" sent the owner into the trip to find out.
+  const why = r.reason && ['stuck', 'stopped'].includes(r.tripStatus) ? r.reason : r.refused && r.status === 'working' ? r.refused : ''
   return `<tr class="go-row" data-act="open-trip" data-id="${esc(r.tripId)}" tabindex="0">
     <td class="ref">${esc(r.job)}</td>
     <td class="job">${esc(r.title)}<small>${esc(titles.get(r.track) || r.track)}</small></td>

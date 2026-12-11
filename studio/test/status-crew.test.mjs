@@ -139,6 +139,19 @@ test('the phone gets the same page, the projects as bars with each one folded un
   assert.deepEqual(projectBlocks({ rows: [] }).map((b) => b.kind), ['heading', 'text'])
 })
 
+test('the phone\'s quick first answer says the projects are being read, and never that there are none', () => {
+  const blocks = [{ kind: 'hero', label: 'Botyard now', value: 'x' }, { kind: 'projects' }]
+  const cold = statusPhone({ rows: [], mix: null, noReader: [], checkedAt: 0, reading: true }, blocks, { now: NOW })
+  assert.equal(cold.reading, true)
+  assert.equal(cold.note, 'Reading every project…')
+  assert.doesNotMatch(JSON.stringify(cold.blocks), /No project yet/)
+  assert.match(JSON.stringify(cold.blocks), /Reading every project/)
+  const kept = statusPhone({ ...view, reading: true }, blocks, { now: NOW })
+  assert.equal(kept.note, 'Projects read 3 min ago, reading again')
+  assert.deepEqual(kinds(kept.blocks).slice(0, 3), ['hero', '# Projects', 'bars'])
+  assert.equal('reading' in statusPhone(view, blocks, { now: NOW }), false)
+})
+
 test('the PC draws the whole page once: projects where marked, each section once, and the old page\'s rows still there', () => {
   const blocks = [{ kind: 'hero', label: 'Botyard now', value: 'Working: 1 run', tone: 'good' }, { kind: 'projects' }, { kind: 'heading', text: 'Does everything work' }, { kind: 'rows', items: [{ title: 'Disk', detail: '<b>full</b>', tone: 'bad' }] }]
   const html = statusScreen({ ...view, blocks })

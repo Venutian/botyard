@@ -171,7 +171,7 @@ test('Status gets the line as a heading and one box, first to start first, and n
   assert.equal(view.summary, '3 wait for room on their bot. Also asked for: 1 run that follows one that is going.')
   assert.deepEqual(view.rows.map((r) => [r.ref, r.head]), [['LH-2', 'Next for Builder'], ['LH-3', '2nd in line for Builder'], ['LH-4', '3rd in line for Builder']])
   const [heading, box] = lineBlocks(view)
-  assert.deepEqual(heading, { kind: 'heading', text: 'Jobs waiting to start: 3' })
+  assert.deepEqual(heading, { kind: 'heading', text: 'In line to start: 3' })
   assert.deepEqual([box.kind, box.items.length], ['rows', 4])
   assert.deepEqual(box.items[0], { title: 'LH-2 Pay button does nothing on Safari', detail: 'Next for Builder', note: 'Builder runs one job at a time and is on LH-1.', right: 'Critical', tone: '' })
   assert.equal(box.items[1].right, 'Low')
@@ -210,7 +210,7 @@ test('Status adds the waiting runs after the numbers and the refusals after the 
   const blocks = [{ kind: 'hero' }, { kind: 'tiles' }, { kind: 'projects' }, { kind: 'heading', text: 'Does everything work' }, { kind: 'text', text: 'ok' }, { kind: 'heading', text: 'Helpers' }, { kind: 'text', text: 'ok' }]
   const refused = { since: ago(7 * 1440), total: 3, bots: [{ botId: BUILDER, bot: 'Builder', times: 3, runs: 2, last: ago(60), what: [{ what: 'git push', times: 2 }, { what: 'gh pr create', times: 1 }] }] }
   const out = await withYardBlocks(blocks, engine({ line, refused }))
-  assert.deepEqual(out.map((b) => b.title || b.text || b.kind), ['hero', 'tiles', 'Jobs waiting to start: 3', 'rows', 'projects', 'Does everything work', 'ok', 'Refused outside their lane this week: 3', 'Helpers', 'ok'])
+  assert.deepEqual(out.map((b) => b.title || b.text || b.kind), ['hero', 'tiles', 'In line to start: 3', 'rows', 'projects', 'Does everything work', 'ok', 'Refused outside their lane this week: 3', 'Helpers', 'ok'])
   assert.deepEqual(out[7].items[0], { title: 'Builder', detail: 'git push (2); gh pr create', note: 'Each was refused; nothing went out. In 2 runs.', right: '3 times', tone: 'warn' })
   assert.deepEqual(await withYardBlocks(blocks, engine()), blocks)
   assert.equal(blocks.length, 7, 'the blocks given are not changed')
@@ -219,6 +219,13 @@ test('Status adds the waiting runs after the numbers and the refusals after the 
   assert.deepEqual((await withYardBlocks(figures, { ...engine(), needs: 5 }))[0].items, [{ label: 'Blocked', value: '1' }, { label: 'Waiting for you', value: '5', tone: 'warn', note: 'cards in Needs you' }])
   assert.deepEqual((await withYardBlocks(figures, { ...engine(), needs: 0 }))[0].items[1], { label: 'Waiting for you', value: '0', tone: 'good', note: '' })
   assert.deepEqual((await withYardBlocks(figures, { ...engine(), needs: null }))[0].items[1].value, '2', 'not known: the figure stands')
+  // Work not started and work blocked are the Work list's own tabs, by its names and its counts.
+  const tabs = [{ kind: 'tiles', items: [{ label: 'Waiting to start', value: '9' }, { label: 'Blocked', value: '7', tone: 'warn' }] }]
+  assert.deepEqual((await withYardBlocks(tabs, { ...engine(), needs: null, work: { next: 4, backlog: 3, blocked: 11 } }))[0].items,
+    [{ label: 'Up next', value: '4', note: 'and 3 in the backlog' }, { label: 'Blocked', value: '11', tone: 'warn' }])
+  assert.deepEqual((await withYardBlocks(tabs, { ...engine(), needs: null, work: { next: 0, backlog: 0, blocked: 0 } }))[0].items,
+    [{ label: 'Up next', value: '0', note: '' }, { label: 'Blocked', value: '0', tone: '' }])
+  assert.deepEqual((await withYardBlocks(tabs, { ...engine(), needs: null, work: null }))[0].items, tabs[0].items, 'not known: the figures stand')
 })
 
 test('a bot\'s refusals are one sentence, and a bot refused nothing has none', async () => {

@@ -131,7 +131,10 @@ test('old finished work drops off, open work stays, and late work is said', () =
   const blocked = job('Release prep', 'blocked', 'senior')
   const manager = view([old, waiting, blocked])
   assert.deepEqual(manager.lines.map((l) => [l.ref, l.stage, l.late]), [['LH-3', 'blocked', false], ['LH-2', 'queued', true]])
-  assert.ok(manager.trouble.some((t) => t.level === 'bad' && t.text === '1 job is blocked: LH-3'))
+  assert.ok(manager.trouble.some((t) => t.level === 'bad' && t.text === '1 piece of work is blocked: LH-3'))
+  // The same count stands on the Work list's Blocked tab and on the project's own line.
+  assert.equal(manager.work.blocked, 1)
+  assert.equal(manager.projects.reduce((n, p) => n + p.blocked, 0), 1)
   assert.ok(manager.trouble.some((t) => t.level === 'warn' && /LH-2 has been waiting for 3000 minutes/.test(t.text)))
   assert.equal(manager.state, 'Nobody is working right now. 1 thing needs a look.')
 })

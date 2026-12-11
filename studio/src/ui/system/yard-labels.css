@@ -54,6 +54,9 @@
 .studio-tags .bay .t.you:hover { background: var(--go-hover); }
 .studio-tags .bay .t.add { background: var(--surface); color: var(--accent); font-weight: 600; }
 .studio-tags .bay .t.add:hover { background: var(--accent-soft); }
+/* A sign that says something waits for the owner is drawn over the bots' names and faces: where the free bots
+   stand together (the depot) their faces covered the one chip the owner must see. */
+.studio-tags .bay:has(.t.you) { z-index: 2; }
 /* Far away, or where two signs would meet: the name alone, and what waits for the owner. */
 .studio-tags .bay.far .t:not(.you) { display: none; }
 .studio-tags .bay.far .name { min-height: 22px; padding: 0 8px 0 6px; font-size: 13px; }

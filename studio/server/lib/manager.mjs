@@ -621,16 +621,18 @@ function dayFeed({ issues, names, projectNames, byRef, files, verdicts, now }) {
 }
 
 /** Each project: how much is moving, who is in it, and how many commits wait to be pushed. */
-function projectRows({ projects, issues, bots, repos, now, liveJobs = null }) {
+function projectRows({ projects, issues, bots, repos, now, liveJobs = null, lines = null }) {
   return projects.map((project) => {
     const jobs = issues.filter((i) => i.projectId === project.id)
     const count = (test) => jobs.filter(test).length
+    // Blocked is counted as the Work list counts its Blocked tab (pieces of work), so the two numbers are one.
+    const held = lines ? lines.filter((l) => l.projectId === project.id && l.tab === 'blocked').length : count((i) => i.status === 'blocked')
     return {
       id: project.id,
       name: project.name,
       running: count((i) => (liveJobs ? (liveJobs.has(i.id) || (i.status === 'in_progress' && liveJobs.has(`bot:${i.assigneeAgentId}`))) && i.status !== 'done' && i.status !== 'cancelled' : i.status === 'in_progress')),
       queued: count((i) => WAITING.has(i.status) || (liveJobs && i.status === 'in_progress' && !liveJobs.has(i.id) && !liveJobs.has(`bot:${i.assigneeAgentId}`))),
-      blocked: count((i) => i.status === 'blocked'),
+      blocked: held,
       doneToday: count((i) => i.status === 'done' && now - stamp(i.completedAt) < DAY_MS),
       unpushed: repos.get(project.id)?.unpushed ?? null,
       bots: bots.filter((b) => b.projectId === project.id).map((b) => b.name),
@@ -640,12 +642,16 @@ function projectRows({ projects, issues, bots, repos, now, liveJobs = null }) {
 }
 
 /** What is wrong, worst first, one sentence each. An empty list means nothing needs a look. */
-function troubleList({ issues, projectNames, lines, bots, files, now }) {
+function troubleList({ issues, projectNames, lines, bots, files, now, held = null }) {
   const out = []
   const { pace, thinker, freeOut, freeOk } = files
-  const blocked = issues.filter((i) => i.status === 'blocked')
-  if (blocked.length) {
-    out.push({ level: 'bad', text: `${plural(blocked.length, 'job is', 'jobs are')} blocked: ${blocked.slice(0, 4).map((i) => refOf(i, projectNames)).join(', ')}${blocked.length > 4 ? ' and more' : ''}` })
+  // What is blocked is said in the Work list's unit and with its count (`held`: the rows of its Blocked tab), so
+  // this sentence, the tab, the Status tile and a project's line all say one number.
+  if (held) {
+    if (held.length) out.push({ level: 'bad', text: `${plural(held.length, 'piece of work is', 'pieces of work are')} blocked: ${held.slice(0, 4).map((l) => l.ref).join(', ')}${held.length > 4 ? ' and more' : ''}` })
+  } else {
+    const blocked = issues.filter((i) => i.status === 'blocked')
+    if (blocked.length) out.push({ level: 'bad', text: `${plural(blocked.length, 'job is', 'jobs are')} blocked: ${blocked.slice(0, 4).map((i) => refOf(i, projectNames)).join(', ')}${blocked.length > 4 ? ' and more' : ''}` })
   }
   for (const line of lines.filter((l) => l.stage === 'fix')) out.push({ level: 'bad', text: `${line.ref} failed its check and no fix has started` })
   for (const line of lines.filter((l) => l.late)) {
@@ -746,7 +752,7 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
   // The board's lines: what moved in the last day or is still open, the most pressing first, and no more than fit.
   const lines = allLines.filter((l) => l.recent).slice(0, SHOWN_LINES).map(boardLine)
   const bots = botRows({ agents: fold.top, issues: jobs, projectNames, liveAgents, working, files, fold, known: Boolean(liveGiven), now })
-  const trouble = troubleList({ issues, projectNames, lines, bots, files, now })
+  const trouble = troubleList({ issues, projectNames, lines, bots, files, now, held: allLines.filter((l) => l.tab === 'blocked') })
   // Jobs left in progress with no run for an hour: counted as stuck, never as work going on.
   const stale = working.filter((w) => !w.running && w.minutes >= 60).length
   if (stale) trouble.push({ level: 'warn', text: `${plural(stale, 'job is', 'jobs are')} marked in progress with no run going for over an hour` })
@@ -756,7 +762,7 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
     now: working,
     lines,
     bots,
-    projects: projectRows({ projects, issues, bots, repos, now, liveJobs: liveWork }),
+    projects: projectRows({ projects, issues, bots, repos, now, liveJobs: liveWork, lines: allLines }),
     feed: dayFeed({ issues, names, projectNames, byRef, files, verdicts, now }),
     // How many pieces of work stand in each tab of the Work list, counted in the same unit as its rows.
     work: settled ? countsTogether(workCounts(allLines), settled.counts) : workCounts(allLines),

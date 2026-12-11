@@ -74,7 +74,7 @@ export type Block =
   | { kind: 'form'; title: string; call: string; submit: string; done: string; fixed: Record<string, string>; fields: FormField[] }
   | { kind: 'fold'; title: string; blocks: Block[] }
   | { kind: 'diff'; title: string; cut: boolean; files: DiffFile[] };
-export type OwnView = { title: string; note: string; blocks: Block[] };
+export type OwnView = { title: string; note: string; blocks: Block[]; /** A first answer: the fresh one is still being read, ask again. */ reading?: boolean };
 
 const MAX_BLOCKS = 60;
 const MAX_ITEMS = 40;
@@ -299,7 +299,7 @@ function block(raw: unknown, inFold = false): Block | null {
 /** The view a page's server sent, as the phone may draw it. Anything else is an empty view. */
 export function readView(raw: unknown): OwnView {
   const v = obj(raw);
-  return { title: str(v?.title, 40), note: str(v?.note, 200), blocks: items(v?.blocks, (x) => block(x), MAX_BLOCKS) };
+  return { title: str(v?.title, 40), note: str(v?.note, 200), blocks: items(v?.blocks, (x) => block(x), MAX_BLOCKS), ...(v?.reading === true ? { reading: true } : {}) };
 }
 
 /** The choices after a tap on an item with `open`: its values laid over the ones so far, an empty one taken away. */

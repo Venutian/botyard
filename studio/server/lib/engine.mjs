@@ -34,7 +34,7 @@ import path from 'node:path'
 import { KEY_HEADER, SCRIPT_HEADER, SCRIPTS_KEY_FILE, ownerKeyHeaders } from '../engine/caller.mjs'
 import { kindWords, ruleKindOf } from '../engine/card-kind.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
-import { keysDir, places } from './home.mjs'
+import { homeShort, keysDir, places } from './home.mjs'
 import { readAnswer } from '../engine/direct.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
@@ -240,8 +240,8 @@ const jobView = (issue, names, projects = new Map()) => ({
 const attentionView = (item, kind) => ({
   kind,
   id: item.subject?.metadata?.issueId || '',
-  title: withRefs(item.subject?.title || item.whyNow || 'Needs a look'),
-  detail: withRefs(item.whyNow || ''),
+  title: homeShort(withRefs(item.subject?.title || item.whyNow || 'Needs a look')),
+  detail: homeShort(withRefs(item.whyNow || '')),
 })
 
 function needsYou({ approvals, attention, issues, names, projects, failedRuns }) {

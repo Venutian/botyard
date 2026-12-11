@@ -22,7 +22,15 @@ import { Refused, addComment, note, wake } from './write.mjs'
 export const DIGEST_CARDS = 5
 const ENGINE = { user: 'engine:default' }
 const iso = (now) => new Date(now).toISOString()
-const flat = (value, most) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, most)
+/** One line of at most `most` letters. A longer one is cut at the end of a word and marked, never mid-word and unmarked. */
+const flat = (value, most) => {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim()
+  if (text.length <= most) return text
+  const cut = text.slice(0, most - 1)
+  return `${(cut.lastIndexOf(' ') > most * 0.6 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,;:(]+$/, '')}…`
+}
+/** A card shows its whole question where it can: the owner answers from it. */
+const QUESTION_CHARS = 600
 const positionOf = (store, id) => store.row('SELECT position FROM cards WHERE id = ?', id).position
 const jobOf = (store, id) => store.object('SELECT raw FROM jobs WHERE id = ?', id)
 
@@ -160,7 +168,7 @@ export function digest(store, companyId, { now = Date.now() } = {}) {
     const botId = job.conversationAgentId || card.createdByAgentId || job.assigneeAgentId || ''
     return {
       id: card.id, jobId: job.id, job: job.conversationAgentId ? '' : job.identifier || '', chat: Boolean(job.conversationAgentId), botId, bot: names.get(botId) || '',
-      title: flat(card.title, 200) || 'A bot asks you', question: flat(card.payload?.questions?.[0]?.prompt || card.payload?.prompt || card.summary, 240),
+      title: flat(card.title, 200) || 'A bot asks you', question: flat(card.payload?.questions?.[0]?.prompt || card.payload?.prompt || card.summary, QUESTION_CHARS),
       kind: own.kind, why: own.kind === 'must' ? own.why : '', default: own.kind === 'default' ? own.default?.label || '' : '', appliesAt: own.kind === 'default' ? own.applyAt : null,
       answers: card.kind === 'request_confirmation' ? 'confirm' : 'choice', count, since, ...(card.payload?.tripId ? { tripId: card.payload.tripId } : {}),
     }

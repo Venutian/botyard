@@ -113,7 +113,7 @@ export function lineBlocks(view, { most = 4 } = {}) {
   if (!view || !view.total) return []
   const rows = view.rows.slice(0, most)
   return [
-    { kind: 'heading', text: `Jobs waiting to start: ${view.total}` },
+    { kind: 'heading', text: `In line to start: ${view.total}` },
     {
       kind: 'rows', wide: true,
       items: [
@@ -140,17 +140,34 @@ async function cardsWaiting(options) {
   return waitingCount(withCardState(needs))
 }
 
+/** The Work list's count in each tab (lib/manager.mjs `workCounts`), from the view the page already keeps. */
+async function workTabs() {
+  const { studioView } = await import('./studio.mjs')
+  return (await studioView())?.manager?.work || null
+}
+
 /**
  * The Status page's crew blocks with what the engine alone knows added: the runs waiting to start after the
  * numbers, and what bots were refused after the checks. Either is left out when the engine does not say.
  * The "Waiting for you" figure is set to the Needs you page's own count (`needs`, read here when not given).
+ * The work not started and the work blocked are said as the Work list says them (`work`: its tabs' counts, read
+ * from the view the page keeps when not given): "Up next" and "Blocked" there and here are the same numbers.
  */
-export async function withYardBlocks(blocks, { needs, ...options } = {}) {
+export async function withYardBlocks(blocks, { needs, work, ...options } = {}) {
   const { laneBlocks, laneView } = await import('./lane.mjs')
-  const [line, lane, cards] = await Promise.all([startLine(options), laneView(options), needs === undefined ? orElse(cardsWaiting(options), null) : needs])
-  const out = blocks.map((b) => (b?.kind === 'tiles' && Number.isInteger(cards) && Array.isArray(b.items)
-    ? { ...b, items: b.items.map((t) => (t?.label === 'Waiting for you' ? { ...t, value: String(cards), tone: cards ? 'warn' : 'good', note: cards ? 'cards in Needs you' : '' } : t)) }
-    : b))
+  const [line, lane, cards, tabs] = await Promise.all([
+    startLine(options), laneView(options),
+    needs === undefined ? orElse(cardsWaiting(options), null) : needs,
+    work === undefined ? (options.fetcher ? null : orElse(workTabs(), null)) : work,
+  ])
+  const int = Number.isInteger
+  const tile = (t) => {
+    if (t?.label === 'Waiting for you' && int(cards)) return { ...t, value: String(cards), tone: cards ? 'warn' : 'good', note: cards ? 'cards in Needs you' : '' }
+    if (t?.label === 'Waiting to start' && int(tabs?.next)) return { ...t, label: 'Up next', value: String(tabs.next), note: tabs.backlog ? `and ${tabs.backlog} in the backlog` : '' }
+    if (t?.label === 'Blocked' && int(tabs?.blocked)) return { ...t, value: String(tabs.blocked), tone: tabs.blocked ? 'warn' : '' }
+    return t
+  }
+  const out = blocks.map((b) => (b?.kind === 'tiles' && Array.isArray(b.items) ? { ...b, items: b.items.map(tile) } : b))
   const checks = out.findIndex((b) => b.kind === 'heading' && b.text === 'Does everything work')
   if (lane?.total) {
     const next = out.findIndex((b, i) => i > checks && b.kind === 'heading')

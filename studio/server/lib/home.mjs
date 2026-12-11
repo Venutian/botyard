@@ -21,6 +21,12 @@ import { fileURLToPath } from 'node:url'
 const STUDIO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 /** The repository's own folders: the code, never a yard's data. */
+/**
+ * A text with this computer's home folder written as `~`: a path a bot wrote in a question reads shorter, and the
+ * owner's account name is not printed on a card.
+ */
+export const homeShort = (text, homeDir = os.homedir()) => (homeDir && homeDir !== path.sep ? String(text ?? '').split(homeDir + path.sep).join(`~${path.sep}`) : String(text ?? ''))
+
 export const studioRoot = () => STUDIO
 export const repoRoot = () => path.dirname(STUDIO)
 export const crewScripts = () => path.join(repoRoot(), 'crew')

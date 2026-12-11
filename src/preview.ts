@@ -8,7 +8,7 @@ const statusSample = {
   title: 'Status', note: 'Projects read 3 min ago',
   blocks: [
     { kind: 'hero', label: 'Botyard now', value: 'Working: 2 runs', tone: 'good', note: 'Builder, Checker' },
-    { kind: 'tiles', items: [{ label: 'Running now', value: '2', tone: 'good' }, { label: 'Waiting to start', value: '5' }, { label: 'Blocked', value: '1', tone: 'warn' }, { label: 'Waiting for you', value: '2', tone: 'warn', note: 'cards in Needs you' }, { label: 'Last finished run', value: '12 min ago' }] },
+    { kind: 'tiles', items: [{ label: 'Running now', value: '2', tone: 'good' }, { label: 'Up next', value: '5', note: 'and 3 in the backlog' }, { label: 'Blocked', value: '1', tone: 'warn' }, { label: 'Waiting for you', value: '2', tone: 'warn', note: 'cards in Needs you' }, { label: 'Last finished run', value: '12 min ago' }] },
     { kind: 'heading', text: 'Projects' },
     { kind: 'bars', items: [
       { label: 'Lighthouse', value: 88, mark: 100, shown: '88%', note: 'Next: fix the 19 rows, waits for the crew' },

@@ -573,7 +573,8 @@ export function madeScreen(items, { more = false } = {}) {
   const rows = items.map((a) => {
     const look = a.kind === 'image' && a.file ? `<a class="view-img" href="${fileUrl(a.file)}" target="_blank" rel="noopener" title="${esc(a.title)}" data-name="${esc(a.title)}"><img class="thumb" src="${fileUrl(a.file)}" alt="" loading="lazy"></a>`
       : `<span class="kind">${a.kind === 'document' ? 'Doc' : 'File'}</span>`
-    const name = a.file && a.kind !== 'image' ? `<a href="${fileUrl(a.file)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : a.document && a.job ? `<button class="link" data-act="open-job" data-id="${esc(a.job.id)}">${esc(a.title)}</button>` : esc(a.title)
+    // Every file's name opens it, a picture's too (its thumbnail opens it large).
+    const name = a.file ? `<a href="${fileUrl(a.file)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : a.document && a.job ? `<button class="link" data-act="open-job" data-id="${esc(a.job.id)}">${esc(a.title)}</button>` : esc(a.title)
     return `<tr class="bot-row tint" style="${rowPaint(a.bot)}"><td class="look">${look}</td><td>${name}${a.preview ? `<small>${esc(plainText(a.preview))}</small>` : ''}</td><td class="job">${a.job ? jobLink(a.job) : ''}</td><td class="nowrap opt">${botFace(a.bot)}${esc(a.bot)}</td><td class="t">${esc(at(a.at))}</td></tr>`
   }).join('')
   return shelves('made') + (items.length
