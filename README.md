@@ -41,7 +41,9 @@ count of what every run used. The map is how you see it and steer it.
 
 Also in the box: routines (work that starts by itself, on a timetable you pick in plain words),
 connectors (services a bot may reach, and which bot may use which), weekly limits so the crew does
-not use up your subscription, and helper scripts that move a finished job on to its check.
+not use up your subscription, helper scripts that move a finished job on to its check, and an
+[MCP server](docs/mcp.md), so Claude Code, Codex or any tool that speaks MCP can read the yard and give the crew
+work (it cannot answer a card for you).
 
 ## What it is
 

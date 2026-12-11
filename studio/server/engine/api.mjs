@@ -35,6 +35,16 @@ import { addLine } from './record.mjs'
 const one = '([^/]+)'
 const route = (method, pattern, act) => [method, new RegExp(`^${pattern}$`), act]
 
+/**
+ * A change that is the owner's or a crew script's to make, never a bot's own: a bot's run holds a pass to this
+ * API, and with it a bot could put itself on a timetable, pause the bot that checks it, or rename the studio.
+ * Said here, where the path is listed, so no such path is added without it.
+ */
+const notABot = (what, act) => (s, p, b, c) => {
+  if (c?.actor?.agent) throw new Refused(403, `Only the owner ${what}`)
+  return act(s, p, b, c)
+}
+
 /** Each path that changes something: (store, parts, body, ctx) → [status, answer]. */
 const WRITES = [
   route('POST', `/companies/${one}/issues`, (s, p, b, c) => [201, createJob(s, p[0], b, c)]),
@@ -47,17 +57,17 @@ const WRITES = [
   route('POST', `/companies/${one}/agents`, (s, p, b, c) => [201, putAgent(s, p[0], null, b, c)]),
   route('PATCH', `/agents/${one}`, (s, p, b, c) => [200, putAgent(s, null, p[0], b, c)]),
   route('POST', `/companies/${one}/chats/${one}`, (s, p, b, c) => [200, openChat(s, p[0], p[1], c)]),
-  route('POST', `/agents/${one}/(pause|resume)`, (s, p, b, c) => [200, setPaused(s, p[0], p[1] === 'pause', c)]),
+  route('POST', `/agents/${one}/(pause|resume)`, notABot("pauses a bot or starts it again", (s, p, b, c) => [200, setPaused(s, p[0], p[1] === 'pause', c)])),
   // The crew's scripts name the job in the body's own words: issueId, or payload.issueId.
   route('POST', `/agents/${one}/wakeup`, (s, p, b, c) => [202, wake(s, p[0], { issueId: b.issueId || b.payload?.issueId || null, source: b.source || 'automation', reason: b.reason || 'on_demand', forceFreshSession: b.forceFreshSession === true, payload: { ...(b.payload || {}), ...(b.failedRunId ? { failedRunId: b.failedRunId } : {}) } }, c)]),
   route('PATCH', `/projects/${one}`, (s, p, b, c) => [200, patchProject(s, p[0], b, c)]),
-  route('POST', `/agents/${one}/runtime-state/reset-session`, (s, p, b, c) => [200, resetSessions(s, p[0], c)]),
-  route('POST', `/routines/${one}/run`, (s, p, b, c) => [200, runRoutine(s, p[0], c)]),
+  route('POST', `/agents/${one}/runtime-state/reset-session`, notABot("makes a bot forget its sessions", (s, p, b, c) => [200, resetSessions(s, p[0], c)])),
+  route('POST', `/routines/${one}/run`, notABot("starts a routine", (s, p, b, c) => [200, runRoutine(s, p[0], c)])),
   // A line a script or the timetable adds to the record (record.mjs).
   route('POST', `/companies/${one}/record`, (s, p, b, c) => [201, addLine(s, p[0], b, c)]),
   // The studio itself.
-  route('POST', '/companies', (s, p, b, c) => [201, createCompany(s, b, c)]),
-  route('PATCH', `/companies/${one}`, (s, p, b, c) => [200, patchCompany(s, p[0], b, c)]),
+  route('POST', '/companies', notABot("makes the studio", (s, p, b, c) => [201, createCompany(s, b, c)])),
+  route('PATCH', `/companies/${one}`, notABot("changes the studio", (s, p, b, c) => [200, patchCompany(s, p[0], b, c)])),
   // Bots: removed, their settings taken back, their instructions saved and restored.
   route('POST', `/agents/${one}/terminate`, (s, p, b, c) => [200, terminateAgent(s, p[0], c)]),
   route('DELETE', `/agents/${one}`, (s, p, b, c) => [200, terminateAgent(s, p[0], c)]),
@@ -72,12 +82,12 @@ const WRITES = [
   route('PATCH', `/projects/${one}/workspaces/${one}`, (s, p, b, c) => [200, patchWorkspace(s, p[0], p[1], b, c)]),
   route('DELETE', `/projects/${one}/workspaces/${one}`, (s, p, b, c) => [200, removeWorkspace(s, p[0], p[1], c)]),
   // Routines and their timetables.
-  route('POST', `/companies/${one}/routines`, (s, p, b, c) => [201, createRoutine(s, p[0], b, c)]),
-  route('PATCH', `/routines/${one}`, (s, p, b, c) => [200, patchRoutine(s, p[0], b, c)]),
-  route('DELETE', `/routines/${one}`, (s, p, b, c) => [200, removeRoutine(s, p[0], c)]),
-  route('POST', `/routines/${one}/triggers`, (s, p, b, c) => [201, addTrigger(s, p[0], b, c)]),
-  route('PATCH', `/routine-triggers/${one}`, (s, p, b, c) => [200, patchTrigger(s, p[0], b, c)]),
-  route('DELETE', `/routine-triggers/${one}`, (s, p, b, c) => [200, removeTrigger(s, p[0], c)]),
+  route('POST', `/companies/${one}/routines`, notABot("makes a routine", (s, p, b, c) => [201, createRoutine(s, p[0], b, c)])),
+  route('PATCH', `/routines/${one}`, notABot("changes a routine", (s, p, b, c) => [200, patchRoutine(s, p[0], b, c)])),
+  route('DELETE', `/routines/${one}`, notABot("removes a routine", (s, p, b, c) => [200, removeRoutine(s, p[0], c)])),
+  route('POST', `/routines/${one}/triggers`, notABot("sets a routine's timetable", (s, p, b, c) => [201, addTrigger(s, p[0], b, c)])),
+  route('PATCH', `/routine-triggers/${one}`, notABot("sets a routine's timetable", (s, p, b, c) => [200, patchTrigger(s, p[0], b, c)])),
+  route('DELETE', `/routine-triggers/${one}`, notABot("sets a routine's timetable", (s, p, b, c) => [200, removeTrigger(s, p[0], c)])),
   // Around the edges: made things, a bot's own take and let-go, a sign-in card's "no", settings.
   route('POST', `/issues/${one}/work-products`, (s, p, b, c) => [201, addProduct(s, p[0], b, c)]),
   route('POST', `/issues/${one}/checkout`, (s, p, b, c) => [200, checkout(s, p[0], b, c)]),
@@ -146,7 +156,8 @@ export function answer(store, request = {}, options = {}) {
   }
   if (asked.body && typeof asked.body === 'object') asked.body = engineBody(store, asked.body)
   const out = answerOne(store, asked, options)
-  if (out.body && typeof out.body === 'object') out.body = withDisplay(store, out.body)
+  // An answer that is already text (the job list) carries its shown codes: it is not read back into objects here.
+  if (typeof out.text !== 'string' && out.body && typeof out.body === 'object') out.body = withDisplay(store, out.body)
   return out
 }
 

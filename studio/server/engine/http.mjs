@@ -8,6 +8,11 @@ import http from 'node:http'
 import * as read from './read.mjs'
 
 const one = '([^/]+)'
+
+/** An answer that is already JSON text: sent as it is, and read into an object only by a caller that asks for `body`. */
+export class AsText {
+  constructor(text) { this.text = text }
+}
 /** Each read path in use, and the function that answers it. `p` are the path's parts, `q` its query. */
 const ROUTES = [
   ['/companies', (s) => read.companies(s)],
@@ -18,7 +23,8 @@ const ROUTES = [
   [`/agents/${one}/config-revisions`, (s, p) => read.configRevisions(s, p[0])],
   [`/companies/${one}/projects`, (s, p) => read.projects(s, p[0])],
   [`/projects/${one}`, (s, p) => read.project(s, p[0])],
-  [`/companies/${one}/issues`, (s, p, q) => read.jobs(s, p[0], q)],
+  // The list goes out as the text the store keeps (read.mjs jobsText): `text` is sent as it is, each job's shown code already in it, and `body` is read from it when asked.
+  [`/companies/${one}/issues`, (s, p, q) => { const text = read.jobsText(s, p[0], q); return text === null ? read.jobs(s, p[0], q) : new AsText(text) }],
   [`/issues/${one}`, (s, p) => read.job(s, p[0])],
   [`/issues/${one}/comments`, (s, p, q) => read.comments(s, p[0], q)],
   [`/issues/${one}/interactions`, (s, p) => read.cards(s, p[0])],
@@ -65,7 +71,10 @@ export function handle(store, method, pathWithQuery, { now = Date.now() } = {}) 
     if (!match) continue
     try {
       const parts = match.slice(1).map((part) => decodeURIComponent(part))
-      return { status: 200, body: answer(store, parts, query, now) }
+      const got = answer(store, parts, query, now)
+      if (!(got instanceof AsText)) return { status: 200, body: got }
+      let read_
+      return { status: 200, text: got.text, get body() { return read_ === undefined ? (read_ = JSON.parse(got.text)) : read_ } }
     } catch (err) {
       if (err instanceof read.Refused) return { status: err.status, body: { error: err.message } }
       if (err instanceof URIError) return { status: 400, body: { error: 'Not a path' } }
@@ -81,8 +90,9 @@ export function handle(store, method, pathWithQuery, { now = Date.now() } = {}) 
  */
 export function listen(store, port, host = '127.0.0.1') {
   const server = http.createServer((req, res) => {
-    const { status, body } = handle(store, req.method, req.url || '/')
-    const text = JSON.stringify(body)
+    const out = handle(store, req.method, req.url || '/')
+    const status = out.status
+    const text = out.text ?? JSON.stringify(out.body)
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text) })
     res.end(text)
   })
