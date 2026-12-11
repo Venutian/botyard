@@ -2,7 +2,7 @@
  * Health from real probes: a checklist of what Botyard needs to work, each row found by asking the
  * thing itself, not by reading a setting that says it should work.
  *
- * A row is `{ id, title, state, detail, fix, checkedAt }`, its state one of:
+ * A row is `{ id, title, state, detail, fix, checkedAt }` (and `lines`, up to three, when a check found things), its state one of:
  *
  *   ready         asked just now, and it answered as it should
  *   needs_setup   not there, not set up, or asked and it did not answer: `fix` says what to do
@@ -699,8 +699,32 @@ export const ownerKeyProbe = ({
   },
 })
 
+/**
+ * The bots' instructions and settings, and the projects' records, as the crew's daily check left them
+ * (crew/instruction-check.py, no AI): how many lines have gone stale, and the three worst. The check's own file is read;
+ * nothing is run here. A result older than three days is not a result.
+ */
+export const instructionsProbe = ({ file = () => path.join(crewDir(), 'instruction-check.json'), now = Date.now } = {}) => ({
+  id: 'instructions', title: 'Bot instructions and settings',
+  run: async () => {
+    const title = 'Bot instructions and settings'
+    const how = 'The helper instruction-check runs daily (Routines, Helpers), or run it now: python3 crew/instruction-check.py.'
+    let kept
+    try { kept = JSON.parse(fs.readFileSync(file(), 'utf8')) } catch { return row('instructions', title, 'not_checked', 'The instruction check has not run yet.', how) }
+    const age = now() - Number(kept.at || 0) * 1000
+    if (!(age < 3 * 86_400_000)) return row('instructions', title, 'not_checked', `The instruction check last ran ${ago(age)}.`, how)
+    const count = Number(kept.count) || 0
+    const bots = (kept.sizes || []).length
+    if (!count) return row('instructions', title, 'ready', `Checked ${ago(age)}: nothing stale in the instructions and settings of ${bots} bot${bots === 1 ? '' : 's'} or in the projects' records.`)
+    const kinds = Object.entries(kept.kinds || {}).sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${n} ${kind}`).join(', ')
+    return { ...row('instructions', title, 'needs_setup', `${count} stale line${count === 1 ? '' : 's'} in the bots' instructions, their settings and the projects' records (${kinds}). The worst:`,
+      'Each line names the file and the line to fix. The lead gets them all as one job, at most once a week; python3 crew/instruction-check.py prints them now.'),
+    lines: (kept.worst || []).slice(0, 3) }
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
@@ -717,7 +741,7 @@ async function runProbe(probe, at) {
   } finally { clearTimeout(timer) }
   if (out === 'late') out = row(probe.id, probe.title || probe.id, 'needs_setup', `No answer within ${Math.round(ms / 1000)} seconds.`, 'Check again. A check that keeps taking this long points at what is slow.')
   const rows = (Array.isArray(out) ? out : out ? [out] : []).filter((r) => r && STATES.includes(r.state))
-  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' && !r.answer ? null : at, ...(r.answer ? { answer: flat(r.answer, 60) } : {}) }))
+  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' && !r.answer ? null : at, ...(r.answer ? { answer: flat(r.answer, 60) } : {}), ...(Array.isArray(r.lines) && r.lines.length ? { lines: r.lines.slice(0, 3).map((line) => flat(line, 320)) } : {}) }))
 }
 
 /**

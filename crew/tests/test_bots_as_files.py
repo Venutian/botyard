@@ -186,7 +186,7 @@ class EditsInStudioSurvive(Studio):
         # The owner edits the Claude builder in Botyard: a title, a model, the time limit, and a line of his instructions.
         self.bob()['title'] = 'Small fixes'
         self.bob()['adapterConfig'].update(model='claude-haiku-5-5', timeoutSec=30 * 60)
-        mine = read_text(rules).replace('You are a Claude Code build session', 'Keep every change small. You are a Claude Code build session')
+        mine = read_text(rules).replace('You build the everyday work', 'Keep every change small. You build the everyday work')
         open(rules, 'w').write(mine)
         self.seed()
         self.assertEqual(self.bob()['title'], 'Small fixes')
@@ -217,7 +217,7 @@ class EditsInStudioSurvive(Studio):
         self.assertEqual(self.bob()['adapterConfig']['effort'], 'low')
         self.assertEqual(self.bob()['adapterConfig']['model'], 'claude-sonnet-5-5')
         checker = read_text(self.engine.agents['id-checker']['adapterConfig']['instructionsFilePath'])
-        self.assertTrue(checker.startswith('You are Checker.\n\nBe kind.\n\nFINISH EVERY JOB'))
+        self.assertTrue(checker.startswith('You are Checker.\n\nBe kind.\n\n## Close the job'))
 
     def test_changing_the_ai_in_studio_gets_that_ais_launcher_and_safety(self):
         self.seed()
@@ -328,10 +328,10 @@ class ShippedCrew(Studio):
             self.assertIn('never fix it', text[slug])
         for words in ('RULING:', 'WHY:', 'COSTS:', 'NEXT:'):
             self.assertIn(words, text['ruler'])
-        for words in ('OUTCOME:', 'PROOF:', 'PHASES', 'Ruling: ...', 'Free first', 'NEVER LEAVE A JOB IN LIMBO', 'in_review'):
+        for words in ('OUTCOME:', 'PROOF:', 'PHASES', 'Ruling: ...', 'Free first', 'Never leave a job in limbo', 'in_review'):
             self.assertIn(words, text['lead'], words)
         for slug, body in text.items():
-            self.assertIn('ALWAYS ASK THE OWNER FIRST', body, slug)
+            self.assertIn('## Ask the owner first', body, slug)
             self.assertTrue(self.files.spec(slug)['does'], f'{slug}: the editor shows what this bot is for')
 
     def test_every_bot_has_a_role_a_tier_and_a_look_from_its_file(self):
@@ -378,7 +378,7 @@ class OwnCrew(Studio):
         self.assertEqual((self.m._lazy('LEAD'), self.m._lazy('BUILDER'), self.m._lazy('CHECKER')), ('Boss', 'Maker', None))
         boss = read_text(self.engine.agents['id-boss']['adapterConfig']['instructionsFilePath'])
         self.assertTrue(boss.startswith('You are Boss at Lighthouse Works.'))
-        self.assertIn('FINISH EVERY JOB', boss, "the repository's shared paragraphs are still there to use")
+        self.assertIn('## Close the job', boss, "the repository's shared paragraphs are still there to use")
         self.assertIn(self.files.places.finish, read_text(self.engine.agents['id-maker']['adapterConfig']['instructionsFilePath']))
 
 

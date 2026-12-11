@@ -218,6 +218,21 @@
       "on": true
     },
     {
+      "name": "instruction-check",
+      "kind": "timer",
+      "check": true,
+      "what": "Reads every bot's instructions and settings and every project's record for what has gone stale: a path or bot that is gone, a limit the settings no longer give, a block not refreshed, a rule said twice, settings nothing reads, a project with no goal or no rules file. One line each on the health page, and one job for the lead at most once a week. Uses no AI.",
+      "command": [
+        "{python}",
+        "{scripts}/instruction-check.py",
+        "--job"
+      ],
+      "at": "05:10",
+      "catchUp": true,
+      "limit": "5m",
+      "on": true
+    },
+    {
       "name": "find-projects",
       "kind": "timer",
       "what": "Finds new projects: the git repos in your project folders and on your GitHub that look like projects and are not ones yet (rules: find-project-rules.json, yours in ~/.botyard/config/find-projects.json). Asks you on one card; yes adds them. Read-only on GitHub and the folders, never clones. Uses no AI.",

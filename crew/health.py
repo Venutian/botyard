@@ -43,6 +43,7 @@ CHECKS = {'identity': lambda: load('identity-check.py').faults(repos=[os.path.di
           'open-work': lambda: load('open-work-check.py').faults(),
           'notes-backup': lambda: load('brain-backup-check.py').faults(),
           'folders': lambda: load('folder-check.py').faults(),
+          'instructions': lambda: load('instruction-check.py').faults(),
           'main-checkouts': lambda: load('main-checkout.py').faults(dry=True),
           'paused': lambda: paused_by_budget(),
           'care': lambda: load('care-watch.py').faults()}

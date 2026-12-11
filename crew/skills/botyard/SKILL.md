@@ -12,7 +12,7 @@ variables are read through one helper, so their names can change in one place:
 ```sh
 . "$(dirname "$0")/scripts/run-vars.sh"     # or the full path of this skill's scripts folder
 api=$(run_var API_URL)      # the engine's address
-key=$(run_var API_KEY)      # your pass for this run: send it, never print it or write it to a file
+key=$(run_var API_KEY)      # your pass for this run
 job=$(run_var JOB_ID)       # the job you were woken for
 me=$(run_var BOT_ID)        # you
 studio=$(run_var ID)        # this studio
@@ -21,9 +21,10 @@ studio=$(run_var ID)        # this studio
 Every call carries your pass, which also says which run it is:
 `-H "Authorization: Bearer $key"`, and `-H 'Content-Type: application/json'` when it sends a body.
 
-## Close your job (always your last step)
+## Close your job
 
-A job only ends when its status changes. Posting a report does not end it.
+The command is at the end of your instructions, which also say why it is the last step of every run.
+From this folder it is:
 
 ```sh
 bash scripts/job-update.sh --status done <<'MD'
@@ -33,14 +34,13 @@ What changed, how you checked it, what is not done.
 MD
 ```
 
-- The first line is always `Summary:` and one or two plain sentences. The owner reads it at the top of the
-  job's page, before anything else and often instead of everything else: say what is different now and where
-  the job stands, in words that need no brief to follow. No headings, no lists, no job codes alone.
-  Blocked or waiting: say what on. Then a blank line, then the report itself.
-- `--status blocked` with exactly what you need, when you cannot finish.
-- `--status in_review` when you put a card to the owner and wait for the answer.
-- `--issue-id ID` for another job than the one you were woken for.
-- The script prints the job back when the update was saved. If it says NOT saved, say so; never assume.
+- The `Summary:` line is shown at the top of the job's page. Plain sentences, no headings, no lists,
+  no job codes alone; when the job is blocked or waiting, say what on. Then a blank line, then the report.
+- `--status` is one of `done`, `blocked`, `in_review`, `todo`, `in_progress`, `cancelled`.
+- `--issue-id ID` is for another job than the one you were woken for. Close another bot's job only
+  when your own job says to.
+- A `done` report whose COMMIT line names no real commit, or not the tip of its branch, is refused
+  before anything is sent, and the script says why.
 
 ## Read
 
@@ -63,12 +63,12 @@ curl -sf -X POST "$api/api/companies/$studio/issues" -H "Authorization: Bearer $
 
 The bot is woken by the job. To wait for it, block your own job on it and end your run; you are woken
 when it is done: `PATCH $api/api/issues/$job` with `{"status": "blocked", "blockedByIssueIds": ["<its id>"]}`.
-Never mark your job blocked on nothing or on yourself: you are woken again at once, every time.
+A job blocked on nothing, or on yourself, wakes you again at once, every time.
 
 A comment wakes whoever the job is assigned to, and they read the whole thread again. Comment only
 when it changes what they do: `POST $api/api/issues/<id>/comments` with `{"body": "..."}`.
 
-## Ask the owner: a card, never prose alone
+## Ask the owner on a card
 
 The owner answers from "Needs you" in Botyard, which only shows cards. One card per decision, the
 option you recommend first, each option saying what it costs.
@@ -119,8 +119,7 @@ has `answeredByRule`, and `ask-owner.sh` says so. Go on with that answer in the 
 the owner's. The owner can take it back for seven days, and you are told if they do.
 
 Otherwise set your job to `in_review` and end your run: you are woken with the answer. Withdraw a card that
-went stale (`POST $api/api/issues/$job/interactions/<card id>/withdraw`), and do not repeat an open
-question in later messages.
+went stale: `POST $api/api/issues/$job/interactions/<card id>/withdraw`.
 
 ## Attach what you make
 
@@ -133,8 +132,7 @@ Do not keep them for the closing report.
 curl -sf -F "file=@shot.png" -H "Authorization: Bearer $key" "$api/api/companies/$studio/issues/$job/attachments"
 ```
 
-## Never
+## Your pass
 
-- Never print, log, commit or pass on your pass (`API_KEY`), or any other key.
-- Never poll in a loop for another job or a long command: block on the job, or end your run and be woken.
-- Never close someone else's job unless yours says to, and never create a job to track your own work.
+Your pass (`API_KEY`) and every other key stay out of what you print, log, commit and send: whoever
+reads one can act as you.

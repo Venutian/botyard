@@ -16,7 +16,11 @@
   "atOnce": 2,
   "freshChat": null,
   "folder": null,
-  "skills": "all",
+  "skills": [
+    "botyard",
+    "engram",
+    "store-rules"
+  ],
   "variables": [],
   "on": false,
   "needs": "claude",

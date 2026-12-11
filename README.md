@@ -262,7 +262,8 @@ ships.
 `~/.botyard/crew/bots/<slug>.json` and `<slug>.md` in the shape of the ones in
 [`crew/bots/`](crew/bots), then `python3 crew/setup-bots.py --only <slug>`. A file of yours with the
 name of one of the starter bots replaces it. A bot's colour, build and gear on the map are the
-`look` in its settings, with defaults by role.
+`look` in its settings, with defaults by role. [docs/bot-instructions.md](docs/bot-instructions.md) says how
+to write its instructions, and how a daily check finds what has gone stale in them.
 
 **A helper of your own.** Put the script in `~/.botyard/crew/own/` and list it in
 `~/.botyard/crew/own/timetable.json`, in the same shape as [`crew/timetable.json`](crew/timetable.json):
