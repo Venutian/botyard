@@ -14,9 +14,9 @@
  * is traced each time its try changes. Ids are made from what they trace, so tracing again replaces, never adds.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
 import path from 'node:path'
 import { runLogsDir } from './names.mjs'
+import { runLogText } from './run-log.mjs'
 
 const iso = (ms) => new Date(ms).toISOString()
 const at = (value) => { const ms = Date.parse(value || ''); return Number.isFinite(ms) ? ms : null }
@@ -38,11 +38,9 @@ const MOST_CALLS = 2000
  * two chunks gets the time of the chunk it started in. Lines that are not JSON are skipped.
  */
 export function logEvents(file) {
-  let text = ''
-  try {
-    if (fs.statSync(file).size > MOST_LOG_BYTES) return []
-    text = fs.readFileSync(file, 'utf8')
-  } catch { return [] }
+  // Gzipped or as written (run-log.mjs): an old run's trace is still made from its log.
+  const text = runLogText(file, MOST_LOG_BYTES)
+  if (text === null) return []
   const out = []
   let pending = ''
   let pendingMs = null

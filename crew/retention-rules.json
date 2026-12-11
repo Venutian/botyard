@@ -1,0 +1,21 @@
+{
+  "about": "How long Botyard keeps what it writes. Read by crew/retention.py (the daily pass) and the Health page's 'Data kept' row. Your own values go in ~/.botyard/config/retention.json with the same shape; only the keys you write there change. 0 days means never. A log or run folder of a job that is still open, or of a run still going, is never touched, whatever its age.",
+  "runLogs": {
+    "compressAfterDays": 14,
+    "removeAfterDays": 90
+  },
+  "runFolders": {
+    "removeAfterDays": 90
+  },
+  "keptWork": {
+    "removeAfterDays": 0
+  },
+  "storeBackup": {
+    "keep": 3,
+    "everyHours": 20
+  },
+  "limits": {
+    "diskFullPercent": 90,
+    "storeGb": 2
+  }
+}

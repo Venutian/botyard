@@ -23,7 +23,7 @@ import path from 'node:path'
 import { awayFile, readAway } from './away.mjs'
 import { edgeFile, readEdge } from './edge.mjs'
 import { engineBase } from './engine.mjs'
-import { crewDir, dataDir, keysDir, places, runLogs } from './home.mjs'
+import { crewDir, crewScripts, dataDir, keysDir, places, runLogs } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { storeFile } from '../engine/names.mjs'
 import { runSettings } from '../engine/boundary.mjs'
@@ -196,6 +196,57 @@ export const diskProbe = ({ folder = () => places().home, statfs = (dir) => fs.s
     const words = `${size(free)} left of ${size(total)} on the disk Botyard's home is on.`
     if (free < 2 * GB || (total && free / total < 0.03)) return row('disk', title, 'needs_setup', words, 'Free some space: runs/ and run-logs/ in the home folder hold old runs, and projects/ holds fetched projects.')
     return row('disk', title, 'ready', words)
+  },
+})
+
+/** The retention rules: crew/retention-rules.json with the owner's own values (config/retention.json) over them. */
+export function retentionRules({ shipped = path.join(crewScripts(), 'retention-rules.json'), own = path.join(places().config, 'retention.json') } = {}) {
+  const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return {} } }
+  const out = { limits: { diskFullPercent: 90, storeGb: 2 }, storeBackup: { keep: 3, everyHours: 20 }, ...read(shipped) }
+  for (const [part, values] of Object.entries(read(own))) {
+    if (!values || typeof values !== 'object' || !out[part] || typeof out[part] !== 'object') continue
+    out[part] = { ...out[part], ...Object.fromEntries(Object.entries(values).filter(([k, v]) => k in out[part] && typeof v === 'number' && v >= 0)) }
+  }
+  return out
+}
+
+/**
+ * What Botyard keeps, against its limits (crew/retention-rules.json): the disk fuller than its limit, the store larger
+ * than its limit, or no backup of the store for three days. The daily pass (crew/retention.py) is what keeps these down;
+ * this row is how the owner hears when it does not. A disk that fills stops every run at once (11 Dec 2026: 89% full,
+ * growing over a gigabyte a day, and nothing said so).
+ */
+export const storageProbe = ({ folder = () => places().home, statfs = (dir) => fs.statfsSync(dir), rules = () => retentionRules(), now = Date.now } = {}) => ({
+  id: 'storage', title: 'Data kept',
+  run: async () => {
+    const title = 'Data kept'
+    const home = folder()
+    const r = rules()
+    let dir = home
+    while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir)
+    const s = statfs(dir)
+    const total = Number(s.blocks) * Number(s.bsize)
+    const full = total ? Math.round(100 * (1 - (Number(s.bavail) * Number(s.bsize)) / total)) : 0
+    const file = storeFile(home)
+    let store = null
+    try { store = fs.statSync(file) } catch { /* no store yet */ }
+    let wal = 0
+    try { wal = fs.statSync(`${file}-wal`).size } catch { /* no WAL */ }
+    const storeSize = (store?.size || 0) + wal
+    const kept = path.join(home, 'backups', 'store')
+    let backups = []
+    try { backups = fs.readdirSync(kept).filter((n) => /^studio-\d{8}-\d{6}\.db\.gz$/.test(n)).map((n) => fs.statSync(path.join(kept, n)).mtimeMs) } catch { /* none made yet */ }
+    const newest = Math.max(0, ...backups)
+    const wanted = Number(r.storeBackup?.keep) > 0 && store
+    const stale = Boolean(wanted) && now() - (newest || store.birthtimeMs || store.ctimeMs) > 3 * 86_400_000
+    const words = `The disk is ${full}% full; the store is ${size(storeSize)}; ${!store ? 'there is no store yet' : newest ? `its last backup was ${ago(now() - newest)}` : 'it has no backup yet'}.`
+    const over = []
+    if (full >= Number(r.limits?.diskFullPercent ?? 90)) over.push(`the disk is over its limit of ${r.limits.diskFullPercent}%`)
+    if (storeSize >= Number(r.limits?.storeGb ?? 2) * GB) over.push(`the store is over its limit of ${r.limits.storeGb} GB`)
+    if (stale) over.push(newest ? 'the store has not been backed up for three days' : 'the store has never been backed up')
+    if (!over.length) return row('storage', title, 'ready', words)
+    return row('storage', title, 'needs_setup', `${words} Over the line: ${over.join('; ')}.`,
+      `Run "python3 crew/retention.py" in the Botyard folder: it lists what is kept and what a pass would free, and "--apply" does it. The limits and ages are in crew/retention-rules.json; write your own in config/retention.json in Botyard's home.${stale ? ' The backup is made by the timetable\'s "retention" job: check that it is on and what its last run said.' : ''}`)
   },
 })
 
@@ -427,7 +478,7 @@ export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () =>
 })
 
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), storageProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
