@@ -22,6 +22,7 @@ import { PREVIEW_PORT, listPreviews, previewRoot } from './previews.mjs'
 import { pcSkill, pcSkillFile, pcSkillRow, pcSkills } from './pc-skills.mjs'
 import { crewFolder } from './models.mjs'
 import { jobSummary } from './job-summary.mjs'
+import { rulesOfProject } from '../engine/project-rules.mjs'
 import { PILES as PILE_KINDS, PILE_ORDER, pilesOf, startOfToday } from './piles.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -343,7 +344,26 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     done: done.filter((i) => !n.chats.has(i.id)).map((i) => jobRow(i, n)),
     goal: goalView(project.description, project.status),
     plan: plan ? { ...plan, ref: refOf(newest) } : null,
+    rules: rulesView(project, options.crewFolder),
   }
+}
+
+/**
+ * A project's rules as its page shows them: the rules files in its folder with their size, which tool reads which by
+ * itself and which Botyard hands over (project-rules.mjs), and what the instruction check last found for the project.
+ */
+export function rulesView(project, folder = crewFolder()) {
+  const main = (project.workspaces || []).find((w) => w.isPrimary) || (project.workspaces || [])[0]
+  let found = []
+  let checkedAt = null
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(folder, 'instruction-check.json'), 'utf8'))
+    // A line names its project and its folder for the health page; on the project's own page what was found is enough.
+    const own = (line) => { const at = line.indexOf(`${project.name}: `); const said = at < 0 ? line.replace(/^project: /, '') : line.slice(at + project.name.length + 2); return said.charAt(0).toUpperCase() + said.slice(1) }
+    found = (saved.projects?.[project.id]?.found || []).slice(0, 12).map((line) => cut(own(String(line)), 320))
+    checkedAt = Number(saved.at) ? new Date(saved.at * 1000).toISOString() : null
+  } catch { /* never checked yet */ }
+  return { ...rulesOfProject(main?.cwd || ''), found, checkedAt }
 }
 
 /** A project's goal as its page shows it: the marked parts, how it stands against its ship date, and its care. */

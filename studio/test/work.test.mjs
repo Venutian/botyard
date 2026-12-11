@@ -9,10 +9,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  artifactList, editJob, jobIdOf, jobList, jobPage, projectPage, restoreDocument, routinePage,
+  artifactList, editJob, jobIdOf, jobList, jobPage, projectPage, restoreDocument, routinePage, rulesView,
   saveDocument, saveSkillFile, scheduleWords, setRoutineSchedule, skillFile, skillList,
 } from '../server/lib/work.mjs'
 import { attachmentFile, uploadAttachment, uploadChatPicture } from '../server/lib/engine.mjs'
+import { projectRules } from '../src/ui/studio-work.js'
 
 const LEAD = '11111111-1111-4111-8111-111111111111'
 const FRED = '22222222-2222-4222-8222-222222222222'
@@ -170,6 +171,28 @@ test("a project's page has its folders, its routines and spend, and a budget onl
   assert.deepEqual(page.routines.map((r) => [r.title, r.bot, r.when]), [['Nightly', 'Lead', 'Every day at 03:00']])
   assert.deepEqual(page.spend, { tokens: 15, runs: 2, cents: 0 })
   assert.equal(JSON.stringify(page).includes('secret-value'), false)
+})
+
+test("a project's page says which rules file its bots get, its size, and what the instruction check found for it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-rules-'))
+  fs.mkdirSync(path.join(dir, 'game'))
+  fs.writeFileSync(path.join(dir, 'game', 'CLAUDE.md'), 'Tabs, never spaces.\n')
+  fs.writeFileSync(path.join(dir, 'instruction-check.json'), JSON.stringify({ at: 1765400000, projects: { p1: { found: ['project: ~/game: Game: the goal has no DONE WHEN, so nothing says when it is finished'] } } }))
+  const view = rulesView({ id: 'p1', name: 'Game', workspaces: [{ cwd: path.join(dir, 'game'), isPrimary: true }] }, dir)
+  assert.deepEqual(view.files, [{ name: 'CLAUDE.md', bytes: 20 }])
+  assert.deepEqual(view.tools.find((t) => t.tool === 'Codex'), { tool: 'Codex', reads: [], handed: ['CLAUDE.md'] })
+  assert.deepEqual(view.found, ['The goal has no DONE WHEN, so nothing says when it is finished'])
+  assert.equal(view.checkedAt, new Date(1765400000 * 1000).toISOString())
+  const html = projectRules(view)
+  assert.match(html, /<code>CLAUDE\.md<\/code> <span class="dim">20 bytes<\/span>/)
+  assert.match(html, /<b>Codex<\/b> is given <code>CLAUDE\.md<\/code> by Botyard when a run starts/)
+  assert.match(html, /<b>Claude Code<\/b> reads <code>CLAUDE\.md<\/code> itself/)
+  assert.match(html, /The goal has no DONE WHEN/)
+  const none = rulesView({ id: 'p2', workspaces: [] }, dir)
+  assert.deepEqual([none.files, none.found], [[], []])
+  assert.match(projectRules(none), /No rules file in its folder/)
+  assert.deepEqual((await projectPage(PROJECT, engine())).rules.found, [], 'the page carries it')
+  fs.rmSync(dir, { recursive: true, force: true })
 })
 
 test("a routine's page says when it runs in words, with its runs and versions and no settings values", async () => {

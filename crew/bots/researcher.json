@@ -17,7 +17,9 @@
   "atOnce": 1,
   "freshChat": null,
   "folder": null,
-  "skills": "all",
+  "skills": [
+    "botyard"
+  ],
   "variables": [],
   "on": true,
   "look": {

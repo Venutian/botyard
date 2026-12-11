@@ -326,6 +326,9 @@ function byHand(r) {
   return a?.kind === 'start' && a.command ? `<small class="by-hand">${a.here === false ? 'On the computer Botyard runs on, run' : 'Or run it yourself:'} <code>${esc(a.command)}</code></small>` : ''
 }
 
+/** The lines a check found (the three worst), under a part's detail. */
+const foundLines = (p) => (p.health?.lines?.length ? `<ul class="found">${p.health.lines.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>` : '')
+
 function partRow(p, open) {
   const acts = p.bad ? '' : partActs(p, open)
   const a = p.r?.action
@@ -340,7 +343,7 @@ function partRow(p, open) {
   const line = p.detail && !(p.key && p.r?.state === 'missing') ? `<small>${esc(p.detail)}</small>` : ''
   const hint = !p.bad && p.fix && p.health && p.health.state !== 'ready' ? `<small class="fix">${esc(p.fix)}</small>` : ''
   return `<li class="part ${p.bad ? 'needs' : ''}" data-setup="${esc(p.r?.id || p.id)}"${p.health ? ` data-health="${esc(p.health.id)}"` : ''}>
-    <div class="what"><b>${esc(p.name)}</b>${why}${line}${hint}${p.bad ? '' : byHand(p.r)}</div>
+    <div class="what"><b>${esc(p.name)}</b>${why}${line}${foundLines(p)}${hint}${p.bad ? '' : byHand(p.r)}</div>
     ${p.words ? tag(p.tone, p.words) : '<span></span>'}
     <div class="do">${acts}</div>
     ${keyForm}
@@ -349,7 +352,7 @@ function partRow(p, open) {
 
 /** What needs a fix, with what to do and the button for it, as the first thing the page says. */
 function fixBanner(fixes) {
-  const items = fixes.map((p) => `<li data-fix="${esc(p.id)}"><div class="what"><b>${esc(p.name)}</b><span>${esc(p.detail)}</span>${p.fix ? `<small class="fix">${esc(p.fix)}</small>` : ''}${byHand(p.r)}</div><div class="do">${partActs(p, '')}</div></li>`).join('')
+  const items = fixes.map((p) => `<li data-fix="${esc(p.id)}"><div class="what"><b>${esc(p.name)}</b><span>${esc(p.detail)}</span>${foundLines(p)}${p.fix ? `<small class="fix">${esc(p.fix)}</small>` : ''}${byHand(p.r)}</div><div class="do">${partActs(p, '')}</div></li>`).join('')
   return `<div class="banner ${fixes.some((p) => p.group === 'itself' || p.r?.needed) ? 'bad' : 'yours'} fixes" role="status"><div><b>${fixes.length === 1 ? '1 thing needs a fix' : `${fixes.length} things need a fix`}</b><ul>${items}</ul></div></div>`
 }
 

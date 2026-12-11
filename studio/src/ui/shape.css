@@ -182,6 +182,11 @@
 .sheet-body .part .what span { color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
 .sheet-body :is(.part, .fixes) .what small { color: var(--dim); font-size: var(--t-caption); line-height: 1.45; overflow-wrap: anywhere; }
 .sheet-body :is(.part, .fixes) .what small.fix { color: var(--text); }
+/* What a check found, three lines at most: file names are long, so a line breaks anywhere and never widens the page. */
+.sheet-body ul.found.rules { display: block; margin: var(--s-1) 0 var(--s-2); padding: 0 0 0 1.2em; min-width: 0; list-style: disc; }
+.sheet-body ul.found.rules li { display: list-item; padding: 0; border: 0; font-size: var(--t-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.sheet-body :is(.part, .banner.fixes) .what ul.found { display: block; margin: var(--s-1) 0; padding: 0 0 0 var(--s-4); min-width: 0; list-style: disc; }
+.sheet-body :is(.part, .banner.fixes) .what ul.found li { display: list-item; padding: 0; border: 0; font-size: var(--t-caption); line-height: 1.45; overflow-wrap: anywhere; }
 .sheet-body :is(.part, .fixes) .what small.fix::before { content: 'To do: '; font-weight: 600; }
 .sheet-body .part .what code { font-size: var(--t-caption); user-select: all; }
 .sheet-body .part > span:empty { display: none; }

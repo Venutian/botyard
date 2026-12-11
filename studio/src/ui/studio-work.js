@@ -337,14 +337,30 @@ export function projectPlan(plan) {
     </div>`
 }
 
+/** A size in words. */
+const sizeOf = (bytes) => (bytes < 1000 ? `${bytes} bytes` : `${(bytes / 1000).toFixed(bytes < 10_000 ? 1 : 0)} kB`)
+const listed = (names) => names.map((n) => `<code>${esc(n)}</code>`).join(' and ')
+
+/** Which rules file a project's bots get, tool by tool, its size, and what the instruction check found for the project. */
+export function projectRules(rules) {
+  if (!rules) return ''
+  const files = rules.files.length
+    ? rules.files.map((f) => `<p class="fact"><code>${esc(f.name)}</code> <span class="dim">${sizeOf(f.bytes)}</span></p>`).join('')
+      + `<ul class="found rules">${rules.tools.map((t) => `<li><b>${esc(t.tool)}</b> ${[t.reads.length ? `reads ${listed(t.reads)} itself` : '', t.handed.length ? `is given ${listed(t.handed)} by Botyard when a run starts` : ''].filter(Boolean).join(' and ') || 'gets none'}</li>`).join('')}</ul>`
+    : '<p class="none">No rules file in its folder (CLAUDE.md, AGENTS.md or GEMINI.md): its bots work from their own rules and the brief.</p>'
+  const found = rules.found.length ? `<p class="fact warn">The instruction check found:</p><ul class="found rules">${rules.found.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>` : ''
+  return `<h3>Rules its bots get</h3>${files}${found}`
+}
+
 export function projectExtras(p) {
   if (!p) return '<p class="none">Reading…</p>'
   const budget = p.budget ? `<p class="trouble ${p.budget.share >= 90 ? 'bad' : p.budget.share >= 75 ? 'warn' : 'info'}"><i></i>Budget: ${Math.round(p.budget.share)}% used of ${esc(String(p.budget.amount))} a ${esc(p.budget.window || 'month')}</p>` : ''
   return `${budget}
-    <details class="details-fold"><summary>Details: what it used, its folders</summary>
+    <details class="details-fold"><summary>Details: what it used, its folders, its rules${p.rules?.found.length ? ` <span class="state warn">${p.rules.found.length} to fix</span>` : ''}</summary>
     <h3>Used in 7 days</h3><p class="fact">${tokens(p.spend.tokens)} tokens in ${p.spend.runs} run${p.spend.runs === 1 ? '' : 's'}${p.spend.cents ? `, $${(p.spend.cents / 100).toFixed(2)}` : ''}</p>
     ${p.routines.length ? `<h3>Routines</h3>${p.routines.map((r) => `<button class="line" data-routine="${esc(r.id)}"><span class="title">${esc(r.title)}</span><span class="note">${esc(r.paused ? 'Paused' : r.when)}${r.bot ? `, ${esc(r.bot)}` : ''}</span></button>`).join('')}` : ''}
     <h3>Folders</h3>${p.folders.map((f) => `<p class="fact"><code>${esc(f.folder)}</code>${f.primary && p.folders.length > 1 ? ' <span class="dim">main</span>' : ''}${f.repo ? ` <a href="${esc(f.repo)}" target="_blank" rel="noopener noreferrer">repository</a>` : ''}</p>`).join('') || '<p class="none">No folder on record.</p>'}
+    ${projectRules(p.rules)}
     </details>
     ${p.done.length ? `<h3>Finished lately</h3>${p.done.map((j) => `<button class="line done" data-line="${esc(j.id)}"><span class="ref">${esc(j.ref)}</span><span class="title">${esc(j.title)}</span><span></span><span class="note">${esc(j.bot)}, ${esc(at(j.at))}</span></button>`).join('')}` : ''}
     <div class="acts"><button class="btn" data-act="project-jobs" data-id="${esc(p.id)}">Every job of ${esc(p.name)}</button></div>`
