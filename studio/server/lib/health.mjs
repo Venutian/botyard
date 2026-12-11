@@ -35,6 +35,7 @@ import { codexHeld, codexProbeFile, guardedPlaces, keysStanding, memoryOf } from
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
 import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
+import { landingNumbers, spanWords } from '../engine/landing-time.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -768,8 +769,54 @@ export const instructionsProbe = ({ file = () => path.join(crewDir(), 'instructi
   },
 })
 
+/** The landing numbers from the store, read-only (engine/landing-time.mjs `landingNumbers`), or null when it cannot be read. */
+export async function landingSeen(file, now = Date.now()) {
+  if (!fs.existsSync(file)) return null
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return landingNumbers((sql, ...args) => db.prepare(sql).all(...args), { now, days: 7 })
+  } catch { return null } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * First run to main (docs/landing.md): how long a request took from its builder's first run until its work was in
+ * main, the median and the worst of seven days, and what stands between finished work and main now. It asks for a
+ * fix when a landing has waited over an hour on the project's folder, when main fails its own tests under the work
+ * that lands, or when work is done and has not been in main for a day. Finished means in main.
+ */
+export const landingProbe = ({ seen = () => landingSeen(storeFile(dataDir())) } = {}) => ({
+  id: 'landing', title: 'First run to main', ms: 5000,
+  run: async () => {
+    const title = 'First run to main'
+    const n = await seen()
+    if (!n) return row('landing', title, 'not_checked', 'The store could not be read, so nothing is known.', 'Check the Store row above.')
+    const many = (count, one, more = `${one}s`) => `${count} ${count === 1 ? one : more}`
+    const tries = n.tries.landed + n.tries.waited + n.tries.sentBack
+    const took = n.reached
+      ? `In seven days ${many(n.reached, 'request')} reached main: from first run to main, median ${spanWords(n.medianMinutes)}, worst ${spanWords(n.worst.minutes)}${n.worst.job ? ` (${n.worst.job})` : ''}.`
+      : 'No request on a track reached main in seven days.'
+    const landings = tries ? ` The landing step was tried ${many(tries, 'time')}: ${n.tries.landed} merged, ${n.tries.sentBack} went back to the builder, ${n.tries.waited} waited for a reason not in the work.` : ''
+    const held = n.waiting.filter((w) => w.minutes >= 60)
+    const late = n.notInMain.count && n.notInMain.oldestMinutes >= 1440
+    const waits = n.waiting.length ? ` ${many(n.waiting.length, 'landing waits', 'landings wait')} now: ${n.waiting.slice(0, 4).map((w) => `${w.job || w.title}${w.project ? ` (${w.project})` : ''}, ${spanWords(w.minutes)}, ${w.why === 'main' ? 'main fails its own check' : `the project's folder is in the way${w.files.length ? `: ${w.files.slice(0, 3).join(', ')}` : ''}`}`).join('; ')}.` : ''
+    const red = n.redMain.length ? ` Main fails its own tests in ${n.redMain.map((r) => r.project || 'a project').join(', ')}: work that adds no failure still lands there.` : ''
+    const open = n.notInMain.count ? ` ${many(n.notInMain.count, 'request is', 'requests are')} done and not in main, the oldest for ${spanWords(n.notInMain.oldestMinutes)}.` : ''
+    const words = `${took}${landings}${waits}${red}${open}`
+    if (!held.length && !n.redMain.length && !late) return row('landing', title, 'ready', words)
+    const fix = [
+      held.some((w) => w.why !== 'main') ? `Commit or discard the changes named above in the project's folder (git status there shows them); the landing goes on by itself at its next try.` : '',
+      n.redMain.length || held.some((w) => w.why === 'main') ? `Fix main's own tests: ${n.redMain.map((r) => r.summary.split('Not pushed. ')[1] || r.summary).join(' ').slice(0, 500) || 'the waiting landing names them'}` : '',
+      late ? 'Open Work, "Done, not in main": each one says which commit is missing from main.' : '',
+    ].filter(Boolean).join(' ')
+    return row('landing', title, 'needs_setup', words, fix)
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
