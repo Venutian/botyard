@@ -3,6 +3,9 @@
  * in that text, where the lead reads it) and one or more repositories on this computer; a job's own
  * worktree is cut from the first ("primary") one. A project is never deleted, because its jobs name
  * it: it is archived, and can be brought back.
+ *
+ * Every change here is the owner's, a crew script's, or a bot's that may shape projects
+ * (project-shape.mjs says who that is, and which folders no bot may put on a project).
  */
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -11,6 +14,7 @@ import { NO_PROJECT_CODE, PROJECT_CODE } from './codes.mjs'
 import { Refused, note } from './write.mjs'
 import { creatorOf, keepCare } from './guard.mjs'
 import { nameProblem } from './project-names.mjs'
+import { notYardFolder, shaperOnly } from './project-shape.mjs'
 
 const iso = (now) => new Date(now).toISOString()
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -73,8 +77,8 @@ function save(store, project, now) {
   return next
 }
 
-/** A folder's fields from a request, checked. `cwd` must be a folder that is there. */
-function folderFields(body, before = null) {
+/** A folder's fields from a request, checked. `cwd` must be a folder that is there, and for a bot never one of Botyard's own. */
+function folderFields(body, before = null, ctx = {}) {
   const out = {}
   if (body.cwd !== undefined || !before) {
     const cwd = typeof body.cwd === 'string' ? body.cwd.trim() : ''
@@ -83,6 +87,7 @@ function folderFields(body, before = null) {
     try { stat = fs.statSync(cwd) } catch { /* not there */ }
     if (!stat?.isDirectory()) throw new Refused(400, 'That folder is not on this computer')
     out.cwd = path.resolve(cwd)
+    notYardFolder(ctx.actor, out.cwd, ctx)
   }
   if (body.name !== undefined) out.name = text(body.name, 120).trim() || path.basename(out.cwd || before?.cwd || 'folder')
   else if (!before) out.name = path.basename(out.cwd)
@@ -91,8 +96,8 @@ function folderFields(body, before = null) {
   return out
 }
 
-function addFolder(store, project, body, now) {
-  const fields = folderFields(body)
+function addFolder(store, project, body, now, ctx) {
+  const fields = folderFields(body, null, ctx)
   const folders = foldersOf(store, project.id)
   if (folders.some((f) => f.cwd === fields.cwd)) throw new Refused(409, 'This project already has that folder')
   const first = !folders.length || body.isPrimary === true
@@ -106,7 +111,8 @@ function addFolder(store, project, body, now) {
 }
 
 /** POST /companies/:id/projects. `workspace: { cwd }` attaches its repository in the same call. */
-export function createProject(store, companyId, body = {}, { now = Date.now(), actor } = {}) {
+export function createProject(store, companyId, body = {}, { now = Date.now(), actor, dataDir = '', keysDir = '' } = {}) {
+  shaperOnly(store, actor)
   const company = store.object('SELECT raw FROM company WHERE id = ?', companyId)
   if (!company) throw new Refused(404, 'Company not found')
   const name = text(body.name, 200).trim()
@@ -123,7 +129,7 @@ export function createProject(store, companyId, body = {}, { now = Date.now(), a
       careBy: creatorOf({ agent: actor?.agent, user: actor?.user }) || null,
     }
     store.put('projects', project, { position: store.row('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM projects').n })
-    if (body.workspace) addFolder(store, project, body.workspace, now)
+    if (body.workspace) addFolder(store, project, body.workspace, now, { actor, dataDir, keysDir })
     note(store, 'project.created', { type: 'project', id: project.id }, actor, {}, now)
     return save(store, project, now)
   })
@@ -131,6 +137,7 @@ export function createProject(store, companyId, body = {}, { now = Date.now(), a
 
 /** PATCH /projects/:id: its name, its text, its state, its colour; `archived` puts it away or brings it back. */
 export function patchProject(store, id, body = {}, { now = Date.now(), actor } = {}) {
+  shaperOnly(store, actor)
   const project = projectOf(store, id)
   if (!project) throw new Refused(404, 'Project not found')
   const next = { ...project }
@@ -172,11 +179,12 @@ function folderOr404(store, projectId, folderId) {
 }
 
 /** POST /projects/:id/workspaces: attach a repository folder. The first one is the primary. */
-export function addWorkspace(store, projectId, body = {}, { now = Date.now(), actor } = {}) {
+export function addWorkspace(store, projectId, body = {}, { now = Date.now(), actor, dataDir = '', keysDir = '' } = {}) {
+  shaperOnly(store, actor)
   const project = projectOf(store, projectId)
   if (!project) throw new Refused(404, 'Project not found')
   return store.tx(() => {
-    const folder = addFolder(store, project, body, now)
+    const folder = addFolder(store, project, body, now, { actor, dataDir, keysDir })
     save(store, project, now)
     note(store, 'project.workspace_added', { type: 'project', id: projectId }, actor, { workspaceId: folder.id }, now)
     return folder
@@ -184,11 +192,12 @@ export function addWorkspace(store, projectId, body = {}, { now = Date.now(), ac
 }
 
 /** PATCH /projects/:id/workspaces/:wid: where it is, what it is called, which one is the primary. */
-export function patchWorkspace(store, projectId, folderId, body = {}, { now = Date.now(), actor } = {}) {
+export function patchWorkspace(store, projectId, folderId, body = {}, { now = Date.now(), actor, dataDir = '', keysDir = '' } = {}) {
+  shaperOnly(store, actor)
   const project = projectOf(store, projectId)
   if (!project) throw new Refused(404, 'Project not found')
   const before = folderOr404(store, projectId, folderId)
-  const fields = folderFields(body, before)
+  const fields = folderFields(body, before, { actor, dataDir, keysDir })
   if (fields.cwd && foldersOf(store, projectId).some((f) => f.id !== folderId && f.cwd === fields.cwd)) throw new Refused(409, 'This project already has that folder')
   if (body.isPrimary === false && before.isPrimary) throw new Refused(400, 'Make another folder the primary one instead')
   return store.tx(() => {
@@ -203,6 +212,7 @@ export function patchWorkspace(store, projectId, folderId, body = {}, { now = Da
 
 /** DELETE /projects/:id/workspaces/:wid: the project forgets the folder. The folder itself is not touched. */
 export function removeWorkspace(store, projectId, folderId, { now = Date.now(), actor } = {}) {
+  shaperOnly(store, actor)
   const project = projectOf(store, projectId)
   if (!project) throw new Refused(404, 'Project not found')
   const before = folderOr404(store, projectId, folderId)

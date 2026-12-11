@@ -27,6 +27,26 @@ primary, is where a job is cut from unless the job names another:
 works where its parent does. Moving a job to another project, or to another of its folders, cuts a fresh
 worktree; a move that lands on the same folder (two projects merged into one) keeps the job's worktree.
 
+## Who may shape projects
+
+You can, on the map, the phone and through the API, and so can the crew's scripts. A bot can only when
+its settings say **May shape projects** (Crew, the bot, Projects). The bot made to lead the crew starts
+with it; every other bot starts without and is told who to ask:
+
+    Builder may not make or change projects or their folders. Ask Lead, who may, in a comment on your
+    job, or ask the owner on a card, saying what should change and why. The owner can allow it in your
+    settings, under "May shape projects"
+
+This covers making a project, changing or archiving it, and adding, changing or removing a folder
+(`POST /api/companies/:id/projects`, `PATCH` and `DELETE /api/projects/:id`, and the same three on
+`/api/projects/:id/workspaces`). A yard from before the setting keeps working: on the first start
+after the update the lead and each bot that had already changed projects keep it, and Status says
+who for a week.
+
+No bot may give a project Botyard's own data folder, its keys folder, a folder inside either or a
+folder that holds either. The `projects` folder inside the data folder is the exception: that is
+where Botyard puts a project it copied from GitHub.
+
 ## Finding projects
 
 `crew/find-projects.py` keeps the list whole by itself:

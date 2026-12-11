@@ -132,6 +132,10 @@ export function botForm(s, choices, { adding = false, ready = null } = {}) {
       <div class="may-rows" role="group" aria-label="What it may not do">${mayNot}<label class="may-row"><input type="radio" name="mayNot" value="push" ${top === 'push' ? 'checked' : ''}><span><b>Nothing more</b><small>It may change files and commit its work.</small></span></label></div>
       ${s.ai && !s.mayNotKept && !adding ? '<p class="hint">Kept on every AI: git refuses its push, and its commit where it may not commit. On this AI a bot that may not change files can still write in the job\'s own folder, but nothing it writes reaches the branch.</p>' : ''}
     </section>
+    ${adding ? '' : `<section class="form-sec"><h3>Projects</h3>
+      <div class="may-rows"><label class="may-row"><input type="checkbox" name="shapesProjects" ${s.shapesProjects ? 'checked' : ''}>
+        <span><b>May shape projects</b><small>It may make, change and archive projects, and add, move or remove the folders they are worked in. A folder on a project is a folder the crew can be given work in, so this is for the bot that leads. A bot without it asks its lead or you.</small></span></label></div>
+    </section>`}
     ${adding ? '' : skillsPart(s.skills)}
     <div class="save-bar"><span class="changed chip warn" data-part="changed" hidden>Changed, not saved</span>
       ${adding ? '' : '<button class="btn" type="button" data-act="bot-edit-undo">Put it back as it was</button>'}
@@ -166,6 +170,7 @@ export function readBotForm(form) {
   }
   if (form.elements.effort) out.effort = v('effort')
   if (form.elements.turns) out.turns = v('turns') === '' ? null : Number(v('turns'))
+  if (form.elements.shapesProjects) out.shapesProjects = form.elements.shapesProjects.checked
   const mode = form.querySelector('input[name="skillsMode"]:checked')?.value
   if (mode) out.skills = mode === 'list' ? [...form.querySelectorAll('input[name="skill"]:checked')].map((i) => i.value) : mode
   return out
@@ -177,6 +182,7 @@ export function changedFields(now, was) {
   const before = {
     name: was.name, title: was.title, does: was.does, role: was.role, reportsTo: was.reportsTo || '', ai: was.ai, model: was.model,
     minutes: was.minutes, atOnce: was.atOnce, mayNot: [(was.mayNot || ['push']).at(-1)], effort: was.effort || '', turns: was.turns ?? null,
+    shapesProjects: was.shapesProjects === true,
     skills: was.skills ? (was.skills.mode === 'list' ? was.skills.all.filter((k) => k.on).map((k) => k.name) : was.skills.mode) : undefined,
   }
   const out = {}

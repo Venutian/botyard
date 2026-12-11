@@ -39,6 +39,33 @@ and for anything that changes something, whose `Origin` does too (`server/lib/pa
 Why: a website you happen to visit can make your browser send requests to your own computer. The
 two headers are what tell the page Botyard served from every other page.
 
+## Off this computer, the map asks for a sign-in
+
+The map listens on loopback unless it is started with `BOTYARD_HOST`. When it listens on more, every
+request that did not come over loopback, read or write, needs a session got with a pass phrase
+(`server/lib/map-signin.mjs`): made and shown once at that start, kept as a salted hash in
+`config/map-signin.json`, ten wrong tries and an address waits five minutes. A request from this
+computer is as it always was. A session lets a device see the yard; it does not make it this
+computer, so orders, setup and the engine stay refused. The connector gateway is the one path with
+no session, because a bot's tool calls it with its run's pass.
+
+Why: the two headers that tell Botyard's page from another page say nothing about who is holding
+the device. On loopback the answer is "whoever is at this computer"; on a network it is anybody, and
+the map shows every job, log and note in the yard.
+
+## Shaping projects is a permission on the bot
+
+Making, changing and archiving a project and adding, moving and removing its folders is allowed to
+the owner, the crew's scripts, and a bot whose settings say **May shape projects**
+(`server/engine/project-shape.mjs`, asked once at the top of each of those paths). The bot made to
+lead starts with it; no other does. A yard from before the setting is brought over once: the lead
+and each bot that had used those paths keep it, and Status says who. For every bot, a project's
+folder is never Botyard's data folder or keys folder, inside either, or around either.
+
+Why: a folder on a project is a folder the crew can be given work in. A bot that can add one can
+point a run at any folder its owner can read, the keys included, and the bot's own limits are set
+per run, inside the folder it was given.
+
 ## No secret is read, shown or stored; sign-ins are the tool's own
 
 Setup asks each tool for its own sign-in state and opens the tool's own sign-in in a terminal

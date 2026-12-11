@@ -41,6 +41,36 @@ Then open **http://127.0.0.1:5274**. The first start builds the map, which takes
 To keep it running after you close the terminal, see "Start in five minutes" in the
 [README](../README.md#start-in-five-minutes).
 
+### Opening the map from another device (optional)
+
+Botyard answers this computer only. To look at the map from a laptop or tablet on the same network,
+start it from the source with an address the network can reach:
+
+```bash
+BOTYARD_HOST=0.0.0.0 npm start
+```
+
+The first time, the terminal shows a pass phrase, once:
+
+```
+The map also answers other devices on the network (BOTYARD_HOST=0.0.0.0). They sign in with a pass phrase; this computer needs none.
+The pass phrase, shown this once:  k7mwp-3xhqd-n9fjt-b2rvc
+```
+
+On the other device open `http://<this computer's address>:5274` (for example
+`http://192.168.1.20:5274`), type the pass phrase, and the map opens. The device stays signed in for
+30 days. It sees the yard and its work; jobs, answers and settings are still changed on this computer
+or from the phone app.
+
+- Lost the pass phrase, or want your own? In the `studio` folder run `npm run map-pass` for a new
+  one, or `npm run map-pass -- --set` to type your own (12 characters or more). Either signs every
+  device out. Settings, under **Other devices on your network**, has the same button.
+- Ten wrong tries and that device waits five minutes.
+- When Botyard runs as a service, the pass phrase is in its log the one time it is made. Make a new
+  one with `npm run map-pass` if others can read that log.
+- This is for a network you trust. It is plain HTTP: away from home, use the phone app (see
+  "Away from home" in the README).
+
 ## 2. Install one AI tool
 
 Bots run on AI tools you install yourself. Botyard never sees a password: each tool signs in on its own.
@@ -116,6 +146,8 @@ skipped and done later from **Setup**.
 | A bot says "No free model answers now" | The free allowance is used up for today. Add a free key on **Setup** (see "More free models" above), sign in to Claude, Codex or Gemini, or wait until tomorrow. |
 | A bot does not answer after five minutes | In **Setup**, check its AI says Ready. In **Crew**, check the bot is on, then open its last run: the log says what its AI said, and a sign-in or limit error shows there. |
 | A job is not taken | The lead takes new jobs. Check the lead is on and its AI is ready. A job waiting on you is in **Needs you**. |
+| Another device gets "Sign in to Botyard" | That is the sign-in for the map on your network: type the pass phrase from the first start, or make a new one with `npm run map-pass` in the `studio` folder. See "Opening the map from another device" above. |
+| A bot says it "may not make or change projects or their folders" | Only a bot with **May shape projects** in its settings can. The lead has it; let the lead do it, do it yourself in **Projects**, or tick it for that bot in **Crew**. |
 | The phone cannot connect | The phone must be on the same Wi-Fi as the computer. Allow incoming connections on port 5288 in the computer's firewall (Windows asks the first time). Away from home, see "Away from home" in the README. |
 | The helpers do not run | They need Python 3 (`python3`, or `python` on Windows). The map and the bots work without it. |
 | The app says Botyard did not start | Press **Log** in its top bar for what Botyard wrote. |

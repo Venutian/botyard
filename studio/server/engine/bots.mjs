@@ -14,6 +14,7 @@ import { ownerOrScript } from './caller.mjs'
 import { HIDDEN, botSecretsFile, instructionsDir, isHidden, keysDir } from './names.mjs'
 import { cancelRun } from './runner.mjs'
 import { Refused, note } from './write.mjs'
+import { startsShaping } from './project-shape.mjs'
 
 const iso = (now) => new Date(now).toISOString()
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -23,7 +24,7 @@ const agentOf = (store, id) => store.object('SELECT raw FROM agents WHERE id = ?
 export const ROLES = new Set(['ceo', 'engineer', 'qa', 'researcher', 'general', 'designer', 'pm'])
 export const MAX_INSTRUCTIONS = 400_000
 /** What a settings revision remembers of a bot. */
-const SETTINGS = ['name', 'role', 'title', 'reportsTo', 'capabilities', 'adapterType', 'adapterConfig', 'runtimeConfig']
+const SETTINGS = ['name', 'role', 'title', 'reportsTo', 'capabilities', 'adapterType', 'adapterConfig', 'runtimeConfig', 'permissions']
 const settingsOf = (agent) => Object.fromEntries(SETTINGS.map((key) => [key, agent[key] ?? null]))
 
 // The owner, or a crew script seeding from the crew's files (setup-bots); never a bot. See caller.mjs.
@@ -165,7 +166,12 @@ export function putAgent(store, companyId, id, body = {}, { now = Date.now(), ac
   if (body.role !== undefined && !ROLES.has(body.role)) throw new Refused(400, `A bot's role is one of ${[...ROLES].join(', ')}`)
   if (body.adapterConfig !== undefined && (body.adapterConfig === null || typeof body.adapterConfig !== 'object' || Array.isArray(body.adapterConfig))) throw new Refused(400, 'adapterConfig is a set of settings')
   if (body.instructions !== undefined && (typeof body.instructions !== 'string' || !body.instructions.trim())) throw new Refused(400, 'The instructions are empty')
+  if (body.permissions !== undefined && (body.permissions === null || typeof body.permissions !== 'object' || Array.isArray(body.permissions))) throw new Refused(400, 'permissions is a set of switches')
+  if (body.permissions?.shapeProjects !== undefined && typeof body.permissions.shapeProjects !== 'boolean') throw new Refused(400, 'shapeProjects is true or false')
   const botId = before?.id || randomUUID()
+  const role = body.role || before?.role || 'general'
+  // What the bot may do beyond its own jobs. Only the switches sent are touched; a new bot that leads the crew may shape projects.
+  const permissions = { ...(before ? before.permissions || {} : { shapeProjects: startsShaping(role) }), ...(body.permissions || {}) }
   const reportsTo = body.reportsTo !== undefined ? bossOr400(store, botId, body.reportsTo) : before?.reportsTo || null
   let adapterConfig = body.adapterConfig === undefined ? before?.adapterConfig || {}
     : body.replaceAdapterConfig || !before ? { ...body.adapterConfig } : { ...(before.adapterConfig || {}), ...body.adapterConfig }
@@ -173,7 +179,7 @@ export function putAgent(store, companyId, id, body = {}, { now = Date.now(), ac
   else if (body.adapterConfig !== undefined && body.replaceAdapterConfig) forgetSecrets(dataDir, botId)
   const next = {
     ...(before || { id: botId, companyId: company.id, status: 'idle', icon: null, appearance: null, pauseReason: null, pausedAt: null, lastHeartbeatAt: null, avatarUrl: null, createdAt: iso(now), permissions: {}, metadata: null, spentMonthlyCents: 0, budgetMonthlyCents: 0 }),
-    name, role: body.role || before?.role || 'general', title: body.title !== undefined ? text(body.title, 200) : before?.title || '',
+    name, role, permissions, title: body.title !== undefined ? text(body.title, 200) : before?.title || '',
     capabilities: body.capabilities !== undefined ? text(body.capabilities, 4000) || null : before?.capabilities || null,
     adapterType: body.adapterType || before?.adapterType || 'process', adapterConfig,
     runtimeConfig: body.runtimeConfig !== undefined ? body.runtimeConfig || {} : before?.runtimeConfig || {},

@@ -445,7 +445,7 @@ const skillList = [
 ];
 type SampleBot = Record<string, unknown> & { id: string; name: string; variables: { name: string; secret: boolean; set: boolean }[] };
 const teaBot = (id: string, name: string, title: string, does: string, role: string, ai: string, model: string, mayNot: string[], more: object = {}): SampleBot => ({
-  id, name, title, does, role, reportsTo: id === 'lead' ? '' : 'lead', paused: false, ai, model, effort: '', minutes: 60, turns: null, atOnce: 1, mayNot, mayNotKept: ai === 'claude',
+  id, name, title, does, role, reportsTo: id === 'lead' ? '' : 'lead', paused: false, ai, model, effort: '', minutes: 60, turns: null, atOnce: 1, mayNot, mayNotKept: ai === 'claude', shapesProjects: id === 'lead',
   skills: { mode: 'set', all: skillList }, variables: [], openJobs: 0, reports: [],
   connectors: [{ id: 'cloudflare', name: 'Cloudflare', level: id === 'builder' ? 'read' : 'off' }], look: looks[id]?.look, ...more,
 });

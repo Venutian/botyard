@@ -20,6 +20,7 @@ import { BrainMap } from './brain-map.js'
 import { claudeChip } from './usage.js'
 import { isDecision, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
+import { mapPassHtml } from './map-pass-view.js'
 import { alwaysHtml, rulesHtml, scopeFrom, tryHtml } from './card-rules-view.js'
 import { botFace, botStyle, learnColours } from './crew-colours.js'
 import { markdown } from './markdown.js'
@@ -803,6 +804,7 @@ export class Studio {
       if (el.dataset.act === 'job') return this._jobAct(el.dataset.do)
       if (el.dataset.verb) return this._answerJobCard(el.closest('[data-card]').dataset.card, el.dataset.verb)
       if (el.dataset.act === 'device') return this._revoke(el.dataset.id, el.dataset.name)
+      if (el.dataset.act === 'map-pass-new') return this._newMapPass()
       if (el.dataset.act === 'invite-add') return this._invite()
       if (el.dataset.act === 'invite-revoke') return this._takeBackInvite(el.dataset.id)
       if (el.dataset.act === 'goal-edit') return this._goalEdit(true)
@@ -2470,6 +2472,8 @@ setView(view) {
     <p class="hint">Each one has its own key to the studio. Removing one locks it out at once.</p>
     <div data-part="settings-devices"><p class="none">Reading…</p></div>
     <div class="acts"><button class="btn" type="button" data-act="first-open" data-step="phone">Pair a phone</button></div>
+    <h3>Other devices on your network</h3>
+    <div data-part="settings-map-pass"><p class="none">Reading…</p></div>
     <h3>Pushes to the phone</h3>
     <div data-part="settings-ntfy"><p class="none">Reading…</p></div>
     <h3>Company</h3>
@@ -2477,8 +2481,36 @@ setView(view) {
     this._shelved = new Set(g.shelved || [])
     this._putSettingsCrew()
     this._loadDevices()
+    this._loadMapPass()
     this._loadNtfy()
     this._loadCompany()
+  }
+
+  /**
+   * The sign-in other devices pass to open the map (server/lib/map-signin.mjs). On this computer: whether the map
+   * is open to the network, how many devices are signed in, and a new pass phrase, shown once. On a device that
+   * signed in: that it is, and the way out.
+   */
+  async _loadMapPass(made = '') {
+    const el = () => this.deck.querySelector('[data-part="settings-map-pass"]')
+    try {
+      const m = await call('/api/studio/map-pass')
+      if (!el()) return
+      el().innerHTML = mapPassHtml(m, made)
+    } catch (err) {
+      if (el()) el().innerHTML = `<p class="none">${esc(err.message)}</p>`
+    }
+  }
+
+  _newMapPass() {
+    this._confirmAsk('<b>Make a new pass phrase?</b> Every other device that is signed in to the map is signed out, and signs in again with the new one.', 'Make a new one', async () => {
+      try {
+        const out = await call('/api/studio/map-pass', { action: 'new' })
+        this._loadMapPass(out.phrase)
+      } catch (err) {
+        this.actions.toast(err.message || 'That did not work', 'err')
+      }
+    })
   }
 
   /**
