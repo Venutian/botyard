@@ -56,6 +56,7 @@ export class Stage {
     const old = this.renderer
     const canvas = document.createElement('canvas')
     canvas.className = 'yard-canvas'
+    canvas.setAttribute('role', 'region')
     canvas.setAttribute('aria-label', 'The yard: a bay for each project and the crew at work')
     canvas.tabIndex = 0
     if (this.air) canvas.style.background = this.air
