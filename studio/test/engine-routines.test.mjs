@@ -73,7 +73,7 @@ test('a routine is made, given a timetable, rescheduled, paused, switched back o
 
   assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'schedule', cronExpression: 'every morning' })).status, 400)
   assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'schedule', cronExpression: '0 8 * * *', timezone: 'Mars/Olympus' })).status, 400)
-  assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'webhook' })).status, 400)
+  assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'carrier-pigeon' })).status, 400, 'a way to start that is not built')
   const trigger = await ok('POST', `/api/routines/${routine.id}/triggers`, { kind: 'schedule', cronExpression: '0 8 * * *', timezone: 'Europe/Berlin' })
   assert.equal(trigger.enabled, true)
   assert.ok(Date.parse(trigger.nextRunAt) > Date.now())

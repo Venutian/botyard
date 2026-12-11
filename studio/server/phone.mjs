@@ -10,8 +10,10 @@
  * page reaching it from a browser on the same network, whatever token that page might guess.
  *
  * A phone gets in with its own key, sent as a bearer token, or, on a way that is not HTTPS, with a
- * request signed with that key (lib/signed.mjs), so the key itself does not cross the network. The
- * one path that needs neither is `POST /v1/pair`, where a pairing code is the proof (lib/pair-codes.mjs).
+ * request signed with that key (lib/signed.mjs), so the key itself does not cross the network. Two
+ * paths need neither: `POST /v1/pair`, where a pairing code is the proof (lib/pair-codes.mjs), and
+ * `POST /v1/hooks/<token>`, where an outside service sends an event to a routine's webhook and the
+ * token in the address is the proof (lib/webhooks.mjs). Both sit behind the same lockout as wrong keys.
  */
 import { markCards, readCards, withCardState } from './lib/cards.mjs'
 import http from 'node:http'
@@ -52,7 +54,7 @@ import {
   MAX_ATTACH_BYTES, PROOF_TYPES, uploadChatPicture,
 } from './lib/engine.mjs'
 import { PREVIEW_PORT, listPreviews, previewRoot, startPreviews } from './lib/previews.mjs'
-import { artifactList, documentRevisions, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
+import { artifactList, documentRevisions, editJob, jobList, jobPage, projectPage, restoreDocument, routinePage, saveGoal, setRoutineSchedule } from './lib/work.mjs'
 import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { liveSessions as readLiveSessions } from './lib/sessions.mjs'
 import { OWN_PATH, ownPages, ownPagesRequest } from './lib/own-pages.mjs'
@@ -73,6 +75,8 @@ import { screenView } from './lib/screen.mjs'
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
 import { FEATURES, appTooOld, serviceVersion } from './lib/app-versions.mjs'
+import { addWebhook, removeWebhook, setWebhook, takeEvent } from './lib/webhooks.mjs'
+import { watch } from './lib/load.mjs'
 
 const MIN_TOKEN = 32
 const MAX_BODY = 16 * 1024
@@ -147,7 +151,8 @@ const playLink = (cloud) => (cloud ? (key) => `https://${cloud.play}/open/${key}
 /** The Status page as the phone draws it: the same sections as the map's (lib/status-crew.mjs). */
 async function statusForPhone({ force = false } = {}) {
   const [view, blocks] = await Promise.all([statusView({ force }), crewStatus()])
-  return statusPhone(view, blocks)
+  // With the runs waiting to start and what bots were refused, as on the map (lib/line.mjs).
+  return statusPhone(view, await (await import('./lib/line.mjs')).withYardBlocks(blocks))
 }
 
 /** A file's own bytes, as the app sends a picture: no JSON around it. */
@@ -207,6 +212,13 @@ const phoneBot = ({ instructions, revisions, ...page }) => ({
 const phoneJobMore = (page) => ({
   // What was done and where it stands, for the top of the phone's job screen (lib/job-summary.mjs).
   summary: page.summary,
+  // Its priority, and its place in the line of waiting runs in the engine's words (lib/line.mjs): null when it runs or is closed.
+  priority: page.priority || 'medium',
+  start: page.start ? {
+    state: page.start.state, head: page.start.head, why: page.start.why, rankNote: page.start.rankNote || '', bot: page.start.bot || '',
+    busy: (page.start.busy || []).map(({ jobId, ref, title }) => ({ jobId, ref, title })),
+    ahead: (page.start.ahead || []).map(({ jobId, ref, title, why }) => ({ jobId, ref, title, why })), moreAhead: page.start.moreAhead || 0,
+  } : null,
   parent: page.parent, children: page.children, blockedBy: page.blockedBy, blocks: page.blocks,
   documents: page.documents.map(({ key, title, body, trimmed, revision, by, at }) => {
     const cut = clip(body, PHONE_DOC_CHARS)
@@ -247,7 +259,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
   const options = engine.fetcher ? { fetcher: engine.fetcher } : undefined
 
   // The office-wide thread scan walks every transcript on this PC, and here that is hundreds of
-  // files: over 18 seconds on 10 November. The phone's first screen only needs the dozen sessions
+  // files: many seconds. The phone's first screen only needs the dozen sessions
   // that are running, so the door keeps the last answer and refreshes it behind the request. No
   // /v1/ answer ever waits for the scan.
   const scans = { at: 0, list: null, running: null }
@@ -443,6 +455,14 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       return res.end(html)
     }
     if (req.headers.origin) return send(res, 403, { error: 'The phone door does not answer web pages' })
+    // An event from outside for a routine's webhook (lib/webhooks.mjs). The token in the address is the proof, so no
+    // key is asked for, and the sender is no Botyard app, so it is never told to update one. Wrong tokens and wrong
+    // signatures count against the sender like wrong keys, and a sender that is locked out is not listened to.
+    const hookAt = /^\/v1\/hooks(?:\/([^?]*))?(?:\?|$)/.exec(req.url || '')
+    if (hookAt) {
+      if (lockedOut(ip)) return send(res, 429, { error: 'Too many wrong tries. Try again later' })
+      return takeEvent(req, res, hookAt[1] || '', { failed: () => failed(ip), options })
+    }
     // An app older than the door can serve is told so before anything else, so it can say "update".
     const old = appTooOld(req.headers['x-botyard-app'])
     if (old) return send(res, 426, old)
@@ -496,6 +516,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
     const proof = /^\/v1\/proof\/([^/]+)$/.exec(pathname)
     const face = /^\/v1\/faces\/([\w.-]+)$/.exec(pathname)
     const jobAction = /^\/v1\/jobs\/([^/]+)\/(stop|cancel|reopen)$/.exec(pathname)
+    const jobPriority = /^\/v1\/jobs\/([^/]+)\/priority$/.exec(pathname)
     const question = /^\/v1\/jobs\/([^/]+)\/questions\/([^/]+)\/(respond|accept|reject)$/.exec(pathname)
     const routineAction = /^\/v1\/routines\/([^/]+)\/(run|pause|resume|remove)$/.exec(pathname)
     const trip = /^\/v1\/trips\/([^/]+)$/.exec(pathname)
@@ -536,6 +557,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       const projectAct = /^\/v1\/projects\/([^/]+)\/(rename|move|archive|restore)$/.exec(pathname)
       const routinePart = /^\/v1\/routines\/([^/]+)\/(schedule|edit)$/.exec(pathname)
       const routineOne = /^\/v1\/routines\/([^/]+)$/.exec(pathname)
+      const routineHook = /^\/v1\/routines\/([^/]+)\/hooks(?:\/([^/]+))?$/.exec(pathname)
       const docPart = /^\/v1\/jobs\/([^/]+)\/documents\/([^/]+)\/(revisions|restore)$/.exec(pathname)
       const shaping = { ...options, ...shape }
       const first = { file: firstRunFile, devices, ...shaping }
@@ -592,7 +614,16 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         if (routinePart[2] === 'schedule') return send(res, 200, await setRoutineSchedule(routinePart[1], body.plan ?? body.schedule, body.timezone ?? null, options))
         return send(res, 200, await editRoutine(routinePart[1], body, options))
       }
-      if (routineOne && get) return send(res, 200, await routinePage(routineOne[1], options))
+      if (routineOne && get) return send(res, 200, await routinePage(routineOne[1], { ...options, hookDoor: { open: true, outside: Boolean(readEdge(edge)) } }))
+      // A routine's webhooks: one added (its address is in this answer and no later one), switched on or off, removed.
+      if (routineHook && post) {
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const body = await readBody(req)
+        const [, routineId, hookId] = routineHook
+        if (!hookId) return send(res, 201, await addWebhook(routineId, { name: typeof body.name === 'string' ? body.name : '', sign: body.sign === true, only: body.only }, options, { edge: readEdge(edge), port, door: { BOTYARD_PHONE_TOKEN: 'set' } }))
+        if (body.remove === true) return send(res, 200, await removeWebhook(routineId, hookId, options))
+        return send(res, 200, await setWebhook(routineId, hookId, { on: body.on, name: body.name, only: body.only }, options))
+      }
       if (docPart && docPart[3] === 'revisions' && get) return send(res, 200, { revisions: await documentRevisions(docPart[1], decodeURIComponent(docPart[2]), options) })
       if (docPart && docPart[3] === 'restore' && post) return send(res, 200, await restoreDocument(docPart[1], decodeURIComponent(docPart[2]), String((await readBody(req)).revision || ''), options))
       if (pathname === '/v1/live' && req.method === 'GET') return serveLive(req, res, live)
@@ -763,6 +794,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, 201, await sendMarks(await readBody(req, MAX_LONG_BODY), options))
       }
       if (jobAction && req.method === 'POST') return send(res, 200, await JOB_ACTIONS[jobAction[2]](jobAction[1], options))
+      // A job's priority, the one thing about a job the phone changes: it decides which waiting run starts first.
+      if (jobPriority && req.method === 'POST') return send(res, 200, await editJob(jobPriority[1], { priority: String((await readBody(req)).priority || '') }, options))
       if (botAction && req.method === 'POST') return send(res, 200, await BOT_ACTIONS[botAction[2]](botAction[1], options))
       if (question && req.method === 'POST') {
         const [, jobId, questionId, verb] = question
@@ -912,6 +945,9 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
   return handler
 }
 
+/** The door's server for a handler: every answer is booked by the service's own meter (lib/load.mjs); the live line is counted, not timed. */
+export const doorServer = (handler) => http.createServer((req, res) => { watch('phone', req, res, { who: 'phone' }); return handler(req, res) })
+
 export function startPhoneDoor(env = process.env) {
   const token = env.BOTYARD_PHONE_TOKEN || ''
   if (token.length < MIN_TOKEN) {
@@ -921,7 +957,7 @@ export function startPhoneDoor(env = process.env) {
   const port = Number(env.BOTYARD_PHONE_PORT) || 5288
   const previews = previewRoot(env)
   const previewPort = Number(env.BOTYARD_PREVIEW_PORT) || PREVIEW_PORT
-  const server = http.createServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port, ntfy: ntfyFile(env) }))
+  const server = doorServer(phoneHandler({ token, previews, previewPort, away: awayFile(env), edge: edgeFile(env), port, ntfy: ntfyFile(env) }))
   server.listen(port, host, () => console.log(`Botyard phone door → http://${host}:${port}`))
   startPreviews({ root: previews, host, port: previewPort })
   return server

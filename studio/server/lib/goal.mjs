@@ -5,7 +5,7 @@
  * marked parts: GOAL (who, when): the outcome. DONE WHEN: the checks that prove it. FIRST: the next step.
  * PARKED: what it pushes aside. OPEN NOW: what is in the way today (the lead keeps that one up to date).
  * SHIP BY: the date it is out (YYYY-MM-DD): work is planned back from it, and a project past it is cut down to what ships,
- * not given more time to drift (the owner, 6 Dec 2026: finishing and shipping, not babysitting projects for months).
+ * not given more time to drift (finishing and shipping, not babysitting a project for months).
  * CARE: how much attention the project gets (care levels below), set by the owner; bots never change it (the engine
  * keeps it when a bot rewrites the description). Anything before the first mark is what the project is. This reads those parts out for the project
  * page, and writes them back the same way when the owner edits the goal, so the lead reads it as before.
@@ -26,8 +26,8 @@ export const GOAL_FIELDS = ['about', 'goal', 'doneWhen', 'shipBy', 'care', 'firs
 const MAX = { about: 1200, goal: 1500, doneWhen: 1500, shipBy: 10, care: 40, first: 600, parked: 600 }
 
 /**
- * How much attention a project gets (the owner, 8 Dec 2026: a finished site kept getting jobs that re-checked the same
- * Lighthouse score). The planner, the slot filler, the unsticker and the engine's own job guard all read it:
+ * How much attention a project gets (a finished site must not keep getting jobs that re-check the same
+ * score). The planner, the slot filler, the unsticker and the engine's own job guard all read it:
  *   build   the default: the lead plans toward DONE WHEN.
  *   keep    done, fixes allowed: no planned work; a job is opened only by the owner (or a bot he asked: OWNER ASKED: line).
  *   watch   done and checked by a script every few days (no AI, no job); a job is opened only when a check turns red,
@@ -171,8 +171,7 @@ export function careNote(project, care) {
 
 /**
  * A note the studio posts for the owner carries the script mark, so the crew's said-twice check (said-twice.py)
- * never reads it as the owner saying something: two projects set to Watch were reported as the owner repeating himself
- * (NGE-6698, 8 Dec 2026).
+ * never reads it as the owner saying something: two projects set to Watch were reported as the owner repeating themselves.
  */
 export const asScript = (note) => `${note}\n\n<!-- botyard-script: goal-note -->`
 

@@ -9,10 +9,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  artifactList, editJob, jobIdOf, jobList, jobPage, projectPage, restoreDocument, routinePage,
+  artifactList, editJob, jobIdOf, jobList, jobPage, projectPage, restoreDocument, routinePage, rulesView,
   saveDocument, saveSkillFile, scheduleWords, setRoutineSchedule, skillFile, skillList,
 } from '../server/lib/work.mjs'
 import { attachmentFile, uploadAttachment, uploadChatPicture } from '../server/lib/engine.mjs'
+import { projectRules } from '../src/ui/studio-work.js'
 
 const LEAD = '11111111-1111-4111-8111-111111111111'
 const FRED = '22222222-2222-4222-8222-222222222222'
@@ -60,12 +61,12 @@ function engine({ calls = [], triggers = [{ id: TRIGGER, kind: 'schedule', cronE
     if (p === `/issues/${JOB}/attachments`) return json([{ id: FILE, originalFilename: 'shot.png', contentType: 'image/png', byteSize: 1200, objectKey: 'co/secret/path.png' }])
     if (p === `/issues/${JOB}/documents`) return json([{ key: 'plan', title: 'Plan', body: '# Plan', latestRevisionId: REV, latestRevisionNumber: 3, updatedByAgentId: LEAD }])
     if (p === `/issues/${JOB}/runs`) return json([{ runId: 'r1', agentId: FRED, status: 'failed', error: 'Too Many Requests', usageJson: { inputTokens: 10, outputTokens: 5 }, startedAt: '2026-11-11T10:00:00Z', finishedAt: '2026-11-11T10:01:00Z' }])
-    if (p === `/issues/${JOB}/cost-summary`) return json({ inputTokens: 100, outputTokens: 50, cachedInputTokens: 900, costCents: 0, runCount: 2, runtimeMs: 60000, includeDescendants: true })
+    if (p === `/issues/${JOB}/cost-summary`) return json({ inputTokens: 100, outputTokens: 50, cachedInputTokens: 900, costCents: 0, runCount: 2, runtimeMs: 60000, includeDescendants: true, list: { cents: 150.25, priced: 2, free: 0, unpriced: [{ model: 'auto', runs: 1 }], waiting: 0 } })
     if (p === `/projects/${PROJECT}`) return json({ id: PROJECT, companyId: 'co', name: 'Lighthouse', env: { KEY: 'secret-value' }, workspaces: [{ name: 'lighthouse', cwd: path.join(os.homedir(), 'Acme/lighthouse'), repoUrl: 'file:///x', isPrimary: true }] })
     if (p === '/companies/co/job-counts') return json({ statuses: { in_progress: 2, in_review: 1, todo: 4, backlog: 7, blocked: 1, done: 30, cancelled: 5 }, since: u.searchParams.get('since'), settled: { done: 3, cancelled: 1 } })
     if (p === '/companies/co/budgets/overview') return json({ policies: [{ scopeType: 'company', scopeId: 'co', amount: 5 }] })
     if (p === '/companies/co/routines') return json([{ id: ROUTINE, title: 'Nightly', status: 'active', projectId: PROJECT, assigneeAgentId: LEAD, triggers }, { id: 'old', title: 'Gone', status: 'archived', projectId: PROJECT }])
-    if (p === '/companies/co/costs/by-project') return json([{ projectId: PROJECT, inputTokens: 10, outputTokens: 5, eventCount: 2 }, { projectId: null, inputTokens: 999 }])
+    if (p === '/companies/co/costs/by-project') return json([{ projectId: PROJECT, inputTokens: 10, outputTokens: 5, eventCount: 2, list: { cents: 150.25, priced: 2, free: 0, unpriced: [{ model: 'auto', runs: 1 }], waiting: 0 } }, { projectId: null, inputTokens: 999, list: { cents: 900, priced: 9, free: 0, unpriced: [], waiting: 0 } }])
     if (p === `/routines/${ROUTINE}`) return json({ id: ROUTINE, title: 'Nightly', status: 'paused', assigneeAgentId: LEAD, env: { TOKEN: 'secret-value' }, triggers })
     if (p === `/routines/${ROUTINE}/runs`) return json([{ id: 'rr', status: 'failed', source: 'manual', failureReason: 'No bot', triggeredAt: '2026-11-10T03:00:00Z', linkedIssueId: JOB }])
     if (p === `/routines/${ROUTINE}/revisions`) return json([{ id: REV, revisionNumber: 2, createdAt: '2026-11-09T00:00:00Z', snapshot: { routine: { env: { TOKEN: 'secret-value' } } } }])
@@ -131,7 +132,7 @@ test("a job's page has its parent, blockers, sub-jobs, documents, files once, ru
   assert.deepEqual(page.products.map((w) => [w.title, w.url]), [['PR 4', 'https://example.com/pr/4'], ['Odd', '']])
   assert.equal(page.runs[0].why, "A free model's limit was reached")
   assert.equal(page.runs[0].tokens, 15)
-  assert.deepEqual(page.cost, { tokens: 150, cached: 900, cents: 0, runs: 2, seconds: 60, withSubJobs: true })
+  assert.deepEqual(page.cost, { tokens: 150, cached: 900, cents: 0, runs: 2, seconds: 60, withSubJobs: true, list: { cents: 150.25, priced: 2, free: 0, unpriced: [{ model: 'auto', runs: 1 }], waiting: 0, text: '$1.50 at list price; not priced: auto', short: '$1.50, not priced: auto' } })
   assert.equal(page.previews[0].url, `http://127.0.0.1:5290/open/${key}`)
   assert.equal(page.branch, null)
   await assert.rejects(jobIdOf('LH-7/../x', fake), /not a job/)
@@ -168,8 +169,30 @@ test("a project's page has its folders, its routines and spend, and a budget onl
   assert.deepEqual(page.folders, [{ name: 'lighthouse', folder: '~/Acme/lighthouse', repo: '', primary: true }])
   assert.equal(page.budget, null)
   assert.deepEqual(page.routines.map((r) => [r.title, r.bot, r.when]), [['Nightly', 'Lead', 'Every day at 03:00']])
-  assert.deepEqual(page.spend, { tokens: 15, runs: 2, cents: 0 })
+  assert.deepEqual(page.spend, { tokens: 15, runs: 2, cents: 0, list: { cents: 150.25, priced: 2, free: 0, unpriced: [{ model: 'auto', runs: 1 }], waiting: 0, text: '$1.50 at list price; not priced: auto', short: '$1.50, not priced: auto' } })
   assert.equal(JSON.stringify(page).includes('secret-value'), false)
+})
+
+test("a project's page says which rules file its bots get, its size, and what the instruction check found for it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-rules-'))
+  fs.mkdirSync(path.join(dir, 'game'))
+  fs.writeFileSync(path.join(dir, 'game', 'CLAUDE.md'), 'Tabs, never spaces.\n')
+  fs.writeFileSync(path.join(dir, 'instruction-check.json'), JSON.stringify({ at: 1765400000, projects: { p1: { found: ['project: ~/game: Game: the goal has no DONE WHEN, so nothing says when it is finished'] } } }))
+  const view = rulesView({ id: 'p1', name: 'Game', workspaces: [{ cwd: path.join(dir, 'game'), isPrimary: true }] }, dir)
+  assert.deepEqual(view.files, [{ name: 'CLAUDE.md', bytes: 20 }])
+  assert.deepEqual(view.tools.find((t) => t.tool === 'Codex'), { tool: 'Codex', reads: [], handed: ['CLAUDE.md'] })
+  assert.deepEqual(view.found, ['The goal has no DONE WHEN, so nothing says when it is finished'])
+  assert.equal(view.checkedAt, new Date(1765400000 * 1000).toISOString())
+  const html = projectRules(view)
+  assert.match(html, /<code>CLAUDE\.md<\/code> <span class="dim">20 bytes<\/span>/)
+  assert.match(html, /<b>Codex<\/b> is given <code>CLAUDE\.md<\/code> by Botyard when a run starts/)
+  assert.match(html, /<b>Claude Code<\/b> reads <code>CLAUDE\.md<\/code> itself/)
+  assert.match(html, /The goal has no DONE WHEN/)
+  const none = rulesView({ id: 'p2', workspaces: [] }, dir)
+  assert.deepEqual([none.files, none.found], [[], []])
+  assert.match(projectRules(none), /No rules file in its folder/)
+  assert.deepEqual((await projectPage(PROJECT, engine())).rules.found, [], 'the page carries it')
+  fs.rmSync(dir, { recursive: true, force: true })
 })
 
 test("a routine's page says when it runs in words, with its runs and versions and no settings values", async () => {

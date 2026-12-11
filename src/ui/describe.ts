@@ -9,6 +9,7 @@ export const DESCRIBE = {
     "Queued": "Queued: in line, a bot picks it up when it is free",
     "Waiting": "Waiting: in line, or held up by other work",
     "Building": "Building: a bot is making the work now",
+    "Holds": "Holds: the job is marked in progress and no run is going on it now",
     "Fixing": "Fixing: a bot is correcting what a check found",
     "Checking": "Checking: another bot is checking this work",
     "Ruling": "Ruling: the lead is making the last call on it",

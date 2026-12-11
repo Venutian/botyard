@@ -51,7 +51,7 @@ class NotInMain(unittest.TestCase):
         self.assertEqual(found[0][3], ['app.js'])
 
     def test_a_branch_whose_work_reached_main_under_other_commits_is_not_listed(self):
-        # Four jobs of 21 Nov 2026: their fixes were re-applied on main by later jobs, so git cherry still saw their
+        # Jobs whose fixes were re-applied on main by later jobs, so git cherry still saw their
         # own commits as missing, but merging them would change nothing.
         self.branch('LH-5-reapplied', {'app.js': 'five\n'})
         self.write('app.js', 'five\n')
@@ -68,7 +68,7 @@ class NotInMain(unittest.TestCase):
 
     def test_only_code_the_branch_itself_changes_counts(self):
         # A ruling branch whose one commit out of main is a notes entry, cut before main's history was rewritten: the
-        # diff from its merge base shows old code, but none of it is the branch's own (two rulings of 16 Nov 2026).
+        # diff from its merge base shows old code, but none of it is the branch's own (as with some rulings).
         git(self.repo, 'checkout', '-q', '-b', 'LH-7-ruling', 'main')
         self.write('app.js', 'old history\n')
         git(self.repo, 'commit', '-q', '-am', 'a commit main later holds under another hash')

@@ -285,7 +285,7 @@ test('the Trace view gives the phone\'s blocks: a run\'s timeline, a trip\'s ste
   assert.match(tripPage, /<button type="button" class="trace-row under" data-trace-open="\{&quot;run&quot;:&quot;r1&quot;/)
   const weekPage = page.traceHtml(week, { head: false })
   assert.match(weekPage, /<div class="seg trace-seg"[^>]*><button type="button" aria-pressed="true" data-trace-open="\{&quot;back&quot;:&quot;0&quot;\}">This week/)
-  assert.match(weekPage, /<h3>By bot<\/h3><div class="grid-wrap"><table class="grid trace-table"><thead><tr><th>Bot<\/th><th class="n">Cost<\/th><th class="n">Time<\/th><th>Runs<\/th>/, 'cost by bot and time by bot are one table')
+  assert.match(weekPage, /<h3>By bot<\/h3><div class="grid-wrap"><table class="grid trace-table"><thead><tr><th>Bot<\/th><th class="n">List price<\/th><th class="n">Time<\/th><th>Runs<\/th>/, 'list price by bot and time by bot are one table')
   assert.match(weekPage, /<h3>By step<\/h3>[\s\S]*<span class="bar-track"><span class="bar-fill/)
   assert.doesNotMatch(runPage + tripPage + weekPage, /vb-/, 'every block is drawn on the page\'s own parts')
   assert.match(page.traceHtml(weekBlocks(weekRollup(store, 'co', { now: T0, back: 3 })), { head: false }), /<p class="none">No bot run was traced in this week\.<\/p>/)

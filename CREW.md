@@ -64,8 +64,8 @@ Everything above is yours to change, in the app's crew editor or in files:
 
 - **A bot's name, title, AI, model, effort, limits, look and instructions** are in its two files (next
   section). Edit them in the app, or copy the file into your home folder and change it there.
-- **Who gets what** is the Lead's instructions (`crew/bots/lead.md`, the parts WHO GETS A JOB and WHAT
-  HAPPENS TO A BUILD). The scripts go by each bot's `role`, never by its name: a second builder, a
+- **Who gets what** is the Lead's instructions (`crew/bots/lead.md`, the parts "Who gets a job" and "What
+  happens to a build"). The scripts go by each bot's `role`, never by its name: a second builder, a
   checker on another AI, or no ruler at all need no change to a script.
 - **The rules several bots share** (how a build is reported, phases, long commands, how a check is
   written, what always goes to you) are the paragraphs in `crew/bots/shared/`. The three closing lines
@@ -106,7 +106,13 @@ Every bot is two files, and Botyard's crew editor and `crew/setup-bots.py` both 
   variable is ever in it.
 - `crew/bots/<name>.md`: its instructions as text. A line like `{{shared: footer}}` pulls in a paragraph
   several bots share, from `crew/bots/shared/`; `{{crew~}}`, `{{own~}}`, `{{projects}}` and the like stand
-  for this computer's folders.
+  for this computer's folders, `{{minutes}}`, `{{turns}}` and `{{bot: builder}}` for what the settings
+  say, and `{{note}}` for the part that belongs to the bot's AI tool (`shared/on-free.md`, `on-claude.md`,
+  `on-codex.md`, `on-gemini.md`).
+
+[docs/bot-instructions.md](docs/bot-instructions.md) says how to write a bot's instructions, what each
+AI tool reads from a project's folder by itself, and how `crew/instruction-check.py` finds what has gone
+stale in them.
 
 No script and no page knows a bot by its name: they go by role, so you can rename every bot.
 

@@ -11,7 +11,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspace, orElse, plainTitle, refOf, timetableOf, withRefs } from './engine.mjs'
+import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspace, orElse, plainTitle, refOf, timetableOf, whenWords, withRefs } from './engine.mjs'
+import { hookDoor, hooksOf } from './webhooks.mjs'
+import { forgetLine, jobStart, startLine } from './line.mjs'
 import { planOf as timePlan, wordsOf } from './timeplan.mjs'
 import { cached, cut, forgetReads, jobNames, runRow } from './crew.mjs'
 import { changeCounts } from './changes.mjs'
@@ -22,7 +24,9 @@ import { PREVIEW_PORT, listPreviews, previewRoot } from './previews.mjs'
 import { pcSkill, pcSkillFile, pcSkillRow, pcSkills } from './pc-skills.mjs'
 import { crewFolder } from './models.mjs'
 import { jobSummary } from './job-summary.mjs'
+import { rulesOfProject } from '../engine/project-rules.mjs'
 import { PILES as PILE_KINDS, PILE_ORDER, pilesOf, startOfToday } from './piles.mjs'
+import { addList, listView } from '../engine/prices.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** The engine's own job number, LH-580: what links in the crew's messages carry. */
@@ -167,7 +171,7 @@ const attachmentOf = (path = '') => /\/attachments\/([0-9a-f-]{36})\/content/i.e
 export async function jobPage(key, { previews = previewRoot(), previewHost = '127.0.0.1', previewPort = PREVIEW_PORT, ...options } = {}) {
   const jobId = await jobIdOf(key, options)
   const id = await companyId(options)
-  const [detail, issue, children, documents, attachments, runs, cost, workspace, builds, n, all] = await Promise.all([
+  const [detail, issue, children, documents, attachments, runs, cost, workspace, builds, n, all, line] = await Promise.all([
     jobDetail(jobId, options),
     call(`/issues/${jobId}`, options),
     orElse(call(`/companies/${id}/issues?view=compact&parentId=${jobId}&limit=${SHOWN_CHILDREN}`, options), []),
@@ -179,6 +183,7 @@ export async function jobPage(key, { previews = previewRoot(), previewHost = '12
     listPreviews(jobId, { root: previews, host: previewHost, port: previewPort }).catch(() => []),
     names(id, options),
     jobNames(id, options),
+    startLine(options),
   ])
   const linked = (i) => i && { id: i.id, ref: refOf(i, n.projects), title: cut(plainTitle(withRefs(i.title || '')), 120), status: i.status, state: STATE_WORDS[i.status] || i.status }
   const parent = (issue.ancestors || [])[0]
@@ -197,6 +202,8 @@ export async function jobPage(key, { previews = previewRoot(), previewHost = '12
     summary: jobSummary({ comments: detail.comments, status: issue.status, questions: detail.questions, blockedBy }),
     projectId: issue.projectId || '',
     botId: issue.assigneeAgentId || '',
+    // Its place in the line of waiting runs, in the engine's words (lib/line.mjs); null when it runs or is closed.
+    start: jobStart(line, { id: jobId, status: issue.status, live: Boolean(detail.run?.live) }),
     parent: parent ? linked({ ...parent, projectId: issue.projectId }) : null,
     children: children.filter((c) => !n.chats.has(c.id)).map(linked),
     blockedBy,
@@ -219,7 +226,7 @@ export async function jobPage(key, { previews = previewRoot(), previewHost = '12
       const usage = r.usageJson && typeof r.usageJson === 'object' ? r.usageJson : {}
       return runRow({ ...r, id: r.runId || r.id, issueId: jobId, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedInputTokens: usage.cachedInputTokens, costUsd: usage.costUsd }, runNames, all.jobs)
     }),
-    cost: cost ? { tokens: (Number(cost.inputTokens) || 0) + (Number(cost.outputTokens) || 0), cached: Number(cost.cachedInputTokens) || 0, cents: Number(cost.costCents) || 0, runs: Number(cost.runCount) || 0, seconds: Math.round((Number(cost.runtimeMs) || 0) / 1000), withSubJobs: Boolean(cost.includeDescendants) } : null,
+    cost: cost ? { tokens: (Number(cost.inputTokens) || 0) + (Number(cost.outputTokens) || 0), cached: Number(cost.cachedInputTokens) || 0, cents: Number(cost.costCents) || 0, runs: Number(cost.runCount) || 0, seconds: Math.round((Number(cost.runtimeMs) || 0) / 1000), withSubJobs: Boolean(cost.includeDescendants), list: listView(cost.list) } : null,
     branch: workspace ? { name: workspace.branch, folder: tidyPath(workspace.cwd), changes } : null,
     previews: builds,
   }
@@ -267,6 +274,7 @@ export async function editJob(jobId, changes = {}, options) {
   if (!Object.keys(body).length) throw new EngineError(400, 'Nothing to change')
   await call(where, { ...options, method: 'PATCH', body })
   forgetReads()
+  forgetLine()   // a new priority or bot moves the job in the line of waiting runs
   return { ok: true, changed: Object.keys(body) }
 }
 
@@ -338,12 +346,31 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     budget: budget ? { metric: budget.metric || '', amount: Number(budget.amount) || 0, used: Number(budget.observedAmount) || 0, share: Number(budget.utilizationPercent) || 0, window: budget.windowKind || '' } : null,
     paused: project.pausedAt ? project.pauseReason || 'Paused' : '',
     archived: Boolean(project.archivedAt),
-    routines: routines.filter((r) => r.projectId === projectId && r.status !== 'archived').map((r) => ({ id: r.id, title: r.title, paused: r.status !== 'active', bot: n.bots.get(r.assigneeAgentId) || '', when: scheduleWords(scheduleOf(r)?.cronExpression) })),
-    spend: { tokens: mine.reduce((s, r) => s + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0), runs: mine.reduce((s, r) => s + (Number(r.eventCount) || 0), 0), cents: mine.reduce((s, r) => s + (Number(r.costCents) || 0), 0) },
+    routines: routines.filter((r) => r.projectId === projectId && r.status !== 'archived').map((r) => ({ id: r.id, title: r.title, paused: r.status !== 'active', bot: n.bots.get(r.assigneeAgentId) || '', when: whenWords(scheduleOf(r)?.cronExpression, hooksOf(r).filter((h) => h.on).length) })),
+    spend: { tokens: mine.reduce((s, r) => s + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0), runs: mine.reduce((s, r) => s + (Number(r.eventCount) || 0), 0), cents: mine.reduce((s, r) => s + (Number(r.costCents) || 0), 0), list: listView(mine.reduce((s, r) => addList(s, r.list), null)) },
     done: done.filter((i) => !n.chats.has(i.id)).map((i) => jobRow(i, n)),
     goal: goalView(project.description, project.status),
     plan: plan ? { ...plan, ref: refOf(newest) } : null,
+    rules: rulesView(project, options.crewFolder),
   }
+}
+
+/**
+ * A project's rules as its page shows them: the rules files in its folder with their size, which tool reads which by
+ * itself and which Botyard hands over (project-rules.mjs), and what the instruction check last found for the project.
+ */
+export function rulesView(project, folder = crewFolder()) {
+  const main = (project.workspaces || []).find((w) => w.isPrimary) || (project.workspaces || [])[0]
+  let found = []
+  let checkedAt = null
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(folder, 'instruction-check.json'), 'utf8'))
+    // A line names its project and its folder for the health page; on the project's own page what was found is enough.
+    const own = (line) => { const at = line.indexOf(`${project.name}: `); const said = at < 0 ? line.replace(/^project: /, '') : line.slice(at + project.name.length + 2); return said.charAt(0).toUpperCase() + said.slice(1) }
+    found = (saved.projects?.[project.id]?.found || []).slice(0, 12).map((line) => cut(own(String(line)), 320))
+    checkedAt = Number(saved.at) ? new Date(saved.at * 1000).toISOString() : null
+  } catch { /* never checked yet */ }
+  return { ...rulesOfProject(main?.cwd || ''), found, checkedAt }
 }
 
 /** A project's goal as its page shows it: the marked parts, how it stands against its ship date, and its care. */
@@ -403,6 +430,7 @@ export async function routinePage(routineId, options = {}) {
     jobNames(id, options),
   ])
   const schedule = scheduleOf(routine)
+  const webhooks = hooksOf(routine)
   return {
     id: routine.id,
     title: routine.title,
@@ -415,25 +443,29 @@ export async function routinePage(routineId, options = {}) {
     plan: timePlan(schedule?.cronExpression),
     cron: schedule?.cronExpression || '',
     timezone: schedule?.timezone || '',
-    when: scheduleWords(schedule?.cronExpression),
+    when: whenWords(schedule?.cronExpression, webhooks.filter((h) => h.on).length),
+    // Webhooks: events from outside that start this routine (lib/webhooks.mjs). `hookDoor` says whether one can arrive.
+    webhooks,
+    hookDoor: options.hookDoor || hookDoor(),
     schedule: Object.entries(SCHEDULES).find(([, cron]) => cron === schedule?.cronExpression)?.[0] || '',
     nextAt: schedule?.nextRunAt || null,
     runs: runs.slice(0, SHOWN_ROUTINE_RUNS).map((r) => {
       const job = all.jobs.get(r.linkedIssueId)
-      return { id: r.id, at: r.triggeredAt || r.createdAt, state: RUN_WORDS[r.status] || r.status, failed: r.status === 'failed', why: cut(r.failureReason || '', 200), by: r.source === 'schedule' ? 'On time' : 'By hand', job: job ? { id: job.id, ref: job.ref, title: job.title } : null }
+      return { id: r.id, at: r.triggeredAt || r.createdAt, state: RUN_WORDS[r.status] || r.status, failed: r.status === 'failed', why: cut(r.failureReason || '', 200), by: r.source === 'schedule' ? 'On time' : r.source === 'webhook' ? 'By a webhook' : 'By hand', job: job ? { id: job.id, ref: job.ref, title: job.title } : null }
     }),
     revisions: (Array.isArray(revisions) ? revisions : []).slice(0, SHOWN_REVISIONS).map((r) => ({ id: r.id, number: r.revisionNumber, at: r.createdAt, by: r.createdByAgentId ? n.bots.get(r.createdByAgentId) || 'A bot' : 'You or a crew script', title: r.title || '' })),
   }
 }
 
-/** Changes when a routine runs: a plan (see timeplan.mjs) or one of the four old choices by name. A routine with no timetable gets one. */
+/** Changes when a routine runs: a plan (see timeplan.mjs) or one of the four old choices by name. A routine with no timetable gets one; the plan `none` takes its timetable off. */
 export async function setRoutineSchedule(routineId, schedule, timezone, options) {
   if (!ID.test(routineId || '')) throw new EngineError(400, 'That is not a routine id')
   const cronExpression = timetableOf(schedule && typeof schedule === 'object' ? { plan: schedule } : { schedule })
   if (timezone != null && (typeof timezone !== 'string' || !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(timezone))) throw new EngineError(400, 'That is not a time zone')
   const routine = await call(`/routines/${routineId}`, options)
   const current = scheduleOf(routine)
-  if (current) await call(`/routine-triggers/${current.id}`, { ...options, method: 'PATCH', body: { cronExpression, ...(timezone ? { timezone } : {}) } })
+  if (!cronExpression) { if (current) await call(`/routine-triggers/${current.id}`, { ...options, method: 'DELETE' }) }
+  else if (current) await call(`/routine-triggers/${current.id}`, { ...options, method: 'PATCH', body: { cronExpression, ...(timezone ? { timezone } : {}) } })
   else await call(`/routines/${routineId}/triggers`, { ...options, method: 'POST', body: { kind: 'schedule', cronExpression, timezone: timezone || 'UTC' } })
   forgetReads()
   return { ok: true, when: wordsOf(cronExpression) }

@@ -177,8 +177,8 @@ function SpendCard({ spend }: { spend: SpendView }) {
   const { t } = useLook();
   const [by, setBy] = useState<SpendBy>('bots');
   const rows: (SpendLine & { note?: string; warn?: boolean })[] = by === 'bots'
-    ? spend.bots.map((b) => ({ ...b, note: [b.today ? `${tokens(b.today)} today` : '', b.waste ? `${tokens(b.waste)} on runs that bought nothing` : ''].filter(Boolean).join(', '), warn: b.tokens > 0 && b.waste / b.tokens > 0.3 }))
-    : by === 'projects' ? spend.projects : spend.models;
+    ? spend.bots.map((b) => ({ ...b, note: [b.today ? `${tokens(b.today)} today` : '', b.waste ? `${tokens(b.waste)} on runs that bought nothing` : '', b.list?.text ?? ''].filter(Boolean).join(', '), warn: b.tokens > 0 && b.waste / b.tokens > 0.3 }))
+    : (by === 'projects' ? spend.projects : spend.models).map((line) => ({ ...line, note: line.list?.text ?? '' }));
   const top = Math.max(0, ...rows.map((r) => r.tokens));
   const total = rows.reduce((sum, r) => sum + r.tokens, 0);
   return (
@@ -187,7 +187,7 @@ function SpendCard({ spend }: { spend: SpendView }) {
         <Segmented<SpendBy> value={by} options={[{ id: 'bots', name: 'Bots' }, { id: 'projects', name: 'Projects' }, { id: 'models', name: 'Models' }]} onChange={setBy} />
         <Txt size={13} color={t.ink2}>{`${DESCRIBE.spend[by]}. ${DESCRIBE.spend.bar}.`}</Txt>
         {rows.length ? rows.slice(0, 12).map((row) => <SpendBar key={row.name} line={row} top={top} note={row.note || undefined} warn={row.warn} />) : <Txt size={14} color={t.ink2}>Nothing used this week.</Txt>}
-        <Txt size={12} color={t.ink3}>{`${tokens(total)} tokens in 7 days${spend.priced ? '' : ', all on subscriptions'}.`}{spend.pace ? ` Claude's week is at ${Math.round(spend.pace.week * 100)} %, using ${(spend.pace.perHourNow * 100).toFixed(1)} % an hour of ${(spend.pace.perHourAllowed * 100).toFixed(1)} % allowed.` : ''}</Txt>
+        <Txt size={12} color={t.ink3}>{`${tokens(total)} tokens in 7 days${spend.priced ? '' : ', all on subscriptions'}.${spend.list?.text ? ` ${spend.list.text}: what the tokens would cost at list prices, not money spent.` : ''}`}{spend.pace ? ` Claude's week is at ${Math.round(spend.pace.week * 100)} %, using ${(spend.pace.perHourNow * 100).toFixed(1)} % an hour of ${(spend.pace.perHourAllowed * 100).toFixed(1)} % allowed.` : ''}</Txt>
       </View>
     </Group>
   );

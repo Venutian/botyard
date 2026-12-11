@@ -128,7 +128,7 @@ export function RunScreen({ id, connection, nav }: { id: string; connection: Con
           {run.failed ? <Banner tone="bad"><Txt size={14} color={t.bad}>{run.why}</Txt></Banner> : null}
           <Group>
             {run.job ? <Row title={`${run.job.ref} ${run.job.title}`} detail="Open the job" onPress={() => nav.push({ name: 'job', id: run.job!.id })} /> : null}
-            <Row title={[run.started, run.at ? ago(run.at) : '', seconds(run.seconds)].filter(Boolean).join(', ')} detail={[run.model, run.tokens ? `${tokens(run.tokens)} tokens` : '', run.cached ? `${tokens(run.cached)} cached` : ''].filter(Boolean).join(', ')} />
+            <Row title={[run.started, run.at ? ago(run.at) : '', seconds(run.seconds)].filter(Boolean).join(', ')} detail={[run.model, run.tokens ? `${tokens(run.tokens)} tokens` : '', run.cached ? `${tokens(run.cached)} cached` : '', run.list?.text ?? ''].filter(Boolean).join(', ')} />
             <Row title="Trace" detail="Each model call and tool call, with time and cost" onPress={() => nav.push({ name: 'trace', run: id })} last />
           </Group>
           {run.feed ? <Label>{live ? 'What it is doing now' : 'What it did'}</Label> : <Label>{run.trimmed ? 'The end of its log' : 'Its log'}</Label>}

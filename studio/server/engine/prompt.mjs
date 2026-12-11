@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { rulesPart } from './project-rules.mjs'
 
 const WHY = {
   issue_assigned: 'this job was given to you',
@@ -32,18 +33,24 @@ export function instructionsOf(agent) {
 
 /**
  * The prompt for one run.
- * @param {{ agent, company, job, wake, branch, comments, cards, resumed, inline }} input
- *   `comments` and `cards` are only what is new since the bot's last run on this job.
+ * @param {{ agent, company, job, wake, branch, comments, cards, resumed, inline, folder, projectFolder }} input
+ *   `comments` and `cards` are only what is new since the bot's last run on this job. `folder` is where the
+ *   run starts and `projectFolder` the project's own: the project's rules this bot's tool would not load from
+ *   them by itself are given here (project-rules.mjs), once per session.
  */
-export function wakePrompt({ agent, company = {}, job, wake = {}, branch = '', startFrom = '', startMissing = '', comments = [], cards = [], files = [], resumed = false, sessionFolderGone = '', inline = false, names = new Map() }) {
+export function wakePrompt({ agent, company = {}, job, wake = {}, branch = '', startFrom = '', startMissing = '', comments = [], cards = [], files = [], resumed = false, sessionFolderGone = '', inline = false, names = new Map(), folder = '', projectFolder = '' }) {
   const rules = instructionsOf(agent)
   const head = []
   if (inline) {
-    head.push(`You are ${agent.name}${agent.title ? `, ${agent.title}` : ''}${company.name ? ` at ${company.name}` : ''}.`)
-    if (rules.text && !resumed) head.push(rules.text.trim())
+    const own = rules.text && !resumed ? rules.text.trim() : ''
+    // Rules that open by saying who the bot is are not told it twice.
+    if (!own.startsWith(`You are ${agent.name}`)) head.push(`You are ${agent.name}${agent.title ? `, ${agent.title}` : ''}${company.name ? ` at ${company.name}` : ''}.`)
+    if (own) head.push(own)
   } else if (rules.file) {
     head.push(`Your rules for this run were loaded from ${rules.file}. Read any other file they name from ${path.dirname(rules.file)}/.`)
   }
+  const projectRules = resumed ? '' : rulesPart(agent.adapterType, folder, projectFolder)
+  if (projectRules) head.push(projectRules)
   const lines = [
     'You were woken for one job. Handle it before anything else, and do not switch to another job in this run.',
     '',

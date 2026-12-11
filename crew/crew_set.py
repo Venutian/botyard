@@ -13,7 +13,11 @@ exactly those the studio's crew.
 
 In a template, and nothing else is special:
     {{shared: long-jobs}}   the text of shared/long-jobs.md, without its last newline
-    {{note}}                the shared note for the AI the bot runs on now (the bot's "notes")
+    {{note}}                the part for the AI tool the bot runs on now: shared/on-claude.md, on-codex.md, on-free.md or
+                            on-gemini.md; a bot whose file has "notes" gets only the parts that names, per AI
+    {{minutes}} {{turns}}   the bot's own limits, from its settings, so no number is typed into prose and left to drift;
+    {{at-once}} {{fresh-runs}} {{fresh-hours}}   how many of its runs go side by side, and when its chat starts afresh
+    {{bot: builder}}        the name of the bot with that file name, so a renamed bot is renamed everywhere
     {{name}} {{title}} {{studio}}
     {{home}} {{crew}} {{crew~}} {{own}} {{own~}} {{projects}} {{projects~}}   folders (~ is the home folder written short)
     {{finish}}              the command that closes a job; {{skill}} is the folder of the skill it comes from
@@ -49,7 +53,7 @@ DENY_REVIEW = DENY_ALWAYS + ',Edit,Write,NotebookEdit,Bash(git commit:*)'
 # Every Antigravity model the plan offers, in the order a bot falls back on them after its own: all
 # of them are used up before a bot moves to Claude. Gemini has one allowance, and the Claude and GPT
 # models share another; agy-acp.py skips a model that is used up or gone (Opus 4.6, Sonnet 4.6 and
-# GPT-OSS retire on 2026-11-18).
+# GPT-OSS are being retired by their providers).
 ANTIGRAVITY = ['gemini-3.8-flash-high', 'claude-opus-4-6-thinking', 'claude-sonnet-4-6', 'gemini-3.8-flash-medium',
                'gemini-3.8-flash-low', 'gpt-oss-120b-medium']
 # A Codex bot with no "fallbacks" of its own, by the Codex model it runs on.
@@ -280,10 +284,24 @@ class CrewSet:
         return {**spec, **over, 'ai': ai}
 
     # ── instructions ─────────────────────────────────────────────────────────────────
-    def marks(self, spec, crew_ids=''):
+    def soft(self, spec):
+        """What comes from settings that change: the bot's limits and the other bots' names. Filled in like every mark; read
+        back into a template line by line (unrender), because "120" alone does not say which setting it was."""
+        fresh = spec.get('freshChat') or {}
+        out = {'minutes': spec.get('minutes'), 'turns': spec.get('turns') or (150 if spec.get('ai') == 'claude' else None),
+               'at-once': spec.get('atOnce') or 1, 'fresh-runs': fresh.get('runs'), 'fresh-hours': fresh.get('hours')}
+        out = {name: '' if value is None else str(value) for name, value in out.items()}
+        for slug in self.slugs():
+            try:
+                out[f'bot: {slug}'] = self.spec(slug)['name']
+            except SystemExit:
+                pass
+        return out
+
+    def marks(self, spec, crew_ids='', soft=True):
         p = self.places
         marks = {'name': spec['name'], 'title': spec['title'], 'studio': self.crew.get('studio', 'this studio'),
-                 'finish': p.finish, 'skill': p.skill, 'crew-ids': crew_ids}
+                 'finish': p.finish, 'skill': p.skill, 'crew-ids': crew_ids, **(self.soft(spec) if soft else {})}
         folders = {'home': p.home, 'crew': p.crew, 'own': p.own, 'projects': p.projects}
         for name, value in (self.crew.get('places') or {}).items():
             folders[name] = self._fill(value, {**folders, 'crew~': p.short(p.crew), 'own~': p.short(p.own), 'projects~': p.short(p.projects)})
@@ -296,26 +314,39 @@ class CrewSet:
     def _fill(text, marks):
         return re.sub(r'\{\{([^{}\n]+)\}\}', lambda m: marks[m[1]] if m[1] in marks else m[0], text)
 
+    def note_name(self, spec):
+        """The shared part for the AI tool the bot runs on now: the one its file names, else on-<ai> when there is one."""
+        if spec.get('notes'):
+            return spec['notes'].get(spec['ai'])
+        return f"on-{spec['ai']}" if f"on-{spec['ai']}" in self.shared_names() else None
+
     def note(self, spec):
-        name = (spec.get('notes') or {}).get(spec['ai'])
+        name = self.note_name(spec)
         return self.shared(name) if name else ''
+
+    def _text(self, slug, spec, marks):
+        text = INCLUDE.sub(lambda m: self.shared(m[1]), self.template(slug))
+        return self._fill(text.replace('{{note}}', self.note(spec)), marks)
 
     def render(self, slug, ai=None, crew_ids=''):
         """The bot's instructions as text, exactly as the bot is given them."""
         spec = self.on(slug, ai)
-        text = INCLUDE.sub(lambda m: self.shared(m[1]), self.template(slug))
-        text = text.replace('{{note}}', self.note(spec))
-        return self._fill(text, self.marks(spec, crew_ids))
+        return self._text(slug, spec, self.marks(spec, crew_ids))
 
     def unrender(self, slug, text, ai=None, crew_ids=''):
         """A bot's instructions as text, back into a template: what the owner changed in Botyard stays as
         they wrote it, and every shared paragraph still whole goes back in as its {{shared: ...}} line."""
         spec = self.on(slug, ai)
-        marks = self.marks(spec, crew_ids)
-        note_name = (spec.get('notes') or {}).get(spec['ai'])
+        # A limit or a bot's name goes back to its mark only in a line that still reads as the template gives it: the
+        # same line with the mark left unfilled takes its place, and from here on those marks are text like any other.
+        marks = self.marks(spec, crew_ids, soft=False)
+        for filled, kept in zip(self._text(slug, spec, self.marks(spec, crew_ids)).split('\n'), self._text(slug, spec, marks).split('\n')):
+            if filled != kept and len(filled) >= 20:
+                text = text.replace(filled, kept)
+        note_name = self.note_name(spec)
         if note_name:
             text = text.replace(self._fill(self.shared(note_name), marks), '{{note}}', 1)
-        notes = set((spec.get('notes') or {}).values())
+        notes = set((spec.get('notes') or {}).values()) | {f'on-{ai}' for ai in AIS}
         whole = sorted(((self._fill(self.shared(name), marks), name) for name in self.shared_names() if name not in notes),
                        key=lambda pair: -len(pair[0]))
         for rendered, name in whole:

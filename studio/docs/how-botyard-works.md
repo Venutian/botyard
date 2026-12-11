@@ -32,6 +32,11 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
 1. A job is made (on the map, in the phone app, by a routine, or by a bot through the API) and
    given to a bot. The engine puts a wake for that bot in its queue.
 2. On its next turn (every five seconds) the engine starts the wake if the bot is on and has room.
+   Waiting wakes start in order: your chats first, then by the job's priority, one step better for every
+   half hour waited, oldest first among equals. `server/engine/start-line.mjs` says that order in words
+   (`GET /api/companies/:id/start-line`): for each waiting run why it waits, its place among the ones waiting
+   for the same room, and what is ahead of it. The job's page, the Work list, Status, the phone and the MCP
+   server show those words; none of them works the order out again. The job's page sets a priority in one click.
    It makes the job its own folder and branch inside the project,
    `<project>/.botyard/worktrees/<job id>-<title>`, so no bot ever works in your own checkout.
 3. The bot's AI tool is started in that folder by a small **keeper** process of its own. The keeper
@@ -121,7 +126,7 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   time limit or cancelled is stopped at once. If the run's keeper itself was killed, the engine ends
   the scope on a later turn. A run's result says how many programs were still there.
 - **Work meant to outlive the run.** Detaching (`setsid`, `nohup`, `&`) does not leave the scope: a heavy probe started
-  that way is stopped with the run, waiters, block files and done file included (NGE-4096, NGE-4118). A job that must
+  that way is stopped with the run, waiters, block files and done file included. A job that must
   outlive its run is started with `botyard-detach CMD...` (`crew/detach.py`), which moves it into a scope of its own under
   the user manager; a crew's own heavy-job wrapper can do the same. The run then registers `botyard-wait` on the
   job's done file and ends; the wait wakes it. Before ending, the run must see one unit running, not only queued waiters.
@@ -171,6 +176,10 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
 - **Quiet runs.** A run is alive while its log grows or its programs use the processor. One with no sign
   of life for `quietMinutes` (45) is stopped and started again once on the same job, folder and session; a
   second quiet stop on the job within a day blocks the job with the reason, for the lead. 0 turns it off.
+- **Runs that change nothing.** What each run left is measured when it ends: a commit, a new status, a
+  document, a card, another job, a job started to outlive it. After `breaker.runs` (4) runs in a row that
+  ended well and left none of these, with no news since, the job is blocked and says why; and a script's
+  second note on a job its bot put aside starts no run at all. See [breaker.md](../../docs/breaker.md).
 
 Settings are in `config/runs.json` in Botyard's home, all optional:
 
@@ -178,7 +187,8 @@ Settings are in `config/runs.json` in Botyard's home, all optional:
 { "memoryGb": 12, "swapGb": 2, "tasks": 8192, "browsers": 8, "endGraceSec": 30, "maxRuns": 0,
   "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] },
   "showTo": { "~/private": ["Name Of One Bot"] }, "bounded": true, "quietMinutes": 45,
-  "budgets": { "job": 20000000, "track": 60000000, "bot": 50000000, "botHours": 24, "liftAt": ["sprint"] } }
+  "budgets": { "job": 20000000, "track": 60000000, "bot": 50000000, "botHours": 24, "liftAt": ["sprint"] },
+  "breaker": { "runs": 4, "skipRepeats": true } }
 ```
 
 `showTo` leaves a hidden place open to the bots named for it, by exact name: the one bot whose job
@@ -196,6 +206,9 @@ places back for every run; `tools.<kind>` adds settings for one kind of tool. `s
 session bus in, which a tool that keeps its sign-in in the key ring needs; it opens every secret in the key ring to
 that tool, so set it only for the kind that needs it. A bot's own settings may carry `sandbox` too, over these.
 `on: false` switches the sandbox off. A track's script step runs as it is, unless it has `sandbox` of its own.
+
+`"overlap"` in the same file sets the rule for two jobs that will change the same file (off by default: it only
+counts what it would hold); [docs/overlap.md](../../docs/overlap.md) has the settings and the measurement behind them.
 
 A bot's own settings may carry `limits` with the first five. Where there is no systemd (macOS,
 Windows, a container) a run starts as before and the engine's sweep of leftover programs

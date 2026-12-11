@@ -17,6 +17,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { runLogsDir } from './names.mjs'
 import { runLogText } from './run-log.mjs'
+import { listByRun } from './prices.mjs'
 
 const iso = (ms) => new Date(ms).toISOString()
 const at = (value) => { const ms = Date.parse(value || ''); return Number.isFinite(ms) ? ms : null }
@@ -198,7 +199,8 @@ export function spansOfRun(store, run, { dataDir } = {}) {
   const endMs = at(run.finishedAt) ?? startMs
   const model = String(usage.model || run.contextSnapshot?.model || '')
   const provider = PROVIDER[agent.adapterType] || agent.adapterType || ''
-  const costUsd = Number(usage.costUsd) || 0
+  // At list price (prices.mjs): the tool's own figure where it printed one, else what the price table makes of the tokens.
+  const costUsd = Number(usage.costUsd) || (listByRun(store, [run.id]).get(run.id)?.cents || 0) / 100
   const tokens = { inputTokens: whole(usage.inputTokens), cachedInputTokens: whole(usage.cachedInputTokens), outputTokens: whole(usage.outputTokens) }
   const common = { traceId, runId: run.id, tripId: step?.tripId || null, rowId: step?.id || null, jobId: run.issueId || null, agentId: run.agentId || null, companyId: run.companyId || null, stepId: step?.stepId || null, stepKind: step?.kind || null }
   const failed = spanStatus(run.status) === 'error'

@@ -30,7 +30,7 @@ import { readWatch, standings } from './standing.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
-import { readCrewFiles, kindOf, workName } from './manager.mjs'
+import { HOLDS, readCrewFiles, kindOf, workName } from './manager.mjs'
 import { readRested, readRework } from './crew.mjs'
 import { waitingCount } from './cards.mjs'
 import { call, companyId, crewOf, orElse, plainTitle, refOf, withRefs } from './engine.mjs'
@@ -376,7 +376,8 @@ function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], liv
       ...(family ? { copies: family.copies.map((a) => ({ id: a.id, name: a.name, engine: ENGINE[a.adapterType] || 'Other', model: modelLabel(a.adapterConfig?.model), running: a.id === running.id })), on: ENGINE[running.adapterType] || 'Other' } : {}),
       status,
       why: status === 'resting' ? rested[agent.id]?.text || '' : !job && live.some((r) => r.agentId === agent.id && isChat(byId.get(r.issueId) || {})) ? 'Talking with you in its chat' : '',
-      job: job ? jobView(job) : null,
+      // A bot with no run going holds its job: the same word as on the yard and the crew list (lib/manager.mjs).
+      job: job ? { ...jobView(job), ...(status === 'waiting' ? { stage: HOLDS } : {}) } : null,
       jobs: held.map(jobView),
       runsToday: runsRow.runs,
       failedToday: runsRow.failed,

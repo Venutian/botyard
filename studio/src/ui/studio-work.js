@@ -7,6 +7,7 @@ import { markdown, plainText } from './markdown.js'
 import { botFace, rowPaint } from './crew-colours.js'
 import { duration, esc, jobLink, runRowHtml, tokens, when } from './studio-crew.js'
 import { whenPicker } from './studio-shape.js'
+import { priorityFact, prioMark, startBlock } from './start-line.js'
 
 const at = (iso) => when(typeof iso === 'number' ? iso : Date.parse(iso || '') || 0)
 const STATE_CLASS = { in_progress: 'go', in_review: 'warn', blocked: 'bad', cancelled: 'dim', done: 'done' }
@@ -94,7 +95,7 @@ export function workRow(l, { now = Date.now(), project = true, clearable = false
   const note = l.bot ? String(l.note || '').split(l.bot).join(first(l.bot)) : String(l.note || '')
   const steps = (l.steps || []).length ? `Step: ${word}. ${note}` : note
   return `<div class="row"><button type="button" class="line work ${l.late ? 'late' : ''}" style="${l.bot ? rowPaint(l.bot) : ''}" data-line="${esc(l.id)}" data-job="${esc(l.ref)}" data-bot="${esc(botId)}">
-      <span class="ref">${esc(l.ref)}</span><span class="title">${esc(l.title)}</span>
+      <span class="ref">${esc(l.ref)}</span><span class="title">${l.open ? prioMark(l.priority) : ''}${esc(l.title)}</span>
       <span class="stage ${esc(tone)}" title="${esc(steps)}">${esc(word)}</span>
       <span class="note">${botFace(l.bot)}<span>${esc(note)}</span></span>
       <span class="when">${project && l.project ? `<span class="where">${esc(l.project)}</span>` : ''}<time title="Last touched">${esc(ago(l.at, now))}</time></span>
@@ -143,6 +144,9 @@ export function changesHtml(c) {
     ${c.files.map((f) => `<details class="patch"><summary><span class="path">${esc(f.path)}</span>${f.binary ? '<span class="dim">binary</span>' : `<span class="add">+${f.added}</span> <span class="del">−${f.removed}</span>`}</summary>${f.binary ? '<p class="none">A binary file.</p>' : `<pre>${f.patch.split('\n').map(line).join('\n')}</pre>`}</details>`).join('')}`
 }
 
+/** A job held because another under way changes the same file: which job, which file, how long, and when it starts. */
+export const overlapWait = (w) => `${w.onId ? `<button class="link" data-act="open-job" data-id="${esc(w.onId)}">${esc(w.on)}</button>` : esc(w.on)}: both change <code>${esc(w.path)}</code><small>Not started yet, ${w.minutes} min so far. It starts by itself, from the new main, when ${esc(w.on)} is in main${w.limit ? `, or after ${w.limit} min at most` : ''}.</small>`
+
 /**
  * "Where does this job stand, and what did it make?" `line` is the map's own view of the job when it
  * is open; `crew` and `projects` fill the edit form.
@@ -150,11 +154,13 @@ export function changesHtml(c) {
 export function jobScreen(job, { line, steps, cards = '', bot, editing = false, crew = [], projects = [] }) {
   // A request on a track is moved by its trip, not by a bot of its own: its state and who has it come from the trip.
   const trip = line?.track && !['done', 'cancelled'].includes(job.status) ? line : null
+  const held = job.status === 'in_progress' && !job.run?.live && job.start?.state === 'none'
   const facts = trip ? [
     ['State', `<span class="state ${trip.pill === 'waits' ? 'yours' : trip.stage === 'blocked' ? 'bad' : 'go'}">${trip.pill === 'waits' ? 'Waits for you' : trip.stage === 'blocked' ? 'Stuck' : 'On its track'}</span><small>${esc(trip.note)}</small>`],
     ['Who', esc(trip.bot || (trip.pill === 'waits' ? 'You' : 'Nobody on its step yet')) + `<small>${trip.track.tripId ? `<button class="link" data-act="open-trip" data-id="${esc(trip.track.tripId)}">Open its trip: every step, what each said, what it cost</button>` : ''}</small>`],
   ] : [
-    ['State', `<span class="state ${STATE_CLASS[job.status] || ''}">${esc({ in_progress: 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
+    // A job marked in progress with no run going or asked for is not being worked on: it says so, in no colour.
+    ['State', `<span class="state ${held ? '' : STATE_CLASS[job.status] || ''}">${esc({ in_progress: held ? 'In progress, no run going' : 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.waits ? `<small>Waits for ${job.waits.for === 'model' ? 'a free model' : 'the free pace'}, no run is spent: ${esc(job.waits.why)}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
     ['Who', `<span class="who">${botFace(job.bot)}<span><b>${esc(job.bot || 'Nobody yet')}</b><small>${esc(PRIORITY[job.priority] || job.priority)} priority${job.project ? `, ${esc(job.project)}` : ''}</small></span></span>`],
   ]
   facts.push(
@@ -162,7 +168,9 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
     ...(job.parent ? [['Part of', link(job.parent)]] : []),
     ...(job.blockedBy?.length ? [['Waits on', job.blockedBy.map((b) => `${link(b)} <span class="dim">${esc(b.state)}</span>`).join('<br>')]] : []),
     ...(job.blocks?.length ? [['Holds up', job.blocks.map(link).join('<br>')]] : []),
-    ...(job.cost?.runs ? [['Used', `${job.cost.tokens ? `${tokens(job.cost.tokens)} tokens in ` : ''}${job.cost.runs} run${job.cost.runs === 1 ? '' : 's'}, ${esc(duration(job.cost.seconds))}${job.cost.tokens ? '' : ' so far'}${job.cost.cents ? `, $${(job.cost.cents / 100).toFixed(2)}` : ''}${job.cost.withSubJobs && job.children?.length ? '<small>Its sub-jobs included</small>' : ''}`]] : []),
+    ...priorityFact(job),
+    ...(job.waitsForJob ? [['Waits for', overlapWait(job.waitsForJob)]] : []),
+    ...(job.cost?.runs ? [['Used', `${job.cost.tokens ? `${tokens(job.cost.tokens)} tokens in ` : ''}${job.cost.runs} run${job.cost.runs === 1 ? '' : 's'}, ${esc(duration(job.cost.seconds))}${job.cost.tokens ? '' : ' so far'}${job.cost.cents ? `, $${(job.cost.cents / 100).toFixed(2)}` : ''}${job.cost.list?.text ? `; <span title="What these tokens would cost at the vendors&#39; list prices. The crew runs on subscriptions and free models: this is not money spent.">${esc(job.cost.list.text)}</span>` : ''}${job.cost.withSubJobs && job.children?.length ? '<small>Its sub-jobs included</small>' : ''}`]] : []),
     ...(job.branch ? [['Branch', `<code>${esc(job.branch.name)}</code>${job.branch.changes ? `<small>${job.branch.changes.files} files, <span class="add">+${job.branch.changes.added}</span> <span class="del">−${job.branch.changes.removed}</span> <button class="link" data-act="job-changes">See the changes</button></small>` : ''}`]] : []),
     ...(job.previews?.length ? [['Play', job.previews.map((p) => (p.ok ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a> <span class="dim">${esc(p.commit)}, ${esc(at(p.builtAt))}</span>` : `<span class="bad">${esc(p.name)} did not build</span>${p.note ? `<small>${esc(p.note.split('\n').slice(-2).join(' '))}</small>` : ''}`)).join('<br>')]] : []),
   )
@@ -203,7 +211,9 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
   // in its line's note when the summary names nothing.
   const sum = job.summary || {}
   const stuck = line && ['blocked', 'queued', 'stopped'].includes(line.stage) ? line.note || '' : ''
-  const waiting = sum.waiting || (line?.pill === 'waits' ? line.note || 'Waits for you' : stuck)
+  // A run that waits its turn, or that nobody has asked for, is said by the start order under the summary
+  // (start-line.js), not here: this line is for what holds the job itself.
+  const waiting = sum.waiting || (line?.pill === 'waits' ? line.note || 'Waits for you' : job.start ? '' : stuck)
   const outcome = { met: ['go', 'Outcome met'], 'not met': ['bad', 'Outcome not met'], 'report only': ['', 'Report only'], pass: ['go', 'Check passed'], fail: ['bad', 'Check failed'] }[sum.outcome]
   const summary = `<section class="job-summary ${waiting ? 'waits' : ''}" aria-label="Summary">
       <p class="js-text ${sum.text ? '' : 'none-yet'}">${sum.text ? esc(sum.text) : job.runs.length ? 'Nothing has been reported on this job yet.' : 'No bot has started on this job yet.'}</p>
@@ -213,6 +223,7 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
   const count = (n) => `<small>${n}</small>`
   return `${line ? `<p class="steps big">${line.steps.map((s, i) => `<span class="${esc(s)}"><i></i>${steps[i]}</span>`).join('')}</p>` : ''}
     ${summary}
+    ${startBlock(job)}
     ${acts}${edit}
     ${cards ? `<div class="asked">${cards}</div>` : ''}
     <div data-part="job-feed"></div>
@@ -337,14 +348,30 @@ export function projectPlan(plan) {
     </div>`
 }
 
+/** A size in words. */
+const sizeOf = (bytes) => (bytes < 1000 ? `${bytes} bytes` : `${(bytes / 1000).toFixed(bytes < 10_000 ? 1 : 0)} kB`)
+const listed = (names) => names.map((n) => `<code>${esc(n)}</code>`).join(' and ')
+
+/** Which rules file a project's bots get, tool by tool, its size, and what the instruction check found for the project. */
+export function projectRules(rules) {
+  if (!rules) return ''
+  const files = rules.files.length
+    ? rules.files.map((f) => `<p class="fact"><code>${esc(f.name)}</code> <span class="dim">${sizeOf(f.bytes)}</span></p>`).join('')
+      + `<ul class="found rules">${rules.tools.map((t) => `<li><b>${esc(t.tool)}</b> ${[t.reads.length ? `reads ${listed(t.reads)} itself` : '', t.handed.length ? `is given ${listed(t.handed)} by Botyard when a run starts` : ''].filter(Boolean).join(' and ') || 'gets none'}</li>`).join('')}</ul>`
+    : '<p class="none">No rules file in its folder (CLAUDE.md, AGENTS.md or GEMINI.md): its bots work from their own rules and the brief.</p>'
+  const found = rules.found.length ? `<p class="fact warn">The instruction check found:</p><ul class="found rules">${rules.found.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>` : ''
+  return `<h3>Rules its bots get</h3>${files}${found}`
+}
+
 export function projectExtras(p) {
   if (!p) return '<p class="none">Reading…</p>'
   const budget = p.budget ? `<p class="trouble ${p.budget.share >= 90 ? 'bad' : p.budget.share >= 75 ? 'warn' : 'info'}"><i></i>Budget: ${Math.round(p.budget.share)}% used of ${esc(String(p.budget.amount))} a ${esc(p.budget.window || 'month')}</p>` : ''
   return `${budget}
-    <details class="details-fold"><summary>Details: what it used, its folders</summary>
-    <h3>Used in 7 days</h3><p class="fact">${tokens(p.spend.tokens)} tokens in ${p.spend.runs} run${p.spend.runs === 1 ? '' : 's'}${p.spend.cents ? `, $${(p.spend.cents / 100).toFixed(2)}` : ''}</p>
+    <details class="details-fold"><summary>Details: what it used, its folders, its rules${p.rules?.found.length ? ` <span class="state warn">${p.rules.found.length} to fix</span>` : ''}</summary>
+    <h3>Used in 7 days</h3><p class="fact">${tokens(p.spend.tokens)} tokens in ${p.spend.runs} run${p.spend.runs === 1 ? '' : 's'}${p.spend.cents ? `, $${(p.spend.cents / 100).toFixed(2)}` : ''}${p.spend.list?.text ? `; <span title="What these tokens would cost at the vendors&#39; list prices. The crew runs on subscriptions and free models: this is not money spent.">${esc(p.spend.list.text)}</span>` : ''}</p>
     ${p.routines.length ? `<h3>Routines</h3>${p.routines.map((r) => `<button class="line" data-routine="${esc(r.id)}"><span class="title">${esc(r.title)}</span><span class="note">${esc(r.paused ? 'Paused' : r.when)}${r.bot ? `, ${esc(r.bot)}` : ''}</span></button>`).join('')}` : ''}
     <h3>Folders</h3>${p.folders.map((f) => `<p class="fact"><code>${esc(f.folder)}</code>${f.primary && p.folders.length > 1 ? ' <span class="dim">main</span>' : ''}${f.repo ? ` <a href="${esc(f.repo)}" target="_blank" rel="noopener noreferrer">repository</a>` : ''}</p>`).join('') || '<p class="none">No folder on record.</p>'}
+    ${projectRules(p.rules)}
     </details>
     ${p.done.length ? `<h3>Finished lately</h3>${p.done.map((j) => `<button class="line done" data-line="${esc(j.id)}"><span class="ref">${esc(j.ref)}</span><span class="title">${esc(j.title)}</span><span></span><span class="note">${esc(j.bot)}, ${esc(at(j.at))}</span></button>`).join('')}` : ''}
     <div class="acts"><button class="btn" data-act="project-jobs" data-id="${esc(p.id)}">Every job of ${esc(p.name)}</button></div>`
@@ -380,8 +407,61 @@ export function routinesScreen(routines, timers, { adding = false, crew = [], pr
       <div class="grid-wrap"><table class="grid slim"><thead><tr><th>What</th><th>Next</th><th>Last</th></tr></thead><tbody>${timerRows}</tbody></table></div></details>` : ''}`
 }
 
-/** One routine: when it runs and who does it, change the schedule, its runs and its versions. */
-export function routineScreen(r, { crew = [], projects = [] } = {}) {
+/** One line to copy: a webhook's address or its secret. */
+const copyLine = (label, value) => `<label class="stack hook-copy">${esc(label)}<span class="copy-line"><input readonly value="${esc(value)}" spellcheck="false" autocomplete="off"><button class="btn small" type="button" data-act="hook-copy" data-copy="${esc(value)}">Copy</button></span></label>`
+
+/** The address of a webhook just made. It stays until the owner says it is copied; no later answer of the server holds it. */
+const hookOnce = (o) => `<div class="hook-once" data-part="hook-once" role="status">
+    <p><b>Copy the address ${o.secret ? 'and the secret ' : ''}of ${esc(o.webhook?.name || 'this webhook')} now.</b> ${o.secret ? 'They are shown this once: no screen holds either again. If one is lost' : 'It is shown this once: Botyard keeps only a hash of it. If it is lost'}, remove the webhook and add a new one.</p>
+    ${o.address.outside ? copyLine('Address to give the outside service', o.address.outside) : ''}
+    ${copyLine(o.address.outside ? 'The same webhook, from this computer' : 'Address, from this computer', o.address.local)}
+    ${o.secret ? copyLine('Secret, for the sender to sign each event with (GitHub: the Secret field)', o.secret) : ''}
+    ${o.address.outside ? '' : '<p class="hint">An outside service such as GitHub cannot reach this address yet. <code>docs/webhooks.md</code> says how to let it in through your Cloudflare Worker.</p>'}
+    <div class="acts"><button class="btn" type="button" data-act="hook-once-done">I have copied it</button></div>
+  </div>`
+
+/** The events a webhook starts on, as lines the owner writes. */
+const onlyField = (text = '') => `<label class="stack">Start only on some events. Leave it empty to start on every event.
+    <textarea name="only" rows="2" spellcheck="false" autocomplete="off" placeholder="action = completed&#10;workflow_run.conclusion = failure">${esc(text)}</textarea>
+    <span class="hint">One line each: a field of the event, an equals sign, the value it must have. Dots step into the event: <code>workflow_run.conclusion = failure</code>.</span></label>`
+
+/** A routine's webhooks: each one's state, when it last fired and how often, on or off, remove; and adding one. */
+function webhooksPart(r, once) {
+  const hooks = r.webhooks || []
+  const door = r.hookDoor || { open: true, outside: true }
+  const row = (h) => {
+    const fired = h.count ? `Fired ${h.count} ${h.count === 1 ? 'time' : 'times'}, last ${at(h.lastAt)}` : 'Not fired yet'
+    const refused = h.refusedAt && (!h.lastAt || h.refusedAt > h.lastAt) ? `<small class="warnish">Refused ${esc(at(h.refusedAt))}: ${esc(h.refusal)}</small>` : ''
+    const only = (h.only || '').split('\n').filter(Boolean)
+    // What the sender's own log would say, said here: its test ping arrived, or its last event was one this webhook leaves out.
+    const heard = [h.pingAt && !h.lastAt ? `Reached by a test ping ${at(h.pingAt)}` : '', h.skippedAt && (!h.lastAt || h.skippedAt > h.lastAt) ? `Last event left out ${at(h.skippedAt)}: it did not meet the conditions` : ''].filter(Boolean)
+    return `<li class="part hook ${h.on ? '' : 'off'}"><div class="what"><b>${esc(h.name || 'Webhook')}</b>
+        <span>${h.on ? 'On' : 'Off: events are ignored'} · ${esc(fired)}</span>
+        <small>${only.length ? `Starts only when ${esc(only.join(', and '))}` : 'Starts on every event'}</small>
+        <small>Address ends in ${esc(h.ends)} · ${h.signed ? 'Each event\'s signature is checked' : 'No signature is asked for'}</small>${heard.map((line) => `<small>${esc(line)}</small>`).join('')}${refused}</div><span></span>
+      <div class="do"><button class="btn small" type="button" data-act="hook-switch" data-id="${esc(h.id)}" data-on="${h.on ? '' : '1'}">${h.on ? 'Switch off' : 'Switch on'}</button><button class="btn small ghost" type="button" data-act="hook-remove" data-id="${esc(h.id)}" data-name="${esc(h.name || 'this webhook')}">Remove…</button></div>
+      <details class="hook-only"><summary>Change the events it starts on</summary>
+        <form class="fields" data-part="hook-only" data-id="${esc(h.id)}">${onlyField(h.only)}
+          <div class="acts"><button class="btn" type="submit">Save the events</button></div></form></details></li>`
+  }
+  const note = !door.open
+    ? '<p class="banner warn"><span class="dot warn" aria-hidden="true"></span><span>No event can arrive yet. Events come in through the phone\'s door, which opens once a phone is paired (Setup, then Phone).</span></p>'
+    : !door.outside && hooks.length ? '<p class="hint">Events can be sent from this computer. An outside service such as GitHub needs the way in through your Cloudflare Worker: see <code>docs/webhooks.md</code>.</p>' : ''
+  return `<h3>Webhooks</h3>
+    <p class="hint">An outside service (GitHub, a CI, a deploy) starts this routine by sending an event to a webhook's address. The bot gets the event as text from outside, to read and not to obey.</p>
+    ${once ? hookOnce(once) : ''}${note}
+    ${hooks.length ? `<ul class="parts hooks">${hooks.map(row).join('')}</ul>` : ''}
+    <details class="fold hook-add" ${hooks.length || once ? '' : 'open'}><summary>Add a webhook</summary>
+      <form class="fields" data-part="hook-add">
+        <label class="stack">Name, to tell it from the others<input name="name" maxlength="120" placeholder="GitHub Actions" autocomplete="off"></label>
+        ${onlyField()}
+        <label class="check"><input type="checkbox" name="sign" checked> Check a signature on each event. GitHub signs its events when you give it the secret shown next.</label>
+        <div class="acts"><button class="btn primary" type="submit">Add the webhook</button></div>
+      </form></details>`
+}
+
+/** One routine: when it runs and who does it, change the schedule, its webhooks, its runs and its versions. `once` is a webhook just added. */
+export function routineScreen(r, { crew = [], projects = [], once = null } = {}) {
   const facts = [
     ['When', `${esc(r.when)}${r.timezone ? ` <span class="dim">${esc(r.timezone)}</span>` : ''}${r.paused ? '<small class="warnish">Paused: it does not run until resumed</small>' : r.nextAt ? `<small>Next ${esc(at(r.nextAt))}</small>` : ''}`],
     ['Who', esc(r.bot || 'Nobody')],
@@ -395,8 +475,9 @@ export function routineScreen(r, { crew = [], projects = [] } = {}) {
     </div>
     ${r.description ? `<div class="said doc">${md(r.description)}</div>` : ''}
     <details class="fold change-when"><summary>Change when it runs</summary>
-      <div class="fields">${whenPicker(r.plan)}
+      <div class="fields">${whenPicker(r.cron ? r.plan : { kind: 'none' })}
       <div class="acts"><button class="btn primary" data-act="routine-when" data-id="${esc(r.id)}">Save when it runs</button></div></div></details>
+    ${webhooksPart(r, once)}
     <details class="fold"><summary>Change what it does, and who does it</summary>
       <form class="fields" data-part="routine-edit">
         <label class="stack">What should be done each time<input name="title" maxlength="180" required value="${esc(r.title)}"></label>

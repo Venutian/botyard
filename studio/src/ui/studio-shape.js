@@ -17,7 +17,8 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 /**
  * The plain choices of when, one line each, with the five-field form behind "Advanced". `plan` is
- * what the routine runs on now; a new routine starts on "every day at 07:00".
+ * what the routine runs on now; a new routine starts on "every day at 07:00". `{ kind: 'none' }` is a
+ * routine with no timetable: it starts by hand, or by a webhook added on its page.
  */
 export function whenPicker(plan) {
   const p = plan || { kind: 'daily', at: '07:00' }
@@ -31,6 +32,7 @@ export function whenPicker(plan) {
     ${row('daily', `Every day at <input type="time" name="at-daily" value="${at('daily')}" aria-label="Time of day">`)}
     ${row('weekdays', `Monday to Friday at <input type="time" name="at-weekdays" value="${at('weekdays')}" aria-label="Time on weekdays">`)}
     ${row('weekly', `Every <select name="day" aria-label="Day of the week">${DAYS.map((d, n) => opt(n, d, p.kind === 'weekly' ? p.day : 1)).join('')}</select> at <input type="time" name="at-weekly" value="${at('weekly')}" aria-label="Time on that day">`)}
+    ${row('none', 'Not on a timetable: only by hand, or by a webhook')}
     <details class="advanced" ${p.kind === 'cron' ? 'open' : ''}><summary>Advanced: write the timetable yourself</summary>
       ${row('cron', `<input name="cron" value="${esc(p.kind === 'cron' ? p.cron : '')}" placeholder="30 7 * * 1-5" spellcheck="false" autocomplete="off" aria-label="Timetable in five parts">`)}
       <p class="hint">Five parts: minute, hour, day of the month, month, day of the week. <code>30 7 * * 1-5</code> is 07:30 on weekdays.</p>
@@ -48,6 +50,7 @@ export function readWhen(root) {
   if (kind === 'daily' || kind === 'weekdays') return { kind, at: v(`at-${kind}`) }
   if (kind === 'weekly') return { kind, day: Number(v('day')), at: v('at-weekly') }
   if (kind === 'cron') return { kind, cron: v('cron') }
+  if (kind === 'none') return { kind }
   return null
 }
 
@@ -130,8 +133,13 @@ export function botForm(s, choices, { adding = false, ready = null } = {}) {
     </section>
     <section class="form-sec"><h3>What it may not do</h3>
       <div class="may-rows" role="group" aria-label="What it may not do">${mayNot}<label class="may-row"><input type="radio" name="mayNot" value="push" ${top === 'push' ? 'checked' : ''}><span><b>Nothing more</b><small>It may change files and commit its work.</small></span></label></div>
+      ${s.keysRule && !adding ? `<p class="hint" data-part="keys-rule">Botyard's keys and settings: ${esc(s.keysRule.words)} Where runs are sandboxed (Linux with bubblewrap) the folders are hidden from this bot whatever its tool does; Setup says which holds here.</p>` : ''}
       ${s.ai && !s.mayNotKept && !adding ? '<p class="hint">Kept on every AI: git refuses its push, and its commit where it may not commit. On this AI a bot that may not change files can still write in the job\'s own folder, but nothing it writes reaches the branch.</p>' : ''}
     </section>
+    ${adding ? '' : `<section class="form-sec"><h3>Projects</h3>
+      <div class="may-rows"><label class="may-row"><input type="checkbox" name="shapesProjects" ${s.shapesProjects ? 'checked' : ''}>
+        <span><b>May shape projects</b><small>It may make, change and archive projects, and add, move or remove the folders they are worked in. A folder on a project is a folder the crew can be given work in, so this is for the bot that leads. A bot without it asks its lead or you.</small></span></label></div>
+    </section>`}
     ${adding ? '' : skillsPart(s.skills)}
     <div class="save-bar"><span class="changed chip warn" data-part="changed" hidden>Changed, not saved</span>
       ${adding ? '' : '<button class="btn" type="button" data-act="bot-edit-undo">Put it back as it was</button>'}
@@ -166,6 +174,7 @@ export function readBotForm(form) {
   }
   if (form.elements.effort) out.effort = v('effort')
   if (form.elements.turns) out.turns = v('turns') === '' ? null : Number(v('turns'))
+  if (form.elements.shapesProjects) out.shapesProjects = form.elements.shapesProjects.checked
   const mode = form.querySelector('input[name="skillsMode"]:checked')?.value
   if (mode) out.skills = mode === 'list' ? [...form.querySelectorAll('input[name="skill"]:checked')].map((i) => i.value) : mode
   return out
@@ -177,6 +186,7 @@ export function changedFields(now, was) {
   const before = {
     name: was.name, title: was.title, does: was.does, role: was.role, reportsTo: was.reportsTo || '', ai: was.ai, model: was.model,
     minutes: was.minutes, atOnce: was.atOnce, mayNot: [(was.mayNot || ['push']).at(-1)], effort: was.effort || '', turns: was.turns ?? null,
+    shapesProjects: was.shapesProjects === true,
     skills: was.skills ? (was.skills.mode === 'list' ? was.skills.all.filter((k) => k.on).map((k) => k.name) : was.skills.mode) : undefined,
   }
   const out = {}
@@ -293,7 +303,8 @@ function setupParts(d, health) {
     const sid = h.id.startsWith('ai-') ? h.id.slice(3) : ''
     const r = sid ? bySetup.get(sid) : null
     if (r) used.add(r.id)
-    const [tone, words] = HEALTH_WORDS[h.state] || HEALTH_WORDS.not_checked
+    // A row that answers a question (is the owner key hidden from bots?) shows its answer, not "Not checked".
+    const [tone, words] = h.answer ? [h.state === 'ready' ? 'go' : 'warn', h.answer] : HEALTH_WORDS[h.state] || HEALTH_WORDS.not_checked
     parts.push({ id: h.id, group: HEALTH_GROUP[h.id] || (h.id.startsWith('ai-') ? 'ai' : 'itself'), name: r?.name || h.title, what: r?.what || '', detail: h.detail || r?.detail || '', fix: h.fix, tone, words, bad: h.state === 'needs_setup', r, health: h })
   }
   for (const r of setups) {
@@ -326,6 +337,9 @@ function byHand(r) {
   return a?.kind === 'start' && a.command ? `<small class="by-hand">${a.here === false ? 'On the computer Botyard runs on, run' : 'Or run it yourself:'} <code>${esc(a.command)}</code></small>` : ''
 }
 
+/** The lines a check found (the three worst), under a part's detail. */
+const foundLines = (p) => (p.health?.lines?.length ? `<ul class="found">${p.health.lines.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>` : '')
+
 function partRow(p, open) {
   const acts = p.bad ? '' : partActs(p, open)
   const a = p.r?.action
@@ -340,7 +354,7 @@ function partRow(p, open) {
   const line = p.detail && !(p.key && p.r?.state === 'missing') ? `<small>${esc(p.detail)}</small>` : ''
   const hint = !p.bad && p.fix && p.health && p.health.state !== 'ready' ? `<small class="fix">${esc(p.fix)}</small>` : ''
   return `<li class="part ${p.bad ? 'needs' : ''}" data-setup="${esc(p.r?.id || p.id)}"${p.health ? ` data-health="${esc(p.health.id)}"` : ''}>
-    <div class="what"><b>${esc(p.name)}</b>${why}${line}${hint}${p.bad ? '' : byHand(p.r)}</div>
+    <div class="what"><b>${esc(p.name)}</b>${why}${line}${foundLines(p)}${hint}${p.bad ? '' : byHand(p.r)}</div>
     ${p.words ? tag(p.tone, p.words) : '<span></span>'}
     <div class="do">${acts}</div>
     ${keyForm}
@@ -349,7 +363,7 @@ function partRow(p, open) {
 
 /** What needs a fix, with what to do and the button for it, as the first thing the page says. */
 function fixBanner(fixes) {
-  const items = fixes.map((p) => `<li data-fix="${esc(p.id)}"><div class="what"><b>${esc(p.name)}</b><span>${esc(p.detail)}</span>${p.fix ? `<small class="fix">${esc(p.fix)}</small>` : ''}${byHand(p.r)}</div><div class="do">${partActs(p, '')}</div></li>`).join('')
+  const items = fixes.map((p) => `<li data-fix="${esc(p.id)}"><div class="what"><b>${esc(p.name)}</b><span>${esc(p.detail)}</span>${foundLines(p)}${p.fix ? `<small class="fix">${esc(p.fix)}</small>` : ''}${byHand(p.r)}</div><div class="do">${partActs(p, '')}</div></li>`).join('')
   return `<div class="banner ${fixes.some((p) => p.group === 'itself' || p.r?.needed) ? 'bad' : 'yours'} fixes" role="status"><div><b>${fixes.length === 1 ? '1 thing needs a fix' : `${fixes.length} things need a fix`}</b><ul>${items}</ul></div></div>`
 }
 

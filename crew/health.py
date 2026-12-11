@@ -28,7 +28,8 @@ def paused_by_budget(jobs=None):
         if not studio:
             return []
         try:
-            with urllib.request.urlopen(f'{botyard_home.api()}/companies/{studio}/issues?limit=100000', timeout=30) as res:
+            # Only an open job can be held: the open ones are asked for, not the whole board.
+            with urllib.request.urlopen(botyard_home.api() + botyard_home.jobs_path(studio, status=('todo', 'in_progress', 'blocked')), timeout=30) as res:
                 jobs = json.loads(res.read() or b'[]')
         except OSError:
             return []
@@ -42,6 +43,7 @@ CHECKS = {'identity': lambda: load('identity-check.py').faults(repos=[os.path.di
           'open-work': lambda: load('open-work-check.py').faults(),
           'notes-backup': lambda: load('brain-backup-check.py').faults(),
           'folders': lambda: load('folder-check.py').faults(),
+          'instructions': lambda: load('instruction-check.py').faults(),
           'main-checkouts': lambda: load('main-checkout.py').faults(dry=True),
           'paused': lambda: paused_by_budget(),
           'care': lambda: load('care-watch.py').faults()}

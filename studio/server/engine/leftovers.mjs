@@ -1,7 +1,7 @@
 /**
  * Programs a run left running after it ended. A run's tools start servers, headless browsers and workers that often
  * leave their process group (a browser's own helpers, a `serve` started in the background), so the run's end does not
- * stop them: on 21 Nov 2026, 39 such processes from seven ended runs had been running for up to three days.
+ * stop them, and they can run for days.
  *
  * Every process a run starts carries BOTYARD_RUN_ID. Once a run has been over for GRACE_MS, its processes are told to
  * stop (SIGTERM), and on a later turn killed (SIGKILL) if they are still there. A run the store does not know is left
@@ -10,8 +10,8 @@
  * A job the run's keeper started to outlive the run (detached.mjs) is never stopped here. It is known by its systemd
  * scope (`botyard-detached-*`), which a process cannot leave or drop, whatever it does to its environment; its scope's
  * time cap and the unit sweeper (once its job is closed) end it. Where there is no scope (no systemd), DETACHED_VAR in
- * its environment gives it the time cap instead. (9 Dec 2026: the sweep knew detached jobs only by that variable, which
- * the /proc reader dropped, and stopped four sims ten minutes after their runs ended.)
+ * its environment gives it the time cap instead. (A sweep that knew detached jobs only by that variable would miss them
+ * when the /proc reader drops it, and stop them right after their runs ended.)
  */
 import fs from 'node:fs'
 import { readAll } from '../lib/heavy.mjs'

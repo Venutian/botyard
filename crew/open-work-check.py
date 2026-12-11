@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Open work that is not moving, found and settled. No AI.
 
-On 24 Nov 2026 only 7 of 78 open jobs had a run going: 36 were older tries of a goal that had a newer job, and many
-more sat "in progress" or "blocked" for days with nobody on them. A job says "in progress" only while work moves.
+In a busy yard most open jobs can have no run going: many are older tries of a goal that has a newer job, and more
+sit "in progress" or "blocked" for days with nobody on them. A job says "in progress" only while work moves.
 
     python3 open-work-check.py            measure, settle what is safe, write crew/open-work.json, one line per action
     python3 open-work-check.py --dry      say what it would settle, change nothing
@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -152,6 +153,28 @@ def call(method, path, body=None):
     return json.loads(raw) if raw else {}
 
 
+def listed(studio, call=None, now=None):
+    """The jobs a pass reads: the open ones, the done ones that can carry an open one's goal (a newer try was made
+    after it, so it ended after it was made: done jobs are read back to when the oldest open job was made), and the
+    done job an open one is about, asked for by its code."""
+    call = call or globals()['call']
+    now = time.time() if now is None else now
+    rows = lambda got: got if isinstance(got, list) else (got or {}).get('issues', [])
+    jobs = rows(call('GET', botyard_home.jobs_path(studio, status=OPEN)))
+    made = [when(j, 'createdAt') for j in jobs]
+    oldest = min([m.timestamp() for m in made if m] + [now])
+    jobs += rows(call('GET', botyard_home.jobs_path(studio, status='done', settled_since=botyard_home.since(hours=(now - oldest) / 3600 + 1, now=now))))
+    have = {j.get('identifier') for j in jobs}
+    for j in list(jobs):
+        about = ABOUT.match(j.get('title') or '') if j.get('status') in OPEN else None
+        if about and about.group(1) not in have:
+            subject = botyard_home.job_by_code(call, about.group(1))
+            if subject and subject.get('status') == 'done':   # as before: a cancelled job was never in what is read
+                jobs.append(subject)
+            have.add(about.group(1))
+    return jobs
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Open work that is not moving, found and settled.')
     parser.add_argument('--dry', action='store_true')
@@ -162,10 +185,7 @@ def main(argv=None):
     if not studio:
         print('Botyard is not running: nothing measured')
         return 0
-    jobs = []
-    for status in OPEN + ('done',):
-        got = call('GET', f'/companies/{studio}/issues?status={status}&limit=100000')
-        jobs += got if isinstance(got, list) else got.get('issues', [])
+    jobs = listed(studio)
     live = {r.get('issueId') for r in call('GET', f'/companies/{studio}/live-runs') if r.get('issueId')}
     moving = set()
     for status in ('working', 'not-in-main'):

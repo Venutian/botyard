@@ -94,7 +94,7 @@ class Closing(unittest.TestCase):
         return f'Done.\n\nOUTCOME: MET\nCHANGE: SMALL\nCOMMIT: {line}\n'
 
     def test_a_done_report_whose_commit_line_names_no_real_tip_is_refused_and_nothing_is_sent(self):
-        # Real reports (Nov 2026) closed done on lines like these, so their work got no check and no landing.
+        # Reports have closed done on lines like these, so their work got no check and no landing.
         env, first, tip = self.commit_repo()
         for line in ('$(git rev-parse HEAD) LH-1-fix', tip[:7] + ' LH-1-fix', tip + 'a LH-1-fix',
                      tip[:8] + 'b4fc3fd1d5e1d3c1f3c0f5a8e0e6a1b2 LH-1-fix', f'{first} LH-1-fix', f'{first} (branch LH-1-fix)'):

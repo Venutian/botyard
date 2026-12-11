@@ -339,7 +339,7 @@ test('a bubblewrap that cannot build the layout never fails the run: it runs as 
 })
 
 test('a program on the PATH that is a link (npm\'s bin) brings its package: inside the sandbox the tool is still there', () => {
-  // 2 Dec 2026: free-runner.py looked up opencode on the PATH; ~/.npm-global/bin was shown but the link's target in
+  // free-runner.py looks up opencode on the PATH; ~/.npm-global/bin was shown but the link's target in
   // lib/node_modules was not, so every free-model run failed "OpenCode is not installed".
   const links = { '/h/.npm-global/bin/opencode': '/h/.npm-global/lib/node_modules/opencode-ai/bin/opencode.exe',
     '/h/.npm-global/bin/@scope-tool': '/h/.npm-global/lib/node_modules/@scope/tool/bin/t.js',

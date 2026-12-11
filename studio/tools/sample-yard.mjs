@@ -21,6 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { listCost, readPrices } from '../server/engine/prices.mjs'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -367,6 +368,7 @@ export async function fillSampleYard({ store }, { dataDir, now = Date.now(), cre
   const PROVIDER = { claude_local: 'anthropic', codex_local: 'openai', gemini_local: 'google', opencode_local: 'opencode' }
   const logDir = path.join(dataDir, 'run-logs', 'sample')
   fs.mkdirSync(logDir, { recursive: true })
+  const prices = readPrices()
   store.tx(() => {
     for (const run of runs) {
       const id = randomUUID()
@@ -391,6 +393,7 @@ export async function fillSampleYard({ store }, { dataDir, now = Date.now(), cre
         store.put('usage', {
           id: randomUUID(), companyId: studio.id, heartbeatRunId: id, agentId: run.by, issueId: run.jobId, projectId: run.projectId, provider: PROVIDER[agent.adapterType], biller: PROVIDER[agent.adapterType],
           billingType: 'subscription_included', model, costStatus: 'unpriced', inputTokens: input, cachedInputTokens: cached, outputTokens: output, costCents: 0, occurredAt: finished,
+          ...listCost(usage, prices, finished),   // what the tokens would cost at list price, as a real run is booked (docs/prices.md)
         })
       }
     }

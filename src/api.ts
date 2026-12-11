@@ -100,7 +100,8 @@ export type Models = {
 export type DayReport = { finished: { id: string; ref: string; title: string; bot: string; project: string }[]; finishedCount: number; tokens: Usage[] };
 /**
  * When a routine runs, as plain choices. `day` is 0 for Sunday to 6 for Saturday; `at` is HH:MM on a
- * 24 hour clock; `cron` is the five-part timetable for anything the choices cannot say.
+ * 24 hour clock; `cron` is the five-part timetable for anything the choices cannot say; `none` is a
+ * routine with no timetable, which starts by hand or by a webhook.
  */
 export type Plan =
   | { kind: 'minutes'; n: number }
@@ -108,7 +109,8 @@ export type Plan =
   | { kind: 'daily'; at: string }
   | { kind: 'weekdays'; at: string }
   | { kind: 'weekly'; day: number; at: string }
-  | { kind: 'cron'; cron: string };
+  | { kind: 'cron'; cron: string }
+  | { kind: 'none' };
 /** `when` is the timetable in words, written by the door, so the phone and the PC say the same. */
 export type Routine = { id: string; title: string; paused: boolean; bot: string; project: string; cron: string; when?: string; plan?: Plan | null; nextAt: string | null; lastAt: string | null; lastStatus: string };
 export type Device = { id: string; name: string; createdAt: string; lastSeen: string };
@@ -584,6 +586,8 @@ export async function proofSource(c: Connection, id: string) {
 export type NewJob = { title: string; description: string; projectId?: string; botId?: string; priority: string };
 export const addJob = (c: Connection, job: NewJob) => call<{ id: string; ref: string }>(c, '/jobs', 'POST', job);
 export const jobAction = (c: Connection, id: string, action: 'stop' | 'cancel' | 'reopen') => call(c, `/jobs/${id}/${action}`, 'POST', {});
+/** A job's priority, which decides which waiting run starts first. */
+export const setJobPriority = (c: Connection, id: string, priority: string) => call(c, `/jobs/${id}/priority`, 'POST', { priority });
 export const botAction = (c: Connection, id: string, action: 'pause' | 'resume') => call(c, `/bots/${id}/${action}`, 'POST', {});
 export const answerQuestion = (c: Connection, job: string, id: string, answers: Answer[]) => call(c, `/jobs/${job}/questions/${id}/respond`, 'POST', { answers });
 export const acceptQuestion = (c: Connection, job: string, id: string) => call(c, `/jobs/${job}/questions/${id}/accept`, 'POST', {});
@@ -668,12 +672,18 @@ export const decide = (c: Connection, id: string, decision: 'approve' | 'reject'
 // ── the map's sections, on the phone ─────────────────────────────────────────────────
 
 export type JobLink = { id: string; ref: string; title: string };
+/**
+ * What tokens would cost at the vendors' list prices: equivalent cost, never money spent (the crew runs on
+ * subscriptions and free models). `text` says it in full ("$12.34 at list price; not priced: some-model"),
+ * `short` for a narrow place; a model with no price is named, never counted as 0.
+ */
+export type ListCost = { cents: number; text: string; short: string; unpriced: { model: string; runs: number }[] };
 /** One run as a row: who, which job, how it ended and why in plain words, how long, and what it used. */
-export type RunRow = { id: string; bot: string; botId: string; status: string; state: string; failed: boolean; job: JobLink | null; at: number | null; seconds: number | null; tokens: number; cached: number; usd: number; why: string };
+export type RunRow = { id: string; bot: string; botId: string; status: string; state: string; failed: boolean; job: JobLink | null; at: number | null; seconds: number | null; tokens: number; cached: number; usd: number; list?: ListCost | null; why: string };
 export type Waste = { runs: number; wasted: number; share: number; flagged: boolean; causes: { text: string; count: number }[] };
 export type CrewBot = Looked & { id: string; name: string; title: string; status: string; state: string; resting: boolean; engine: string; model: string; why: string; tokensToday: number; tokensWeek: number; waste: Waste | null; running?: number; copies?: BotCopy[]; on?: string };
 export type CrewList = { bots: CrewBot[]; wasteAt: number | null; wasteStale: boolean; at: number };
-type Spend = { tokens: number; cached: number; cents: number; runs: number };
+type Spend = { tokens: number; cached: number; cents: number; runs: number; list?: ListCost };
 export type BotPage = Omit<CrewBot, 'tokensToday' | 'tokensWeek'> & {
   restingWhy: string; reportsTo: string; reports: string[]; job: JobLink | null; today: Spend; week: Spend;
   runs: RunRow[]; sessions: number; skills: string[]; revisions: { id: string; at: string; by: string; what: string; detail: string }[];
@@ -700,12 +710,12 @@ export type RunDetail = RunRow & {
 };
 export type ActivityItem = { at: number; who: string; what: string; to: string; job: JobLink | null; kind: string; times: number; run?: string };
 export type ActivityPage = { items: ActivityItem[]; total: number; page: number; pages: number; bots: (Looked & { id: string; name: string })[]; since: string | null };
-export type SpendLine = { name: string; tokens: number; cached: number; cents: number; runs: number };
+export type SpendLine = { name: string; tokens: number; cached: number; cents: number; runs: number; list?: ListCost };
 export type SpendView = {
   bots: (SpendLine & { id: string; engine: string; model: string; today: number; waste: number })[];
   models: SpendLine[]; providers: SpendLine[]; projects: SpendLine[];
   pace: { week: number; cap: number | null; perHourNow: number; perHourAllowed: number; resets: number | null; at: number | null } | null;
-  priced: boolean; at: number;
+  priced: boolean; list?: ListCost; at: number;
 };
 /** The piles jobs are sorted into; 'all' is every one. 'active' and 'done' are the older piles. */
 export type JobPile = 'inhand' | 'waiting' | 'backlog' | 'blocked' | 'today' | 'cancelled' | 'all' | 'active' | 'done';
@@ -727,6 +737,8 @@ export type DonePeriod = 'today' | 'week' | 'ever';
 export type WorkRow = {
   id: string; ref: string; title: string; project: string; projectId: string; bot: string; stage: string; pill: string; note: string;
   steps: StepState[]; fixes: number; since: number; late: boolean; at: number; tab: WorkTab | ''; snippet: string;
+  /** '' for closed work and from an older door. */
+  priority: Priority | '';
 };
 /** How many rows each tab shows under the filters in force; `done` is for the period chosen. */
 export type WorkCounts = Record<WorkTab, number>;
@@ -747,15 +759,28 @@ export type LinkedJob = JobLink & { status: string; state: string };
  * `written` false means the text is the start of the last report, not a Summary line the bot wrote.
  */
 export type JobSummary = { text: string; from: string; at: string | null; written: boolean; outcome: '' | 'met' | 'not met' | 'report only' | 'pass' | 'fail'; waiting: string };
+/** A job ahead in the line, or the one its bot is on, with why it goes first. */
+export type AheadJob = { jobId: string; ref: string; title: string; why: string };
+/**
+ * A job's place in the line of waiting runs, in the engine's own words: `head` ("2nd in line for Builder"), `why`,
+ * what its wait has done to its priority (`rankNote`), what its bot is on (`busy`) and what starts before it (`ahead`).
+ * `state` is `next`, `bot`, `crew`, `pace`, `held`, or `none` when no run is asked for.
+ */
+export type JobStart = { state: string; head: string; why: string; rankNote: string; bot: string; busy: AheadJob[]; ahead: AheadJob[]; moreAhead: number };
+export type Priority = 'critical' | 'high' | 'medium' | 'low';
 export type JobMore = {
   /** Null from an older door, which sends none: then the screen has no summary card. */
   summary: JobSummary | null;
+  /** Null from an older door, and for a job that runs or is closed. */
+  start: JobStart | null;
+  /** '' from an older door: then the screen has no priority control. */
+  priority: Priority | '';
   parent: LinkedJob | null; children: LinkedJob[]; blockedBy: LinkedJob[]; blocks: LinkedJob[];
   documents: { key: string; title: string; body: string; trimmed: boolean; revision: number; by: string; at: string | null }[];
   files: { id: string; name: string; kind: string; size: number }[];
   products: { id: string; title: string; url: string; summary: string }[];
   runs: RunRow[];
-  cost: { tokens: number; cached: number; cents: number; runs: number; seconds: number; withSubJobs: boolean } | null;
+  cost: { tokens: number; cached: number; cents: number; runs: number; seconds: number; withSubJobs: boolean; list?: ListCost } | null;
 };
 export type RankedProject = ManagerProject & { shelved: boolean };
 export type ProjectList = { projects: RankedProject[]; ranked: string[]; shelved: string[] };
@@ -772,7 +797,7 @@ export type ProjectPage = {
   budget: { metric: string; amount: number; used: number; share: number; window: string } | null;
   counts: ManagerProject | null;
   routines: { id: string; title: string; paused: boolean; bot: string; when: string }[];
-  spend: { tokens: number; runs: number; cents: number };
+  spend: { tokens: number; runs: number; cents: number; list?: ListCost };
   done: JobListRow[];
   bots: (Looked & { id: string; name: string; status: string; model: string; why: string; job: (JobLink & { stage: string }) | null })[];
   lines: WorkLine[];
@@ -839,12 +864,14 @@ export type BotFields = {
 export type BotSkills = { mode: 'set' | 'all' | 'list'; all: { name: string; about: string; on: boolean }[] };
 export type BotSettings = BotFields & {
   id: string; paused: boolean; mayNotKept: boolean; skills: BotSkills | null; look?: Look;
+  /** Whether it may make and change projects and their folders. A door from before the setting does not send it. */
+  shapesProjects?: boolean;
   /** A variable's value never leaves the PC: the phone sees its name and that it is set. */
   variables: { name: string; secret: boolean; set: boolean }[];
   openJobs: number; reports: string[]; connectors: { id: string; name: string; level: 'off' | 'read' | 'write' }[]; choices: BotChoices;
 };
 /** Only the fields that changed. A new `ai` always comes with its `model`. */
-export type BotChange = Partial<Omit<BotFields, 'mayNot'>> & { mayNot?: string[]; skills?: 'set' | 'all' | string[] };
+export type BotChange = Partial<Omit<BotFields, 'mayNot'>> & { mayNot?: string[]; skills?: 'set' | 'all' | string[]; shapesProjects?: boolean };
 export type BotInstructions = { file: string; managed: boolean; content: string; revisionId: string | null; history: { id: string; at: string; by: string; bytes: number }[] };
 export type BotTemplate = { id: string; set: string; setName: string; default?: boolean; name: string; title: string; does: string; ai: string; aiName: string; model: string; needs: string; fields: Partial<BotFields> };
 export type NewBotChoices = { choices: BotChoices; lead: string; templates: BotTemplate[] };
@@ -921,7 +948,20 @@ export type RoutinePage = {
   id: string; title: string; description: string; paused: boolean; bot: string; botId: string; project: string; projectId: string;
   cron: string; timezone: string; when: string; plan: Plan | null; nextAt: string | null;
   runs: RoutineRun[]; revisions: { id: string; number: number; at: string; by: string; title: string }[];
+  /** Webhooks: events from outside that start this routine. Left out by a computer whose Botyard has none yet. */
+  webhooks?: Webhook[]; hookDoor?: { open: boolean; outside: boolean };
 };
+/** A webhook as a screen shows it: `ends` is the last letters of its address, which is never sent again. */
+export type Webhook = {
+  id: string; name: string; on: boolean; signed: boolean; ends: string; lastAt: string | null; count: number; refusedAt: string | null; refusal: string;
+  /** The events it starts on: lines of `field = value`; empty for every event. Then the sender's last test ping and the last event left out. */
+  only?: string; pingAt?: string | null; skippedAt?: string | null;
+};
+/** The answer to adding one: its address (and secret, when asked for) is here and in no later answer. */
+export type WebhookMade = { webhook: Webhook; address: { outside: string | null; local: string }; secret: string | null; door: { open: boolean; outside: boolean } };
+export const addWebhook = (c: Connection, id: string, hook: { name: string; sign: boolean; only?: string }) => call<WebhookMade>(c, `/routines/${id}/hooks`, 'POST', hook);
+export const setWebhook = (c: Connection, id: string, hookId: string, change: { on?: boolean; only?: string }) => call(c, `/routines/${id}/hooks/${hookId}`, 'POST', change);
+export const removeWebhook = (c: Connection, id: string, hookId: string) => call(c, `/routines/${id}/hooks/${hookId}`, 'POST', { remove: true });
 export const getRoutine = (c: Connection, id: string) => call<RoutinePage>(c, `/routines/${id}`);
 export const setRoutineSchedule = (c: Connection, id: string, plan: Plan, timezone: string) => call<{ ok: boolean; when: string }>(c, `/routines/${id}/schedule`, 'POST', { plan, timezone });
 export const editRoutine = (c: Connection, id: string, change: { title?: string; description?: string; botId?: string; projectId?: string }) => call(c, `/routines/${id}/edit`, 'POST', change);

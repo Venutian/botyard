@@ -18,7 +18,10 @@ import { crewLooks, roleOf } from './looks.mjs'
 import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { readRested } from './crew.mjs'
 import { pilesOf, startOfToday } from './piles.mjs'
+import { costOf } from './tracks.mjs'
+import { frozen } from '../engine/direct.mjs'
 import { EngineError, call, cancelJob, companyId, crewRecords, jobComments, orElse, plainTitle, refOf, stopJob, withRefs } from './engine.mjs'
+import { startLine as readStartLine, withLine } from './line.mjs'
 
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
@@ -143,7 +146,7 @@ const stepOf = (state, extra = {}) => ({ state, ...extra })
 /** One check on a piece of work, as a step: running, passed, found problems, or not asked for. */
 function checkStep(check, verdicts, isLive = () => true) {
   if (!check) return stepOf('wait')
-  // Marked in progress with no run going is waiting for a bot, not being worked on (25 Nov 2026: 47 jobs read "working" with 5 runs going).
+  // Marked in progress with no run going is waiting for a bot, not being worked on (otherwise jobs read "working" with no run going).
   if (check.status === 'in_progress') return stepOf(isLive(check) ? 'now' : 'queued', { id: check.id, since: stamp(check.startedAt) || lastTouched(check) })
   if (WAITING.has(check.status)) return stepOf('queued', { id: check.id, since: stamp(check.createdAt) })
   if (check.status === 'blocked') return stepOf('failed', { id: check.id, why: 'the check is blocked' })
@@ -166,7 +169,8 @@ const usd = (n) => (n >= 0.01 ? `$${n.toFixed(2)}` : n > 0 ? '<$0.01' : '$0')
  */
 export function requestLine(r, issue, projectNames, now, names = new Map()) {
   const trip = r.trip || {}
-  const cost = Number(r.cost?.usd) || 0
+  // At list price, every tool counted (tracks.mjs): equivalent cost, not money spent.
+  const cost = costOf(r.cost).costUsd
   const step = trip.currentTitle || ''
   const said = step ? step.charAt(0).toLowerCase() + step.slice(1) : 'its next step'
   const working = !['done', 'not-in-main', 'stopped'].includes(r.status) && !['stopped', 'stuck', 'paused', 'not-in-main', 'done'].includes(trip.status)
@@ -405,6 +409,16 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
 /** A line as the board sends it: without the marks the Work list keeps to itself. */
 const boardLine = ({ recent, tab, jobIds, botIds, ...line }) => line
 
+/** A job started this lately may have a run still starting: it counts as worked on. */
+const STARTING_MIN = 15
+/** Worked on now: a run is going on it, or it was started a moment ago. */
+const isGoing = (w) => w.running || w.minutes < STARTING_MIN
+/**
+ * What a bot does with a job that is marked in progress while no run is going on it: it holds it. Said in place
+ * of "Building", so no page shows a bot at work on a job whose run has ended (lib/flow.mjs says the same word).
+ */
+export const HOLDS = 'Holds'
+
 /** What each bot is doing this minute. A job marked running with no live run is said to be waiting. */
 function workingNow({ issues, names, projectNames, agents, liveAgents, liveJobs = new Set(), unnamed = new Set(), fold = copyGroups([]), now }) {
   const models = new Map(agents.map((a) => [a.id, a.adapterConfig?.model || '']))
@@ -447,8 +461,8 @@ function pauseWhy(agent, files, now) {
 
 /** Every bot, with the job it is on or the last one it touched, and the project that puts it in. */
 /**
- * The crew in fixed places by the chain of command (the owner, 12 November 2026: "let the bots have
- * specific position with hierarchy instead of a line that changes based on who is working"). Who is
+ * The crew in fixed places by the chain of command (a bot keeps its place in the hierarchy instead of a line that
+ * changes with who is working). Who is
  * working shows on the bot, never by moving it. Read by role: the lead, the judges, the builders, the checkers; within a tier,
  * under whoever a bot reports to, then by name.
  */
@@ -486,16 +500,22 @@ export function alsoIn({ issues, botId, projectNames, home, now }) {
   return [...latest].sort((a, b) => b[1] - a[1]).map(([id]) => projectNames.get(id)).filter(Boolean)
 }
 
-function botRows({ agents, issues, projectNames, liveAgents, working, files, fold = copyGroups([]), now }) {
+function botRows({ agents, issues, projectNames, liveAgents, working, files, fold = copyGroups([]), known = false, now }) {
   const newest = [...issues].sort((a, b) => lastTouched(b) - lastTouched(a))
   const looks = crewLooks(agents)
   return inHierarchy(agents.map((agent) => {
     // One card per bot: its copies on other AIs count as it (their jobs are already put under its id).
-    const mine = working.filter((w) => w.botId === agent.id)
+    const held = working.filter((w) => w.botId === agent.id)
+    const family = fold.family(agent)
+    const live = family.some((a) => liveAgents.has(a.id))
+    // With the live runs in hand, a bot works on the jobs a run is going on. A job left in progress after its run
+    // ended is held, not worked on: the bot is not said to be running, and the job reads "Holds", on every page.
+    const going = known ? held.filter(isGoing) : held
+    const between = !going.length && !live && held.length > 0
+    const mine = going.length ? going : between ? held.slice(0, 1) : held
     const job = mine[0] || null
     const last = job ? null : newest.find((i) => i.assigneeAgentId === agent.id)
     const today = issues.filter((i) => i.assigneeAgentId === agent.id && i.status === 'done' && now - stamp(i.completedAt) < DAY_MS).length
-    const family = fold.family(agent)
     const on = runningCopy(agent, fold, { liveIds: liveAgents, heldIds: new Set(mine.map((w) => w.copyId)) })
     const copies = family.length > 1 ? family.map((a) => ({ id: a.id, name: a.name, model: modelLabel(a.adapterConfig?.model), where: WHERE[a.adapterType] || 'Other', running: a.id === on.id })) : null
     return {
@@ -503,16 +523,16 @@ function botRows({ agents, issues, projectNames, liveAgents, working, files, fol
       name: agent.name,
       title: agent.title || '',
       ...looks.get(agent.id),
-      status: family.some((a) => liveAgents.has(a.id)) || job ? 'running' : agent.status,
+      status: live || (job && !between) ? 'running' : agent.status,
       model: modelLabel(on.adapterConfig?.model),
       where: WHERE[on.adapterType] || 'Other',
       // Set only for a bot with copies: the AI the running copy is on, for the tag on its card.
       ...(copies ? { copies, on: WHERE[on.adapterType] || 'Other' } : {}),
       why: pauseWhy(agent, files, now),
       ...(agent.status === 'paused' && files.rested?.[agent.id]?.until > now ? { resting: true } : {}),
-      job: job && { id: job.id, ref: job.ref, title: job.title, stage: job.stage, minutes: job.minutes },
+      job: job && { id: job.id, ref: job.ref, title: job.title, stage: between ? HOLDS : job.stage, minutes: job.minutes, ...(between ? { held: held.length } : {}) },
       // Every job it holds now, for "checking 3".
-      jobs: mine.map((w) => ({ id: w.id, ref: w.ref, title: w.title, stage: w.stage, minutes: w.minutes })),
+      jobs: mine.map((w) => ({ id: w.id, ref: w.ref, title: w.title, stage: between ? HOLDS : w.stage, minutes: w.minutes })),
       last: last ? { id: last.id, ref: refOf(last, projectNames), title: short(withRefs(last.title)), at: lastTouched(last) } : null,
       projectId: job?.projectId || last?.projectId || '',
       alsoIn: alsoIn({ issues, botId: agent.id, projectNames, home: job?.projectId || '', now }),
@@ -623,7 +643,7 @@ function troubleList({ issues, projectNames, lines, bots, files, now }) {
 /** One sentence for the top of the screen. */
 function stateLine({ working, trouble, lines }) {
   const bad = trouble.filter((t) => t.level === 'bad').length
-  // The short title first and the code after it (the owner, 18 Nov 2026): "Lead checking Town kit LH-3".
+  // The short title first and the code after it (the owner reads it that way): "Lead checking Town kit LH-3".
   const said = (w) => {
     const checked = /^Checking ([A-Z]+-\d+)/.exec(w.stage || '')?.[1]
     const verb = checked ? 'checking' : w.stage === 'Ruling' ? 'ruling on' : 'on'
@@ -631,16 +651,18 @@ function stateLine({ working, trouble, lines }) {
   }
   // Only a job with a run going counts as worked on: the engine keeps some jobs "in progress" after their run ends.
   // A job started in the last quarter hour counts too: its run may still be starting.
-  const busy = working.filter((w) => w.running || w.minutes < 15)
+  const busy = working.filter(isGoing)
+  // Bots are counted as bots: one bot on three jobs is one bot working, on three jobs.
+  const bots = new Set(busy.map((w) => w.botId)).size
   const doing = busy.length
-    ? `${plural(busy.length, 'bot is', 'bots are')} working: ${busy.slice(0, 3).map(said).join(', ')}${busy.length > 3 ? ' and more' : ''}`
+    ? `${plural(bots, 'bot is', 'bots are')} working${busy.length > bots ? ` on ${busy.length} jobs` : ''}: ${busy.slice(0, 3).map(said).join(', ')}${busy.length > 3 ? ' and more' : ''}`
     : 'Nobody is working right now'
   const open = lines.filter((l) => l.open && !['build', 'check', 'ruling'].includes(l.stage)).length
   return `${doing}.${bad ? ` ${plural(bad, 'thing needs', 'things need')} a look.` : open ? ` ${plural(open, 'piece', 'pieces')} of work ${open === 1 ? 'is' : 'are'} waiting.` : ''}`
 }
 
 /** The whole view from records already in hand. Pure, so the tests can feed it a studio. */
-export function buildManager({ agents, issues, projects, live: liveGiven, files, verdicts = new Map(), repos = new Map(), requests = [], counts = null, now = Date.now() }) {
+export function buildManager({ agents, issues, projects, live: liveGiven, files, verdicts = new Map(), repos = new Map(), requests = [], counts = null, startLine = null, now = Date.now() }) {
   // With no list of live runs given, a job's own word stands; with one, "now" means a run is going.
   const live = liveGiven || []
   // A copy of a bot on another AI is that bot to every list: its jobs, its name, one card.
@@ -663,9 +685,11 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
   const working = workingNow({ issues, names, projectNames, agents, liveAgents, liveJobs, unnamed, fold, now })
   const jobs = foldKeys(issues, ['assigneeAgentId'], fold)
   const allLines = workLines({ issues: jobs, names, roles: new Map(fold.top.map((a) => [a.id, roleOf(a)])), projectNames, verdicts, mergedAt, repos, now, requests, liveJobs: liveWork })
+  // Each line's priority, and for work whose run waits to start its place in the engine's line (lib/line.mjs).
+  withLine(allLines, { issues: jobs, line: startLine })
   // The board's lines: what moved in the last day or is still open, the most pressing first, and no more than fit.
   const lines = allLines.filter((l) => l.recent).slice(0, SHOWN_LINES).map(boardLine)
-  const bots = botRows({ agents: fold.top, issues: jobs, projectNames, liveAgents, working, files, fold, now })
+  const bots = botRows({ agents: fold.top, issues: jobs, projectNames, liveAgents, working, files, fold, known: Boolean(liveGiven), now })
   const trouble = troubleList({ issues, projectNames, lines, bots, files, now })
   // Jobs left in progress with no run for an hour: counted as stuck, never as work going on.
   const stale = working.filter((w) => !w.running && w.minutes >= 60).length
@@ -724,15 +748,66 @@ async function repoState(project, now) {
   const seen = gitSeen.get(cwd)
   if (seen && now - seen.at < GIT_TTL_MS) return seen.state
   const ask = (args) => git(cwd, args).catch(() => null)
+  const state = (await repoStateInOne(cwd, ask)) || await repoStateInFour(ask)
+  gitSeen.set(cwd, { at: now, state })
+  return state
+}
+
+/** The four asks, one git each: for a folder whose main is `master`, that has no remote, or an older git. */
+export async function repoStateInFour(ask) {
   const main = (await ask(['rev-parse', '--verify', '-q', 'main'])) === null ? 'master' : 'main'
   const [count, merged, pushed] = await Promise.all([
     ask(['rev-list', '--count', `origin/${main}..${main}`]),
     ask(['branch', '--merged', main]),
     ask(['branch', '--merged', `origin/${main}`]),
   ])
-  const state = { unpushed: count === null ? null : Number(count.trim()), remote: count !== null, merged: jobsOn(merged || ''), pushed: jobsOn(pushed || '') }
-  gitSeen.set(cwd, { at: now, state })
-  return state
+  return { unpushed: count === null ? null : Number(count.trim()), remote: count !== null, merged: jobsOn(merged || ''), pushed: jobsOn(pushed || '') }
+}
+
+// The ways one ask can be put, tried in this order: main or master, with a remote or without.
+const ONE_ASK_WAYS = [{ main: 'main', remote: true }, { main: 'main', remote: false }, { main: 'master', remote: true }, { main: 'master', remote: false }]
+const oneAsk = ({ main, remote }) => ['for-each-ref', `--format=%(refname:short)%09%(ahead-behind:${main})${remote ? `%09%(ahead-behind:origin/${main})` : ''}`, 'refs/heads']
+// Which way worked in a folder, and when the first way was last tried there: again after ten minutes, since a remote may have been added.
+const ONE_ASK_AGAIN_MS = 10 * 60_000
+const oneAskWay = new Map()
+
+/** The lines `git for-each-ref` gives for one of `ONE_ASK_WAYS`, as the state the four asks give. Pure, so the tests can pin it. */
+export function stateOfRefs(text, { main = 'main', remote = true } = {}) {
+  const merged = []
+  const pushed = []
+  let unpushed = null
+  // A branch is in main when it has no commit main lacks: what `git branch --merged` lists.
+  const ahead = (cell) => (/^\d+ \d+$/.test(String(cell || '').trim()) ? Number(String(cell).trim().split(' ')[0]) : NaN)
+  for (const line of String(text).split('\n')) {
+    const [name, toMain, toRemote] = line.split('\t')
+    if (!name) continue
+    if (ahead(toMain) === 0) merged.push(name)
+    if (remote && ahead(toRemote) === 0) pushed.push(name)
+    if (remote && name === main) unpushed = ahead(toRemote)
+  }
+  if (remote && (unpushed === null || Number.isNaN(unpushed))) return null
+  return { unpushed, remote, merged: jobsOn(merged.join('\n')), pushed: jobsOn(pushed.join('\n')) }
+}
+
+/**
+ * The same state from one git instead of four. Starting a program holds this whole service for about 60 ms
+ * (measured 11 December 2026, with the store's 8,000 jobs in memory), and fifteen folders asked four times a
+ * minute was a tenth of its processor time. Null where git cannot answer in one ask (a git older than 2.41,
+ * or a folder that is not a repository): the four asks are made then.
+ */
+export async function repoStateInOne(cwd, ask, now = Date.now()) {
+  const known = oneAskWay.get(cwd)
+  const from = known && now - known.at < ONE_ASK_AGAIN_MS ? known.way : 0
+  if (from === -1) return null
+  for (let way = from; way < ONE_ASK_WAYS.length; way++) {
+    const text = await ask(oneAsk(ONE_ASK_WAYS[way]))
+    const state = text === null ? null : stateOfRefs(text, ONE_ASK_WAYS[way])
+    if (!state) continue
+    oneAskWay.set(cwd, { way, at: from === 0 ? now : known.at })
+    return state
+  }
+  oneAskWay.set(cwd, { way: -1, at: now })
+  return null
 }
 
 /** The manager's view, read fresh. */
@@ -740,16 +815,43 @@ async function repoState(project, now) {
 export async function managerWithRecords({ folder = crewFolder(), now = Date.now(), ...options } = {}) {
   const records = await crewRecords(options)
   const files = readCrewFiles(folder)
-  const [verdicts, repos, requests, counts] = await Promise.all([
+  const [verdicts, repos, requests, counts, startLine] = await Promise.all([
     readVerdicts(records.issues, options, now),
     Promise.all(records.projects.map(async (p) => [p.id, await repoState(p, now)])),
     // Requests on tracks: an engine without tracks has none.
     companyId(options).then((co) => orElse(call(`/companies/${co}/requests?limit=200`, options), [])),
     // How many jobs each pile holds: the Work sheet's tabs. An engine without counts has none, and no tabs show.
     companyId(options).then((co) => orElse(call(`/companies/${co}/job-counts?since=${encodeURIComponent(startOfToday(now))}`, options), null)),
+    // The line of waiting runs, in the engine's own words: an engine without it says nothing, and the old notes stand.
+    readStartLine(options),
   ])
-  return { manager: buildManager({ ...records, files, verdicts, repos: new Map(repos), requests, counts, now }), records }
+  // The same records, files and git state as the last time give the same view: it is not worked out again.
+  const from = {
+    issues: records.issues, repos: repos.map(([, state]) => state), verdicts: verdicts.size, slot: Math.floor(now / MANAGER_KEPT_MS),
+    rest: JSON.stringify([records.name, records.agents, records.projects, records.live, records.runs, requests, counts, files, startLine], (key, value) => (value instanceof Map || value instanceof Set ? [...value] : value)),
+  }
+  const same = lastView && lastView.from.issues === from.issues && lastView.from.verdicts === from.verdicts && lastView.from.slot === from.slot
+    && lastView.from.rest === from.rest && lastView.from.repos.length === from.repos.length && from.repos.every((state, i) => state === lastView.from.repos[i])
+  if (same) return lastView.out
+  const out = { manager: buildManager({ ...records, files, verdicts, repos: new Map(repos), requests, counts, startLine, now }), records }
+  // One view is given to every asker until it changes: under the test runner it is frozen, so an asker that changes it fails its test.
+  if (process.env.NODE_TEST_CONTEXT) frozen(out.manager)
+  lastView = { from, out }
+  return out
 }
+
+/**
+ * The last view and what it was worked out from. Working it out reads every job the yard has ever had (a third of
+ * a second with 8,000 of them), and the map, the Work list and the phone each asked for it every few seconds:
+ * about twenty times a minute on 11 December 2026, for a view that had changed in few of them. It is worked out
+ * again when anything it reads has changed, and at least every `MANAGER_KEPT_MS`, because parts of it count from
+ * the clock (what is recent, how long a job has waited). The job list is the same list only while the engine
+ * gives the same reading of it (engine/direct.mjs): a caller with its own engine is always worked out afresh.
+ */
+const MANAGER_KEPT_MS = 10_000
+let lastView = null
+/** For tests: start from nothing, as after a restart. */
+export function forgetManagerView() { lastView = null }
 
 export const managerSummary = async (options) => (await managerWithRecords(options)).manager
 

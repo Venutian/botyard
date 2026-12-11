@@ -10,6 +10,7 @@
 import { JOB_PAGE_ONLY, unpack } from './store.mjs'
 import { cardAsRead } from './write.mjs'
 import { displayInText } from './codes.mjs'
+import { LIST_COLUMNS, listByRun, sumList } from './prices.mjs'
 
 export class Refused extends Error {
   constructor(status, message) {
@@ -153,7 +154,13 @@ function current(store, page) {
 }
 
 /** GET /issues/:id, by id or by code. */
-export const job = (store, ref) => current(store, unpack(jobOr404(store, ref).raw))
+export const job = (store, ref) => withPaceHold(store, current(store, unpack(jobOr404(store, ref).raw)))
+
+/** A job whose wake the free pace holds (runner.mjs) says so: `paceHold: { since, why }`, read from the waiting wake itself. */
+function withPaceHold(store, found) {
+  const held = store.objects("SELECT raw FROM wakes WHERE status = 'queued'").find((wake) => wake.payload?.issueId === found.id && wake.paceHold && !wake.paceHold.until)
+  return held ? { ...found, paceHold: { since: held.paceHold.since, why: held.paceHold.why, ...(held.paceHold.for ? { for: held.paceHold.for } : {}) } } : found
+}
 
 // What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).
 const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
@@ -321,7 +328,7 @@ const LIST_KEPT = 8
 const listTexts = new WeakMap()
 
 /** A number that moves whenever anything is written to the store, by this engine or by another program. */
-function storeStamp(store) {
+export function storeStamp(store) {
   const row = store.row('SELECT total_changes() AS own')
   const other = store.row('PRAGMA data_version')
   return `${row?.own ?? ''}:${other ? Object.values(other)[0] : ''}`
@@ -478,10 +485,11 @@ export const attachments = (store, ref) => store.objects('SELECT raw FROM attach
  */
 export function jobRuns(store, ref) {
   const links = store.objects('SELECT raw FROM job_runs WHERE job_id = ? ORDER BY position', jobOr404(store, ref).id)
+  const lists = listByRun(store, links.map((link) => link.runId))
   return links.map((link) => {
     const run = link.runId ? store.object('SELECT raw FROM runs WHERE id = ?', link.runId) : null
     if (!run) return link
-    return { ...link, status: run.status, agentId: run.agentId, invocationSource: run.invocationSource, startedAt: run.startedAt, finishedAt: run.finishedAt, createdAt: run.createdAt, error: run.error, errorCode: run.errorCode, usageJson: run.usageJson }
+    return { ...link, ...withList(lists, link.runId), status: run.status, agentId: run.agentId, invocationSource: run.invocationSource, startedAt: run.startedAt, finishedAt: run.finishedAt, createdAt: run.createdAt, error: run.error, errorCode: run.errorCode, usageJson: run.usageJson }
   })
 }
 
@@ -557,7 +565,7 @@ export function runs(store, companyId, query = {}) {
     params.push(query.agentId)
   }
   const rows = store.rows(`SELECT summary_raw, CASE WHEN summary_raw IS NULL OR ? THEN raw END AS raw FROM runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC${limit ? ' LIMIT ?' : ''}`, summary ? 0 : 1, ...(limit ? [...params, limit] : params))
-  return rows.map((row) => {
+  const shown = rows.map((row) => {
     const page = row.raw ? unpack(row.raw) : null
     const short = row.summary_raw ? JSON.parse(row.summary_raw) : shortRun(page)
     if (summary) return short
@@ -566,14 +574,20 @@ export function runs(store, companyId, query = {}) {
     out.resultJson = resultSummary(page.resultJson)
     return out
   })
+  // What each run would cost at list price (prices.mjs), for the runs that used anything.
+  const lists = listByRun(store, shown.map((r) => r.id))
+  return shown.map((r) => ({ ...r, ...withList(lists, r.id) }))
 }
+
+/** A run's list-price sum as a field, when the run has one. */
+const withList = (lists, runId) => (lists.has(runId) ? { list: lists.get(runId) } : {})
 
 export function run(store, id) {
   const raw = String(id ?? '')
   if (raw !== raw.trim() || !ID.test(raw)) throw new Refused(400, 'Invalid heartbeat run ID')
   const found = store.object('SELECT raw FROM runs WHERE id = ?', raw.toLowerCase())
   if (!found) throw missing('Heartbeat run')
-  return found
+  return { ...found, ...withList(listByRun(store, [found.id]), found.id) }
 }
 
 const liveLimit = (value, fallback) => {
@@ -704,6 +718,8 @@ function tally(rows, { runs: withRuns = false, unpriced = false } = {}) {
     cachedInputTokens: sum((row) => row.cached_input_tokens || 0),
     outputTokens: sum((row) => row.output_tokens || 0),
   }
+  // What the tokens would cost at list price, apart from the money billed above (prices.mjs).
+  out.list = sumList(rows)
   if (unpriced) out.unpricedEventCount = rows.filter((row) => row.cost_status === 'unpriced' && row.billing_type !== 'subscription_included').length
   if (withRuns) {
     out.apiRunCount = distinctRuns((row) => row.billing_type === METERED)
@@ -724,7 +740,7 @@ function grouped(rows, keyOf) {
   }
   return [...groups.values()]
 }
-const dearestFirst = (a, b) => b.costCents - a.costCents
+const dearestFirst = (a, b) => b.costCents - a.costCents || b.list.cents - a.list.cents
 
 /**
  * GET /companies/:id/costs/by-agent | by-agent-model | by-provider | by-project, with from and to.
@@ -736,7 +752,7 @@ export function costs(store, companyId, kind, query = {}, now = Date.now()) {
   const params = [companyId]
   if (from) { where.push('occurred_at >= ?'); params.push(from) }
   if (to) { where.push('occurred_at <= ?'); params.push(to) }
-  const rows = store.rows(`SELECT run_id, agent_id, project_id, provider, biller, billing_type, model, cost_status, receipt_hash, input_tokens, cached_input_tokens, output_tokens, cost_cents FROM usage WHERE ${where.join(' AND ')}`, ...params)
+  const rows = store.rows(`SELECT run_id, agent_id, project_id, provider, biller, billing_type, model, cost_status, receipt_hash, input_tokens, cached_input_tokens, output_tokens, cost_cents, ${LIST_COLUMNS} FROM usage WHERE ${where.join(' AND ')}`, ...params)
   const bots = new Map(store.objects('SELECT raw FROM agents WHERE company_id = ?', companyId).map((a) => [a.id, a]))
   const face = (agentId) => {
     const bot = agentId ? bots.get(agentId) : null

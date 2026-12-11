@@ -5,8 +5,8 @@
  * Why the engine starts it: a run is held in a sandbox with a process namespace of its own (sandbox.mjs), inside a
  * scope that is stopped when the run ends (boundary.mjs). Whatever the run starts, however it detaches (setsid, nohup,
  * &), lives in that namespace and that scope, and dies when the run ends; and the run cannot reach systemd to leave
- * them, because the sandbox shuts the desktop session's bus. On 9 Dec 2026 all ten waits the builders had registered
- * were for jobs that had died with their runs, and each job then sat until a scan six hours later found the wait dead.
+ * them, because the sandbox shuts the desktop session's bus. Without that, a wait a builder registered can be for a job that
+ * died with its run, and the job then sits until a later scan finds the wait dead.
  *
  * So the run asks its keeper (run-one.mjs), which is outside the sandbox: `botyard-detach CMD` (crew/detach.py) writes
  * a request into the run's detach folder (DETACH_FOLDER in its temp folder, which only it and the keeper can write).

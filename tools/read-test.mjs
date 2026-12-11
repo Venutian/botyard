@@ -53,6 +53,13 @@ assert.equal(readFeed({ 0: { kind: 'said' } }), null)
 assert.equal(readJobMore({ runs: [{ id: 'u1' }] }).summary, null)
 assert.deepEqual(readJobMore({}).runs, [], 'the lists a screen walks are always there')
 assert.deepEqual(readJobMore({ children: 'none', documents: null }).children, [])
+// A job's place in line: null from an older door, read whole from a newer one, and never a throw on an odd one.
+assert.equal(readJobMore({}).start, null)
+assert.equal(readJobMore({}).priority, '')
+assert.equal(readJobMore({ priority: 'urgent' }).priority, '', 'a priority the app has no word for draws no control')
+assert.equal(readJobMore({ start: { why: 'no head' } }).start, null)
+assert.deepEqual(readJobMore({ priority: 'low', start: { state: 'bot', head: '2nd in line for Builder', why: 'Builder runs one job at a time and is on LH-1.', rankNote: 'It has waited 35 min.', bot: 'Builder', busy: [{ jobId: 'j1', ref: 'LH-1', title: 'Base work' }], ahead: [{ jobId: 'j2', ref: 'LH-2', title: 'Pay button', why: 'Critical priority' }, { ref: 'no id' }, 7], moreAhead: 2, wakeId: 'kept out' } }).start,
+  { state: 'bot', head: '2nd in line for Builder', why: 'Builder runs one job at a time and is on LH-1.', rankNote: 'It has waited 35 min.', bot: 'Builder', busy: [{ jobId: 'j1', ref: 'LH-1', title: 'Base work', why: '' }], ahead: [{ jobId: 'j2', ref: 'LH-2', title: 'Pay button', why: 'Critical priority' }], moreAhead: 2 })
 assert.deepEqual(
   readJobSummary({ text: '  The fix is in.  ', from: 'Builder', at: '2026-01-05T10:00:00Z', written: true, outcome: 'met', waiting: '', score: 9 }),
   { text: 'The fix is in.', from: 'Builder', at: '2026-01-05T10:00:00Z', written: true, outcome: 'met', waiting: '' },
@@ -89,13 +96,15 @@ const someWork = readWork({
 assert.equal(someWork.tab, 'done')
 assert.equal(someWork.period, 'ever')
 assert.deepEqual(someWork.rows, [
-  { id: 'j1', ref: 'LH-31', title: 'Fix the map', project: 'Lighthouse', projectId: 'p1', bot: 'Builder', stage: 'build', pill: '', note: 'Builder is building it', steps: ['done', 'now'], fixes: 2, since: 5, late: true, at: 1700000000000, tab: 'running', snippet: 'in the tile cache' },
-  { id: 'j2', ref: '', title: '', project: '', projectId: '', bot: '', stage: '', pill: '', note: '', steps: [], fixes: 0, since: 0, late: false, at: 0, tab: '', snippet: '' },
+  { id: 'j1', ref: 'LH-31', title: 'Fix the map', project: 'Lighthouse', projectId: 'p1', bot: 'Builder', stage: 'build', pill: '', note: 'Builder is building it', steps: ['done', 'now'], fixes: 2, since: 5, late: true, at: 1700000000000, tab: 'running', snippet: 'in the tile cache', priority: '' },
+  { id: 'j2', ref: '', title: '', project: '', projectId: '', bot: '', stage: '', pill: '', note: '', steps: [], fixes: 0, since: 0, late: false, at: 0, tab: '', snippet: '', priority: '' },
 ])
 assert.deepEqual(someWork.counts, { running: 2, next: 0, blocked: 1, backlog: 0, done: 0, cancelled: 0, all: 0 }, 'a count is a whole number the door sent, never a guess')
 assert.deepEqual(someWork.periods, { today: 1, week: 2, ever: 0 })
 assert.deepEqual([someWork.shown, someWork.total, someWork.more, someWork.q], [2, 5, true, 'cache'])
 assert.equal(readWork({ rows: [{ id: 'j1' }], total: 1, more: true }).more, false, 'there is no more when every row is here')
+// A row's priority: the one the door sent while the work is open, nothing for closed work or a word the app does not know.
+assert.deepEqual(readWork({ rows: [{ id: 'a', priority: 'critical', open: true }, { id: 'b', priority: 'high', open: false }, { id: 'c', priority: 'soon' }] }).rows.map((r) => r.priority), ['critical', '', ''])
 assert.deepEqual(someWork.projects, [{ id: 'p1', name: 'Lighthouse' }])
 assert.deepEqual(someWork.bots, [{ id: 'b1', name: 'b1' }])
 assert.equal(readWork({ tab: 'parked', period: 'decade' }).tab, 'running')

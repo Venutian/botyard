@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """When OpenCode's free allowance is used up, the ask ends at once and the owner is told why and what to do
-(23 Nov 2026: a new yard's first hello showed "Writing an answer" for half an hour while every free model was
+(a new yard's first hello would show "Writing an answer" for half an hour while every free model was
 asked in turn and OpenCode retried each one in silence)."""
 import importlib.util
 import os

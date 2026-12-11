@@ -62,7 +62,7 @@ if __name__ == '__main__':
 
 
 class RouterProviders(unittest.TestCase):
-    """Requesty and Runcrate sell many models on the same key; only their free-plan ones are tested (6 Dec 2026)."""
+    """Requesty and Runcrate sell many models on the same key; only their free-plan ones are tested."""
     def test_requesty_only_its_free_plan_models(self):
         for model in ('requesty/nvidia/nemotron-3-ultra-550b-a55b', 'requesty/gemma-4-31b-it', 'requesty/poolside/laguna-m.1'):
             self.assertTrue(scout.is_free(model), model)
@@ -115,7 +115,7 @@ class GoogleKey(unittest.TestCase):
 
 
 class OneEnvironment(unittest.TestCase):
-    """Listing, the scout's test and a free run use one OpenCode environment (6 Dec 2026: three copies drifted apart)."""
+    """Listing, the scout's test and a free run use one OpenCode environment (three copies drifted apart before)."""
     def test_a_bots_settings_get_the_free_providers_once(self):
         import json
         import tempfile

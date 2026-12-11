@@ -13,6 +13,7 @@
  * page sees its name and the word "set".
  */
 import { nameProblem, shortName } from '../engine/project-names.mjs'
+import { toolRuleOf } from '../engine/key-rules.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -155,6 +156,8 @@ export async function botSettings(botId, { connectors = null, ...options } = {})
     does: agent.capabilities || '',
     reportsTo: agent.reportsTo || '',
     paused: agent.status === 'paused',
+    // Whether it may make and change projects and their folders (engine/project-shape.mjs): the owner's to give.
+    shapesProjects: agent.permissions?.shapeProjects === true,
     ai,
     model,
     effort: kind?.effortKey ? String(config[kind.effortKey] || '') : '',
@@ -163,6 +166,8 @@ export async function botSettings(botId, { connectors = null, ...options } = {})
     atOnce: Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1,
     mayNot: mayNotNow(config),
     mayNotKept: ai === 'claude',
+    // What this bot's own tool does to keep it out of Botyard's keys and settings where no sandbox holds its runs.
+    keysRule: toolRuleOf(agent),
     skills: skillsOf(agent, options),
     variables: variablesOf(config.env),
     openJobs,
@@ -246,6 +251,10 @@ function checked(input, { ai, crew, self = null }) {
   if (input.turns !== undefined && kind?.turns && input.turns !== null && input.turns !== '') config.maxTurnsPerRun = whole(input.turns, 1, 2000, 'A run may take 1 to 2000 turns')
   if (input.atOnce !== undefined) atOnce = whole(input.atOnce, 1, 10, 'A bot runs 1 to 10 jobs at once')
   if (input.mayNot !== undefined) config.mayNot = mayNotOf(input.mayNot)
+  if (input.shapesProjects !== undefined) {
+    if (typeof input.shapesProjects !== 'boolean') throw new Refusal(400, 'Say yes or no to "May shape projects"')
+    top.permissions = { shapeProjects: input.shapesProjects }
+  }
   if (input.skills !== undefined) {
     const s = input.skills
     if (s !== 'set' && s !== 'all' && !(Array.isArray(s) && s.length <= 300 && s.every((n) => typeof n === 'string' && n.length <= 120))) throw new Refusal(400, 'Choose which skills it is given')

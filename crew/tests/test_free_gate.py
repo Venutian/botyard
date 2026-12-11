@@ -1,4 +1,4 @@
-"""Every free run asks the studio's pace gate before its first model call (19 Nov 2026: free allowances drained overnight)."""
+"""Every free run asks the studio's pace gate before its first model call (so free allowances are not drained overnight)."""
 import importlib.util
 import os
 import tempfile
@@ -39,6 +39,16 @@ class Gate(unittest.TestCase):
         got = fred.paced({'BOTYARD_FREE_PACE': self.gate, 'BOTYARD_FREE_TIER': 'light'}, run=run, sleep=sleep, clock=lambda: t[0])
         self.assertIn('pacing', got)
         self.assertGreaterEqual(t[0], fred.PACE_MOST)
+
+    def test_a_run_the_engine_already_asked_for_is_not_asked_again(self):
+        # The engine asks the gate before it makes the run and records the start: asking here too counts it twice.
+        calls = []
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=3, stdout='pacing')
+        env = {'BOTYARD_FREE_PACE': self.gate, 'BOTYARD_FREE_PACE_ASKED': '1'}
+        self.assertEqual(fred.paced(env, run=run, sleep=lambda s: self.fail('it slept'), clock=lambda: 0), '')
+        self.assertEqual(calls, [])
 
 
 if __name__ == '__main__':

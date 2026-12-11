@@ -136,7 +136,8 @@ test('a trip names a side step it never needed in one line, and shows the one it
   assert.match(trip, /<li class="tl-step failed" data-step="tests">[\s\S]*two tests failed/)
   assert.match(trip, /<li class="tl-step todo" data-step="land">/)
   assert.match(trip, /Took 58 min/)
-  assert.match(trip, /<span class="tl-cost">\$1\.50<\/span>/)
+  assert.match(trip, /<span class="tl-cost" title="At list price; not money spent">\$1\.50<\/span>/)
+  assert.match(trip, /<dt>At list price<\/dt><dd><span title="[^"]*this is not money spent\.">\$1\.50 for the request<\/span>/)
   assert.doesNotMatch(trip, /data-part="gate"/)
 })
 

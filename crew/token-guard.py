@@ -39,8 +39,7 @@ WEEK_CEILING = 0.90
 # he stops only here. His own runs are small next to the builds.
 LEAD_CEILING = 0.97
 USAGE = f'{os.path.dirname(os.path.realpath(__file__))}/usage.py'
-# How many build sessions may run at once so Claude lasts until the week resets, as the owner asked on
-# 2026-11-09 instead of pausing on Tuesday. start-session.py reads it.
+# How many build sessions may run at once so Claude lasts until the week resets, instead of pausing partway through the week. start-session.py reads it.
 PACE = botyard_home.state('pace.json')
 MOST_SESSIONS = 5
 # The share per hour is read over this window, and the cap moves by one session at most this often.

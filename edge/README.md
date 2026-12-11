@@ -13,6 +13,11 @@ Cloudflare and never touches the computer. The door still checks the phone's key
 
 Cloudflare can read what passes through it, because HTTPS ends there.
 
+An outside service such as GitHub can start a routine through the same Worker: a routine's webhook
+(`docs/webhooks.md`) gets an address on your `studio` name that carries a signature made with the gate
+secret, and the Worker passes an event on only for an address signed that way. If your Worker was
+deployed before webhooks existed, run `wrangler deploy` once more so it knows the path.
+
 ## Setting it up
 
 From this folder, with wrangler signed in to your account:

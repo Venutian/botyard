@@ -22,17 +22,23 @@ import { FREE_REFUSED, FREE_REFUSED_WHY, autoFreeModel, pathOf, stopTree, window
 import { lastPrinted, ownShare } from './run-usage.mjs'
 import { addComment, patchJob } from './write.mjs'
 import { rootOfJob } from './projects.mjs'
+import { overlapHold } from './overlap.mjs'
 import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
+import { noteRefusedInRun } from './refusals.mjs'
 import { sandboxSettings } from './sandbox.mjs'
+import { openCodePermission, rulesForRun } from './key-rules.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
+import { breakerHold, measureRun, noteBreaker } from './breaker.mjs'
 import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
-import { MAY_NOT_VAR, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
+import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
+import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
+import { listCost, readPrices } from './prices.mjs'
 
 const run = promisify(execFile)
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -83,6 +89,8 @@ export const realIo = {
   git: (cwd, args) => run('git', ['-C', cwd, ...args], { timeout: 60_000 }).then((r) => r.stdout.trim()),
   /** Is this computer on the internet (reach.mjs)? Asked only after a run failed with a sign that it is not. */
   online: createReach(),
+  /** May a free run of this kind start now (free-pace.mjs)? '' to go, else why the pace holds it. */
+  paceAsk: createPaceAsker(),
 }
 
 // ── who is calling ──────────────────────────────────────────────────────────────────
@@ -137,7 +145,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
   let root = rootOfJob(store, job)
   // A job that names one of its project's folders is worked there: a worktree it still holds in another repository
   // (it was moved while a run was queued on it, which keeps the old one) is left behind, never run in again.
-  // (10 Dec 2026: a landing moved to its own repository was woken in the old repository's worktree.)
+  // (A landing moved to its own repository must not be woken in the old repository's worktree.)
   if (known && job.projectWorkspaceId && root && fs.existsSync(root)) {
     const under = (place, top) => path.resolve(place) === path.resolve(top) || path.resolve(place).startsWith(`${path.resolve(top)}${path.sep}`)
     if (!under(known.cwd, root)) known = null
@@ -165,7 +173,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
       if (!(await has(root)) && namesOwn) missedStart = job.startFrom
       else if (!(await has(root))) {
         // The commit may be in another of the studio's repositories: work for one repository filed under a project that
-        // serves another (9 Dec 2026: 28 fix rounds in a week could never start that way). A commit names its repository;
+        // serves another (fix rounds for it could never start otherwise). A commit names its repository;
         // when exactly one other project repository has it, the job is worked there.
         const others = []
         for (const repo of projectRepos(store)) if (repo !== path.resolve(root) && await has(repo)) others.push(repo)
@@ -200,7 +208,7 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
  * gave it; the bot's own settings file (its skills, its connectors) still applies on top, and what a
  * bot may not do is refused by the crew's guards, not by a prompt nobody answers.
  */
-function openCodeSettings(scratch, env) {
+function openCodeSettings(scratch, env, guarded = []) {
   const home = path.join(scratch, 'config')
   const mine = path.join(home, 'opencode')
   fs.mkdirSync(mine, { recursive: true })
@@ -211,7 +219,8 @@ function openCodeSettings(scratch, env) {
   const file = path.join(mine, 'opencode.json')
   let had = {}
   try { had = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* none, or not JSON */ }
-  fs.writeFileSync(file, `${JSON.stringify({ ...(had && typeof had === 'object' && !Array.isArray(had) ? had : {}), permission: 'allow' }, null, 2)}\n`)
+  // Everything allowed without a prompt, except Botyard's keys and settings folders (key-rules.mjs).
+  fs.writeFileSync(file, `${JSON.stringify({ ...(had && typeof had === 'object' && !Array.isArray(had) ? had : {}), permission: openCodePermission(guarded, { home: env.HOME || os.homedir() }) }, null, 2)}\n`)
   return home
 }
 
@@ -237,8 +246,8 @@ export const mayNotOf = (agent) => (Array.isArray(agent?.adapterConfig?.mayNot) 
 /**
  * The git config a run's git reads as its global one: a copy, in the run's own scratch folder, of the bots' shared
  * sandbox gitconfig (GIT_CONFIG_GLOBAL). A bot's own `git config --global` changes only its copy and goes with the run.
- * On 19 Nov 2026 a free bot ran `git config --global user.email t@users.noreply.github.com` before a test and every
- * bot's commits were credited to the GitHub account `t` until 22 Nov. With no file there, the variable is left as given.
+ * A bot that ran `git config --global user.email someone@users.noreply.github.com` before a test would otherwise
+ * credit every bot's commits to that stranger's GitHub account. With no file there, the variable is left as given.
  */
 export function runGitConfig(scratch, shared) {
   if (!shared || !fs.existsSync(shared) || !fs.statSync(shared).isFile()) return shared
@@ -331,14 +340,14 @@ export function providerKeys(dataDir) {
 
 // ── starting ────────────────────────────────────────────────────────────────────────
 
-const limitOf = (agent) => Math.min(50, Math.max(1, Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1))
+export const limitOf = (agent) => Math.min(50, Math.max(1, Number(agent.runtimeConfig?.heartbeat?.maxConcurrentRuns) || 1))
 const liveRuns = (store, where, ...params) => store.objects(`SELECT raw FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params)
 /** A run on a job that is not the owner's chat with a bot. */
 const NOT_A_CHAT = 'job_id NOT IN (SELECT id FROM jobs WHERE conversation_agent_id IS NOT NULL)'
 const liveCount = (store, where, ...params) => store.row(`SELECT COUNT(*) AS n FROM runs WHERE status IN ('running', 'queued') AND ${where}`, ...params).n
 
 /** Why this wake cannot start now, or '' when it can. `skip` means it never will. */
-/** How many runs in a row may end well and leave nothing before the job is stopped (18 Nov: 20 such runs on one job). */
+/** How many runs in a row may end well and leave nothing before the job is stopped (a job can otherwise be woken again and again for nothing). */
 export const MOST_EMPTY_RUNS = 4
 
 /**
@@ -349,7 +358,9 @@ export const MOST_EMPTY_RUNS = 4
 export function spinning(store, job) {
   if (job.conversationAgentId || ['done', 'cancelled', 'blocked'].includes(job.status)) return false
   const runs = store.objects('SELECT raw FROM runs WHERE job_id = ? AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT ?', job.id, MOST_EMPTY_RUNS)
-  if (runs.length < MOST_EMPTY_RUNS || runs.some((r) => r.status !== 'succeeded')) return false
+  // A run whose progress was measured (breaker.mjs) is judged there, where a commit counts too: this older check
+  // only speaks for runs from before runs were measured.
+  if (runs.length < MOST_EMPTY_RUNS || runs.some((r) => r.status !== 'succeeded' || r.progress)) return false
   const first = runs.at(-1).startedAt
   if (store.row('SELECT COUNT(*) AS n FROM comments WHERE job_id = ? AND created_at >= ? AND deleted_at IS NULL', job.id, first).n) return false
   if (store.row('SELECT COUNT(*) AS n FROM document_versions WHERE job_id = ? AND created_at >= ?', job.id, first).n) return false
@@ -358,7 +369,8 @@ export function spinning(store, job) {
   return true
 }
 
-function hold(store, wake, agent, job, ctx = {}) {
+/** `ctx.look`: asked only to say why (start-line.mjs); nothing is written, the runaway guard's card included. */
+export function hold(store, wake, agent, job, ctx = {}) {
   if (!agent) return { skip: 'That bot no longer exists' }
   if (agent.status === 'terminated') return { skip: 'That bot was removed' }
   if (!canRun(agent)) return { skip: `Botyard's engine cannot start a ${agent.adapterType} bot yet` }
@@ -370,24 +382,25 @@ function hold(store, wake, agent, job, ctx = {}) {
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
   if (liveCount(store, 'job_id = ?', job.id)) return { wait: 'A run is already going on this job' }
   // The owner's chat with a bot is not held by the bot's own work, and does not take its room: a word to the lead
-  // waited behind its forty-minute plan (10 Dec 2026). One chat run at a time is the rule above (one run a job).
+  // waited behind its long plan. One chat run at a time is the rule above (one run a job).
   if (!job.conversationAgentId && liveCount(store, `agent_id = ? AND ${NOT_A_CHAT}`, agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
   // A chat is never held by the runaway guard (guard.mjs); every other run counts against the bot's hour.
-  const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now())
+  const runaway = job.conversationAgentId ? '' : guardRun(store, agent, ctx.now ?? Date.now(), { look: ctx.look === true })
   if (runaway) return { wait: runaway }
   const frozen = careHold(store, job)
   if (frozen) return { wait: frozen, care: true }
   // A budget pauses the work instead of only saying so (watch.mjs): the wake waits until the reason is gone.
   const over = ctx.dataDir ? budgetHold(store, agent, job, { dataDir: ctx.dataDir, settings: ctx.settings, now: ctx.now }) : null
   if (over) return { wait: over.why, budget: over }
-  return {}
+  // Last, so only a wake that would start is judged: runs that change nothing, and wakes that bring nothing new (breaker.mjs).
+  return breakerHold(store, wake, agent, job, ctx) || {}
 }
 
 /**
  * The yard's own folder in a project repository (names.mjs YARD_FOLDER: the worktrees of its jobs) is never part of the project:
  * unless the repository already ignores it, it is named in the repository's own `info/exclude`, which no commit carries.
  * A bot's `git add -A` in the main folder otherwise commits every worktree as a link to nowhere, and a clone of that
- * (GitHub's CI among them) cannot be checked out: 37 such links stood in one site's main (10 Dec 2026).
+ * (GitHub's CI among them) cannot be checked out.
  */
 export async function keepOutOfTheRepo(root, io = realIo) {
   try {
@@ -412,7 +425,8 @@ function projectFolderMissing(store, job) {
 }
 
 /** Everything a run needs on disk, and its row in the store. @returns the run */
-export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env } = {}) {
+/** `paceAsked`: the free pace was asked for this start (or does not hold it), so the run does not ask it again. */
+export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, paceAsked = false } = {}) {
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '')
   // A replay (evals.mjs) runs with the instructions it names and may not push; every other run gets its bot as it is.
   const agent = forReplay(store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId), job)
@@ -454,7 +468,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
   const names = new Map(store.rows('SELECT id, name FROM agents').map((a) => [a.id, a.name]))
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `botyard-run-${job.identifier.toLowerCase()}-`))
   const files = filesForRun(store, job, agent, comments, since, path.join(scratch, 'files'), { dataDir })
-  const prompt = wakePrompt({ agent, company, job, wake, branch: workspace?.branchName || '', startFrom: workspace?.startFrom || '', startMissing: workspace?.startFromMissing || '', comments, cards, files, resumed: Boolean(session), sessionFolderGone: freshBecauseGone, inline: inlinesInstructions(agent), names })
+  const prompt = wakePrompt({ agent, company, job, wake, branch: workspace?.branchName || '', startFrom: workspace?.startFrom || '', startMissing: workspace?.startFromMissing || '', comments, cards, files, resumed: Boolean(session), sessionFolderGone: freshBecauseGone, inline: inlinesInstructions(agent), names, folder: workspace ? cwd : '', projectFolder: workspace ? rootOfJob(store, job) || '' : '' })
   const promptFile = path.join(runDir, 'prompt.txt')
   fs.writeFileSync(promptFile, prompt)
   const mcpConfig = path.join(runDir, 'mcp.json')
@@ -462,7 +476,9 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
 
   const token = issueToken(store, runId, agent.id)
   const mayNot = mayNotOf(agent)
-  const { command, args: toolArgs, heldArgs, env: toolEnv = {} } = commandFor(agent, { model, session, cwd, instructionsFile: instructionsOf(agent).file, mcpConfig, mayNot, readDirs: files.length ? [path.join(scratch, 'files')] : [] })
+  // Each tool's own rules against reading Botyard's keys and settings (key-rules.mjs): the floor under the sandbox.
+  const guard = rulesForRun({ agent, dataDir, runDir, env })
+  const { command, args: toolArgs, heldArgs, env: toolEnv = {} } = commandFor(agent, { model, session, cwd, instructionsFile: instructionsOf(agent).file, mcpConfig, mayNot, guard, readDirs: files.length ? [path.join(scratch, 'files')] : [] })
   // OpenCode's own log on stderr is how a used-up free allowance is seen (it then retries in silence).
   const args = bareOpenCode ? [...toolArgs.slice(0, 1), '--print-logs', ...toolArgs.slice(1)] : toolArgs
   const runEnv = {
@@ -482,11 +498,12 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     // The names the crew's rules and scripts already use, pointing at this engine.
     ...runVars({ apiUrl, apiKey: token, runId, jobId: job.id, botId: agent.id, studioId: company.id, wakeReason: wake.reason, wakeCommentId: wake.payload?.commentId, cwd, branch: workspace?.branchName, scratch, command }),
     BOTYARD_PACE_STOPPED_FILE: path.join(dataDir, 'pace-stopped'),
+    ...(paceAsked ? { [PACE_ASKED_VAR]: '1' } : {}),
     ...(agent.adapterType === 'opencode_local' ? { OPENCODE_DISABLE_PROJECT_CONFIG: 'true' } : {}),
     // In the desktop app, Node.js is the app's own program run as plain Node: a run started with it has to be told so.
     ...(process.versions.electron && command === process.execPath ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
   }
-  if (agent.adapterType === 'opencode_local') runEnv.XDG_CONFIG_HOME = openCodeSettings(scratch, env)
+  if (agent.adapterType === 'opencode_local') runEnv.XDG_CONFIG_HOME = openCodeSettings(scratch, env, guard.places)
   if (runEnv.GIT_CONFIG_GLOBAL) runEnv.GIT_CONFIG_GLOBAL = runGitConfig(scratch, runEnv.GIT_CONFIG_GLOBAL)
   if (mayNot.length) {
     runEnv[MAY_NOT_VAR] = mayNot.join(',')
@@ -563,6 +580,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const status = made.quietStop ? 'cancelled' : result.cancelled ? 'cancelled' : result.timedOut ? 'timed_out' : result.exitCode === 0 && !read.failed ? 'succeeded' : 'failed'
   const held = /Held by the free pace/i.test(log.stderr)
   // The tool never reached its service: the computer was off the network (reach.mjs), which is no fault of the job.
+  // No free model answered (crew/free-runner.py, or OpenCode itself refusing): the bot never got a model to work on.
+  const noFree = status === 'failed' && !held && NO_FREE_SIGN.test(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}`)
   const offline = status === 'failed' && !held && noNetworkSign(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}\n${log.stdout.slice(-2000)}`)
   const why = status === 'succeeded' ? null
     : made.quietStop ? `Stopped: no sign of life for ${made.quietStop.minutes} minutes (no output, no work on the processor)`
@@ -575,7 +594,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const usage = ownShare(agent.adapterType, reported, made.sessionIdBefore ? lastPrinted(store, made.agentId, made.sessionIdBefore, made.createdAt) : null)
   const done = {
     ...made, status, finishedAt: result.finishedAt || iso(now), exitCode: result.exitCode ?? null, signal: result.signal || null,
-    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : 'adapter_failed') : null,
+    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : noFree ? NO_FREE_MODEL : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
     logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: log.stderr, updatedAt: iso(now),
     // How the run was held (run-one.mjs): one line the map shows.
@@ -594,11 +613,14 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
       }, { position: before ? store.row('SELECT position FROM sessions WHERE id = ?', before.id).position : store.row('SELECT COUNT(*) AS n FROM sessions WHERE agent_id = ?', made.agentId).n })
     }
     if (usage.inputTokens || usage.outputTokens || usage.cachedInputTokens) {
-      store.put('usage', { id: randomUUID(), companyId: made.companyId, heartbeatRunId: made.id, agentId: made.agentId, issueId: made.issueId, projectId: job?.projectId || null, provider: providerOf(agent.adapterType), biller: providerOf(agent.adapterType), billingType: 'subscription_included', model: usage.model, costStatus: 'unpriced', inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costCents: 0, occurredAt: iso(now) })
+      // costCents is money billed: none, on a subscription. What the tokens would cost at list price is kept beside it (prices.mjs).
+      store.put('usage', { id: randomUUID(), companyId: made.companyId, heartbeatRunId: made.id, agentId: made.agentId, issueId: made.issueId, projectId: job?.projectId || null, provider: providerOf(agent.adapterType), biller: providerOf(agent.adapterType), billingType: 'subscription_included', model: usage.model, costStatus: 'unpriced', inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costCents: 0, occurredAt: iso(now), ...listCost(usage, readPrices({ dataDir }), iso(now)) })
     }
     store.put('activity', { id: randomUUID(), action: `heartbeat.${status}`, entityType: 'heartbeat_run', entityId: made.id, actorType: 'system', actorId: 'engine', agentId: made.agentId, runId: made.id, details: { issueId: made.issueId }, createdAt: iso(now) })
   })
   dropToken(store, made.id)
+  // A push, a commit or a change on GitHub the guards refused this run is written down for the owner (refusals.mjs).
+  noteRefusedInRun(store, made, log.lines, now)
   answerInChat(store, made, job, status, read.said, now)
   if (made.quietStop) afterQuietStop(store, made, job, now)
   // A run that failed for want of the network is started again by itself; its wake waits in `tick` until the network is back.
@@ -626,6 +648,34 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
 
 /** A failed run's code when the tool could not reach its service because the computer was off the network. */
 export const OFFLINE = 'offline'
+/** What a free run says when it ends because no free model answered: the runner's two lines, and the engine's own for OpenCode alone. */
+const NO_FREE_SIGN = /No free model answers now|Every free model is out now/i
+
+/**
+ * The free pace holds this wake (free-pace.mjs): it stays queued, with why and since when on it, so the map and
+ * the health check can say so. Written only when the reason changes, not on every turn.
+ */
+function notePaceHold(store, wake, kind, why, now, waitsFor = 'pace') {
+  if (wake.paceHold?.why === why && !wake.paceHold.until) return
+  store.put('wakes', { ...wake, paceHold: { since: wake.paceHold?.since || iso(now), kind, why, ...(waitsFor === 'pace' ? {} : { for: waitsFor }) }, updatedAt: iso(now) })
+}
+
+/**
+ * The free-model bots' runs of the last hour, by the kind of start each bot's runs are (build, check, scout):
+ * what modelRest (free-pace.mjs) reads to rest a kind after a "no free model" ending.
+ */
+function freeRunsByKind(store, { dataDir, env, now }) {
+  const kinds = new Map()
+  // Read by when the run was made (the index), six times as far back: a run that worked for hours can end this way too.
+  const since = iso(now - 6 * MODEL_LOOK_BACK_MS)
+  for (const bot of store.objects("SELECT raw FROM agents WHERE adapter_type = 'opencode_local'")) {
+    const kind = paceKind(botEnv(envForRun(dataDir, bot), env))
+    const runs = store.rows('SELECT started_at AS startedAt, finished_at AS finishedAt, error_code AS code FROM runs WHERE agent_id = ? AND created_at >= ?', bot.id, since)
+    kinds.set(bot.id, kind)
+    kinds.set(kind, [...(kinds.get(kind) || []), ...runs])
+  }
+  return kinds
+}
 
 /** How many of the job's newest ended runs, counted from the newest, failed for want of the network. */
 function offlineInARow(store, jobId) {
@@ -717,7 +767,8 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
       if (io.alive(pid) || now - Date.parse(made.startedAt) < LOST_AFTER_MS) continue
       result = { exitCode: null, lost: true, finishedAt: iso(now) }
     }
-    report.finished.push(finishRun(store, made, result, { dataDir, now }))
+    // What the run left is measured as it is booked (breaker.mjs): a commit, a new status, a document, a card.
+    report.finished.push(await measureRun(store, finishRun(store, made, result, { dataDir, now }), { io, dataDir }))
   }
   const settings = runSettings(dataDir)
   // A run with no sign of life for the quiet minutes is stopped; its booking on a later turn starts it again once.
@@ -727,22 +778,24 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     ;(report.quiet ||= []).push(quiet.id)
   }
   // The owner's conversation with a bot goes first: a message from the owner is not left behind the bot's queued
-  // jobs (18 Nov: a question waited eleven minutes behind four crew jobs). Then the job's priority, then oldest
+  // jobs (a question must not wait behind queued crew jobs). Then the job's priority, then oldest
   // first (startOrder): when runs are short, a critical job is not left behind forty medium ones asked for earlier.
   const most = maxRunsOf(settings)
   let net = null
   const online = async () => (net ??= io.online ? await io.online() : true)
+  let freeRuns = null
   const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued' ORDER BY requested_at")
     .map((wake) => ({ wake, job: store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '') }))
     .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)) || startOrder(a, now) - startOrder(b, now))
   for (const { wake, job } of queued) {
     const agent = store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId)
     const held = hold(store, wake, agent, job, { dataDir, settings, now })
+    if (held.breaker) noteBreaker(store, wake, job, held.breaker, now)
     if (held.skip) { store.put('wakes', { ...wake, status: 'skipped', error: held.skip, finishedAt: iso(now), updatedAt: iso(now) }); report.skipped.push({ id: wake.id, why: held.skip }); continue }
     if (held.spin) {
       // The job is stopped, with the reason where its step (or its owner) reads it, instead of running a fifth time.
       store.put('wakes', { ...wake, status: 'skipped', error: held.spin, finishedAt: iso(now), updatedAt: iso(now) })
-      addComment(store, job.id, { body: `${held.spin}: no comment, no document, no card. Blocked so that it is not run again for nothing. Say what is missing (or what to do differently), then set it to todo.` }, { now, actor: { user: 'engine:runs' }, quiet: true })
+      addComment(store, job.id, { body: held.say || `${held.spin}: no comment, no document, no card. Blocked so that it is not run again for nothing. Say what is missing (or what to do differently), then set it to todo.` }, { now, actor: { user: 'engine:runs' }, quiet: true })
       patchJob(store, job.id, { status: 'blocked' }, { now, actor: { user: 'engine:runs' } })
       report.skipped.push({ id: wake.id, why: held.spin })
       continue
@@ -753,12 +806,31 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
     if (most > 0 && !job?.conversationAgentId && liveCount(store, '1 = 1') >= most) { report.waiting = (report.waiting || 0) + 1; continue }
+    // A job that will change the same files as one under way waits for that one to be in main (overlap.mjs): a wait, not a run.
+    if (await overlapHold(store, wake, job, { settings, io, now, report })) continue
     // After a run failed for want of the network, no run on that kind of tool starts until a name answers again:
     // it would fail the same way within the minute. The wake stays queued and starts by itself (reach.mjs).
     if (kindWasOffline(store, agent.adapterType) && !(await online())) { report.offline = (report.offline || 0) + 1; continue }
+    // The free pace is asked before a free run is made, not from inside it: while it holds, the wake stays queued and
+    // costs nothing (free-pace.mjs). The owner's chats are not held by it, like every other limit above.
+    // After a run ended because no free model answered, free runs of that kind rest, and then one goes first
+    // (free-pace.mjs modelRest). Before the pace, so that a start that waits is not counted by it.
+    if (agent?.adapterType === 'opencode_local' && !job?.conversationAgentId) {
+      const kind = (freeRuns ??= freeRunsByKind(store, { dataDir, env, now })).get(agent.id)
+      const why = modelRest(freeRuns.get(kind) || [], now)
+      if (why) { notePaceHold(store, wake, kind, why, now, 'model'); (report.modelHeld ||= []).push({ id: wake.id, why }); continue }
+    }
+    const paced = io.paceAsk ? paceGateOf(agent, botEnv(envForRun(dataDir, agent), env)) : null
+    if (paced && !job?.conversationAgentId) {
+      const why = await io.paceAsk(paced.gate, paced.kind, now)
+      if (why) { notePaceHold(store, wake, paced.kind, why, now); (report.paceHeld ||= []).push({ id: wake.id, why }); continue }
+    }
     if (job?.budgetHold) { const fresh = store.object('SELECT raw FROM jobs WHERE id = ?', job.id); delete fresh.budgetHold; store.put('jobs', fresh) }
+    // A wake the pace held keeps how long it waited (health.mjs paceWaits measures it).
+    const starting = wake.paceHold ? { ...wake, paceHold: { ...wake.paceHold, until: iso(now) } } : wake
     try {
-      report.started.push(await startRun(store, wake, { dataDir, apiUrl, io, now, env }))
+      report.started.push(await startRun(store, starting, { dataDir, apiUrl, io, now, env, paceAsked: Boolean(paced) }))
+      freeRuns = null
     } catch (err) {
       const why = err instanceof AdapterError ? err.message : `The run could not be set up: ${err.message}`
       store.put('wakes', { ...wake, status: 'failed', error: why, finishedAt: iso(now), updatedAt: iso(now) })

@@ -10,6 +10,8 @@
  * notification). `ask(method, path, body)` reaches the engine and gives the parsed answer, or throws an
  * error whose message can be shown. `tools/mcp.mjs` runs it over stdin and stdout.
  */
+import { LIST_NOTE, listText } from '../engine/prices.mjs'
+
 export const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05']
 export const SERVER = { name: 'botyard', title: 'Botyard' }
 
@@ -48,7 +50,7 @@ export const TOOLS = [
   },
   {
     name: 'get_job',
-    description: 'One job by its code (such as BAL-12): its state, bot, brief, what it waits on, its last comments and its last runs with how each ended.',
+    description: 'One job by its code (such as BAL-12): its state, bot, brief, what it waits on, its place in line when a run on it waits to start, its last comments, its last runs with how each ended, and what it cost at list price (the job, the jobs under it and every round; equivalent cost, not money spent).',
     inputSchema: { type: 'object', properties: { code: { type: 'string' }, comments: { type: 'integer', minimum: 0, maximum: 20, description: 'How many of the latest comments to include. Default 5' } }, required: ['code'], additionalProperties: false },
   },
   {
@@ -164,19 +166,36 @@ export function mcpServer({ ask, version = '' } = {}) {
       const job = await jobByCode(code)
       const { botName, projectName } = await names()
       const want = Math.min(20, Math.max(0, Number(comments) || 0))
-      const [said, runs, cards] = await Promise.all([
+      const [said, runs, cards, used, line] = await Promise.all([
         want ? ask('GET', `/issues/${job.id}/comments?limit=${want}`) : [],
         job.assigneeAgentId ? ask('GET', `/companies/${await yard()}/heartbeat-runs?agentId=${job.assigneeAgentId}&limit=60&summary=true`).catch(() => []) : [],
         ask('GET', `/issues/${job.id}/interactions`).catch(() => []),
+        ask('GET', `/issues/${job.id}/cost-summary`).catch(() => null),
+        // Its place in the line of waiting runs, in the engine's own words (engine/start-line.mjs). An older engine has none.
+        ask('GET', `/companies/${await yard()}/start-line`).catch(() => null),
       ])
+      const place = (line?.waiting || []).find((w) => w.jobId === job.id && !w.chat)
       return {
         ...jobRow(job, botName, projectName),
         title: job.title,
         brief: short(job.description, 4000),
+        ...(place ? { startOrder: { place: place.head, why: place.why, aheadOfIt: (place.ahead || []).map((a) => `${a.ref}: ${a.why}`), priorityNow: place.rankNote || '' } } : {}),
         waitsOn: (job.blockedBy || []).map((b) => ({ code: codeOf(b), title: short(b.title, 100), state: b.status })),
         cardsWaiting: (cards || []).filter((c) => c.status === 'pending').map(cardRow),
         lastRuns: (Array.isArray(runs) ? runs : []).filter((r) => r.issueId === job.id).slice(0, 5)
-          .map((r) => ({ bot: botName.get(r.agentId) || '', ended: r.status, why: short(r.error, 200), started: r.startedAt || '', finished: r.finishedAt || '' })),
+          .map((r) => ({ bot: botName.get(r.agentId) || '', ended: r.status, why: short(r.error, 200), started: r.startedAt || '', finished: r.finishedAt || '', ...(r.list ? { atListPrice: listText(r.list) } : {}) })),
+        // The job, the jobs under it and every round. A model with no price is named in notPriced, never counted as 0.
+        cost: used ? {
+          runs: used.runCount || 0,
+          tokens: (used.inputTokens || 0) + (used.outputTokens || 0),
+          tokensReadFromCache: used.cachedInputTokens || 0,
+          atListPrice: listText(used.list) || 'nothing used',
+          listPriceUsd: Math.round((used.list?.cents || 0) * 100) / 10_000,
+          notPriced: (used.list?.unpriced || []).map((m) => ({ model: m.model, runs: m.runs })),
+          runsNotPricedYet: used.list?.waiting || 0,
+          moneyBilledUsd: (Number(used.costCents) || 0) / 100,
+          note: LIST_NOTE,
+        } : null,
         lastComments: (Array.isArray(said) ? said : []).slice(-want).map((c) => ({ by: botName.get(c.authorAgentId) || (c.authorAgentId ? 'a bot' : c.authorUserId || 'owner'), at: c.createdAt || '', text: short(c.body, 1500) })),
       }
     },
@@ -267,6 +286,8 @@ export function mcpServer({ ask, version = '' } = {}) {
       if (!tool) return refuse(id, -32602, `No tool is named "${params.name}"`)
       try {
         const out = await tool(params.arguments && typeof params.arguments === 'object' ? params.arguments : {})
+        // Which tool was used, for the count on the Setup page (engine/script-calls.mjs). An engine that has no such count says no, and that is fine.
+        await ask('POST', '/script-calls', { used: params.name }).catch(() => {})
         return answer(id, { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }] })
       } catch (err) {
         // What the caller got wrong, or what the engine refused, is the tool's answer: the model reads it and tries again.

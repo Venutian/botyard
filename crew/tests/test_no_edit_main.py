@@ -1,4 +1,4 @@
-"""A Claude bot never edits a repository's main checkout in place; its job worktree is free (20 Nov 2026)."""
+"""A Claude bot never edits a repository's main checkout in place; its job worktree is free."""
 import importlib.util
 import os
 import subprocess

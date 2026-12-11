@@ -48,8 +48,8 @@ def places(env=None):
 
 def _made(folder, mode=None):
     """The folder, made when it is missing. A folder that cannot be made (a bot's sandbox hides it, or the home is
-    read-only there) is still named, not raised: a script that only asks where it is must not crash on it (6 Dec 2026:
-    work-order.py asked for config_dir() inside a lead bot's run and start-session.py died, so no job could start)."""
+    read-only there) is still named, not raised: a script that only asks where it is must not crash on it (a script that
+    asked for config_dir() inside a lead bot's run would die, and no job could start)."""
     try:
         os.makedirs(folder, exist_ok=True)
     except OSError:
@@ -277,7 +277,7 @@ def providers_config(env=None):
 def ensure_providers(settings):
     """Keeps a bot's own OpenCode settings in step with free-providers.json: the free providers' blocks are put in or
     brought up to date, other providers left alone. setup-bots.py wrote them once, so a
-    provider added later was unknown to every free run until it ran again (6 Dec 2026). True when the file changed."""
+    provider added later was unknown to every free run until it ran again. True when the file changed."""
     blocks = opencode_providers()
     try:
         with open(settings, encoding='utf8') as f:
@@ -300,8 +300,8 @@ def ensure_providers(settings):
 
 def opencode_env(env=None, settings=None, folder=None):
     """The environment for every OpenCode call: listing, the scout's test, a free bot's run. One place, so what the scout
-    tests is what a run gets (6 Dec 2026: the test ran without the providers' settings and every model of AxForge, Gonka and
-    Requesty "did not answer"). The keys pasted in Botyard; `settings` (a bot's own file, kept in step with the free
+    tests is what a run gets (a test run without the providers' settings finds every model of
+    a provider the tool does not know "did not answer"). The keys pasted in Botyard; `settings` (a bot's own file, kept in step with the free
     providers) or else the providers-only file; `folder` as PWD, the folder OpenCode works in."""
     out = dict(os.environ if env is None else env)
     out.update(key_env(out))
@@ -338,7 +338,7 @@ def key_env(env=None):
         if value:
             out[var] = value
             # A key some tools read under another name: Google's, which OpenCode reads as GOOGLE_GENERATIVE_AI_API_KEY and
-            # the Gemini CLI as GEMINI_API_KEY (6 Dec 2026: every Gemini test failed with "API key is missing").
+            # the Gemini CLI as GEMINI_API_KEY (otherwise every Gemini test fails with "API key is missing").
             for also in ALSO_VARS.get(name, ()):
                 if not env.get(also):
                     out[also] = value
@@ -386,6 +386,161 @@ def studio_id(env=None):
     with open(os.path.join(crew_dir(env), 'studio-id'), 'w', encoding='utf8') as f:
         f.write(found)
     return found
+
+
+# ── the job list ─────────────────────────────────────────────────────────────────────
+#
+# A script asks the engine for the jobs it needs, never for every job: the whole board was 17 MB an ask with
+# eight thousand jobs on it and grows by the day, while the open jobs are a few dozen rows. Each helper takes the
+# script's own `call(method, path)` (so its errors, its key and its tests stay its own) and gives the rows in the
+# engine's order. tests/test_jobs_ask.py refuses a script that asks for the whole list without a filter.
+
+OPEN_STATES = ('backlog', 'todo', 'in_progress', 'in_review', 'blocked')
+SETTLED_STATES = ('done', 'cancelled')
+# The engine cuts a plain list at its page size; this limit is its word for "every job the filters let through".
+EVERY_JOB = 100000
+_RANK = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
+
+
+def since(hours=0, days=0, now=None):
+    """The ISO time so many hours and days ago, as `settledSince` takes it."""
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc) if now is None else datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+    return (now - datetime.timedelta(hours=hours, days=days)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def jobs_path(studio=None, status=None, settled_since=None, project=None, assignee=None, q=None):
+    """The path of a job list ask: /companies/<studio>/issues with the filters given and no page cut.
+    `status` is one state or several; `settled_since` an ISO time (only jobs done or cancelled since then)."""
+    import urllib.parse
+    if isinstance(status, (list, tuple, set, frozenset)):
+        status = ','.join(status)
+    asked = [('status', status), ('settledSince', settled_since), ('projectId', project), ('assigneeAgentId', assignee), ('q', q)]
+    words = ''.join(f"{name}={urllib.parse.quote(str(value), safe=',:')}&" for name, value in asked if value)
+    return f'/companies/{studio or studio_id()}/issues?{words}limit={EVERY_JOB}'
+
+
+def in_list_order(*lists):
+    """Several answers as one list, each job once, in the order the engine lists jobs (priority, then the newest
+    activity, the newest change, the id). One answer, or answers that repeat each other, keep their own order."""
+    out, seen, mixed = [], set(), False
+    for n, rows in enumerate(lists):
+        for job in rows or []:
+            key = job.get('id') or id(job)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(job)
+            mixed = mixed or n > 0
+    if not mixed:
+        return out
+    for field in ('id', 'updatedAt', 'lastActivityAt'):
+        out.sort(key=lambda j, f=field: j.get(f) or '', reverse=True)
+    out.sort(key=lambda j: _RANK.get(j.get('priority'), 4))
+    return out
+
+
+def open_jobs(call, studio=None, **filters):
+    """Every job that is not done or cancelled."""
+    return call('GET', jobs_path(studio, status=OPEN_STATES, **filters)) or []
+
+
+def settled_jobs(call, hours=0, days=0, studio=None, now=None, **filters):
+    """The jobs done or cancelled in the last so many hours and days."""
+    return call('GET', jobs_path(studio, settled_since=since(hours, days, now), **filters)) or []
+
+
+def jobs_since(call, hours=0, days=0, studio=None, now=None, **filters):
+    """The open jobs, and those done or cancelled in the last so many hours and days: what a script needs that
+    acts on open work and looks back a set time at what finished."""
+    return in_list_order(open_jobs(call, studio, **filters), settled_jobs(call, hours, days, studio, now, **filters))
+
+
+def jobs_back_to(call, days=0, held=None, studio=None, now=None):
+    """The open jobs, and those done or cancelled in the last `days` days, or since the oldest open job that `held`
+    picks was made when that is longer ago. For a script that looks for the finished jobs that follow an open one (its
+    check, its ruling, the job that replaced it): each was made after it, so it ended after it was made."""
+    import datetime
+    import time
+    now = time.time() if now is None else now
+    waiting = open_jobs(call, studio)
+    start = now - days * 86400
+    for job in waiting:
+        if held is None or held(job):
+            try:
+                start = min(start, datetime.datetime.fromisoformat((job.get('createdAt') or '').replace('Z', '+00:00')).timestamp())
+            except ValueError:
+                pass
+    return in_list_order(waiting, settled_jobs(call, hours=(now - start) / 3600 + 1, studio=studio, now=now))
+
+
+def project_jobs(call, projects, studio=None, **filters):
+    """Every job of these projects (ids), finished ones too: for a script that needs one project's whole past."""
+    return in_list_order(*[call('GET', jobs_path(studio, project=p, **filters)) or [] for p in dict.fromkeys(p for p in projects if p)])
+
+
+def every_job(call, studio=None):
+    """The whole board, finished jobs of every age too. Megabytes an ask and growing: only for a script on the
+    allow-list of tests/test_jobs_ask.py, which says why nothing smaller will do."""
+    return call('GET', jobs_path(studio)) or []
+
+
+def job_by_code(call, code):
+    """The job with this code (or id), whatever its state, or None when there is none: one small ask in place of
+    looking through every job for it."""
+    import urllib.error
+    if not code:
+        return None
+    try:
+        job = call('GET', f'/issues/{code}')
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return None
+        raise
+    return job if isinstance(job, dict) and job.get('id') else None
+
+
+class JobsByCode(dict):
+    """Jobs by code, made from a list that does not hold every job: a code the list lacks is asked for once
+    (job_by_code), so a finished job outside the list's window is still found. `in`, `[]` and `.get` all ask."""
+    KEY = 'identifier'
+
+    def __init__(self, jobs, call):
+        super().__init__((j.get(self.KEY), j) for j in jobs)
+        self._call = call
+        self._absent = set()
+
+    def _found(self, code):
+        if dict.__contains__(self, code):
+            return True
+        if not isinstance(code, str) or not code or code in self._absent:
+            return False
+        job = job_by_code(self._call, code)
+        if job is None:
+            self._absent.add(code)
+            return False
+        dict.__setitem__(self, code, job)
+        return True
+
+    def __contains__(self, code):
+        return self._found(code)
+
+    def __missing__(self, code):
+        if self._found(code):
+            return dict.__getitem__(self, code)
+        raise KeyError(code)
+
+    def get(self, code, default=None):
+        return dict.__getitem__(self, code) if self._found(code) else default
+
+
+class JobsById(JobsByCode):
+    """The same by id. Only `.get` and `[]` ask for a job the list lacks: `in` says whether the list (or an earlier
+    ask) holds it, so a script can still tell the jobs it listed from the ones it only knows of."""
+    KEY = 'id'
+
+    def __contains__(self, job_id):
+        return dict.__contains__(self, job_id)
 
 
 # ── what a run is told ───────────────────────────────────────────────────────────────

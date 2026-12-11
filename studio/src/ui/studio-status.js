@@ -261,9 +261,10 @@ export function mixHtml(mix) {
 }
 
 /** The projects: how they stand together, then a card each for the ones being worked, and the quiet ones folded. */
-export function projectsHtml(data, { now = Date.now() } = {}) {
+export function projectsHtml(data, { now = Date.now(), reading = false } = {}) {
   const rows = data.rows || []
-  if (!rows.length) return '<p class="none">No project yet. Add one under Projects, and it shows here with its goal and its jobs.</p>'
+  // While the first answer is still being read there are no rows yet, which is not "no project".
+  if (!rows.length) return reading ? '' : '<p class="none">No project yet. Add one under Projects, and it shows here with its goal and its jobs.</p>'
   // A watch project whose check fails comes first, flagged; the quiet ones fold away under the worked ones.
   const live = [...rows.filter((r) => !isQuiet(r) && r.red), ...rows.filter((r) => !isQuiet(r) && !r.red)]
   const order = (r) => (r.red ? 0 : r.watch?.none ? 1 : 2)
@@ -287,7 +288,7 @@ export function statusScreen(data, { now = Date.now(), reading = false, failed =
   const hero = lead.find((b) => b?.kind === 'hero')
   const tiles = lead.find((b) => b?.kind === 'tiles')
   const top = `${healthHtml(hero, blocks)}${nowHtml(tiles)}${drawBlocks(lead.filter((b) => b !== hero && b !== tiles))}`
-  const projects = `${readBar(data, { now, reading, failed })}${projectsHtml(data, { now })}`
+  const projects = `${readBar(data, { now, reading, failed })}${projectsHtml(data, { now, reading })}`
   return `<div class="vb-view st-page">${top}${projects}${drawBlocks(at < 0 ? blocks : blocks.slice(at + 1))}</div>`
 }
 
@@ -318,7 +319,16 @@ export function statusMethods({ call }) {
       if (was?.data && !force && Date.now() - was.at < FRESH_MS) return void swapIn(first, statusScreen(was.data))
       // The last answer stays on the page while it is read again (the readers take a few seconds on a real yard).
       if (was?.data) swapIn(first, statusScreen(was.data, { reading: true }))
-      else if (!fresh) first.innerHTML = '<p class="none" role="status">Reading every project…</p>'
+      else {
+        if (!fresh) first.innerHTML = '<p class="none" role="status">Reading every project…</p>'
+        // The first open: whether everything works and what waits come at once; the projects follow when their
+        // readers have answered. An older server answers this ask in full, which is then the answer.
+        const quick = await call('/api/studio/status?quick=1').catch(() => null)
+        const body = here()
+        if (!body) return
+        if (quick && !quick.reading) { this._status = { at: Date.now(), data: quick }; return void swapIn(body, statusScreen(quick)) }
+        if (quick) swapIn(body, statusScreen(quick, { reading: true }))
+      }
       let failed = ''
       const data = await call(`/api/studio/status${force ? '?force=1' : ''}`).catch((err) => { failed = err?.message || 'no answer'; return null })
       const body = here()

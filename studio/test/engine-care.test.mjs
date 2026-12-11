@@ -19,7 +19,7 @@ const SIGN = (name) => `A check.\n\n<!-- crew-script: ${name} -->`
 function yard(care) {
   const store = openStore(':memory:')
   store.put('company', { id: 'co', name: 'Works', issuePrefix: 'LH', issueCounter: 0 })
-  store.put('agents', { id: 'b1', companyId: 'co', name: 'Lead', status: 'idle', adapterType: 'claude_local', adapterConfig: { command: '/bin/true' } })
+  store.put('agents', { id: 'b1', companyId: 'co', name: 'Lead', status: 'idle', permissions: { shapeProjects: true }, adapterType: 'claude_local', adapterConfig: { command: '/bin/true' } })
   store.put('projects', { id: 'p1', companyId: 'co', name: 'Site', description: `The site. DONE WHEN: Lighthouse 90.${care ? `\nCARE: ${care}` : ''}` }, { position: 0 })
   return store
 }

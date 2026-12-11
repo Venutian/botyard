@@ -1,0 +1,26 @@
+/*
+ * Setup's part on the MCP server (mcp-section.js). It stands on the system's parts (the parts list, chip, seg,
+ * button); what is here is the box of text to copy and how the part reads at a phone's width.
+ */
+.sheet-body .mcp .mcp-what { max-width: var(--read); margin: 0 0 var(--s-2); color: var(--text); line-height: 1.5; }
+.sheet-body .mcp .mcp-used { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); margin: 0 0 var(--s-4); color: var(--muted); font-size: var(--t-small); line-height: 1.5; }
+.sheet-body .mcp .mcp-used > span:last-child { flex: 1 1 30ch; min-width: 0; }
+.sheet-body .mcp .mcp-connect { margin: 0 0 var(--s-5); padding: var(--s-3) var(--s-4) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--raise); }
+.sheet-body .mcp .mcp-how { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin: var(--s-3) 0 var(--s-2); color: var(--muted); font-size: var(--t-small); }
+.sheet-body .mcp .mcp-how .btn { flex: none; min-width: 9ch; }
+.sheet-body .mcp .mcp-how .btn.done { color: var(--green); border-color: var(--green); }
+.sheet-body .mcp .mcp-text { margin: 0; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--sunk); color: var(--text); font: 400 var(--t-small)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.sheet-body .mcp .mcp-over { margin: 0 0 var(--s-2); color: var(--muted); font: 500 var(--t-small)/1.4 var(--font-body); }
+.sheet-body .mcp .mcp-tools .what b code { font-size: var(--t-small); font-weight: 600; user-select: text; }
+.sheet-body .mcp .mcp-n { color: var(--dim); font-size: var(--t-caption); white-space: nowrap; }
+.sheet-body .mcp .hint { max-width: var(--read); margin-top: var(--s-3); }
+
+@container sheet (max-width: 560px) {
+  .sheet-body .mcp .mcp-connect { padding: var(--s-3); }
+  .sheet-body .mcp .mcp-connect .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sheet-body .mcp .mcp-connect .seg > button { padding: 0 var(--s-1); min-height: 40px; white-space: normal; line-height: 1.15; }
+  .sheet-body .mcp .mcp-how .btn { min-height: 40px; min-width: 11ch; }
+  .sheet-body .mcp .mcp-text { font-size: var(--t-caption); padding: var(--s-3); }
+  /* A tool's row: its name and line, its kind beside the name's row, the count under. */
+  .sheet-body .mcp .mcp-tools .part .do { justify-content: flex-start; }
+}

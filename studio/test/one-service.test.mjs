@@ -94,12 +94,15 @@ test('one process is the whole of Botyard', { timeout: 90000 }, async (t) => {
   })
 
   await t.test('the engine is not shown to a caller who came from somewhere else', async () => {
+    // Handed on by a tunnel or a proxy on this computer: that caller is not at this computer, and meets the map's
+    // sign-in before anything else (test/map-signin.test.mjs has what a signed-in device then gets: still no engine).
     for (const header of [{ 'x-forwarded-for': '203.0.113.9' }, { 'cf-connecting-ip': '203.0.113.9' }, { 'x-botyard-edge': '1' }]) {
       const out = await get(one.at + '/api/companies', header)
-      assert.equal(out.status, 404)
-      assert.deepEqual(out.body, { error: 'Not found' })
+      assert.equal(out.status, 401)
+      assert.deepEqual(out.body, { error: 'Sign in to Botyard first', signIn: '/signin' })
+      assert.equal((await get(one.at + '/api/studio', header)).status, 401, 'the map\'s own reads too')
     }
-    assert.equal((await get(one.at + '/api/studio/setup', { 'cf-connecting-ip': '203.0.113.9' })).status, 403)
+    assert.equal((await get(one.at + '/api/studio/setup', { 'cf-connecting-ip': '203.0.113.9' })).status, 401)
     // A page on another site cannot read the engine through the browser of the person at this computer.
     const fromSite = await fetch(one.at + '/api/companies', { headers: { Origin: 'https://evil.example' } })
     assert.equal(fromSite.status, 404)

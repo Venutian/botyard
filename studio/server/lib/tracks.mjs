@@ -15,6 +15,19 @@ export function dollars(usd) {
   return n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`
 }
 
+/**
+ * What a request, a trip or a step cost at list price (engine/prices.mjs), every tool counted: the
+ * figure in dollars, and its words, with a model that has no price named instead of counted as 0.
+ * Where nothing was priced yet, what the tools said themselves. Equivalent cost, never money spent.
+ */
+export function costOf(cost) {
+  const list = cost?.list
+  if (!list || !(list.priced || list.free || list.unpriced?.length)) return { costUsd: Number(cost?.usd) || 0, cost: dollars(cost?.usd) }
+  const usd = Math.round(list.cents * 100) / 10_000
+  const missing = list.unpriced?.length ? `not priced: ${list.unpriced.map((m) => m.model).join(', ')}` : ''
+  return { costUsd: usd, cost: [usd > 0 || !missing ? dollars(usd) : '', missing].filter(Boolean).join(', ') }
+}
+
 const STATE_WORDS = {
   running: 'Moving', paused: 'Paused', 'not-in-main': 'Done, not in main', done: 'Finished', stuck: 'Stuck', stopped: 'Stopped',
 }
@@ -29,7 +42,7 @@ export function requestRow(r) {
   return {
     id: r.id, job: r.jobCode || '', jobId: r.jobId, title: r.title, track: r.trackKey, status: r.status, state: REQUEST_WORDS[r.status] || r.status,
     at, tripId: trip.id || '', tripStatus: trip.status || '', waitsForOwner: trip.status === 'running' && trip.currentKind === 'gate', reason: trip.reason || '', refused: firstLine(trip.refusal?.reason),
-    costUsd: Number(r.cost?.usd) || 0, cost: dollars(r.cost?.usd), tokens: (r.cost?.inputTokens || 0) + (r.cost?.outputTokens || 0), updatedAt: r.updatedAt,
+    ...costOf(r.cost), tokens: (r.cost?.inputTokens || 0) + (r.cost?.outputTokens || 0), updatedAt: r.updatedAt,
   }
 }
 
@@ -54,12 +67,12 @@ export async function tripPage(id, options) {
     verdict: s.latest?.snapshot?.verdict || '', findings: s.latest?.snapshot?.findings || '', summary: s.latest?.snapshot?.summary || '',
     leftNames: Object.keys(s.latest?.snapshot?.leaves || {}), left: s.latest?.snapshot?.leaves || {}, numbers: s.latest?.snapshot?.numbers || {},
     job: s.latest?.jobCode || '', jobId: s.latest?.jobId || '', note: s.latest?.inputs?.note || '', handedFindings: s.latest?.inputs?.findings || '',
-    costUsd: Number(s.cost?.usd) || 0, cost: dollars(s.cost?.usd), startedAt: s.latest?.startedAt || '', finishedAt: s.latest?.finishedAt || '',
+    ...costOf(s.cost), startedAt: s.latest?.startedAt || '', finishedAt: s.latest?.finishedAt || '',
   }))
   const gate = trip.status === 'running' ? steps.find((s) => s.current && s.kind === 'gate' && s.state === 'working') : null
   return {
     id: trip.id, status: trip.status, state: STATE_WORDS[trip.status] || trip.status, reason: trip.reason || '', current: trip.current, rounds: trip.rounds || {},
-    track: trip.track, lines: trip.track.lines, steps, cost: dollars(trip.cost?.usd), costUsd: Number(trip.cost?.usd) || 0,
+    track: trip.track, lines: trip.track.lines, steps, ...costOf(trip.cost),
     request: requestRow(request), commit: trip.commit || '',
     // Not landed, and why (the land step's guard); and what a ruling waived for the work that did land.
     refusal: trip.refusal ? { reason: firstLine(trip.refusal.reason), detail: String(trip.refusal.reason || '').slice(0, 2000), why: trip.refusal.why || '', at: trip.refusal.at || '' } : null,

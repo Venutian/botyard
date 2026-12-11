@@ -19,13 +19,23 @@ hand: a number the script cannot read shows "not measured" with the reason.
 
 ## What the page shows
 
+The first time the page is opened it asks for a quick answer (`GET /api/studio/status?quick=1`): the crew's part at
+once, with the projects as they were last read, or none yet, under "Reading every project…". The readers then run
+(at most once a minute) and the projects are swapped in. So whether everything works is never held back by a slow reader.
+
 From the top:
 
 - **Botyard now**: one line (working, standing still, or how many things need a fix) and the numbers: running now,
-  waiting to start, blocked, waiting for you, the last finished run.
+  waiting to start, blocked, waiting for you, the last finished run. "Waiting for you" is the number of cards
+  the Needs you page shows, counted by the same rule as the bell (`server/lib/cards.mjs`).
+- **Jobs waiting to start**: the first jobs whose run waits its turn, in the order the engine starts them, each
+  with its place ("2nd in line for Builder") and why. Left out when no job waits. Work, Up next has every one.
 - **Projects**: one card per project, below.
 - **What your own pages add**: sections from your own pages that say `"status": true` (below).
 - **Does everything work**: Botyard's health checklist (the same checks as Setup), what needs a fix first.
+- **Refused outside their lane this week**: the bots that tried what is not theirs to do (a push or a commit by a
+  bot kept from it, a change on GitHub, a call that is the owner's), how often and what. Each was refused and
+  nothing went out; left out when no bot was refused anything.
 - **The crew**: what runs now, and each bot's last run, runs kept and failed in 24 hours, and jobs waiting.
 - **While nobody was watching**: what bots, scripts and Botyard started in the last day, and your standing rules
   for cards.
@@ -33,7 +43,9 @@ From the top:
 - **Timers**: any switched off after failing, and how the last runs went.
 
 Everything but the projects is read from Botyard's own store, its health checks and the timetable's state file
-(`server/lib/status-crew.mjs`), and is the same on the PC and in the phone app (`GET /v1/status`).
+(`server/lib/status-crew.mjs`), and is the same on the PC and in the phone app (`GET /v1/status`). The waiting
+jobs and the refusals are the engine's own answers (`server/engine/start-line.mjs`, `server/engine/refusals.mjs`),
+passed on by `server/lib/line.mjs`.
 
 A line over the cards counts the projects moving, with nothing open, blocked, stalled and past their ship date,
 and names the next one to ship. Then one card per project being worked, in the owner's ranking, with:

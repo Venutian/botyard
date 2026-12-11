@@ -122,10 +122,32 @@ export function readJobSummary(raw: unknown) {
   };
 }
 
-/** The rest of a job's page: its lists always there, and its summary read as above. */
+export const PRIORITY_IDS = ['critical', 'high', 'medium', 'low'] as const;
+const priorityOf = (v: unknown) => { const p = known(v, PRIORITY_IDS); return p === 'other' ? ('' as const) : p; };
+
+/**
+ * A job's place in the line of waiting runs, in the engine's own words (studio/server/engine/start-line.mjs).
+ * Null when the door sent none: an older door, a job that runs or is closed.
+ */
+export function readJobStart(raw: unknown) {
+  const s = obj(raw);
+  if (!s || !text(s.head)) return null;
+  const linked = (v: unknown) => list(v).flatMap((item) => {
+    const j = obj(item);
+    return j && text(j.jobId) ? [{ jobId: text(j.jobId), ref: text(j.ref), title: text(j.title), why: text(j.why) }] : [];
+  });
+  return {
+    state: text(s.state), head: text(s.head), why: text(s.why), rankNote: text(s.rankNote), bot: text(s.bot),
+    busy: linked(s.busy), ahead: linked(s.ahead), moreAhead: count(s.moreAhead),
+  };
+}
+
+/** The rest of a job's page: its lists always there, its summary and its place in line read as above. */
 export function readJobMore<T>(raw: unknown): T {
   const m = withLists<Raw>(raw, JOB_MORE_LISTS);
   m.summary = readJobSummary(m.summary);
+  m.start = readJobStart(m.start);
+  m.priority = priorityOf(m.priority);
   return m as T;
 }
 
@@ -156,6 +178,8 @@ export function readWork<T>(raw: unknown): T {
       id: text(r.id), ref: text(r.ref), title: text(r.title), project: text(r.project), projectId: text(r.projectId), bot: text(r.bot),
       stage: text(r.stage), pill: text(r.pill), note: text(r.note), steps: list(r.steps).filter((s): s is string => typeof s === 'string'),
       fixes: count(r.fixes), since: count(r.since), late: r.late === true, at: count(r.at), tab: at === 'other' || at === 'all' ? ('' as const) : at, snippet: text(r.snippet),
+      // Said on the row only when it is not the usual one, and only while the work is open.
+      priority: r.open === false ? ('' as const) : priorityOf(r.priority),
     }];
   });
   const counts = obj(w.counts) ?? {};

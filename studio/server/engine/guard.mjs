@@ -1,7 +1,7 @@
 /**
  * The runaway guard. One script or bot may open so many jobs in an hour, and one bot may start so many runs.
  * Past that, the engine refuses the job or holds the run, and puts one card a day per creator before the owner
- * with what tripped and the counts. (1 Dec: a scan made 1,273 jobs about its own jobs in five hours.)
+ * with what tripped and the counts. (Without it, a scan can open jobs about its own jobs without end.)
  */
 import { Refused, createCard, createJob, note } from './write.mjs'
 import { careIn, parseCare, withCare } from '../lib/goal.mjs'
@@ -38,11 +38,12 @@ export function guardJob(store, companyId, body, actor, now) {
 }
 
 /** Why a bot's next run waits, or '' when it is under the hour's limit. */
-export function guardRun(store, agent, now) {
+export function guardRun(store, agent, now, { look = false } = {}) {
   const started = store.row('SELECT COUNT(*) AS n FROM runs WHERE agent_id = ? AND created_at >= ?', agent.id, iso(now - HOUR)).n
   if (started < GUARD.runsPerHour) return ''
   const why = `${agent.name || agent.id} started ${started} runs in the last hour; the limit is ${GUARD.runsPerHour}.`
-  tripped(store, agent.companyId, `bot:${agent.id}`, why, now)
+  // A look (the page asking why a job waits) says the same and writes nothing.
+  if (!look) tripped(store, agent.companyId, `bot:${agent.id}`, why, now)
   return `Runaway guard: ${why} The run waits until the hour has room.`
 }
 
@@ -57,7 +58,7 @@ function tripped(store, companyId, who, why, now) {
 }
 
 /**
- * The care guard (the owner, 8 Dec 2026: a finished site kept getting jobs that only re-checked the same score). A
+ * The care guard (a finished site must not keep getting jobs that only re-check the same score). A
  * project's CARE mark (lib/goal.mjs) says how much attention it gets, and the engine holds every opener to it, so no
  * planner, timer or bot can flood a finished project, whatever made the job:
  *   keep    a bot or script opens no job there, unless its brief says the owner asked (an OWNER ASKED: line);
@@ -125,8 +126,7 @@ export function careHold(store, job) {
 }
 
 /**
- * The mix guard (the owner, 9 Dec 2026: "500 tasks out of 700 being overhead etc is unacceptable, maybe 10% tasks can be
- * like that but most should be project real work"). lib/work-mix.mjs says what each job is; here every bot and script
+ * The mix guard (most of the crew's jobs should be project work, not its own upkeep). lib/work-mix.mjs says what each job is; here every bot and script
  * is held to it, whatever made the job, so no new timer or loop can fill the crew's days with its own upkeep again:
  *   upkeep  refused while the crew's own upkeep is at its share of the jobs opened in the window (10% unless the yard says);
  *   repeat  the same work (lib/work-mix.mjs workKey) opened `repeatLimit` times in the window is not opened again: a loop
@@ -197,8 +197,8 @@ export function mixRefusal(store, body, who, now, settings = settingsNow(now)) {
 
 /**
  * Each refusal is counted, by opener and piece of work, per day (`guard.refused`, details { who, title, why, count }):
- * a refusal is meant to stop a loop once, and one asked for again and again is a stall someone must see. On 9 Dec 2026
- * 2,500 refusals in six hours, most of them checks of finished work, went unseen until the owner asked why little moved.
+ * a refusal is meant to stop a loop once, and one asked for again and again is a stall someone must see. Thousands of refusals
+ * can pile up unseen, and the owner only learns it when little moves.
  */
 export function countRefusal(store, who, body, why, now) {
   const key = `refused:${who}:${workKey(body.title).slice(0, 120)}@${iso(now).slice(0, 10)}`

@@ -15,9 +15,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { places } from './home.mjs'
-import { storeFile } from '../engine/names.mjs'
+import { KEPT_CODES_SQL, storeFile } from '../engine/names.mjs'
 import { scoreboard, scoreboardBlock } from './scoreboard.mjs'
 import { evalBlocks, evalBoard, resultsIn } from '../engine/eval-board.mjs'
+import { waitShown } from '../engine/overlap.mjs'
 
 const MIN = 60e3
 const HOUR = 3600e3
@@ -75,6 +76,7 @@ const ACTIONS = {
   'heartbeat.failed': 'a run failed', 'heartbeat.timed_out': 'a run hit its time limit', 'agent.paused': 'paused a bot', 'agent.resumed': 'resumed a bot',
   'blocked.swept': 'swept the blocked jobs', 'trip.land_refused': 'a landing was refused', 'trip.waived': 'a check was waived', mend: 'mended by itself',
   'helper.first_failure': 'a timer failed', 'helper.switched_off': 'a timer was switched off',
+  'breaker.stopped': 'stopped a job whose runs changed nothing',
 }
 const STARTER = { bot: 'A bot', script: 'A script', helper: 'A timer', engine: 'Botyard' }
 
@@ -143,6 +145,20 @@ const dayLabel = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', {
 const chart = (days, title, map, note) => ({ kind: 'chart', title, note, items: days.map((d, i) => ({ label: dayLabel(d), value: map[d] || 0, shown: String(map[d] || 0), on: i === days.length - 1 })) })
 
 /**
+ * Jobs the overlap rule holds (engine/overlap.mjs): each waits for a job under way that changes the same file, and
+ * starts by itself when that one is in main. Nothing when none waits.
+ */
+export function overlapBlocks(q, now) {
+  const held = q(`select identifier ref, title, json_extract(raw, '$.overlapWait') wait, json_extract(raw, '$.executionWorkspaceId') space, status from jobs
+    where status in ('todo', 'backlog', 'in_progress') and hidden_at is null and json_extract(raw, '$.overlapWait.since') is not null`)
+    .map((r) => { try { return { ...r, wait: waitShown({ overlapWait: JSON.parse(r.wait), executionWorkspaceId: r.space, status: r.status }, now) } } catch { return { ...r, wait: null } } })
+    .filter((r) => r.wait).sort((a, b) => b.wait.minutes - a.wait.minutes)
+  if (!held.length) return []
+  return [{ kind: 'rows', title: 'Waiting for another job', wide: true, items: held.slice(0, 12).map((r) => ({
+    title: plain(`${r.ref} ${r.title}`, 110), detail: plain(`Waits for ${r.wait.on}: both change ${r.wait.path}`, 160), right: `${r.wait.minutes} min` })) }]
+}
+
+/**
  * The crew sections, in page order. `q` is a store query (openStore), `health` the checklist's answer,
  * `timers` the timetable's state file, `own` the blocks the owner's own pages add.
  */
@@ -182,11 +198,12 @@ export function crewBlocks({ q, health, timers, own = [], evals = [], now }) {
   blocks.push({ kind: 'heading', text: 'The crew' })
   if (live.length) blocks.push({ kind: 'rows', title: 'Running now', wide: true, items: live.slice(0, 12).map((r) => ({ title: plain(r.name, 40), detail: plain(`${r.ref || ''} ${r.title || ''}`, 110), right: waited(ms(r.started_at || r.created_at) || t, t) })) })
   else blocks.push({ kind: 'text', text: 'Nothing is running.', quiet: true })
+  blocks.push(...overlapBlocks(q, t))
   const since = new Date(t - DAY).toISOString()
   const bots = q(`select a.id, a.name, a.status,
       (select max(coalesce(r.finished_at, r.started_at)) from runs r where r.agent_id = a.id) last,
       (select count(*) from runs r where r.agent_id = a.id and r.created_at >= ? and r.status = 'succeeded') ok,
-      (select count(*) from runs r where r.agent_id = a.id and r.created_at >= ? and r.status in ('failed','timed_out') and coalesce(r.error_code, '') not in ('pace_hold', 'offline')) bad,
+      (select count(*) from runs r where r.agent_id = a.id and r.created_at >= ? and r.status in ('failed','timed_out') and coalesce(r.error_code, '') not in (${KEPT_CODES_SQL})) bad,
       (select count(*) from jobs j where j.assignee_agent_id = a.id and j.status = 'todo' and j.hidden_at is null and j.title not like 'Chat with%') todo
     from agents a where a.status <> 'terminated' order by a.name`, since, since)
   const busy = new Set(live.map((r) => r.name))
@@ -224,7 +241,7 @@ export function crewBlocks({ q, health, timers, own = [], evals = [], now }) {
   const weekSince = `${days[0]}T00:00:00`
   const perDay = (rows) => Object.fromEntries(rows.map((r) => [r.d, r.n]))
   const ok = perDay(q("select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status = 'succeeded' group by d", weekSince))
-  const bad = perDay(q("select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status in ('failed','timed_out') and coalesce(error_code, '') not in ('pace_hold', 'offline') group by d", weekSince))
+  const bad = perDay(q(`select substr(created_at, 1, 10) d, count(*) n from runs where created_at >= ? and status in ('failed','timed_out') and coalesce(error_code, '') not in (${KEPT_CODES_SQL}) group by d`, weekSince))
   const done = perDay(q("select substr(completed_at, 1, 10) d, count(*) n from jobs where completed_at >= ? and status = 'done' group by d", weekSince))
   blocks.push({ kind: 'heading', text: 'The last seven days' })
   blocks.push(scoreboardBlock(scoreboard(q, t)))

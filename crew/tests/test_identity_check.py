@@ -11,7 +11,7 @@ check = load('identity_check', 'identity-check.py')
 setup = load('setup_bots', 'setup-bots.py')
 crew_set = load('crew_set', 'crew_set.py')
 BAD = 'test@example.com'
-STRANGER = 't@users.noreply.github.com'  # GitHub's account `t`: what the sandbox held from 19 to 22 Nov
+STRANGER = 't@users.noreply.github.com'  # GitHub's account `t`: what a sandbox once held
 OTHER = '9+someone@users.noreply.github.com'
 
 

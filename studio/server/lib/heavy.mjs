@@ -19,7 +19,7 @@ const PROC = '/proc'
 export const HELPER = 'BOTYARD_HELPER'
 // The variables kept from a process's environment. DETACHED_VAR marks a job a run's keeper started to outlive the run
 // (detached.mjs): without it here, leftovers.mjs saw every detached job as a plain leftover and stopped it ten minutes
-// after its run ended (9 Dec 2026: four sims, one at game 50 of 94).
+// after its run ended, however long it still had to run.
 export const TAGS = [RUN_VARS.runId, RUN_VARS.jobId, RUN_VARS.botId, HELPER, DETACHED_VAR]
 const TICKS = 100 // clock ticks a second on Linux
 const PAGE = 4096

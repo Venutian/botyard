@@ -4,7 +4,7 @@
 Free offers rotate every week or two: OpenCode adds one and drops another, OpenRouter's :free list moves,
 and a provider the owner signs in to (NVIDIA, Mistral, Kilo) brings models of its own. Once a day this
 lists every model OpenCode can reach, picks the free ones worth a coding agent's time, and gives each
-new one the same hidden 25-case coding test every model in setup-bots.py passed on 9 November. A full
+new one the same hidden 25-case coding test every model in setup-bots.py passed. A full
 pass adds it as strong, 22 to 24 as light, and anything less is noted and tried again in a month, or
 the next day when it only timed out.
 Models that disappear from the listing are dropped. Botyard's timetable runs it.
@@ -35,7 +35,7 @@ PROVIDERS_STATE = botyard_home.state('free-providers-state.json')
 RETRY_AFTER = 30 * 86400
 MOST_PER_RUN = 10
 QUICK = 3                   # models tested at once when a key is saved
-# What a provider answers for a model the key's plan does not include (Mistral, 6 Dec 2026: "This model is not available
+# What a provider answers for a model the key's plan does not include (Mistral: "This model is not available
 # in your subscription tier").
 PAID = re.compile(r'not available in your (subscription|plan|tier)|subscription tier|requires? (a )?paid|insufficient (credit|balance|funds)|'
                   r'payment required|upgrade your plan|billing (is )?(not )?(set up|required|enabled)', re.I)
@@ -50,8 +50,8 @@ TASK = ('Write calc.py in the current folder with evaluate(expr, vars=None) -> f
 # Which models are free: OpenCode's own free offers, OpenRouter's :free, and the free-tier providers the
 # owner signs in to, where every model is free but only coding-grade families are worth testing. Not Groq:
 # its free plan allows 8,000 tokens a minute, less than a coding agent's own instructions, so a run there
-# never starts (measured 17 November 2026: the call waits out the minute and times out).
-# Not Hyperbolic: its docs (checked 30 Nov 2026) say a free-tier account cannot run inference; it needs a $5 deposit
+# never starts (measured: the call waits out the minute and times out).
+# Not Hyperbolic: its docs say a free-tier account cannot run inference; it needs a $5 deposit
 # and each request is paid from that balance, so none of its models is free.
 FREE_PROVIDERS = ('nvidia/', 'mistral/')
 WORTH = re.compile(r'kimi|glm-5|deepseek-v4|qwen3[.-]?(coder|8|6)|devstral|codestral|mistral-(large|medium)|'
@@ -100,14 +100,14 @@ def is_free(model):
     if SMALL.search(model.split('/', 1)[1]):
         return False
     if model.startswith('opencode/'):
-        # Big Pickle is free without saying so in its name (OpenCode's Zen page, 11 November 2026).
+        # Big Pickle is free without saying so in its name (OpenCode's Zen page).
         return model.endswith('-free') or model == 'opencode/big-pickle'
     if model.startswith('openrouter/'):
         return model.endswith(':free')
     # The free providers' own rules (free-providers.json): "worth" is the strong-model list above, anything else a pattern on the
     # name, and `worth: true` beside a pattern asks for both. That is where the providers with only some models free say which:
     # Kilo sells hundreds of models on the same key and only those marked free cost nothing; Z.ai's Flash models cost nothing
-    # and its others bill the key; Cloudflare's Workers Free plan refuses its bigger models (GLM-5.3, DeepSeek V4, 17 Nov 2026).
+    # and its others bill the key; Cloudflare's Workers Free plan refuses its bigger models (GLM and DeepSeek among them).
     provider, name = model.split('/', 1)
     entry = next((p for p in botyard_home.free_providers() if p['id'] == provider), None)
     rule = (entry or {}).get('models')
@@ -122,7 +122,7 @@ def at(folder):
     """OpenCode works in the folder PWD names, not the one it is started in: without this the models
     wrote their test files into whatever folder the scout was run from."""
     # The free providers OpenCode does not know (AxForge, Gonka, Requesty...) are only in their own settings file: without
-    # it every one of their models "did not answer" (6 Dec 2026).
+    # it every one of their models "did not answer".
     return botyard_home.opencode_env(folder=folder)
 
 
@@ -234,8 +234,8 @@ def main():
     keyless = {p['id'] for p in botyard_home.free_providers() if p.get('env') and not os.environ.get(p['env'])}
     new = [m for m in models if is_free(m) and m not in known and m not in tried and m.split('/')[0] not in keyless
            and not (m.startswith('openrouter/') and core(m) in cores)]
-    # Models never tested come first, then those that did not answer last time (5 Dec: five quiet ones took the run's
-    # slots every day, so models from new keys waited); providers with their own allowance before OpenRouter, whose one
+    # Models never tested come first, then those that did not answer last time (otherwise a few quiet ones take the run's
+    # slots every day, and models from new keys wait); providers with their own allowance before OpenRouter, whose one
     # shared count of requests a day goes furthest last.
     quiet = quiet_before()
     new = sorted(new, key=lambda m: (m in quiet, m.startswith('openrouter/')))

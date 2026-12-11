@@ -13,8 +13,7 @@
  *     switched off with the last error as the reason, and one last notice is raised. Turning it on
  *     again starts the count over. A timer switched off by its failures is not left off for good: it
  *     is tried once an hour later, then after 2, 4 and at most 8 hours, and the first good try turns it
- *     back on with a notice. (On 6 Dec 2026 the helper that lands passed work was switched off after a
- *     slow night, its fix landed the next day, and it stayed off for three days with nothing landing.) A keeper is never switched off: its restarts wait longer each
+ *     back on with a notice. (Without that, a helper switched off after one slow night stays off after its fix lands.) A keeper is never switched off: its restarts wait longer each
  *     time, and it raises one notice when it keeps falling over.
  *   - a run that stops because it was told to wait (a 429: one of the engine's guards, or a service's rate limit) is
  *     not a failure: its time comes round again;

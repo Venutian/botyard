@@ -24,6 +24,7 @@ import { sandboxSettings } from './sandbox.mjs'
 import { rootOfJob } from './projects.mjs'
 import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
 import { traceStep } from './trace.mjs'
+import { addList, listOfRuns } from './prices.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -52,8 +53,8 @@ export const TRACK_TOOLS = path.join(here, 'track-tools')
 const MOST_STEPS = 40
 const MOST_ROUNDS = 20
 /**
- * The most tries one step of one trip gets, however many lines send work back to it (24 Nov 2026: each line kept its
- * own count, so a build was tried 11 times and ruled on 8). A version may set `maxTries`; past it the trip is stuck,
+ * The most tries one step of one trip gets, however many lines send work back to it (if each line kept its
+ * own count, one build could be tried far more often than any line allows). A version may set `maxTries`; past it the trip is stuck,
  * which blocks its request's job with the reason, for a person to decide.
  */
 const MAX_TRIES = 5
@@ -484,12 +485,12 @@ export function startRequest(store, companyId, body = {}, { now = Date.now(), ac
   if (missing.length) throw new Refused(400, `This track needs ${missing.join(', ')} from the request`)
   let job = body.jobId ? store.object('SELECT raw FROM jobs WHERE id = ? OR identifier = ?', body.jobId, body.jobId) : null
   if (body.jobId && !job) throw new Refused(400, 'That job does not exist')
-  // A track's own step is not a request: a track started on it would run the same work twice (24 Nov 2026: "· Build · Build").
+  // A track's own step is not a request: a track started on it would run the same work twice (a step titled "· Build · Build").
   if (job && String(job.description || '').includes(TRACK_MARK)) throw new Refused(409, `${job.identifier} is a step of a track already: ask for the work on its request instead`)
   if (job && store.row("SELECT id FROM requests WHERE job_id = ? AND status NOT IN ('done', 'stopped')", job.id)) throw new Refused(409, 'That job already has a request moving')
   const projectId = body.projectId || job?.projectId || null
   if (version.delivers === 'change' && !projectId && !given.repo) throw new Refused(400, 'This track delivers a change: say which project (or repo) it lands in')
-  // One request a goal (24 Nov 2026: one goal asked for up to four times, each running its own track): the one moving
+  // One request a goal (a goal asked for several times would run one track for each): the one moving
   // already carries it, and findings go to it instead.
   const goal = goalOf(job?.title || words(body.title, 500))
   const twin = goal && store.objects("SELECT raw FROM requests WHERE company_id = ? AND status IN ('working', 'not-in-main')", companyId)
@@ -519,8 +520,8 @@ export function valuesOf(store, trip) {
     // A ruling that says PASS and names the commit to land ("Land commit 53e702cc") hands that commit on, when its builder
     // never left one (its job was cancelled or closed without a COMMIT line). Without it the next step is stuck forever.
     // The same ruling stands in for the report its builder never left: the next step reads what was ruled and why.
-    // (10 Dec 2026: a third build round ended NOT MET waiting on the ruling, the ruling passed it with "Land NGE-1
-    // (9fcf12fa, merged with main as ...) as it is", and the track stuck on "needs commit, report".)
+    // (A build round can end NOT MET waiting on the ruling, when the ruling passed it with "Land X (commit, merged
+    // with main as ...) as it is" and the track then stuck on "needs commit, report".)
     if (rulings.has(row.stepId) && row.status === 'passed' && !row.snapshot?.leaves?.commit) {
       const named = rulingCommit(row.snapshot?.leaves?.verdict)
       if (named) {
@@ -534,7 +535,7 @@ export function valuesOf(store, trip) {
 
 /**
  * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:" or in a
- * sentence with the word "land" ("Land commit 53e702cc", "NGE-1 (9fcf12fa, merged with main as 472eeec1) lands as it
+ * sentence with the word "land" ("Land commit 53e702cc", "JOB-1 (9fcf12fa, merged with main as 472eeec1) lands as it
  * is": the first one named). A word counts as a commit only with a digit in it.
  */
 export function rulingCommit(verdict) {
@@ -561,7 +562,7 @@ function projectFolder(store, projectId) {
 /**
  * The folder a request's work is in: its job's own folder, where the job names one of its project's (rootOfJob), else
  * the project's first. A project may hold more than one repository; a request for the second was tested, landed and
- * checked against the first (9 Dec 2026: landings of one repo's work, filed in a project whose first folder is another).
+ * checked against the first (a landing of one repo's work, filed in a project whose first folder is another).
  */
 export function requestFolder(store, request) {
   const job = request?.jobId ? store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId) : null
@@ -607,8 +608,9 @@ export function verdictOf(text) {
 /** Cost of the given jobs' bot runs: dollars where the tool said them, and tokens. */
 export function costOfJobs(store, jobIds, { from = '', to = '' } = {}) {
   const out = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, runs: 0 }
+  const counted = []
   for (const id of jobIds.filter(Boolean)) {
-    for (const run of store.rows('SELECT usage_json, started_at FROM runs WHERE job_id = ?', id)) {
+    for (const run of store.rows('SELECT id, usage_json, started_at FROM runs WHERE job_id = ?', id)) {
       // A window: the runs of one round on a job that was sent back (a run with no start time counts in the first).
       if ((from && !(run.started_at && run.started_at >= from)) || (to && run.started_at && run.started_at >= to)) continue
       let usage = {}
@@ -618,13 +620,16 @@ export function costOfJobs(store, jobIds, { from = '', to = '' } = {}) {
       out.cachedInputTokens += Number(usage.cachedInputTokens) || 0
       out.outputTokens += Number(usage.outputTokens) || 0
       out.runs += 1
+      counted.push(run.id)
     }
   }
   out.usd = Math.round(out.usd * 10_000) / 10_000
+  // What those runs would cost at list price, every tool counted (prices.mjs); `usd` is only what the tools said themselves.
+  out.list = listOfRuns(store, counted)
   return out
 }
 
-const addCost = (a, b) => ({ usd: Math.round(((a.usd || 0) + (b.usd || 0)) * 10_000) / 10_000, inputTokens: (a.inputTokens || 0) + (b.inputTokens || 0), cachedInputTokens: (a.cachedInputTokens || 0) + (b.cachedInputTokens || 0), outputTokens: (a.outputTokens || 0) + (b.outputTokens || 0), runs: (a.runs || 0) + (b.runs || 0) })
+const addCost = (a, b) => ({ usd: Math.round(((a.usd || 0) + (b.usd || 0)) * 10_000) / 10_000, inputTokens: (a.inputTokens || 0) + (b.inputTokens || 0), cachedInputTokens: (a.cachedInputTokens || 0) + (b.cachedInputTokens || 0), outputTokens: (a.outputTokens || 0) + (b.outputTokens || 0), runs: (a.runs || 0) + (b.runs || 0), list: addList(a.list, b.list) })
 const ZERO = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, runs: 0 }
 
 /** One try of a step, as it costs: its bot job's runs (read now, so a run booked late counts), or what its script said. */
@@ -637,7 +642,9 @@ export function costOfRow(store, row) {
     return costOfJobs(store, [row.jobId], { from: at > 0 ? row.startedAt || '' : '', to: sharers[at + 1]?.startedAt || '' })
   }
   if (row.childTripId) return costOfTrip(store, row.childTripId)
-  return { ...ZERO, usd: Number(row.snapshot?.costUsd) || 0 }
+  // A script's own figure counts at list price as it stands.
+  const usd = Number(row.snapshot?.costUsd) || 0
+  return { ...ZERO, usd, ...(usd > 0 ? { list: { cents: Math.round(usd * 1e6) / 10_000, priced: 1, free: 0, unpriced: [], waiting: 0 } } : {}) }
 }
 export const costOfTrip = (store, tripId) => rowsOf(store, tripId).reduce((sum, row) => addCost(sum, costOfRow(store, row)), { ...ZERO })
 /** What a request cost, across all its trips, steps, rounds and reruns. */
@@ -1066,8 +1073,8 @@ async function pollStep(store, step, row, { io, now }) {
       return { verdict: 'fail', leaves: {}, findings: words(said || `The step's job ${job.identifier} is blocked`, VALUE_CHARS) }
     }
     if (job.status !== 'done') {
-      // A run that ended well without closing its job leaves the step waiting for ever (25 Nov 2026: six steps "working"
-      // for 3 to 24 hours with no run). Long after its last run it fails, and the track's fail line decides what is next.
+      // A run that ended well without closing its job leaves the step waiting for ever (steps that read "working"
+      // for hours with no run). Long after its last run it fails, and the track's fail line decides what is next.
       // A run that was held (a pace or a limit) did not end well: that job is waiting its turn, and is left alone.
       const live = store.row("SELECT id FROM runs WHERE job_id = ? AND status IN ('running', 'queued') LIMIT 1", job.id)
       const last = live ? null : store.row('SELECT status, finished_at AS at FROM runs WHERE job_id = ? ORDER BY COALESCE(finished_at, started_at) DESC LIMIT 1', job.id)
@@ -1445,7 +1452,7 @@ export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(
 
 /**
  * What a track leaves open, closed on every turn, so no job stays "in progress" or "blocked" for work that has
- * moved on (24 Nov 2026: 36 such jobs, 34 blocked, 7 of 78 open jobs with a run going):
+ * moved on (otherwise most open jobs have no run going):
  *
  *   a round that ended (passed, failed or started over) whose job is still open: closed, cancelled, with why
  *   a request whose trip is stuck: its job blocked, with the reason, once
@@ -1479,8 +1486,8 @@ export function settleLeftovers(store, { now = Date.now() } = {}) {
     settled.push(job.identifier)
   }
   // A held trip (stuck or paused) whose own job was closed since, by a bot, a ruling or the owner, has nothing left to
-  // deliver: it ends there, so the Work list stops showing it as held up (9 Dec 2026: 17 of the 30 rows under Blocked
-  // were trips whose jobs had been done or cancelled for days, and nothing ever ended them).
+  // deliver: it ends there, so the Work list stops showing it as held up (otherwise rows under Blocked
+  // pile up for trips whose jobs were done or cancelled long ago).
   for (const trip of store.objects("SELECT t.raw AS raw FROM trips t WHERE t.status IN ('stuck', 'paused') AND t.parent_trip_id IS NULL")) {
     const request = store.object('SELECT raw FROM requests WHERE id = ?', trip.requestId)
     const job = request && store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId)

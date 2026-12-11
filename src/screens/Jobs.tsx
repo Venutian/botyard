@@ -75,6 +75,8 @@ function Pick({ label, value, open, onPress }: { label: string; value: string; o
   );
 }
 
+const PRIORITY_WORDS = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
+
 /**
  * One piece of work as a row, the same row in every tab: its code and where it stands, its title, who is on it and
  * what they are doing, then its project and when it last moved. The bot's colour is a rule down the side.
@@ -86,13 +88,15 @@ function WorkLine({ row, who, last, project, onOpen }: { row: WorkRow; who: Port
   const when = shortAgo(row.at);
   const where = [project ? row.project : '', when].filter(Boolean).join(' · ');
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[row.ref, row.title, word, note, project ? row.project : '', when ? `last touched ${when}` : ''].filter(Boolean).join('. ')} onPress={onOpen}>
+    <Pressable accessibilityRole="button" accessibilityLabel={[row.ref, row.title, row.priority && row.priority !== 'medium' ? `${PRIORITY_WORDS[row.priority]} priority` : '', word, note, project ? row.project : '', when ? `last touched ${when}` : ''].filter(Boolean).join('. ')} onPress={onOpen}>
       {({ pressed }) => (
         <View style={[styles.row, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }, pressed && { backgroundColor: t.control }]}>
           <View style={[styles.rule, { backgroundColor: who ? readable(who.colour, [t.card], 3, t.ink) : t.lineStrong }]} />
           <View style={styles.rowText}>
             <View style={styles.rowTop}>
               <Sign size={14} color={t.ink2} style={kit.flex} numberOfLines={1}>{row.ref}</Sign>
+              {/* Its priority, said only when it is not the usual one. */}
+              {row.priority && row.priority !== 'medium' ? <Tag text={PRIORITY_WORDS[row.priority]} color={row.priority === 'critical' ? t.bad : t.ink2} /> : null}
               <Tag text={word} color={toneColor(tone, t)} />
             </View>
             <Txt size={15} weight={600} numberOfLines={2}>{row.title}</Txt>
@@ -191,7 +195,7 @@ function WorkScreen({ connection, nav, crew, first, onOlderDoor }: { connection:
   const rows = view?.rows ?? [];
 
   return (
-    <Page title="Jobs" note="Every piece of work, newest step first." onBack={nav.back} onRefresh={load}>
+    <Page title="Jobs" note="Every piece of work. Up next is in the order it starts." onBack={nav.back} onRefresh={load}>
       <Tabs tab={tab} counts={view?.counts ?? null} onChange={(next) => choose(() => setTab(next))} />
       <View style={styles.picks}>
         <Pick label="Project" value={projects.find((x) => x.id === project)?.name ?? 'Every project'} open={open === 'project'} onPress={() => setOpen(open === 'project' ? '' : 'project')} />

@@ -2,7 +2,7 @@
  * Health from real probes: a checklist of what Botyard needs to work, each row found by asking the
  * thing itself, not by reading a setting that says it should work.
  *
- * A row is `{ id, title, state, detail, fix, checkedAt }`, its state one of:
+ * A row is `{ id, title, state, detail, fix, checkedAt }` (and `lines`, up to three, when a check found things), its state one of:
  *
  *   ready         asked just now, and it answered as it should
  *   needs_setup   not there, not set up, or asked and it did not answer: `fix` says what to do
@@ -25,11 +25,16 @@ import { edgeFile, readEdge } from './edge.mjs'
 import { engineBase } from './engine.mjs'
 import { crewDir, crewScripts, dataDir, keysDir, places, runLogs } from './home.mjs'
 import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
-import { storeFile } from '../engine/names.mjs'
+import { NO_FREE_MODEL, storeFile } from '../engine/names.mjs'
+import { keptCounts } from '../engine/kept.mjs'
+import { askWords, load } from './load.mjs'
 import { runSettings } from '../engine/boundary.mjs'
-import { probeFile, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
+import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
+import { OWNER_KEY_FILE } from '../engine/caller.mjs'
+import { codexHeld, codexProbeFile, guardedPlaces, keysStanding, memoryOf } from '../engine/key-rules.mjs'
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
+import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -199,6 +204,39 @@ export const diskProbe = ({ folder = () => places().home, statfs = (dir) => fs.s
   },
 })
 
+/**
+ * The share of one processor, over the hour, above which the service itself is the slow part. It is one thread:
+ * at 52% (11 December 2026) the page's lists already took three to seven seconds, behind the answers ahead of them.
+ */
+export const LOAD_HIGH = 40
+
+/**
+ * The service's own load over the last hour (lib/load.mjs): its share of one processor, and the asks that held it
+ * longest. It is one thread, so past `LOAD_HIGH` percent the page, the phone and the crew's scripts all wait.
+ */
+export const loadProbe = ({ view = () => load().view({ top: 3 }), kept = keptCounts } = {}) => ({
+  id: 'load', title: 'The service\'s own load',
+  run: async () => {
+    const title = 'The service\'s own load'
+    const seen = view()
+    if (!seen.cpu) return row('load', title, 'not_checked', 'Measured from the first ask the service answers: nothing yet.', '')
+    const { share, peak } = seen.cpu
+    const span = seen.minutes >= 60 ? 'the last hour' : seen.minutes < 1 ? 'its first minute' : `the last ${seen.minutes} ${seen.minutes === 1 ? 'minute' : 'minutes'}`
+    const held = seen.engine.filter((ask) => ask.ms >= 1000).map(askWords)
+    const slow = seen.page.filter((ask) => ask.ms >= 1000).slice(0, 2).map(askWords)
+    const counts = kept()
+    const words = [
+      `${share}% of one processor over ${span}${peak ? `, ${peak.share}% in its busiest minute` : ''}.`,
+      held.length ? `Held the engine longest: ${held.join('; ')}.` : '',
+      slow.length ? `Slowest on the page: ${slow.join('; ')}.` : '',
+      counts.asked ? `${Math.round((counts.kept / counts.asked) * 100)}% of repeated lists answered from the kept text.` : '',
+    ].filter(Boolean).join(' ')
+    // A first minute is the start itself (the store read in, every list worked out once): not a state to fix.
+    if (share >= LOAD_HIGH && seen.minutes >= 5) return row('load', title, 'needs_setup', words, 'The service is one thread, so every answer waits behind the asks named here: they are where to look. tools/replay-mix.mjs asks a copy of the yard what this hour asked, and prints what each path cost, before and after a change.')
+    return row('load', title, 'ready', words)
+  },
+})
+
 /** The retention rules: crew/retention-rules.json with the owner's own values (config/retention.json) over them. */
 export function retentionRules({ shipped = path.join(crewScripts(), 'retention-rules.json'), own = path.join(places().config, 'retention.json') } = {}) {
   const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return {} } }
@@ -289,7 +327,7 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
  */
 /**
  * Runs of the last six hours that stopped saying their tool is not installed ('OpenCode is not installed, ...'): when
- * the sandbox is on and the tool is there outside it, the sandbox hid it (2 Dec 2026: 113 free-model runs in 4.5 hours).
+ * the sandbox is on and the tool is there outside it, the sandbox hid it, and every run of that tool fails until someone sees it.
  */
 export async function missingToolRuns(file, now = Date.now()) {
   if (!file || !fs.existsSync(file)) return []
@@ -321,8 +359,8 @@ export const keysProbe = ({ states = async () => (await import('./setup.mjs')).p
 const writeScans = new Map()   // file -> { mtime, paths }: a log is read again only when it has grown
 /**
  * Places runs of the last six hours were refused a write in ("Read-only file system"): a folder a bot's work needs that
- * its sandbox does not open for writing. A lead bot's plans folder was one for days and every plan it made was lost
- * (6 Dec 2026): a run that only says so in its own log is a fault no one sees, so it is read here.
+ * its sandbox does not open for writing. A lead bot's plans folder can be one, and every plan it makes is then lost:
+ * a run that only says so in its own log is a fault no one sees, so it is read here.
  */
 export function refusedWrites(folder = runLogs(), now = Date.now(), { most = 400 } = {}) {
   const since = now - 6 * 3600_000
@@ -429,10 +467,47 @@ export async function waitingChats(file, now = Date.now(), { after = 5 * 60_000 
   } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
 }
 
+/** What the engine wrote down when it brought this yard over to per-bot project permissions; null when it never had to. */
+export async function shapersKept(file) {
+  if (!fs.existsSync(file)) return null
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const kept = JSON.parse(db.prepare('SELECT value FROM meta WHERE key = ?').get('upgrade:shape-projects')?.value || 'null')
+    return kept && kept.decided ? kept : null
+  } catch { return null } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/** How long the note about the upgrade stays on the checklist. */
+export const SHAPERS_SAID_FOR_MS = 7 * 24 * 3600_000
+
+/**
+ * Said once, for a week after the upgrade: making and changing projects became a setting on each bot
+ * (engine/project-shape.mjs), and these bots kept it because they lead the crew or had done it before.
+ * A yard that started with the setting never sees this row.
+ */
+export const shapersProbe = ({ kept = () => shapersKept(storeFile(dataDir())), now = Date.now } = {}) => ({
+  id: 'shape-projects', title: 'Who may shape projects',
+  run: async () => {
+    const note = await kept()
+    const until = note ? Date.parse(note.at) + SHAPERS_SAID_FOR_MS : 0
+    if (!note || !(now() < until)) return null
+    const why = (k) => (k.leads ? 'leads the crew' : `changed projects ${k.times} time${k.times === 1 ? '' : 's'}`)
+    const names = note.kept.slice(0, 4).map((k) => `${k.name} (${why(k)})`).join(', ') + (note.kept.length > 4 ? ` and ${note.kept.length - 4} more` : '')
+    const day = new Date(until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+    return row('shape-projects', 'Who may shape projects', 'ready', `Making and changing projects and their folders is now a setting on each bot. Kept on upgrade: ${names || 'no bot'}. Every other bot asks its lead or you. Change it in a bot's settings, under Projects. This note is shown until ${day}.`)
+  },
+})
+
+/** Notes for a while after an upgrade, shown after every check. A probe here gives no row once its time is over. */
+export const upgradeNotes = () => [shapersProbe()]
+
 /**
  * A word of the owner's in a chat reaches the bot: no message waits unanswered with no run on it. A chat is started
- * beside the bot's own work (engine/runner.mjs), so one that waits means something holds it that should not; on
- * 10 Dec 2026 a message to the lead bot waited behind its forty-minute plan and nothing said so.
+ * beside the bot's own work (engine/runner.mjs), so one that waits means something holds it that should not (a message to the lead bot
+ * once waited behind its long plan and nothing said so).
  */
 export const chatProbe = ({ waiting = () => waitingChats(storeFile(dataDir())) } = {}) => ({
   id: 'chat', title: 'Your chats with the bots', ms: 5000,
@@ -442,6 +517,50 @@ export const chatProbe = ({ waiting = () => waitingChats(storeFile(dataDir())) }
     if (!list.length) return row('chat', title, 'ready', 'No message of yours waits for a bot: a chat starts beside the bot\'s own work.')
     return row('chat', title, 'needs_setup', `Your message waits with no run on it: ${list.map((c) => `${c.bot} (${c.minutes} min${c.why ? `, ${c.why}` : ''})`).join(', ')}.`,
       'A paused bot answers when it is resumed. Otherwise open the bot\'s runs: the newest says why it did not start (out of its AI\'s allowance, a budget, the sandbox).')
+  },
+})
+
+/** The overlap rule's numbers from the store, read-only (engine/overlap.mjs `overlapNumbers`), or null when it cannot be read. */
+export async function overlapSeen(file, now = Date.now()) {
+  if (!fs.existsSync(file)) return null
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return overlapNumbers((sql, ...args) => db.prepare(sql).all(...args), { now, days: 7 })
+  } catch { return null } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * Two jobs that change the same file (engine/overlap.mjs): how many jobs the rule kept waiting for another, for how
+ * long, and how often it was right: the share of guessed files that were changed, and the share of waits where the
+ * two jobs did change a file in common. A wait is only worth its time when the two would have met; this row is where
+ * that is counted, and it asks for a fix when most waits were for nothing or a job waits past its limit. While the
+ * rule only watches (its default) the row says what it would have held.
+ */
+export const overlapProbe = ({ seen = () => overlapSeen(storeFile(dataDir())), settings = () => runSettings(dataDir()) } = {}) => ({
+  id: 'overlap', title: 'Jobs on the same files', ms: 5000,
+  run: async () => {
+    const title = 'Jobs on the same files'
+    const set = overlapSettings(settings())
+    if (!set.on && !set.watch) return row('overlap', title, 'not_checked', 'Switched off: two jobs that change the same file may run together, and nothing is counted.', 'To count what the rule would hold, or to have it hold, set "overlap" in config/runs.json in Botyard\'s home (docs/overlap.md).')
+    const n = await seen()
+    if (!n) return row('overlap', title, 'not_checked', 'The store could not be read, so nothing is known.', 'Check the Store row above.')
+    const share = (a, b) => `${a} of ${b}${b ? ` (${Math.round(100 * a / b)}%)` : ''}`
+    const guess = n.jobsScored ? ` The guess of what a job would change: ${share(n.right, n.guessed)} guessed files were changed, over ${n.jobsScored} finished job${n.jobsScored === 1 ? '' : 's'}.` : ' No finished job had a guess to score yet.'
+    if (!set.on) {
+      const met = n.wouldScored ? ` Of ${n.wouldScored} that finished, ${n.wouldRight} did change a file in common with the job they would have waited for.` : ''
+      return row('overlap', title, 'ready', `Watching only: no job is held. In seven days the rule would have held ${n.would} job${n.would === 1 ? '' : 's'}.${met}${guess}`)
+    }
+    const ended = Object.entries(n.ended).map(([how, count]) => `${count} ${{ 'in main': 'when the other job was in main', limit: `at the limit of ${set.waitMinutes} min`, clear: 'when the other job let go of the file' }[how] || how}`).join(', ')
+    const words = `${n.waiting ? `${n.waiting} job${n.waiting === 1 ? ' waits' : 's wait'} for another now (the longest ${n.longest} min).` : 'No job waits for another now.'} In seven days ${n.waits} wait${n.waits === 1 ? '' : 's'} ended${n.waits ? `, ${n.minutes} min in all, the longest ${n.longestEnded} min: ${ended}` : ''}.${n.waitsScored ? ` ${share(n.waitsRight, n.waitsScored)} waits were between jobs that did change a file in common.` : ''}${guess}`
+    const stuck = n.longest > set.waitMinutes + 10
+    const forNothing = n.waitsScored >= 8 && n.waitsRight / n.waitsScored < 0.3
+    if (!stuck && !forNothing) return row('overlap', title, 'ready', words)
+    return row('overlap', title, 'needs_setup', `${words} ${stuck ? `A job has waited longer than the limit of ${set.waitMinutes} min.` : 'Most waits were for nothing: the jobs changed no file in common.'}`,
+      stuck ? 'The engine lets a job go at its limit when it next looks at it: check the Engine row, and that the job\'s bot is not paused.'
+        : 'Set "overlap": { "on": false } in config/runs.json in Botyard\'s home to go back to watching only, or raise "confidence" to "sure" (docs/overlap.md).')
   },
 })
 
@@ -463,7 +582,7 @@ export async function offlineRuns(file, now = Date.now(), { within = 6 * 3600_00
 /**
  * This computer is on the internet. Bots on an AI service cannot run without it, and the engine keeps their runs
  * waiting rather than failing them (engine/reach.mjs); this row says so while it lasts and counts what it cost.
- * One night without Wi-Fi ended 236 runs and nothing on the page said why (11 Dec 2026).
+ * A night without Wi-Fi would otherwise end every run that needs the service, with nothing on the page saying why.
  */
 export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () => offlineRuns(storeFile(dataDir())), now = Date.now } = {}) => ({
   id: 'network', title: 'Internet', ms: 8000,
@@ -477,8 +596,180 @@ export const networkProbe = ({ online = createReach({ keepMs: 0 }), runs = () =>
   },
 })
 
+/**
+ * What the free pace held in the last `within`: wakes still waiting for it (`waiting`, the longest of them in
+ * minutes and why), wakes it held that have started since (`started`, with the minutes they waited in all and the
+ * longest), and the two endings this replaced: runs that slept inside the run and ended held (`asleep`, with their
+ * run-hours), and runs that ended because no free model answered (`noModel`), with the wakes that rest after such
+ * an ending instead of asking the same models again (`resting`, the longest in minutes). Read-only.
+ */
+export async function paceWaits(file, now = Date.now(), { within = 24 * 3600_000 } = {}) {
+  const none = { waiting: 0, longest: 0, why: '', started: 0, waited: 0, longestStarted: 0, asleep: 0, asleepHours: 0, noModel: 0, resting: 0, restingLongest: 0 }
+  if (!fs.existsSync(file)) return none
+  const { DatabaseSync } = await import('node:sqlite')
+  const minutes = (from, to) => Math.max(0, Math.round((to - Date.parse(from)) / 60_000))
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const since = new Date(now - within).toISOString()
+    const out = { ...none }
+    // A wake older than a week is not read: the pace holds for hours, not weeks.
+    const held = db.prepare(`SELECT status, json_extract(raw, '$.paceHold.since') AS since, json_extract(raw, '$.paceHold.until') AS until, json_extract(raw, '$.paceHold.why') AS why, json_extract(raw, '$.paceHold.for') AS waitsFor
+      FROM wakes WHERE requested_at >= ? AND json_extract(raw, '$.paceHold.since') IS NOT NULL ORDER BY since`).all(new Date(now - 7 * 24 * 3600_000).toISOString())
+    for (const wake of held) {
+      if (wake.status === 'queued' && !wake.until && wake.waitsFor === 'model') {
+        // It rests after a "no free model" ending (free-pace.mjs modelRest), which is not the pace's hold.
+        out.resting += 1
+        out.restingLongest = Math.max(out.restingLongest, minutes(wake.since, now))
+      } else if (wake.status === 'queued' && !wake.until) {
+        out.waiting += 1
+        const waited = minutes(wake.since, now)
+        if (waited >= out.longest) { out.longest = waited; out.why ||= wake.why || '' }
+      } else if (wake.until && wake.until >= since && wake.waitsFor !== 'model') {
+        const waited = minutes(wake.since, Date.parse(wake.until))
+        out.started += 1
+        out.waited += waited
+        out.longestStarted = Math.max(out.longestStarted, waited)
+      }
+    }
+    const asleep = db.prepare("SELECT COUNT(*) AS n, SUM((julianday(finished_at) - julianday(started_at)) * 24) AS hours FROM runs WHERE error_code = 'pace_hold' AND finished_at >= ?").get(since)
+    out.asleep = asleep.n || 0
+    out.asleepHours = Math.round((asleep.hours || 0) * 10) / 10
+    out.noModel = db.prepare('SELECT COUNT(*) AS n FROM runs WHERE error_code = ? AND finished_at >= ?').get(NO_FREE_MODEL, since).n || 0
+    return out
+  } catch { return none } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * A free run that the pace holds waits as a queued wake and costs nothing (engine/free-pace.mjs). This row counts
+ * the wakes held and for how long, and is not ready when a run still slept inside itself and ended held: in the
+ * week to 11 Dec 2026 that was 194 runs and 146 run-hours booked as failures, and nothing on the page counted it.
+ */
+export const paceProbe = ({ waits = () => paceWaits(storeFile(dataDir())) } = {}) => ({
+  id: 'free-pace', title: 'Free runs and the pace', ms: 5000,
+  run: async () => {
+    const title = 'Free runs and the pace'
+    const seen = await waits()
+    const s = (n) => (n === 1 ? '' : 's')
+    const now = seen.waiting ? `The free pace holds ${seen.waiting} wake${s(seen.waiting)}, the longest for ${seen.longest} min${seen.why ? ` (${flat(seen.why, 160)})` : ''}; they stay queued and no run is spent.` : 'No wake waits for the free pace.'
+    const day = seen.started ? ` In the last 24 hours ${seen.started} held wake${s(seen.started)} started after waiting ${seen.waited} min in all (longest ${seen.longestStarted} min).` : ''
+    const noModel = seen.noModel ? ` ${seen.noModel} run${s(seen.noModel)} ended because no free model answered; ${seen.noModel === 1 ? 'it is' : 'they are'} not counted against the bot.` : ''
+    const resting = seen.resting ? ` ${seen.resting} wake${s(seen.resting)} wait${seen.resting === 1 ? 's' : ''} for a free model after such an ending, the longest for ${seen.restingLongest} min; no run is spent asking again.` : ''
+    if (!seen.asleep) return row('free-pace', title, 'ready', `${now}${day}${noModel}${resting}`)
+    return row('free-pace', title, 'needs_setup', `${seen.asleep} free run${s(seen.asleep)} slept inside the run and ended held by the pace in the last 24 hours (${seen.asleepHours} run-hours). ${now}${day}${noModel}${resting}`,
+      'The engine asks the pace before it makes a free run; a run that still waits inside itself was started another way, or by an engine from before this check. Restart Botyard\'s engine so it runs the current one.')
+  },
+})
+
+/** What the breaker (engine/breaker.mjs) holds and did: `{ stopped: [{ job, runs, hours }], day: { stopped, skipped, restarted } }`, read-only. */
+export async function breakerState(file, now = Date.now(), { within = 24 * 3600_000 } = {}) {
+  const none = { stopped: [], day: { stopped: 0, skipped: 0, restarted: 0 } }
+  if (!fs.existsSync(file)) return none
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const stopped = db.prepare("SELECT identifier AS job, json_extract(raw, '$.breaker.at') AS at, json_extract(raw, '$.breaker.runs') AS runs FROM jobs WHERE status = 'blocked' AND json_extract(raw, '$.breaker.at') IS NOT NULL ORDER BY at").all()
+      .map((r) => ({ job: r.job, runs: r.runs || 0, hours: Math.max(0, Math.round((now - Date.parse(r.at)) / 3_600_000)) }))
+    const day = { ...none.day }
+    for (const r of db.prepare("SELECT action, COUNT(*) AS n FROM activity WHERE created_at >= ? AND action IN ('breaker.stopped', 'breaker.skipped', 'breaker.restarted') GROUP BY action").all(new Date(now - within).toISOString())) day[r.action.slice(8)] = r.n
+    return { stopped, day }
+  } catch { return none } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * No job is run again and again without anything changing. The engine stops such a job and does not start a wake
+ * that brings nothing new (engine/breaker.mjs); this row names what it holds, so a stopped job never sits unseen.
+ */
+export const breakerProbe = ({ state = () => breakerState(storeFile(dataDir())) } = {}) => ({
+  id: 'breaker', title: 'Jobs that run without changing anything', ms: 5000,
+  run: async () => {
+    const title = 'Jobs that run without changing anything'
+    const { stopped, day } = await state()
+    const saved = day.skipped ? ` In the last day ${day.skipped} wake${day.skipped === 1 ? '' : 's'} that brought nothing new started no run.` : ''
+    const again = day.restarted ? ` ${day.restarted} stopped job${day.restarted === 1 ? '' : 's'} started again on news.` : ''
+    if (!stopped.length) return row('breaker', title, 'ready', `No job is stopped for running without changing anything.${saved}${again}`)
+    const names = stopped.slice(0, 8).map((j) => `${j.job} (${j.runs} run${j.runs === 1 ? '' : 's'}, ${j.hours} h ago)`).join(', ')
+    return row('breaker', title, 'needs_setup', `${stopped.length} job${stopped.length === 1 ? ' is' : 's are'} stopped because the last runs changed nothing: ${names}${stopped.length > 8 ? ', and more' : ''}.${saved}${again}`,
+      'Open the job and read its last note. Write on it what is missing, set it to todo, or give it to another bot: it starts again by itself. The limit is "breaker" in config/runs.json.')
+  },
+})
+
+/** The crew as the store has it, read-only: [{ name, adapterType, adapterConfig }]. Retired and removed bots are left out. */
+export async function botsIn(file) {
+  if (!fs.existsSync(file)) return []
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    return db.prepare('SELECT raw FROM agents').all().map((r) => { try { return JSON.parse(r.raw) } catch { return null } })
+      .filter((a) => a && a.status !== 'terminated').map((a) => ({ name: String(a.name || ''), adapterType: a.adapterType || '', adapterConfig: a.adapterConfig || {} }))
+  } catch { return [] } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * What keeps a bot's run from acting as the owner, said as it is on this computer (engine/key-rules.mjs): whether the
+ * owner key is hidden from bots, whether Botyard's keys and settings folders are, and whether the map's port can tell
+ * a bot's run from the owner. Each answer starts with Yes, Only by the tool's own rules, or No. A row is green only
+ * for Yes; on a system where nothing can be set up to change the answer it is shown as not checked, with the answer
+ * in words. The owner key is in a file only when the service was started with BOTYARD_OWNER_KEY=file (or the engine
+ * by itself): the file being there is what a run could read, so that is what is looked at.
+ */
+const ANSWERS = { yes: 'Yes', tool: 'Only by the tool\'s own rules', no: 'No' }
+export const ownerKeyProbe = ({
+  platform = process.platform, place = () => (fs.existsSync(path.join(keysDir(), OWNER_KEY_FILE)) ? 'file' : 'memory'), check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()),
+  bots = () => botsIn(storeFile(dataDir())), codexOf = (bot) => codexHeld(bot.adapterConfig?.command || 'codex', guardedPlaces(dataDir()), { file: codexProbeFile(dataDir()) }),
+  hides = () => refusedHides(probeFile(dataDir())), memory = () => memoryOf(platform),
+} = {}) => ({
+  id: 'owner-key', title: 'The owner key is hidden from bots', ms: 12_000,
+  run: async () => {
+    const set = settings() || {}
+    const standing = keysStanding({
+      // bubblewrap that started for the check but could not hide the keys from a run in the last day does not count.
+      platform, place: place(), memory: memory(), bwrap: check().ok && !hides().length, hidden: sandboxSettings(set).on || set.hide !== false,
+      bots: await bots(), codexOf: (bot) => (bot.adapterType === 'codex_local' ? codexOf(bot) : null),
+    })
+    const state = (part, fixable) => (part.answer === 'yes' ? 'ready' : fixable ? 'needs_setup' : 'not_checked')
+    const said = (id, title, part, fixable) => ({ ...row(id, title, state(part, fixable), part.detail, part.fix), answer: ANSWERS[part.answer] })
+    const onLinux = platform === 'linux'
+    return [
+      // The key in a file is the owner's own choice, which the owner can take back on any system.
+      said('owner-key', 'The owner key is hidden from bots', standing.owner, true),
+      said('bot-keys', 'Botyard\'s keys and settings are hidden from bots', standing.folders, onLinux),
+      said('map-port', 'The map\'s port tells a bot\'s run from you', standing.port, false),
+    ]
+  },
+})
+
+/**
+ * The bots' instructions and settings, and the projects' records, as the crew's daily check left them
+ * (crew/instruction-check.py, no AI): how many lines have gone stale, and the three worst. The check's own file is read;
+ * nothing is run here. A result older than three days is not a result.
+ */
+export const instructionsProbe = ({ file = () => path.join(crewDir(), 'instruction-check.json'), now = Date.now } = {}) => ({
+  id: 'instructions', title: 'Bot instructions and settings',
+  run: async () => {
+    const title = 'Bot instructions and settings'
+    const how = 'The helper instruction-check runs daily (Routines, Helpers), or run it now: python3 crew/instruction-check.py.'
+    let kept
+    try { kept = JSON.parse(fs.readFileSync(file(), 'utf8')) } catch { return row('instructions', title, 'not_checked', 'The instruction check has not run yet.', how) }
+    const age = now() - Number(kept.at || 0) * 1000
+    if (!(age < 3 * 86_400_000)) return row('instructions', title, 'not_checked', `The instruction check last ran ${ago(age)}.`, how)
+    const count = Number(kept.count) || 0
+    const bots = (kept.sizes || []).length
+    if (!count) return row('instructions', title, 'ready', `Checked ${ago(age)}: nothing stale in the instructions and settings of ${bots} bot${bots === 1 ? '' : 's'} or in the projects' records.`)
+    const kinds = Object.entries(kept.kinds || {}).sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${n} ${kind}`).join(', ')
+    return { ...row('instructions', title, 'needs_setup', `${count} stale line${count === 1 ? '' : 's'} in the bots' instructions, their settings and the projects' records (${kinds}). The worst:`,
+      'Each line names the file and the line to fix. The lead gets them all as one job, at most once a week; python3 crew/instruction-check.py prints them now.'),
+    lines: (kept.worst || []).slice(0, 3) }
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), gitIdentityProbe(), chatProbe(), diskProbe(), storageProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
@@ -495,14 +786,14 @@ async function runProbe(probe, at) {
   } finally { clearTimeout(timer) }
   if (out === 'late') out = row(probe.id, probe.title || probe.id, 'needs_setup', `No answer within ${Math.round(ms / 1000)} seconds.`, 'Check again. A check that keeps taking this long points at what is slow.')
   const rows = (Array.isArray(out) ? out : out ? [out] : []).filter((r) => r && STATES.includes(r.state))
-  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' ? null : at }))
+  return rows.map((r) => ({ id: String(r.id), title: String(r.title), state: r.state, detail: flat(r.detail, 400), fix: r.state === 'ready' ? '' : flat(r.fix, 400), checkedAt: r.state === 'not_checked' && !r.answer ? null : at, ...(r.answer ? { answer: flat(r.answer, 60) } : {}), ...(Array.isArray(r.lines) && r.lines.length ? { lines: r.lines.slice(0, 3).map((line) => flat(line, 320)) } : {}) }))
 }
 
 /**
  * A checklist over these probes. `rows()` is the kept list (asked again once a minute old),
  * `check()` asks every probe now, `ready()` answers fast from the three core rows.
  */
-export function createHealth({ probes = defaultProbes(), keepMs = KEEP_MS, now = Date.now } = {}) {
+export function createHealth({ probes = [...defaultProbes(), ...upgradeNotes()], keepMs = KEEP_MS, now = Date.now } = {}) {
   let kept = null
   let running = null
   let core = null
