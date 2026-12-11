@@ -819,6 +819,7 @@ export class CrewMap {
     } catch { /* storage off */ }
     this.el = document.createElement('section')
     this.el.className = 'crewmap'
+    this.el.setAttribute('role', 'main')
     this.el.setAttribute('aria-label', 'Crew map')
     this.el.innerHTML = `<header class="cm-head">
         <div class="cm-head-text">

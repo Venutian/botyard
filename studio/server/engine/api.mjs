@@ -9,7 +9,6 @@
  * sends its run's pass (`Authorization: Bearer …`, the key its run was told); a pass that is not a
  * live run's is refused, so a finished run can change nothing.
  */
-import fs from 'node:fs'
 import path from 'node:path'
 import { addProduct, checkout, declineCard, noInvites, noSuch, patchSettings, release } from './extras.mjs'
 import { engineBody, engineCode, withDisplay } from './codes.mjs'
@@ -31,6 +30,7 @@ import { MARK_WRITES, readMarks } from './marks.mjs'
 import { RULE_WRITES, readRules } from './card-rules.mjs'
 import { Refused, addComment, createCard, createJob, openChat, patchJob, patchProject, putAgent, resetSessions, putDocument, restoreDocument, setPaused, settleCard, wake } from './write.mjs'
 import { runLogsDir } from './names.mjs'
+import { runLogPiece, runLogSize } from './run-log.mjs'
 import { addLine } from './record.mjs'
 import { isKeptPath, keptText, textAnswer } from './kept.mjs'
 
@@ -125,20 +125,16 @@ function runLog(store, runId, query, { dataDir }) {
   const file = path.join(runLogsDir(dataDir), run.logRef)
   const offset = Math.max(0, Number(query.get('offset')) || 0)
   const limit = Math.min(1024 * 1024, Math.max(1, Number(query.get('limitBytes')) || 256 * 1024))
-  let size = 0
-  try { size = fs.statSync(file).size } catch { throw new Refused(404, 'This run has no log yet') }
+  // A log old enough to have been gzipped (crew/retention.py) reads the same: run-log.mjs opens whichever is there.
+  const size = runLogSize(file)
+  if (size < 0) throw new Refused(404, 'This run has no log yet')
   // `tail` asks for the last bytes of the file as it is now: a run still going has no length booked yet.
   const tail = Number(query.get('tail')) || 0
   if (tail > 0) {
     const from = Math.max(0, size - Math.min(1024 * 1024, tail))
-    const piece = Buffer.alloc(size - from)
-    const fd = fs.openSync(file, 'r')
-    try { fs.readSync(fd, piece, 0, piece.length, from) } finally { fs.closeSync(fd) }
-    return { runId, store: 'local_file', logRef: run.logRef, content: piece.toString('utf8'), offset: from, size }
+    return { runId, store: 'local_file', logRef: run.logRef, content: runLogPiece(file, from, size - from).toString('utf8'), offset: from, size }
   }
-  const buffer = Buffer.alloc(Math.max(0, Math.min(limit, size - offset)))
-  const fd = fs.openSync(file, 'r')
-  try { fs.readSync(fd, buffer, 0, buffer.length, offset) } finally { fs.closeSync(fd) }
+  const buffer = runLogPiece(file, offset, Math.max(0, Math.min(limit, size - offset)))
   return { runId, store: 'local_file', logRef: run.logRef, content: buffer.toString('utf8'), ...(offset + buffer.length < size ? { nextOffset: offset + buffer.length } : {}) }
 }
 

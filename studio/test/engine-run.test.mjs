@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
 import { wakePrompt } from '../server/engine/prompt.mjs'
@@ -316,6 +317,16 @@ echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"result\\":\\"patch
     const end = await ask('GET', `/api/heartbeat-runs/${run.id}/log?tail=64`)
     assert.ok(end.body.content.length <= 64 && end.body.content.length > 0)
     assert.equal(end.body.offset + Buffer.byteLength(end.body.content), end.body.size)
+    // Once the log is old it is gzipped beside its name (crew/retention.py): the same questions get the same answers.
+    const logFile = path.join(s.dataDir, 'run-logs', s.store.object('SELECT raw FROM runs WHERE id = ?', run.id).logRef)
+    fs.writeFileSync(`${logFile}.gz`, zlib.gzipSync(fs.readFileSync(logFile)))
+    fs.rmSync(logFile)
+    const packed = await ask('GET', `/api/heartbeat-runs/${run.id}/log?offset=0&limitBytes=4096`)
+    assert.deepEqual(packed.body, log.body)
+    assert.deepEqual((await ask('GET', `/api/heartbeat-runs/${run.id}/log?tail=64`)).body, end.body)
+    const second = await ask('GET', `/api/heartbeat-runs/${run.id}/log?offset=10&limitBytes=20`)
+    assert.equal(second.body.content, log.body.content.slice(10, 30))
+    assert.equal(second.body.nextOffset, 30)
     assert.equal((await ask('POST', `/api/heartbeat-runs/${run.id}/cancel`)).status, 409)
     assert.equal((await ask('DELETE', `/api/issues/${made.body.id}`)).status, 404)
   } finally {
