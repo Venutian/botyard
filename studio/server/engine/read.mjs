@@ -309,6 +309,8 @@ const settledAt = (row) => (row.status === 'cancelled' ? row.cancelled_at || row
 // The same two rules in SQL, for the job list (GLOB is the regex above: case kept, any text between).
 const LISTABLE_SQL = "NOT (COALESCE(origin_kind, '') GLOB 'plugin:*:operation' OR COALESCE(origin_kind, '') GLOB 'plugin:*:operation:*')"
 const SETTLED_AT_SQL = "COALESCE(CASE WHEN status = 'cancelled' THEN COALESCE(NULLIF(cancelled_at, ''), updated_at) ELSE COALESCE(NULLIF(completed_at, ''), updated_at) END, '')"
+/** The jobs the plain list holds (no search): one company's, not hidden, not a chat, not a plugin's own operation. Takes the company's id. */
+export const JOBS_LISTED_SQL = `company_id = ? AND hidden_at IS NULL AND harness_kind IS NULL AND ${LISTABLE_SQL} AND conversation_agent_id IS NULL`
 const RANK_SQL = `CASE priority ${Object.entries(PRIORITY).map(([name, n]) => `WHEN '${name}' THEN ${n}`).join(' ')} ELSE 4 END`
 
 /**

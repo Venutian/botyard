@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ALL_JOBS, EngineError, call, companyId, crewOf, orElse, plainTitle, refOf, withRefs } from './engine.mjs'
+import { keptJobs } from './jobs-kept.mjs'
 import { laneOf, laneView } from './lane.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
 import { crewLooks } from './looks.mjs'
@@ -207,13 +208,22 @@ const tokensOf = (row) => num(row.inputTokens) + num(row.outputTokens)
 /** The company's jobs and projects, as names: every view that names a job needs them. */
 export async function jobNames(id, options) {
   return cached(`jobs:${id}`, READ_TTL_MS, options, async () => {
+    // The yard's jobs, kept (lib/jobs-kept.mjs); from an engine that cannot say what changed, every job is asked for.
+    const kept = await orElse(keptJobs(options, id), null)
     const [issues, projects] = await Promise.all([
-      orElse(call(`/companies/${id}/issues?${ALL_JOBS}`, options), []),
+      kept ? null : orElse(call(`/companies/${id}/issues?${ALL_JOBS}`, options), []),
       orElse(call(`/companies/${id}/projects`, options), []),
     ])
     const projectNames = new Map(projects.map((p) => [p.id, p.name]))
-    const jobs = new Map(issues.map((i) => [i.id, { id: i.id, ref: refOf(i, projectNames), title: cut(plainTitle(withRefs(i.title || '')), 90), status: i.status, project: projectNames.get(i.projectId) || '' }]))
-    return { jobs, projects: projectNames }
+    const named = (i) => ({ id: i.id, ref: refOf(i, projectNames), title: cut(plainTitle(withRefs(i.title || '')), 90), status: i.status, project: projectNames.get(i.projectId) || '' })
+    if (!kept) return { jobs: new Map(issues.map((i) => [i.id, named(i)])), projects: projectNames }
+    // A page names a handful of jobs: each is named when it is asked for, not all eight thousand for every page.
+    const made = new Map()
+    const get = (jobId) => {
+      if (!made.has(jobId)) { const job = kept.byId.get(jobId); made.set(jobId, job ? named(job) : undefined) }
+      return made.get(jobId)
+    }
+    return { jobs: { get, has: (jobId) => kept.byId.has(jobId) }, projects: projectNames }
   })
 }
 

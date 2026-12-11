@@ -41,6 +41,7 @@ import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
 import { KEPT_CODES } from '../engine/names.mjs'
 import { waitShown } from '../engine/overlap.mjs'
+import { keptJobs } from './jobs-kept.mjs'
 
 export const MAX_TITLE = 200
 export const MAX_TEXT = 8000
@@ -355,13 +356,52 @@ function attentionSoon(id, options) {
   return Promise.race([running, waitUpTo(ATTENTION_WAIT_MS)]).then(() => seen.items || { items: [] })
 }
 
+/** The newest activity first; jobs level in that keep the order they were given in. */
+const newestFirst = (a, b) => String(b.lastActivityAt || '').localeCompare(String(a.lastActivityAt || ''))
+const isOpen = (issue) => !FINISHED.has(issue.status)
+
+/**
+ * The jobs the summary reads, out of every job: the open ones, the finished work last active (as many as the
+ * summary shows), the work done lately for the day's report, and a way to find any job by its id.
+ */
+function summaryJobs(issues, { doneFrom = -Infinity, byId = null } = {}) {
+  // The first `SHOWN_DONE` of the finished work, newest activity first: what sorting them all and cutting gives.
+  const top = []
+  for (const issue of issues) {
+    if (isOpen(issue) || isCheck(issue)) continue
+    if (top.length === SHOWN_DONE && newestFirst(top[SHOWN_DONE - 1], issue) <= 0) continue
+    let at = top.length
+    while (at > 0 && newestFirst(top[at - 1], issue) > 0) at -= 1
+    top.splice(at, 0, issue)
+    if (top.length > SHOWN_DONE) top.pop()
+  }
+  return {
+    open: issues.filter(isOpen),
+    finished: top,
+    doneWork: issues.filter((i) => i.status === 'done' && !isCheck(i) && Date.parse(i.completedAt || i.updatedAt || 0) >= doneFrom),
+    doneFrom,
+    byId: byId || new Map(issues.map((i) => [i.id, i])),
+  }
+}
+
+// The same, from a kept job list: worked out when a job changes, not for every summary (the phone asks every three seconds).
+const summarySeen = new WeakMap()
+function summaryOfKept(kept, now) {
+  let jobs = summarySeen.get(kept)
+  // The day's report looks back a day from now: the done work is gathered from two days back, and again before that runs out.
+  if (!jobs || now - REPORT_MS < jobs.doneFrom) summarySeen.set(kept, jobs = summaryJobs(kept.list, { doneFrom: now - 2 * REPORT_MS, byId: kept.byId }))
+  return jobs
+}
+
 /** Everything the phone's first screen needs, in one call. */
 export async function studioSummary(options) {
   const id = await companyId(options)
+  // The yard's jobs, kept (lib/jobs-kept.mjs); from an engine that cannot say what changed, every job is asked for.
+  const kept = await keptJobs(options, id)
   const [company, agents, issues, approvals, dashboard, badges, live, projects, attention, spend] = await Promise.all([
     call(`/companies/${id}`, options),
     crewOf(id, options),
-    call(`/companies/${id}/issues?${ALL_JOBS}`, options),
+    kept ? null : call(`/companies/${id}/issues?${ALL_JOBS}`, options),
     call(`/companies/${id}/approvals?status=pending`, options),
     call(`/companies/${id}/dashboard`, options),
     call(`/companies/${id}/sidebar-badges`, options),
@@ -372,20 +412,21 @@ export async function studioSummary(options) {
   ])
   const names = new Map(agents.map((a) => [a.id, a.name]))
   const projectNames = new Map(projects.map((p) => [p.id, p.name]))
-  for (const issue of issues) refOf(issue, projectNames)
-  const asked = needsYou({ approvals, attention: attention?.items || [], issues, names, projects: projectNames, failedRuns: badges?.failedRuns || 0 })
+  // A kept list has every job's shown code already.
+  if (!kept) for (const issue of issues) refOf(issue, projectNames)
+  const now = Date.now()
+  const jobs = kept ? summaryOfKept(kept, now) : summaryJobs(issues)
+  const asked = needsYou({ approvals, attention: attention?.items || [], issues: jobs.open, names, projects: projectNames, failedRuns: badges?.failedRuns || 0 })
   const inChats = (await chatQuestions(id, names, options)).filter((q) => !asked.some((a) => a.id === q.id))
   // Which project each one belongs to, where it is about a job: the map marks that project's bay.
-  const projectOfJob = new Map(issues.map((i) => [i.id, projectNames.get(i.projectId) || '']))
-  for (const need of [...asked, ...inChats]) need.project = projectOfJob.get(need.id) || ''
+  for (const need of [...asked, ...inChats]) need.project = projectNames.get(jobs.byId.get(need.id)?.projectId) || ''
   const view = (issue) => jobView(issue, names, projectNames)
   const liveAgents = new Set(live.map((run) => run.agentId))
   const liveJobs = new Set(live.map((run) => run.issueId).filter(Boolean))
   const unnamed = new Set(live.filter((run) => !run.issueId).map((run) => run.agentId))
-  const now = Date.now()
   const going = (i) => liveJobs.has(i.id) || unnamed.has(i.assigneeAgentId) || now - (Date.parse(i.startedAt || '') || 0) < 15 * 60_000
   const looks = crewLooks(agents)
-  const byNewest = [...issues].sort((a, b) => String(b.lastActivityAt || '').localeCompare(String(a.lastActivityAt || '')))
+  const byNewest = [...jobs.open].sort(newestFirst)
   return {
     company: company.name,
     bots: agents.map((a) => botView(a, liveAgents, looks)),
@@ -397,9 +438,9 @@ export async function studioSummary(options) {
     running: byNewest.filter((i) => RUNNING.has(i.status) && going(i)).map(view),
     stalled: byNewest.filter((i) => RUNNING.has(i.status) && !going(i)).length,
     queued: byNewest.filter((i) => QUEUED.has(i.status)).map(view),
-    finished: byNewest.filter((i) => FINISHED.has(i.status) && !isCheck(i)).slice(0, SHOWN_DONE).map(view),
+    finished: jobs.finished.map(view),
     usage: usageView(spend),
-    report: dayReport({ issues, names, projects: projectNames, spend }),
+    report: dayReport({ issues: jobs.doneWork, names, projects: projectNames, spend }),
     spentCents: dashboard?.costs?.monthSpendCents || 0,
     at: Date.now(),
   }
@@ -409,12 +450,13 @@ export async function studioSummary(options) {
  * The crew's own records as the engine keeps them, for the manager's view: who there is, every job,
  * the projects with their folders, and what is running now. Nothing here is shaped for a screen.
  */
-export async function crewRecords(options) {
-  const id = await companyId(options)
+export async function crewRecords(options, { issues: jobsInHand = null, id: known = null } = {}) {
+  const id = known || await companyId(options)
   const [company, agents, issues, projects, live, runs] = await Promise.all([
     orElse(call(`/companies/${id}`, options), null),
     crewOf(id, options),
-    call(`/companies/${id}/issues?${ALL_JOBS}`, options),
+    // A caller that keeps the job list (lib/jobs-kept.mjs) hands it over: every job is not asked for again.
+    jobsInHand || call(`/companies/${id}/issues?${ALL_JOBS}`, options),
     orElse(call(`/companies/${id}/projects`, options), []),
     orElse(call(`/companies/${id}/live-runs`, options), []),
     orElse(call(`/companies/${id}/heartbeat-runs?limit=${SHOWN_RUNS}&summary=true`, options), []),
