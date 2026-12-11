@@ -29,7 +29,9 @@ function companyFromEnv(env = process.env) {
 export const ALL_JOBS = 'limit=100000'
 const TIME_LIMIT_MS = 10_000
 
-import { ownerKeyHeaders } from '../engine/caller.mjs'
+import fs from 'node:fs'
+import path from 'node:path'
+import { KEY_HEADER, SCRIPT_HEADER, SCRIPTS_KEY_FILE, ownerKeyHeaders } from '../engine/caller.mjs'
 import { kindWords, ruleKindOf } from '../engine/card-kind.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
 import { keysDir, places } from './home.mjs'
@@ -74,6 +76,22 @@ const ownerKey = () => {
     if (!keysMade.has(dir)) { keysDir(); keysMade.add(dir) }
     return ownerKeyHeaders(dir)
   } catch { return {} }
+}
+
+/**
+ * A helper this Botyard starts as its own program (a timetable tool such as github-issues) is not the program that
+ * runs the engine, so it holds no owner key: that key is in the engine's memory. It names itself here and calls as
+ * that script, with the scripts key, the way the crew's Python helpers do. What only the owner may do stays
+ * refused to it. A program that holds the owner's key calls as the owner whatever it named itself.
+ */
+let scriptName = ''
+export function callAsScript(name) { scriptName = String(name || '').trim() }
+const scriptKey = () => { try { return fs.readFileSync(path.join(places().keys, SCRIPTS_KEY_FILE), 'utf8').trim() } catch { return '' } }
+const callerHeaders = () => {
+  const owner = ownerKey()
+  if (owner[KEY_HEADER] || !scriptName) return owner
+  const key = scriptKey()
+  return key ? { [KEY_HEADER]: key, [SCRIPT_HEADER]: scriptName } : {}
 }
 
 export class EngineError extends Error {
@@ -124,7 +142,7 @@ export async function call(path, { method = 'GET', body, fetcher } = {}) {
   let res
   const ask = (base) => fetcher(`${base}/api${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...ownerKey() },
+    headers: { 'Content-Type': 'application/json', ...callerHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(TIME_LIMIT_MS),
   })
@@ -140,7 +158,7 @@ export async function call(path, { method = 'GET', body, fetcher } = {}) {
   try { json = text ? JSON.parse(text) : null } catch { /* a non-JSON error page */ }
   // The owner key is in the memory of the Botyard that runs the engine (engine/caller.mjs). A second program beside
   // it (a dev page on the same yard) holds none, and is told so in place of "you need a key".
-  if (res.status === 401 && !ownerKey()['x-botyard-key']) throw new EngineError(401, NO_OWNER_KEY)
+  if (res.status === 401 && !callerHeaders()[KEY_HEADER]) throw new EngineError(401, NO_OWNER_KEY)
   if (!res.ok) throw new EngineError(res.status, json?.error || `The crew's engine answered ${res.status}`)
   return json
 }
@@ -750,7 +768,7 @@ export async function proofImage(attachmentId, { fetcher = fetch } = {}) {
   if (!ID.test(attachmentId)) throw new EngineError(400, 'That is not an image id')
   let res
   try {
-    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: ownerKey(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
+    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: callerHeaders(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
   } catch {
     throw new EngineError(503, 'The crew\'s engine is not running on this computer')
   }
@@ -772,7 +790,7 @@ export async function attachmentFile(attachmentId, { fetcher = fetch } = {}) {
   if (!ID.test(attachmentId)) throw new EngineError(400, 'That is not a file id')
   let res
   try {
-    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: ownerKey(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
+    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: callerHeaders(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
   } catch {
     throw new EngineError(503, 'The crew\'s engine is not running on this computer')
   }
@@ -806,7 +824,7 @@ async function postFile(jobId, { name, type, bytes } = {}, { fetcher = fetch, ..
   form.append('file', new Blob([bytes], { type }), file)
   let res
   try {
-    res = await fetcher(`${engineBase()}/api/companies/${id}/issues/${jobId}/attachments`, { method: 'POST', headers: ownerKey(), body: form, signal: AbortSignal.timeout(TIME_LIMIT_MS * 3) })
+    res = await fetcher(`${engineBase()}/api/companies/${id}/issues/${jobId}/attachments`, { method: 'POST', headers: callerHeaders(), body: form, signal: AbortSignal.timeout(TIME_LIMIT_MS * 3) })
   } catch {
     throw new EngineError(503, 'The crew\'s engine is not running on this computer')
   }
