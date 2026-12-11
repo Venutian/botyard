@@ -56,8 +56,8 @@ test('landing merges a clean commit after the tests pass on the merged tree, and
   const dir = repo()
   const base = { BOTYARD_PROJECT_FOLDER: dir, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'Add multiply' }
   const good = branchCommit(dir, 'build-1', 'mul.mjs', 'export const mul = (a, b) => a * b\n')
-  // A failing test command on the merged tree: nothing is merged.
-  const failing = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good, BOTYARD_IN_TEST_COMMAND: 'test -f nothing-here' })
+  // A test command that passes on main and fails on the merged tree: nothing is merged.
+  const failing = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good, BOTYARD_IN_TEST_COMMAND: 'test ! -f mul.mjs' })
   assert.equal(failing.verdict, 'fail')
   assert.match(failing.findings, /The tests .* failed on the merged tree/)
   assert.equal(spawnSync('git', ['-C', dir, 'merge-base', '--is-ancestor', good, 'main']).status, 1)
@@ -201,9 +201,11 @@ test('landing gives the trial tree its dependencies from the lockfile, and a fai
   const landed = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good, BOTYARD_IN_TEST_COMMAND: needsDep })
   assert.equal(landed.verdict, 'pass', landed.findings)
   assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false, 'main checkout is never given node_modules')
-  // Without the install the same landing is refused: the tests cannot find the repo's own package.
+  // Without the install the tests cannot find the repo's own package, on main as on the merged tree: that failure is
+  // not the work's, so it lands and the result says main fails by itself (land-cause.mjs).
   const again = branchCommit(dir, 'build-deps-2', 'add.mjs', 'export const add = (a, b) => a + b\n')
-  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: again, BOTYARD_IN_TEST_COMMAND: needsDep, BOTYARD_LAND_INSTALL: '0' }).verdict, 'fail')
+  const onRedMain = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: again, BOTYARD_IN_TEST_COMMAND: needsDep, BOTYARD_LAND_INSTALL: '0' })
+  assert.deepEqual([onRedMain.verdict, onRedMain.numbers.mainFails], ['pass', 1])
   const second = branchCommit(dir, 'build-w', 'div.mjs', 'export const div = (a, b) => a / b\n')
-  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: second, BOTYARD_IN_TEST_COMMAND: 'exit 3' }).verdict, 'fail')
+  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: second, BOTYARD_IN_TEST_COMMAND: 'test ! -f div.mjs' }).verdict, 'fail')
 })

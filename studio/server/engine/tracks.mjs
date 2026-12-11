@@ -23,6 +23,7 @@ import { readFindings } from './findings.mjs'
 import { sandboxSettings } from './sandbox.mjs'
 import { rootOfJob } from './projects.mjs'
 import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
+import { stepWait, waitOf } from './step-wait.mjs'
 import { traceStep } from './trace.mjs'
 import { addList, listOfRuns } from './prices.mjs'
 
@@ -324,14 +325,16 @@ export const BUILD_TRACK = {
   title: 'Build, check, land',
   description: 'A bot builds, the tests run, another bot checks; work the public will see is also scored by the reviewer before it lands; a failed check or score goes back to the builder with its findings; the work is finished when it is in main.',
   inputs: ['builder', 'checker', 'lead'],
-  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark', 'land_review'],
+  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark', 'land_review', 'red_main'],
   // The ruling is the ruler's, a bot other than the one that checked, when the studio names one; else the lead's.
   // What counts as public: a project named here, a changed path starting with one of these, or a brief with this mark.
   // A script whose keeper died with no answer (a restart of the PC) is tried again before its fail line is taken.
   retry: { script: { attempts: 3, backoffSec: 30, factor: 2, on: 'error' } },
   // land_review: who looks at the whole change before it lands: '' nobody (the passes are enough), "owner" (a card with the
   // diff, answered by the owner or a standing rule) or "ruler" (the ruler reads the diff and approves, sends back or rejects).
-  defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '', land_review: '' },
+  // red_main: what the landing does when main fails its own tests and the work adds no failure: '' lands (main needs its own
+  // fix), "hold" waits until main passes (docs/landing.md).
+  defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '', land_review: '', red_main: '' },
   steps: [
     { id: 'brief', kind: 'script', title: 'Brief check', command: 'node "$BOTYARD_TRACK_TOOLS/brief.mjs"', leaves: ['brief'], timeoutSec: 60 },
     { id: 'write-brief', kind: 'bot', bot: '$lead', title: 'Write the brief', needs: ['words'], leaves: ['brief'], words: 'Turn this request into a brief the builder can work from, with every section the brief check named in its findings. Save it as the document `brief`.' },
@@ -1142,7 +1145,7 @@ async function pollStep(store, step, row, { io, now }) {
     const stdout = tailOf(path.join(row.folder, 'log.ndjson'), 'stdout')
     const stderr = tailOf(path.join(row.folder, 'log.ndjson'), 'stderr')
     const findings = verdict === 'fail' ? words(out.findings || [result.timedOut ? `Stopped at its time limit of ${step.timeoutSec} s.` : `Ended with code ${result.exitCode}.`, stderr, stdout].filter(Boolean).join('\n'), VALUE_CHARS) : ''
-    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode, ...(result.timedOut ? { error: 'timeout' } : {}) }
+    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode, ...(result.timedOut ? { error: 'timeout' } : {}), ...(verdict === 'fail' && waitOf(out.wait) ? { wait: waitOf(out.wait) } : {}) }
   }
   if (step.kind === 'gate') {
     const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
@@ -1407,16 +1410,22 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'working') {
     const result = await pollStep(store, step, row, ctx)
     if (!result) return false
-    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}) }
+    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}), ...(result.wait ? { wait: result.wait } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
     if (step.kind === 'script' && row.folder) takeScriptEffects(store, path.join(path.dirname(row.folder), 'effects.json'), { tripId: trip.id, rowId: row.id }, now)
     // A failure the step's retry rule covers is tried again after its backoff, as the same round, before any line is taken.
-    const again = row.status === 'failed' ? retryAfter(version, step, row, now) : null
+    // A script that said "not now" (step-wait.mjs: the project's folder was in the way) is tried again later too; past
+    // its waits the failure goes to the ruling, not to the builder.
+    const wait = row.status === 'failed' ? stepWait(row, now) : null
+    if (wait?.refused) row = { ...row, snapshot: { ...row.snapshot, refused: wait.refused, findings: `${row.snapshot.findings}\n\n${wait.note}`.trim() } }
+    const again = wait?.again || (row.status === 'failed' ? retryAfter(version, step, row, now) : null)
     if (again) {
       putRow(store, { ...row, status: 'retried', retry: { attempt: again.attempt, waitSec: again.waitSec } }, now)
       putRow(store, { id: randomUUID(), tripId: trip.id, requestId: request.id, stepId: step.id, kind: step.kind, title: step.title, try: row.try, attempt: again.attempt, notBefore: again.notBefore, status: 'waiting', inputs: row.inputs || {}, snapshot: null, createdAt: iso(now) }, now)
+      if (wait?.again) putTrip(store, { ...trip, reason: wait.reason, waits: { step: step.id, why: row.snapshot.wait.why, files: row.snapshot.wait.files, tests: row.snapshot.wait.tests, since: trip.waits?.since || iso(now), tries: (trip.waits?.tries || 0) + 1 } }, now)
       return false
     }
+    if (trip.waits) trip = { ...trip, waits: null, reason: '' }
     putRow(store, row, now)
     if (step.onlyFor === 'public') recordReview(store, request, trip, step, row, now)
   }
