@@ -1,5 +1,9 @@
 # The tests on every push and pull request, so main is never only tested on one computer.
-# The same checks as the release's first job; nothing is built for a release and nothing is published.
+# The Linux job runs the same checks as the release's first job and every test file. The macOS and
+# Windows jobs run the studio's tests and the phone app's tests on those systems, less the files that
+# need Linux (/proc, bubblewrap, systemd), shell scripts, Unix permission bits or symbolic links:
+# studio/tools/other-os-tests.json names each one with its reason. Nothing is built for a release
+# and nothing is published.
 name: Tests
 
 on:
@@ -78,3 +82,36 @@ jobs:
           git config --global user.name "Tests"
           git config --global user.email "check@botyard.invalid"
           node tools/fresh-clone-check.mjs
+
+  other-systems:
+    name: Tests on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      # One system failing does not hide what the other says.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep the files as committed, with their line endings
+        # Tests read the source and compare text; Git for Windows would otherwise turn each line end into two characters.
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The service's tests, less the files that need Linux
+        working-directory: studio
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          node tools/other-os-tests.mjs
+      - name: The phone app's tests
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
