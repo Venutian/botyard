@@ -385,7 +385,7 @@ const copyLine = (label, value) => `<label class="stack hook-copy">${esc(label)}
 
 /** The address of a webhook just made. It stays until the owner says it is copied; no later answer of the server holds it. */
 const hookOnce = (o) => `<div class="hook-once" data-part="hook-once" role="status">
-    <p><b>Copy the address of ${esc(o.webhook?.name || 'this webhook')} now.</b> It is shown this once: Botyard keeps only a hash of it. If it is lost, remove the webhook and add a new one.</p>
+    <p><b>Copy the address ${o.secret ? 'and the secret ' : ''}of ${esc(o.webhook?.name || 'this webhook')} now.</b> ${o.secret ? 'They are shown this once: no screen holds either again. If one is lost' : 'It is shown this once: Botyard keeps only a hash of it. If it is lost'}, remove the webhook and add a new one.</p>
     ${o.address.outside ? copyLine('Address to give the outside service', o.address.outside) : ''}
     ${copyLine(o.address.outside ? 'The same webhook, from this computer' : 'Address, from this computer', o.address.local)}
     ${o.secret ? copyLine('Secret, for the sender to sign each event with (GitHub: the Secret field)', o.secret) : ''}

@@ -157,7 +157,7 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
               {made ? (
                 <Group>
                   <View style={styles.once}>
-                    <Txt size={15} weight={600}>Copy this address now. It is shown this once.</Txt>
+                    <Txt size={15} weight={600}>{made.secret ? 'Copy this address and its secret now. They are shown this once.' : 'Copy this address now. It is shown this once.'}</Txt>
                     <Txt size={13} color={t.ink2}>{made.address.outside ? 'Address to give the outside service' : 'Address, from the computer Botyard runs on'}</Txt>
                     <Txt size={12} selectable style={MONO}>{made.address.outside ?? made.address.local}</Txt>
                     <Button label="Share or copy the address" kind="quiet" onPress={() => share(made.address.outside ?? made.address.local)} />

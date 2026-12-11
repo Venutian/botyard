@@ -503,7 +503,8 @@ test('the routine\'s page shows its webhooks, the address of a new one until it 
   // A webhook just added: its address and secret, each with a copy button, until the owner says it is copied.
   const once = { routineId: 'r1', webhook: { ...hook, name: 'Deploys' }, address: { outside: 'https://studio.example.org/v1/hooks/TOKEN?g=SIG', local: 'http://127.0.0.1:5288/v1/hooks/TOKEN' }, secret: 'SECRET', door: { open: true, outside: true } }
   const fresh = routineScreen({ ...base, webhooks: [hook], hookDoor: { open: true, outside: true } }, { once })
-  assert.match(fresh, /Copy the address of Deploys now\./)
+  assert.match(fresh, /Copy the address and the secret of Deploys now\./)
+  assert.match(routineScreen({ ...base, webhooks: [hook], hookDoor: { open: true, outside: true } }, { once: { ...once, secret: null } }), /Copy the address of Deploys now\./)
   assert.match(fresh, /data-act="hook-copy" data-copy="https:\/\/studio\.example\.org\/v1\/hooks\/TOKEN\?g=SIG"/)
   assert.match(fresh, /data-act="hook-copy" data-copy="SECRET"/)
   assert.match(fresh, /data-act="hook-once-done"/)

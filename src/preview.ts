@@ -631,7 +631,9 @@ function shaping(route: string, method: string, body: Record<string, any> = {}):
   if (hookRoute && !hookRoute[1]) {
     const hook = { id: `wh${Date.now()}`, name: String(body?.name ?? ''), on: true, signed: body?.sign === true, ends: 'k3Zd', lastAt: null, count: 0, refusedAt: null, refusal: '', only: String(body?.only ?? '') };
     previewHooks = [...previewHooks, hook];
-    return { webhook: hook, address: { outside: 'https://studio.example.org/v1/hooks/3fJ0q1mVd8sZ2nYbT7uXc5LrWk9PaEh4oGiNvBk3Zd?g=6f1c0e', local: 'http://127.0.0.1:5288/v1/hooks/3fJ0q1mVd8sZ2nYbT7uXc5LrWk9PaEh4oGiNvBk3Zd' }, secret: hook.signed ? '9c2f4b7a1d3e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d8e' : null, door: { open: true, outside: true } };
+    // A made-up address and secret for the preview: plainly samples, and no real webhook's.
+    const sample = `${'sample-address-'.repeat(2)}preview-k3Zd`;
+    return { webhook: hook, address: { outside: `https://studio.example.org/v1/hooks/${sample}?g=sample`, local: `http://127.0.0.1:5288/v1/hooks/${sample}` }, secret: hook.signed ? 'sample-secret-'.repeat(3) : null, door: { open: true, outside: true } };
   }
   if (hookRoute) {
     previewHooks = body?.remove === true ? previewHooks.filter((h) => h.id !== hookRoute[1]) : previewHooks.map((h) => (h.id === hookRoute[1] ? { ...h, ...(typeof body?.on === 'boolean' ? { on: body.on } : {}), ...(typeof body?.only === 'string' ? { only: body.only } : {}) } : h));
