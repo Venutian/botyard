@@ -122,6 +122,9 @@ export async function openLook(address) {
   return { url: at.href, origin: at.origin, relay: `${relay}${at.pathname}${at.search}${at.hash}` }
 }
 
+/** How long the browser for screenshots may take to start, in tenths of a second. */
+const START_TENTHS = 300
+
 /** A screenshot of a local page at a given size and scroll, by a headless browser. PNG bytes. */
 export async function pageShot(address, { width = 1280, height = 800, scrollX = 0, scrollY = 0, browser = findBrowser(), waitMs = 1500 } = {}) {
   const at = localPage(address)
@@ -141,7 +144,11 @@ export async function pageShot(address, { width = 1280, height = 800, scrollX = 
   const stop = () => { try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ } setTimeout(() => fs.rmSync(profile, { recursive: true, force: true }), 500) }
   try {
     let ws = ''
-    for (let n = 0; n < 100 && !ws; n++) { ws = /DevTools listening on (ws:\/\/\S+)/.exec(err)?.[1] || ''; if (!ws) await sleep(100) }
+    // A cold browser on a busy computer has taken more than ten seconds to say where it listens (a CI run, 11 Dec 2026):
+    // it gets thirty, and the wait ends at once when the browser has gone.
+    let gone = false
+    child.once('exit', () => { gone = true })
+    for (let n = 0; n < START_TENTHS && !ws && !gone; n++) { ws = /DevTools listening on (ws:\/\/\S+)/.exec(err)?.[1] || ''; if (!ws) await sleep(100) }
     if (!ws) {
       const tail = err.trim().split('\n').slice(-8).join('\n')
       const hint = /sandbox|namespace/i.test(err) ? '\nThe sandbox cannot start here. On Linux with AppArmor, allow unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=0); the sandbox is never turned off.' : ''
