@@ -5,7 +5,7 @@
  * few seconds (every list on the page asks at once), and hands each reader its part: a row of a list gets one
  * line, the job's own page the whole entry, Status the line itself. Nothing here orders or counts again.
  */
-import { call, companyId, orElse } from './engine.mjs'
+import { call, companyId, orElse, studioSummary } from './engine.mjs'
 
 const KEEP_MS = 4000
 let kept = null
@@ -24,6 +24,8 @@ export const forgetLine = () => { kept = null }
 /** A manager line whose note only says it waits for a bot: the line's own words are better. */
 const ONLY_WAITS = /^Waiting for (?!you\b|your\b).+ to (start|take|check)\b/
 const PRIORITIES = new Set(['critical', 'high', 'medium', 'low'])
+/** An open job with no run going and none asked for. A comment wakes its bot, which is what asks for one. */
+const NOT_IN_LINE = { head: 'Not in line', why: 'No run is asked for on this job. A comment on it asks for one.' }
 
 /** What a row of a list carries about its place: `nth` is its place in the whole line, for sorting. */
 const rowOf = (entry, nth) => ({ state: entry.state, head: entry.head, why: entry.why, place: entry.place, of: entry.of, countsAs: entry.countsAs, waitedMs: entry.waitedMs, nth })
@@ -40,14 +42,19 @@ export function withLine(lines, { issues = [], line = null } = {}) {
   for (const l of lines) {
     const p = priority.get(l.id)
     l.priority = PRIORITIES.has(p) ? p : 'medium'
-    if (!l.open || !waiting.size) continue
+    // Only work that waits for a bot is said to wait in line: never a card that waits for the owner, never work that runs.
+    if (!line || !l.open || l.pill === 'waits') continue
+    const onlyWaits = ONLY_WAITS.test(l.note || '')
+    if (l.stage !== 'queued' && !onlyWaits) continue
     const jobId = (l.jobIds || [l.id]).find((id) => waiting.has(id))
-    if (!jobId) continue
-    // A second run asked for on a job that is already running is not a job waiting to start.
-    if (l.stage !== 'queued' && !ONLY_WAITS.test(l.note || '')) continue
-    if (l.pill === 'waits') continue
-    l.queue = waiting.get(jobId)
-    if (ONLY_WAITS.test(l.note || '') && notes.get(jobId)) l.note = notes.get(jobId)
+    if (jobId) {
+      l.queue = waiting.get(jobId)
+      if (onlyWaits && notes.get(jobId)) l.note = notes.get(jobId)
+    } else if (onlyWaits && l.stage === 'queued') {
+      // It reads "Waiting for Builder to start", and no run is asked for: nothing will start it as it stands.
+      l.queue = { state: 'none', head: NOT_IN_LINE.head, why: NOT_IN_LINE.why, place: null, of: null, nth: null }
+      l.note = 'Not in line: no run is asked for'
+    }
   }
   return lines
 }
@@ -62,7 +69,7 @@ export function jobStart(line, { id, status, live = false } = {}) {
   const entry = (line.waiting || []).find((w) => w.jobId === id && !w.chat && w.state !== 'after')
   if (entry) return { ...entry, liftsEveryMs: line.liftsEveryMs }
   if (live || ['done', 'cancelled', 'in_review'].includes(status)) return null
-  return { state: 'none', head: 'Not in line', why: 'No run is asked for on this job. A comment on it asks for one.', ahead: [], busy: [], waitsOn: [], liftsEveryMs: line.liftsEveryMs }
+  return { state: 'none', ...NOT_IN_LINE, ahead: [], busy: [], waitsOn: [], liftsEveryMs: line.liftsEveryMs }
 }
 
 /**
@@ -124,13 +131,26 @@ export function lineBlocks(view, { most = 4 } = {}) {
 }
 
 /**
+ * How many cards wait for the owner, counted the way the Needs you page and the bell count them (lib/cards.mjs):
+ * the number the Status page says must be the number of cards the page it points at shows.
+ */
+async function cardsWaiting(options) {
+  const [{ needsList }, { waitingCount, withCardState }] = await Promise.all([import('./flow.mjs'), import('./cards.mjs')])
+  const needs = await needsList({ read: async () => (await studioSummary(options)).needsYou, ...options })
+  return waitingCount(withCardState(needs))
+}
+
+/**
  * The Status page's crew blocks with what the engine alone knows added: the runs waiting to start after the
  * numbers, and what bots were refused after the checks. Either is left out when the engine does not say.
+ * The "Waiting for you" figure is set to the Needs you page's own count (`needs`, read here when not given).
  */
-export async function withYardBlocks(blocks, options = {}) {
+export async function withYardBlocks(blocks, { needs, ...options } = {}) {
   const { laneBlocks, laneView } = await import('./lane.mjs')
-  const [line, lane] = await Promise.all([startLine(options), laneView(options)])
-  const out = [...blocks]
+  const [line, lane, cards] = await Promise.all([startLine(options), laneView(options), needs === undefined ? orElse(cardsWaiting(options), null) : needs])
+  const out = blocks.map((b) => (b?.kind === 'tiles' && Number.isInteger(cards) && Array.isArray(b.items)
+    ? { ...b, items: b.items.map((t) => (t?.label === 'Waiting for you' ? { ...t, value: String(cards), tone: cards ? 'warn' : 'good', note: cards ? 'cards in Needs you' : '' } : t)) }
+    : b))
   const checks = out.findIndex((b) => b.kind === 'heading' && b.text === 'Does everything work')
   if (lane?.total) {
     const next = out.findIndex((b, i) => i > checks && b.kind === 'heading')

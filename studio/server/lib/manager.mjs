@@ -406,6 +406,16 @@ function workLines({ issues, names, roles = new Map(), projectNames, verdicts, m
 /** A line as the board sends it: without the marks the Work list keeps to itself. */
 const boardLine = ({ recent, tab, jobIds, botIds, ...line }) => line
 
+/** A job started this lately may have a run still starting: it counts as worked on. */
+const STARTING_MIN = 15
+/** Worked on now: a run is going on it, or it was started a moment ago. */
+const isGoing = (w) => w.running || w.minutes < STARTING_MIN
+/**
+ * What a bot does with a job that is marked in progress while no run is going on it: it holds it. Said in place
+ * of "Building", so no page shows a bot at work on a job whose run has ended (lib/flow.mjs says the same word).
+ */
+export const HOLDS = 'Holds'
+
 /** What each bot is doing this minute. A job marked running with no live run is said to be waiting. */
 function workingNow({ issues, names, projectNames, agents, liveAgents, liveJobs = new Set(), unnamed = new Set(), fold = copyGroups([]), now }) {
   const models = new Map(agents.map((a) => [a.id, a.adapterConfig?.model || '']))
@@ -487,16 +497,22 @@ export function alsoIn({ issues, botId, projectNames, home, now }) {
   return [...latest].sort((a, b) => b[1] - a[1]).map(([id]) => projectNames.get(id)).filter(Boolean)
 }
 
-function botRows({ agents, issues, projectNames, liveAgents, working, files, fold = copyGroups([]), now }) {
+function botRows({ agents, issues, projectNames, liveAgents, working, files, fold = copyGroups([]), known = false, now }) {
   const newest = [...issues].sort((a, b) => lastTouched(b) - lastTouched(a))
   const looks = crewLooks(agents)
   return inHierarchy(agents.map((agent) => {
     // One card per bot: its copies on other AIs count as it (their jobs are already put under its id).
-    const mine = working.filter((w) => w.botId === agent.id)
+    const held = working.filter((w) => w.botId === agent.id)
+    const family = fold.family(agent)
+    const live = family.some((a) => liveAgents.has(a.id))
+    // With the live runs in hand, a bot works on the jobs a run is going on. A job left in progress after its run
+    // ended is held, not worked on: the bot is not said to be running, and the job reads "Holds", on every page.
+    const going = known ? held.filter(isGoing) : held
+    const between = !going.length && !live && held.length > 0
+    const mine = going.length ? going : between ? held.slice(0, 1) : held
     const job = mine[0] || null
     const last = job ? null : newest.find((i) => i.assigneeAgentId === agent.id)
     const today = issues.filter((i) => i.assigneeAgentId === agent.id && i.status === 'done' && now - stamp(i.completedAt) < DAY_MS).length
-    const family = fold.family(agent)
     const on = runningCopy(agent, fold, { liveIds: liveAgents, heldIds: new Set(mine.map((w) => w.copyId)) })
     const copies = family.length > 1 ? family.map((a) => ({ id: a.id, name: a.name, model: modelLabel(a.adapterConfig?.model), where: WHERE[a.adapterType] || 'Other', running: a.id === on.id })) : null
     return {
@@ -504,16 +520,16 @@ function botRows({ agents, issues, projectNames, liveAgents, working, files, fol
       name: agent.name,
       title: agent.title || '',
       ...looks.get(agent.id),
-      status: family.some((a) => liveAgents.has(a.id)) || job ? 'running' : agent.status,
+      status: live || (job && !between) ? 'running' : agent.status,
       model: modelLabel(on.adapterConfig?.model),
       where: WHERE[on.adapterType] || 'Other',
       // Set only for a bot with copies: the AI the running copy is on, for the tag on its card.
       ...(copies ? { copies, on: WHERE[on.adapterType] || 'Other' } : {}),
       why: pauseWhy(agent, files, now),
       ...(agent.status === 'paused' && files.rested?.[agent.id]?.until > now ? { resting: true } : {}),
-      job: job && { id: job.id, ref: job.ref, title: job.title, stage: job.stage, minutes: job.minutes },
+      job: job && { id: job.id, ref: job.ref, title: job.title, stage: between ? HOLDS : job.stage, minutes: job.minutes, ...(between ? { held: held.length } : {}) },
       // Every job it holds now, for "checking 3".
-      jobs: mine.map((w) => ({ id: w.id, ref: w.ref, title: w.title, stage: w.stage, minutes: w.minutes })),
+      jobs: mine.map((w) => ({ id: w.id, ref: w.ref, title: w.title, stage: between ? HOLDS : w.stage, minutes: w.minutes })),
       last: last ? { id: last.id, ref: refOf(last, projectNames), title: short(withRefs(last.title)), at: lastTouched(last) } : null,
       projectId: job?.projectId || last?.projectId || '',
       alsoIn: alsoIn({ issues, botId: agent.id, projectNames, home: job?.projectId || '', now }),
@@ -632,9 +648,11 @@ function stateLine({ working, trouble, lines }) {
   }
   // Only a job with a run going counts as worked on: the engine keeps some jobs "in progress" after their run ends.
   // A job started in the last quarter hour counts too: its run may still be starting.
-  const busy = working.filter((w) => w.running || w.minutes < 15)
+  const busy = working.filter(isGoing)
+  // Bots are counted as bots: one bot on three jobs is one bot working, on three jobs.
+  const bots = new Set(busy.map((w) => w.botId)).size
   const doing = busy.length
-    ? `${plural(busy.length, 'bot is', 'bots are')} working: ${busy.slice(0, 3).map(said).join(', ')}${busy.length > 3 ? ' and more' : ''}`
+    ? `${plural(bots, 'bot is', 'bots are')} working${busy.length > bots ? ` on ${busy.length} jobs` : ''}: ${busy.slice(0, 3).map(said).join(', ')}${busy.length > 3 ? ' and more' : ''}`
     : 'Nobody is working right now'
   const open = lines.filter((l) => l.open && !['build', 'check', 'ruling'].includes(l.stage)).length
   return `${doing}.${bad ? ` ${plural(bad, 'thing needs', 'things need')} a look.` : open ? ` ${plural(open, 'piece', 'pieces')} of work ${open === 1 ? 'is' : 'are'} waiting.` : ''}`
@@ -668,7 +686,7 @@ export function buildManager({ agents, issues, projects, live: liveGiven, files,
   withLine(allLines, { issues: jobs, line: startLine })
   // The board's lines: what moved in the last day or is still open, the most pressing first, and no more than fit.
   const lines = allLines.filter((l) => l.recent).slice(0, SHOWN_LINES).map(boardLine)
-  const bots = botRows({ agents: fold.top, issues: jobs, projectNames, liveAgents, working, files, fold, now })
+  const bots = botRows({ agents: fold.top, issues: jobs, projectNames, liveAgents, working, files, fold, known: Boolean(liveGiven), now })
   const trouble = troubleList({ issues, projectNames, lines, bots, files, now })
   // Jobs left in progress with no run for an hour: counted as stuck, never as work going on.
   const stale = working.filter((w) => !w.running && w.minutes >= 60).length

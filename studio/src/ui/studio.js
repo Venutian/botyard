@@ -177,7 +177,8 @@ const noteOf = (l) => {
   const who = first(l.bot)
   // The bot's whole name in the note is said by its first name, like everywhere else in the row.
   const said = l.bot ? String(l.note || l.stage || '').split(l.bot).join(who) : String(l.note || l.stage || '')
-  return who && !said.startsWith(who) ? `${who}: ${said}` : said
+  // A note that names the bot anywhere ("2nd in line for Builder") is not given its name a second time.
+  return who && !said.includes(who) ? `${who}: ${said}` : said
 }
 
 /** The engine's own phrases, said the way the owner says things. */
@@ -1448,7 +1449,7 @@ setView(view) {
       const tier = n > 0 && b.tier !== crew[n - 1].tier ? `<i class="tier-gap" aria-hidden="true"></i>` : ''
       return `${tier}<button type="button" class="mate ${esc(b.status)} ${this.chatBot === b.id ? 'on' : ''}" style="${botStyle(b.name)}" data-bot="${esc(b.id)}" title="${esc(b.name)}: ${esc(doing)}${many ? `\n${esc(jobsTitle(b.jobs))}` : ''}" aria-label="${esc(b.name)}: ${esc(doing)}${b.copies ? `, on ${esc(b.on)}` : ''}">
         <span class="who">${this._face(b)}<i class="light"></i></span>
-        <span class="text"><b>${esc(b.name.split(' ')[0])}${copyTag(b)}</b><small>${esc(b.status === 'running' ? doing : b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : 'Free')}</small></span>
+        <span class="text"><b>${esc(b.name.split(' ')[0])}${copyTag(b)}</b><small>${esc(b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : b.status === 'running' || b.job ? doing : 'Free')}</small></span>
       </button>`
     }).join(''))
     this._putManager()
@@ -1467,7 +1468,7 @@ setView(view) {
     const waiting = waitingCount(this._cards || this._needs || [])
     const busy = m.bots.filter((b) => b.status === 'running')
     const rest = m.bots.filter((b) => b.status !== 'running')
-    const word = (b) => (b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : 'Free')
+    const word = (b) => (b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : b.job ? `${b.job.stage} ${b.job.ref}, no run going` : 'Free')
     const bot = (b) => `<button type="button" class="mh-row" data-bot="${esc(b.id)}" style="${botStyle(b.name)}">${this._face(b)}<span class="mh-text"><b>${esc(b.name)}</b><small>${esc(b.status === 'running' ? (busyWords(b.jobs) || (b.job ? `${b.job.stage}: ${b.job.title}` : 'Working')) : word(b))}</small></span><i class="dot ${esc(b.status)}" aria-hidden="true"></i></button>`
     const project = (p) => {
       const parts = [p.running ? `<span class="go">${p.running} in hand</span>` : '', p.queued ? `${p.queued} waiting` : '', p.blocked ? `<span class="bad">${p.blocked} blocked</span>` : '', p.doneToday ? `${p.doneToday} done today` : ''].filter(Boolean)
@@ -1517,7 +1518,7 @@ setView(view) {
         + (also ? `<h3>Also going on</h3><div class="also-list">${also}</div>` : '')
         + (m.feed.length ? `<h3>Lately</h3><div class="feed">${m.feed.slice(0, SHOWN_FEED).map((f) => `<p class="event ${esc(f.kind)}"><time>${clock(f.at)}</time><span>${esc(f.text)}</span></p>`).join('')}</div>` : '')
     } else if (this.tab === 'work') {
-      head('Work', 'Every piece of work, newest step first. A build with its checks and fixes is one row')
+      head('Work', 'Every piece of work. A build with its checks and fixes is one row; Up next is in the order it starts')
       return this._putWork()
     } else if (this.tab === 'projects') {
       const order = this._rankedProjects()
@@ -2983,7 +2984,7 @@ setView(view) {
     const button = this.chat.querySelector('[data-act="pause"]')
     button.textContent = paused ? 'Resume' : 'Pause'
     const doing = bot.job
-      ? `${bot.job.stage} ${bot.job.ref} ${bot.job.title}${bot.job.minutes ? `, ${bot.job.minutes} min in` : ''}`
+      ? `${bot.job.stage} ${bot.job.ref} ${bot.job.title}${bot.job.held ? ', no run going' : bot.job.minutes ? `, ${bot.job.minutes} min in` : ''}`
       : bot.why || `${BOT_STATE[bot.status] || bot.status}${bot.last ? `. Last on ${bot.last.ref} ${bot.last.title}, ${since(bot.last.at)} ago` : ''}`
     this._put('chat-doing', this.chat.querySelector('.doing'), esc(doing))
   }

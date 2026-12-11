@@ -71,9 +71,8 @@ test('a row of waiting work says its place in line in place of "Waiting for Buil
   const l = byRef(manager.allLines)
   assert.deepEqual([l['LH-2'].note, l['LH-3'].note, l['LH-4'].note], ['Next for Builder, who is on LH-1', '2nd in line for Builder, who is on LH-1', '3rd in line for Builder, who is on LH-1'])
   assert.deepEqual([l['LH-2'].queue.place, l['LH-3'].queue.place, l['LH-3'].queue.countsAs, l['LH-4'].queue.state], [1, 2, 'critical', 'bot'])
-  // Work with no run asked for keeps the words it had, and has no place.
-  assert.equal(l['LH-5'].queue, undefined)
-  assert.match(l['LH-5'].note, /^Waiting for Builder to start/)
+  // Work that reads "Waiting for Builder to start" with no run asked for says so: nothing will start it as it stands.
+  assert.deepEqual([l['LH-5'].queue.state, l['LH-5'].queue.head, l['LH-5'].note], ['none', 'Not in line', 'Not in line: no run is asked for'])
   // The running job's second wake does not make it a waiting job.
   assert.equal(l['LH-1'].queue, undefined)
   assert.match(l['LH-1'].note, /Builder is building it/)
@@ -143,6 +142,15 @@ test('the whole job page has the start order under the summary, and does not say
   // Without a line the summary says why it waits, as before.
   const old = jobScreen({ ...base, start: null }, { line: { ...byRef(manager.lines)['LH-3'], note: 'Waiting for Builder to start' }, steps: ['Build', 'Check', 'Final check', 'Merge', 'Push'], crew: [], projects: [] })
   assert.match(old, /js-wait.*Waiting for Builder to start/s)
+  // A job marked in progress with no run going or asked for: said once, by the start order, and never as "Working".
+  const held = jobScreen({ ...base, status: 'in_progress', start: jobStart(line, { id: 'no-such-run', status: 'in_progress' }) }, { line: { ...byRef(manager.lines)['LH-3'], stage: 'queued', note: 'Not in line: no run is asked for' }, steps: ['Build', 'Check', 'Final check', 'Merge', 'Push'], crew: [], projects: [] })
+  assert.ok(!held.includes('js-wait'))
+  assert.match(held, /<span class="chip ">Not in line<\/span><span>No run is asked for on this job\. A comment on it asks for one\.<\/span>/)
+  assert.match(held, /<span class="state ">In progress, no run going<\/span>/)
+  assert.doesNotMatch(held, />Working</)
+  // With a run going it is being worked on, and has no place in line.
+  const going = jobScreen({ ...base, status: 'in_progress', start: jobStart(line, { id: 'x', status: 'in_progress', live: true }), run: { live: true, bot: 'Builder' } }, { line: byRef(manager.lines)['LH-3'], steps: ['Build'], crew: [], projects: [] })
+  assert.match(going, /<span class="state [a-z]*">Working<\/span><small>Running now, Builder/)
 })
 
 test('a row marks a priority only when it is not medium, before the title, and only while the work is open', () => {
@@ -206,6 +214,11 @@ test('Status adds the waiting runs after the numbers and the refusals after the 
   assert.deepEqual(out[7].items[0], { title: 'Builder', detail: 'git push (2); gh pr create', note: 'Each was refused; nothing went out. In 2 runs.', right: '3 times', tone: 'warn' })
   assert.deepEqual(await withYardBlocks(blocks, engine()), blocks)
   assert.equal(blocks.length, 7, 'the blocks given are not changed')
+  // The figure for what waits for the owner is the Needs you page's own count, whatever the store's cards say.
+  const figures = [{ kind: 'tiles', items: [{ label: 'Blocked', value: '1' }, { label: 'Waiting for you', value: '2', tone: 'warn', note: 'cards in Needs you' }] }]
+  assert.deepEqual((await withYardBlocks(figures, { ...engine(), needs: 5 }))[0].items, [{ label: 'Blocked', value: '1' }, { label: 'Waiting for you', value: '5', tone: 'warn', note: 'cards in Needs you' }])
+  assert.deepEqual((await withYardBlocks(figures, { ...engine(), needs: 0 }))[0].items[1], { label: 'Waiting for you', value: '0', tone: 'good', note: '' })
+  assert.deepEqual((await withYardBlocks(figures, { ...engine(), needs: null }))[0].items[1].value, '2', 'not known: the figure stands')
 })
 
 test('a bot\'s refusals are one sentence, and a bot refused nothing has none', async () => {

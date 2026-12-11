@@ -195,7 +195,7 @@ function WorkScreen({ connection, nav, crew, first, onOlderDoor }: { connection:
   const rows = view?.rows ?? [];
 
   return (
-    <Page title="Jobs" note="Every piece of work, newest step first." onBack={nav.back} onRefresh={load}>
+    <Page title="Jobs" note="Every piece of work. Up next is in the order it starts." onBack={nav.back} onRefresh={load}>
       <Tabs tab={tab} counts={view?.counts ?? null} onChange={(next) => choose(() => setTab(next))} />
       <View style={styles.picks}>
         <Pick label="Project" value={projects.find((x) => x.id === project)?.name ?? 'Every project'} open={open === 'project'} onPress={() => setOpen(open === 'project' ? '' : 'project')} />

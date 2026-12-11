@@ -151,11 +151,13 @@ export function changesHtml(c) {
 export function jobScreen(job, { line, steps, cards = '', bot, editing = false, crew = [], projects = [] }) {
   // A request on a track is moved by its trip, not by a bot of its own: its state and who has it come from the trip.
   const trip = line?.track && !['done', 'cancelled'].includes(job.status) ? line : null
+  const held = job.status === 'in_progress' && !job.run?.live && job.start?.state === 'none'
   const facts = trip ? [
     ['State', `<span class="state ${trip.pill === 'waits' ? 'yours' : trip.stage === 'blocked' ? 'bad' : 'go'}">${trip.pill === 'waits' ? 'Waits for you' : trip.stage === 'blocked' ? 'Stuck' : 'On its track'}</span><small>${esc(trip.note)}</small>`],
     ['Who', esc(trip.bot || (trip.pill === 'waits' ? 'You' : 'Nobody on its step yet')) + `<small>${trip.track.tripId ? `<button class="link" data-act="open-trip" data-id="${esc(trip.track.tripId)}">Open its trip: every step, what each said, what it cost</button>` : ''}</small>`],
   ] : [
-    ['State', `<span class="state ${STATE_CLASS[job.status] || ''}">${esc({ in_progress: 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
+    // A job marked in progress with no run going or asked for is not being worked on: it says so, in no colour.
+    ['State', `<span class="state ${held ? '' : STATE_CLASS[job.status] || ''}">${esc({ in_progress: held ? 'In progress, no run going' : 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
     ['Who', `<span class="who">${botFace(job.bot)}<span><b>${esc(job.bot || 'Nobody yet')}</b><small>${esc(PRIORITY[job.priority] || job.priority)} priority${job.project ? `, ${esc(job.project)}` : ''}</small></span></span>`],
   ]
   facts.push(
@@ -205,8 +207,9 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
   // in its line's note when the summary names nothing.
   const sum = job.summary || {}
   const stuck = line && ['blocked', 'queued', 'stopped'].includes(line.stage) ? line.note || '' : ''
-  // A run that waits its turn is said by the start order under the summary (start-line.js), not here: this line is for what holds the job itself.
-  const waiting = sum.waiting || (line?.pill === 'waits' ? line.note || 'Waits for you' : job.start && job.start.state !== 'none' ? '' : stuck)
+  // A run that waits its turn, or that nobody has asked for, is said by the start order under the summary
+  // (start-line.js), not here: this line is for what holds the job itself.
+  const waiting = sum.waiting || (line?.pill === 'waits' ? line.note || 'Waits for you' : job.start ? '' : stuck)
   const outcome = { met: ['go', 'Outcome met'], 'not met': ['bad', 'Outcome not met'], 'report only': ['', 'Report only'], pass: ['go', 'Check passed'], fail: ['bad', 'Check failed'] }[sum.outcome]
   const summary = `<section class="job-summary ${waiting ? 'waits' : ''}" aria-label="Summary">
       <p class="js-text ${sum.text ? '' : 'none-yet'}">${sum.text ? esc(sum.text) : job.runs.length ? 'Nothing has been reported on this job yet.' : 'No bot has started on this job yet.'}</p>

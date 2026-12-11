@@ -95,7 +95,7 @@ export function botsScreen(list, live, face) {
 
 /** One bot: what it is doing and on what, what it costs, its runs, and what it is told. */
 export function botScreen(b, live) {
-  const stage = live?.job ? `<small>${esc(live.job.stage)}${live.job.minutes ? `, ${live.job.minutes} min in` : ''}</small>` : ''
+  const stage = live?.job ? `<small>${esc(live.job.stage)}${live.job.held ? ', no run going' : live.job.minutes ? `, ${live.job.minutes} min in` : ''}</small>` : ''
   const on = b.job ? `${jobLink(b.job)}${stage}` : live?.job ? `${jobLink({ id: live.job.id, ref: live.job.ref, title: live.job.title })}${stage}` : '<span class="dim">No job now</span>'
   const facts = [
     ['On', on],

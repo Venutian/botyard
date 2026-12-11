@@ -111,9 +111,11 @@ export function startLine(store, { dataDir = '', now = Date.now() } = {}) {
       // Asked for while a run on the same job is going: not a job waiting to start, it follows that run.
       entry.state = 'after'
       entry.why = 'A run is going on this job; this one starts when it ends.'
-    } else if (held.wait) {
+    } else if (held.wait || (wake.paceHold?.since && !wake.paceHold.until)) {
+      // `paceHold` is written on a wake the tick itself holds back (a free bot's pace gate); it reads as its own reason.
+      const said = held.wait || wake.paceHold.why || 'Held by the pace of the free models'
       entry.state = 'held'
-      entry.why = /[.!?]$/.test(held.wait) ? held.wait : `${held.wait}.`
+      entry.why = /[.!?]$/.test(said) ? said : `${said}.`
       if ((job.blockedBy || []).length) {
         entry.waitsOn = job.blockedBy.map((b) => ({ id: b.id, ref: displayOf(store, b.identifier, codes) || b.identifier || '', title: short(b.title), status: b.status || '' }))
         const refs = entry.waitsOn.map((b) => b.ref).filter(Boolean)

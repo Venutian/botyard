@@ -127,7 +127,7 @@ async function studioRoute(req, res, url) {
     // Status (docs/status.md): every project's progress, read by its own reader script.
     // With the crew's sections and what the owner's own pages add to it (lib/status-crew.mjs).
     if (url.pathname === '/api/studio/status' && read) {
-      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1' }), crewStatus()])
+      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1', quick: url.searchParams.get('quick') === '1' }), crewStatus()])
       // With the runs waiting to start and what bots were refused, which only the engine knows (lib/line.mjs).
       return send(res, 200, { ...view, blocks: await (await import('./lib/line.mjs')).withYardBlocks(blocks) })
     }
