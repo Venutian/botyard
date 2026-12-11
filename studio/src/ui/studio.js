@@ -2244,7 +2244,9 @@ setView(view) {
     this._reopen = () => this.openRoutine(id)
     const seq = ++this._sheetSeq
     const m = this.view.manager
-    const r = await this._fill('routine', seq, () => call(`/api/studio/routine?id=${encodeURIComponent(id)}`), (page) => routineScreen(page, { crew: m.bots, projects: m.projects }))
+    // A webhook just added on this routine keeps its address on the page until the owner says it is copied.
+    if (this._hookOnce && this._hookOnce.routineId !== id) this._hookOnce = null
+    const r = await this._fill('routine', seq, () => call(`/api/studio/routine?id=${encodeURIComponent(id)}`), (page) => routineScreen(page, { crew: m.bots, projects: m.projects, once: this._hookOnce }))
     const col = this._colOf('routine')
     if (!r || !col) return
     this._routinePage = r

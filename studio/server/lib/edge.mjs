@@ -31,3 +31,6 @@ export const cameThroughEdge = (req) => LOOPBACK.test(req.socket?.remoteAddress 
 
 /** The signature the Worker checks on a build link, so a link opens that build and no other. */
 export const signPlay = (gate, key) => createHmac('sha256', gate).update(`play:${key}`).digest('hex')
+
+/** The signature the Worker checks on a webhook's address, so only an address the door gave out gets through it. */
+export const signHook = (gate, token) => createHmac('sha256', gate).update(`hook:${token}`).digest('hex')

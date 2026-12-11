@@ -529,8 +529,11 @@ const routinePage = (id: string) => {
       { id: 'rr3', at: minutes(4180), state: 'Done', failed: false, why: '', by: 'By hand', job: { id: 'j2', ref: 'LH-27', title: 'Nightly tests: 2 failed in the map loader' } },
     ],
     revisions: [{ id: 'rv1', number: 1, at: minutes(9000), by: 'You or a crew script', title: r.title }],
+    webhooks: previewHooks, hookDoor: { open: true, outside: true },
   };
 };
+/** The preview's webhooks: one that fires, kept in memory so adding, switching and removing show on the screen. */
+let previewHooks = [{ id: 'wh1', name: 'GitHub Actions', on: true, signed: true, ends: 'x7Qa', lastAt: minutes(95) as string | null, count: 3, refusedAt: null as string | null, refusal: '', only: 'action = completed\nworkflow_run.conclusion = failure' }];
 const docRevisions = [
   { id: 'd2', number: 2, at: minutes(20), note: 'Added the test step', by: 'Builder' },
   { id: 'd1', number: 1, at: minutes(95), note: 'First plan', by: 'Builder' },
@@ -624,6 +627,16 @@ function shaping(route: string, method: string, body: Record<string, any> = {}):
   }
   if (route === '/jobs' && !get && !firstNotes.job) firstNotes.job = { id: 'j1', ref: 'LH-34', title: String(body.title || 'Your first job') };
   if (/^\/routines\/[^/]+\/schedule$/.test(route)) return { ok: true, when: 'Saved' };
+  const hookRoute = /^\/routines\/[^/]+\/hooks(?:\/([^/]+))?$/.exec(route);
+  if (hookRoute && !hookRoute[1]) {
+    const hook = { id: `wh${Date.now()}`, name: String(body?.name ?? ''), on: true, signed: body?.sign === true, ends: 'k3Zd', lastAt: null, count: 0, refusedAt: null, refusal: '', only: String(body?.only ?? '') };
+    previewHooks = [...previewHooks, hook];
+    return { webhook: hook, address: { outside: 'https://studio.example.org/v1/hooks/3fJ0q1mVd8sZ2nYbT7uXc5LrWk9PaEh4oGiNvBk3Zd?g=6f1c0e', local: 'http://127.0.0.1:5288/v1/hooks/3fJ0q1mVd8sZ2nYbT7uXc5LrWk9PaEh4oGiNvBk3Zd' }, secret: hook.signed ? '9c2f4b7a1d3e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d8e' : null, door: { open: true, outside: true } };
+  }
+  if (hookRoute) {
+    previewHooks = body?.remove === true ? previewHooks.filter((h) => h.id !== hookRoute[1]) : previewHooks.map((h) => (h.id === hookRoute[1] ? { ...h, ...(typeof body?.on === 'boolean' ? { on: body.on } : {}), ...(typeof body?.only === 'string' ? { only: body.only } : {}) } : h));
+    return { ok: true };
+  }
   if (/^\/routines\/[^/]+\/edit$/.test(route)) return { ok: true };
   if (/^\/routines\/[^/]+$/.test(route) && get) return routinePage(route.split('/')[2]);
   if (/^\/jobs\/[^/]+\/documents\/[^/]+\/revisions$/.test(route)) return { revisions: docRevisions };

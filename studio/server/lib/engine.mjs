@@ -768,8 +768,15 @@ async function postFile(jobId, { name, type, bytes } = {}, { fetcher = fetch, ..
   return { id: json?.id || '', name: file }
 }
 
+/** When a routine starts, in words: its timetable, and "by a webhook" when it has one switched on. */
+export const whenWords = (cron, hooks = 0) => {
+  if (!hooks) return wordsOf(cron)
+  return cron ? `${wordsOf(cron)}, and by a webhook` : 'When a webhook calls it, or by hand'
+}
+
 const routineView = (routine, names, projects) => {
   const schedule = (routine.triggers || []).find((t) => t.kind === 'schedule' && !t.archived)
+  const hooks = (routine.triggers || []).filter((t) => t.kind === 'webhook' && t.enabled).length
   return {
     id: routine.id,
     title: routine.title,
@@ -777,8 +784,9 @@ const routineView = (routine, names, projects) => {
     bot: names.get(routine.assigneeAgentId) || '',
     project: projects.get(routine.projectId) || '',
     cron: schedule?.cronExpression || '',
-    when: wordsOf(schedule?.cronExpression),
+    when: whenWords(schedule?.cronExpression, hooks),
     plan: planOf(schedule?.cronExpression),
+    hooks,
     nextAt: schedule?.nextRunAt || null,
     lastAt: routine.lastTriggeredAt || routine.lastRun?.triggeredAt || null,
     lastStatus: routine.lastRun?.status || '',
@@ -823,7 +831,8 @@ export async function addRoutine({ title, description = '', botId, projectId, sc
     method: 'POST',
     body: { title: name, description: description.trim(), assigneeAgentId: owner.id, ...(projectId ? { projectId } : {}) },
   })
-  await call(`/routines/${routine.id}/triggers`, { ...options, method: 'POST', body: { kind: 'schedule', cronExpression, timezone } })
+  // No timetable (`{ kind: 'none' }`): the routine starts by hand, or by a webhook added on its page.
+  if (cronExpression) await call(`/routines/${routine.id}/triggers`, { ...options, method: 'POST', body: { kind: 'schedule', cronExpression, timezone } })
   return { id: routine.id }
 }
 

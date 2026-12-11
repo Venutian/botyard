@@ -10,8 +10,10 @@
  * page reaching it from a browser on the same network, whatever token that page might guess.
  *
  * A phone gets in with its own key, sent as a bearer token, or, on a way that is not HTTPS, with a
- * request signed with that key (lib/signed.mjs), so the key itself does not cross the network. The
- * one path that needs neither is `POST /v1/pair`, where a pairing code is the proof (lib/pair-codes.mjs).
+ * request signed with that key (lib/signed.mjs), so the key itself does not cross the network. Two
+ * paths need neither: `POST /v1/pair`, where a pairing code is the proof (lib/pair-codes.mjs), and
+ * `POST /v1/hooks/<token>`, where an outside service sends an event to a routine's webhook and the
+ * token in the address is the proof (lib/webhooks.mjs). Both sit behind the same lockout as wrong keys.
  */
 import { markCards, readCards, withCardState } from './lib/cards.mjs'
 import http from 'node:http'
@@ -73,6 +75,7 @@ import { screenView } from './lib/screen.mjs'
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
 import { FEATURES, appTooOld, serviceVersion } from './lib/app-versions.mjs'
+import { addWebhook, removeWebhook, setWebhook, takeEvent } from './lib/webhooks.mjs'
 
 const MIN_TOKEN = 32
 const MAX_BODY = 16 * 1024
@@ -443,6 +446,14 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       return res.end(html)
     }
     if (req.headers.origin) return send(res, 403, { error: 'The phone door does not answer web pages' })
+    // An event from outside for a routine's webhook (lib/webhooks.mjs). The token in the address is the proof, so no
+    // key is asked for, and the sender is no Botyard app, so it is never told to update one. Wrong tokens and wrong
+    // signatures count against the sender like wrong keys, and a sender that is locked out is not listened to.
+    const hookAt = /^\/v1\/hooks(?:\/([^?]*))?(?:\?|$)/.exec(req.url || '')
+    if (hookAt) {
+      if (lockedOut(ip)) return send(res, 429, { error: 'Too many wrong tries. Try again later' })
+      return takeEvent(req, res, hookAt[1] || '', { failed: () => failed(ip), options })
+    }
     // An app older than the door can serve is told so before anything else, so it can say "update".
     const old = appTooOld(req.headers['x-botyard-app'])
     if (old) return send(res, 426, old)
@@ -536,6 +547,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       const projectAct = /^\/v1\/projects\/([^/]+)\/(rename|move|archive|restore)$/.exec(pathname)
       const routinePart = /^\/v1\/routines\/([^/]+)\/(schedule|edit)$/.exec(pathname)
       const routineOne = /^\/v1\/routines\/([^/]+)$/.exec(pathname)
+      const routineHook = /^\/v1\/routines\/([^/]+)\/hooks(?:\/([^/]+))?$/.exec(pathname)
       const docPart = /^\/v1\/jobs\/([^/]+)\/documents\/([^/]+)\/(revisions|restore)$/.exec(pathname)
       const shaping = { ...options, ...shape }
       const first = { file: firstRunFile, devices, ...shaping }
@@ -592,7 +604,16 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         if (routinePart[2] === 'schedule') return send(res, 200, await setRoutineSchedule(routinePart[1], body.plan ?? body.schedule, body.timezone ?? null, options))
         return send(res, 200, await editRoutine(routinePart[1], body, options))
       }
-      if (routineOne && get) return send(res, 200, await routinePage(routineOne[1], options))
+      if (routineOne && get) return send(res, 200, await routinePage(routineOne[1], { ...options, hookDoor: { open: true, outside: Boolean(readEdge(edge)) } }))
+      // A routine's webhooks: one added (its address is in this answer and no later one), switched on or off, removed.
+      if (routineHook && post) {
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const body = await readBody(req)
+        const [, routineId, hookId] = routineHook
+        if (!hookId) return send(res, 201, await addWebhook(routineId, { name: typeof body.name === 'string' ? body.name : '', sign: body.sign === true, only: body.only }, options, { edge: readEdge(edge), port, door: { BOTYARD_PHONE_TOKEN: 'set' } }))
+        if (body.remove === true) return send(res, 200, await removeWebhook(routineId, hookId, options))
+        return send(res, 200, await setWebhook(routineId, hookId, { on: body.on, name: body.name, only: body.only }, options))
+      }
       if (docPart && docPart[3] === 'revisions' && get) return send(res, 200, { revisions: await documentRevisions(docPart[1], decodeURIComponent(docPart[2]), options) })
       if (docPart && docPart[3] === 'restore' && post) return send(res, 200, await restoreDocument(docPart[1], decodeURIComponent(docPart[2]), String((await readBody(req)).revision || ''), options))
       if (pathname === '/v1/live' && req.method === 'GET') return serveLive(req, res, live)

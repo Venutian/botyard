@@ -717,6 +717,86 @@ export function shapeMethods({ call, STAGE }) {
       }
     },
 
+    // ── a routine's webhooks ───────────────────────────────────────────────────────
+
+    /** After a change to a webhook: the routine's page again, and the list beside it when it is open. */
+    _hooksChanged(id) {
+      const col = this._colOf('routine')
+      if (!col) return
+      this.cur = col
+      this.openRoutine(id)
+      if (this.cols.a.screen === 'routines') { this.cur = this.cols.a; this.openRoutines(); this.cur = col }
+    },
+
+    async _hookAdd(form) {
+      const r = this._routinePage
+      if (!r || this._hookAdding) return
+      this._hookAdding = true
+      try {
+        const out = await call('/api/studio/routine', { action: 'hook-add', id: r.id, name: form.elements.name.value.trim(), sign: form.elements.sign.checked, only: form.elements.only.value })
+        // Its address is in this answer and in no later one: kept on the page until the owner says it is copied.
+        this._hookOnce = { routineId: r.id, ...out }
+        this.actions.toast('Webhook added. Copy its address now')
+        this._hooksChanged(r.id)
+      } catch (err) {
+        this.actions.toast(err.message || 'The webhook was not added', 'err')
+      }
+      this._hookAdding = false
+    },
+
+    async _hookSwitch(hook, on) {
+      const r = this._routinePage
+      if (!r) return
+      try {
+        await call('/api/studio/routine', { action: 'hook-set', id: r.id, hook, on })
+        this.actions.toast(on ? 'The webhook is on' : 'The webhook is off: its events are ignored')
+        this._hooksChanged(r.id)
+      } catch (err) {
+        this.actions.toast(err.message || 'That did not work', 'err')
+      }
+    },
+
+    async _hookOnly(form) {
+      const r = this._routinePage
+      if (!r) return
+      try {
+        await call('/api/studio/routine', { action: 'hook-set', id: r.id, hook: form.dataset.id, only: form.elements.only.value })
+        this.actions.toast(form.elements.only.value.trim() ? 'It starts only on those events' : 'It starts on every event')
+        this._hooksChanged(r.id)
+      } catch (err) {
+        this.actions.toast(err.message || 'That did not work', 'err')
+      }
+    },
+
+    _hookRemove(hook, name) {
+      const r = this._routinePage
+      if (!r) return
+      this._confirmAsk(`<b>Remove ${esc(name)}?</b> Its address stops working at once, and whatever sends events to it gets "Not found". This cannot be undone: a new webhook has a new address.`, 'Remove it', async () => {
+        try {
+          await call('/api/studio/routine', { action: 'hook-remove', id: r.id, hook })
+          if (this._hookOnce?.webhook?.id === hook) this._hookOnce = null
+          this.actions.toast('The webhook is removed')
+          this._hooksChanged(r.id)
+        } catch (err) {
+          this.actions.toast(err.message || 'That did not work', 'err')
+        }
+      })
+    },
+
+    async _hookCopy(el) {
+      const text = el.dataset.copy || ''
+      const input = el.parentElement?.querySelector('input')
+      try {
+        await navigator.clipboard.writeText(text)
+        this.actions.toast('Copied')
+      } catch {
+        // No clipboard here (a page not on localhost): the text is selected, to copy by hand.
+        input?.focus()
+        input?.select()
+        this.actions.toast('Select it and copy it by hand', 'err')
+      }
+    },
+
     // ── clicks, forms and changes on these screens ─────────────────────────────────
 
     /** @returns {boolean} whether it was one of these screens' buttons */
@@ -765,6 +845,10 @@ export function shapeMethods({ call, STAGE }) {
       if (act === 'project-archive') { this._archiveProject(id, true); return true }
       if (act === 'project-restore') { this._archiveProject(id, false); return true }
       if (act === 'routine-when') { this._saveWhen(id); return true }
+      if (act === 'hook-switch') { this._hookSwitch(id, el.dataset.on === '1'); return true }
+      if (act === 'hook-remove') { this._hookRemove(id, el.dataset.name || 'this webhook'); return true }
+      if (act === 'hook-copy') { this._hookCopy(el); return true }
+      if (act === 'hook-once-done') { this._hookOnce = null; el.closest('[data-part="hook-once"]')?.remove(); return true }
       return false
     },
 
@@ -787,6 +871,8 @@ export function shapeMethods({ call, STAGE }) {
       if (part === 'project-rename') { this._renameProject(form); return true }
       if (part === 'project-move') { this._moveProject(form); return true }
       if (part === 'routine-edit') { this._saveRoutine(form); return true }
+      if (part === 'hook-add') { this._hookAdd(form); return true }
+      if (part === 'hook-only') { this._hookOnly(form); return true }
       return false
     },
 

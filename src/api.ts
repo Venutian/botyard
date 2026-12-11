@@ -100,7 +100,8 @@ export type Models = {
 export type DayReport = { finished: { id: string; ref: string; title: string; bot: string; project: string }[]; finishedCount: number; tokens: Usage[] };
 /**
  * When a routine runs, as plain choices. `day` is 0 for Sunday to 6 for Saturday; `at` is HH:MM on a
- * 24 hour clock; `cron` is the five-part timetable for anything the choices cannot say.
+ * 24 hour clock; `cron` is the five-part timetable for anything the choices cannot say; `none` is a
+ * routine with no timetable, which starts by hand or by a webhook.
  */
 export type Plan =
   | { kind: 'minutes'; n: number }
@@ -108,7 +109,8 @@ export type Plan =
   | { kind: 'daily'; at: string }
   | { kind: 'weekdays'; at: string }
   | { kind: 'weekly'; day: number; at: string }
-  | { kind: 'cron'; cron: string };
+  | { kind: 'cron'; cron: string }
+  | { kind: 'none' };
 /** `when` is the timetable in words, written by the door, so the phone and the PC say the same. */
 export type Routine = { id: string; title: string; paused: boolean; bot: string; project: string; cron: string; when?: string; plan?: Plan | null; nextAt: string | null; lastAt: string | null; lastStatus: string };
 export type Device = { id: string; name: string; createdAt: string; lastSeen: string };
@@ -921,7 +923,20 @@ export type RoutinePage = {
   id: string; title: string; description: string; paused: boolean; bot: string; botId: string; project: string; projectId: string;
   cron: string; timezone: string; when: string; plan: Plan | null; nextAt: string | null;
   runs: RoutineRun[]; revisions: { id: string; number: number; at: string; by: string; title: string }[];
+  /** Webhooks: events from outside that start this routine. Left out by a computer whose Botyard has none yet. */
+  webhooks?: Webhook[]; hookDoor?: { open: boolean; outside: boolean };
 };
+/** A webhook as a screen shows it: `ends` is the last letters of its address, which is never sent again. */
+export type Webhook = {
+  id: string; name: string; on: boolean; signed: boolean; ends: string; lastAt: string | null; count: number; refusedAt: string | null; refusal: string;
+  /** The events it starts on: lines of `field = value`; empty for every event. Then the sender's last test ping and the last event left out. */
+  only?: string; pingAt?: string | null; skippedAt?: string | null;
+};
+/** The answer to adding one: its address (and secret, when asked for) is here and in no later answer. */
+export type WebhookMade = { webhook: Webhook; address: { outside: string | null; local: string }; secret: string | null; door: { open: boolean; outside: boolean } };
+export const addWebhook = (c: Connection, id: string, hook: { name: string; sign: boolean; only?: string }) => call<WebhookMade>(c, `/routines/${id}/hooks`, 'POST', hook);
+export const setWebhook = (c: Connection, id: string, hookId: string, change: { on?: boolean; only?: string }) => call(c, `/routines/${id}/hooks/${hookId}`, 'POST', change);
+export const removeWebhook = (c: Connection, id: string, hookId: string) => call(c, `/routines/${id}/hooks/${hookId}`, 'POST', { remove: true });
 export const getRoutine = (c: Connection, id: string) => call<RoutinePage>(c, `/routines/${id}`);
 export const setRoutineSchedule = (c: Connection, id: string, plan: Plan, timezone: string) => call<{ ok: boolean; when: string }>(c, `/routines/${id}/schedule`, 'POST', { plan, timezone });
 export const editRoutine = (c: Connection, id: string, change: { title?: string; description?: string; botId?: string; projectId?: string }) => call(c, `/routines/${id}/edit`, 'POST', change);

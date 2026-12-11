@@ -17,7 +17,8 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 /**
  * The plain choices of when, one line each, with the five-field form behind "Advanced". `plan` is
- * what the routine runs on now; a new routine starts on "every day at 07:00".
+ * what the routine runs on now; a new routine starts on "every day at 07:00". `{ kind: 'none' }` is a
+ * routine with no timetable: it starts by hand, or by a webhook added on its page.
  */
 export function whenPicker(plan) {
   const p = plan || { kind: 'daily', at: '07:00' }
@@ -31,6 +32,7 @@ export function whenPicker(plan) {
     ${row('daily', `Every day at <input type="time" name="at-daily" value="${at('daily')}" aria-label="Time of day">`)}
     ${row('weekdays', `Monday to Friday at <input type="time" name="at-weekdays" value="${at('weekdays')}" aria-label="Time on weekdays">`)}
     ${row('weekly', `Every <select name="day" aria-label="Day of the week">${DAYS.map((d, n) => opt(n, d, p.kind === 'weekly' ? p.day : 1)).join('')}</select> at <input type="time" name="at-weekly" value="${at('weekly')}" aria-label="Time on that day">`)}
+    ${row('none', 'Not on a timetable: only by hand, or by a webhook')}
     <details class="advanced" ${p.kind === 'cron' ? 'open' : ''}><summary>Advanced: write the timetable yourself</summary>
       ${row('cron', `<input name="cron" value="${esc(p.kind === 'cron' ? p.cron : '')}" placeholder="30 7 * * 1-5" spellcheck="false" autocomplete="off" aria-label="Timetable in five parts">`)}
       <p class="hint">Five parts: minute, hour, day of the month, month, day of the week. <code>30 7 * * 1-5</code> is 07:30 on weekdays.</p>
@@ -48,6 +50,7 @@ export function readWhen(root) {
   if (kind === 'daily' || kind === 'weekdays') return { kind, at: v(`at-${kind}`) }
   if (kind === 'weekly') return { kind, day: Number(v('day')), at: v('at-weekly') }
   if (kind === 'cron') return { kind, cron: v('cron') }
+  if (kind === 'none') return { kind }
   return null
 }
 

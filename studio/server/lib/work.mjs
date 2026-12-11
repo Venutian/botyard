@@ -11,7 +11,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspace, orElse, plainTitle, refOf, timetableOf, withRefs } from './engine.mjs'
+import { EngineError, SCHEDULES, call, companyId, crewOf, jobDetail, jobWorkspace, orElse, plainTitle, refOf, timetableOf, whenWords, withRefs } from './engine.mjs'
+import { hookDoor, hooksOf } from './webhooks.mjs'
 import { planOf as timePlan, wordsOf } from './timeplan.mjs'
 import { cached, cut, forgetReads, jobNames, runRow } from './crew.mjs'
 import { changeCounts } from './changes.mjs'
@@ -338,7 +339,7 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     budget: budget ? { metric: budget.metric || '', amount: Number(budget.amount) || 0, used: Number(budget.observedAmount) || 0, share: Number(budget.utilizationPercent) || 0, window: budget.windowKind || '' } : null,
     paused: project.pausedAt ? project.pauseReason || 'Paused' : '',
     archived: Boolean(project.archivedAt),
-    routines: routines.filter((r) => r.projectId === projectId && r.status !== 'archived').map((r) => ({ id: r.id, title: r.title, paused: r.status !== 'active', bot: n.bots.get(r.assigneeAgentId) || '', when: scheduleWords(scheduleOf(r)?.cronExpression) })),
+    routines: routines.filter((r) => r.projectId === projectId && r.status !== 'archived').map((r) => ({ id: r.id, title: r.title, paused: r.status !== 'active', bot: n.bots.get(r.assigneeAgentId) || '', when: whenWords(scheduleOf(r)?.cronExpression, hooksOf(r).filter((h) => h.on).length) })),
     spend: { tokens: mine.reduce((s, r) => s + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0), runs: mine.reduce((s, r) => s + (Number(r.eventCount) || 0), 0), cents: mine.reduce((s, r) => s + (Number(r.costCents) || 0), 0) },
     done: done.filter((i) => !n.chats.has(i.id)).map((i) => jobRow(i, n)),
     goal: goalView(project.description, project.status),
@@ -403,6 +404,7 @@ export async function routinePage(routineId, options = {}) {
     jobNames(id, options),
   ])
   const schedule = scheduleOf(routine)
+  const webhooks = hooksOf(routine)
   return {
     id: routine.id,
     title: routine.title,
@@ -415,25 +417,29 @@ export async function routinePage(routineId, options = {}) {
     plan: timePlan(schedule?.cronExpression),
     cron: schedule?.cronExpression || '',
     timezone: schedule?.timezone || '',
-    when: scheduleWords(schedule?.cronExpression),
+    when: whenWords(schedule?.cronExpression, webhooks.filter((h) => h.on).length),
+    // Webhooks: events from outside that start this routine (lib/webhooks.mjs). `hookDoor` says whether one can arrive.
+    webhooks,
+    hookDoor: options.hookDoor || hookDoor(),
     schedule: Object.entries(SCHEDULES).find(([, cron]) => cron === schedule?.cronExpression)?.[0] || '',
     nextAt: schedule?.nextRunAt || null,
     runs: runs.slice(0, SHOWN_ROUTINE_RUNS).map((r) => {
       const job = all.jobs.get(r.linkedIssueId)
-      return { id: r.id, at: r.triggeredAt || r.createdAt, state: RUN_WORDS[r.status] || r.status, failed: r.status === 'failed', why: cut(r.failureReason || '', 200), by: r.source === 'schedule' ? 'On time' : 'By hand', job: job ? { id: job.id, ref: job.ref, title: job.title } : null }
+      return { id: r.id, at: r.triggeredAt || r.createdAt, state: RUN_WORDS[r.status] || r.status, failed: r.status === 'failed', why: cut(r.failureReason || '', 200), by: r.source === 'schedule' ? 'On time' : r.source === 'webhook' ? 'By a webhook' : 'By hand', job: job ? { id: job.id, ref: job.ref, title: job.title } : null }
     }),
     revisions: (Array.isArray(revisions) ? revisions : []).slice(0, SHOWN_REVISIONS).map((r) => ({ id: r.id, number: r.revisionNumber, at: r.createdAt, by: r.createdByAgentId ? n.bots.get(r.createdByAgentId) || 'A bot' : 'You or a crew script', title: r.title || '' })),
   }
 }
 
-/** Changes when a routine runs: a plan (see timeplan.mjs) or one of the four old choices by name. A routine with no timetable gets one. */
+/** Changes when a routine runs: a plan (see timeplan.mjs) or one of the four old choices by name. A routine with no timetable gets one; the plan `none` takes its timetable off. */
 export async function setRoutineSchedule(routineId, schedule, timezone, options) {
   if (!ID.test(routineId || '')) throw new EngineError(400, 'That is not a routine id')
   const cronExpression = timetableOf(schedule && typeof schedule === 'object' ? { plan: schedule } : { schedule })
   if (timezone != null && (typeof timezone !== 'string' || !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(timezone))) throw new EngineError(400, 'That is not a time zone')
   const routine = await call(`/routines/${routineId}`, options)
   const current = scheduleOf(routine)
-  if (current) await call(`/routine-triggers/${current.id}`, { ...options, method: 'PATCH', body: { cronExpression, ...(timezone ? { timezone } : {}) } })
+  if (!cronExpression) { if (current) await call(`/routine-triggers/${current.id}`, { ...options, method: 'DELETE' }) }
+  else if (current) await call(`/routine-triggers/${current.id}`, { ...options, method: 'PATCH', body: { cronExpression, ...(timezone ? { timezone } : {}) } })
   else await call(`/routines/${routineId}/triggers`, { ...options, method: 'POST', body: { kind: 'schedule', cronExpression, timezone: timezone || 'UTC' } })
   forgetReads()
   return { ok: true, when: wordsOf(cronExpression) }

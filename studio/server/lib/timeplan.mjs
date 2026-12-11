@@ -13,6 +13,7 @@
  *   weekdays Monday to Friday at `at`
  *   weekly   one `day` of the week (0 Sunday to 6 Saturday) at `at`
  *   cron     the five fields as written, for anything else
+ *   none     no timetable: the routine starts by hand or by a webhook, and its timetable is ''
  */
 
 export class PlanError extends Error {}
@@ -67,6 +68,7 @@ export function cronOf(plan) {
     return [Number(m[1]), Number(m[2])]
   }
   switch (plan.kind) {
+    case 'none': return ''
     case 'minutes': return `*/${whole(plan.n, 5, 59, 'Every 5 to 59 minutes. For longer gaps choose hours')} * * * *`
     case 'hours': { const n = whole(plan.n, 1, 23, 'Every 1 to 23 hours. For once a day choose a time of day'); return n === 1 ? '0 * * * *' : `0 */${n} * * *` }
     case 'daily': { const [h, m] = at(); return `${m} ${h} * * *` }
