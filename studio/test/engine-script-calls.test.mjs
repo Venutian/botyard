@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { startEngine } from '../server/engine/main.mjs'
-import { OWNER_KEY_FILE, SCRIPTS_KEY_FILE } from '../server/engine/caller.mjs'
+import { SCRIPTS_KEY_FILE, ownerKeyHeaders } from '../server/engine/caller.mjs'
 import { CALLS_FILE, inLastDays, scriptCalls } from '../server/engine/script-calls.mjs'
 import { issueToken } from '../server/engine/runner.mjs'
 import { engineAsk, mcpServer } from '../server/lib/mcp.mjs'
@@ -23,7 +23,8 @@ test('a script\'s calls are counted with when it last called; the MCP server say
       const res = await fetch(`${base}/api${where}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) })
       return { status: res.status, body: await res.json() }
     }
-    const owner = as({ 'X-Botyard-Key': key(OWNER_KEY_FILE) })
+    // The owner's key is kept in the service's memory, not in a file a run could read (caller.mjs).
+    const owner = as(ownerKeyHeaders(path.join(dataDir, 'keys')))
     const pruner = as({ 'X-Botyard-Key': key(SCRIPTS_KEY_FILE), 'X-Botyard-Script': 'prune.py' })
     const id = (await owner('GET', '/companies')).body[0].id
     await owner('POST', `/companies/${id}/agents`, { name: 'Lena The Lead', role: 'ceo' })
