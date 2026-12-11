@@ -18,7 +18,7 @@ const { opt, has, file, days, from, until } = options()
 const behindLimit = Number(opt('behind', '20')) || 20
 let found
 try { found = landingsIn({ file, from, until, behindLimit }) } catch (err) { console.error(err.message); process.exit(1) }
-const { pieces, merges, unmatched, noBuilderRun, again, tries } = found
+const { pieces, merges, unmatched, noBuilderRun, again, tries, testsTries } = found
 
 const projects = [...new Set(pieces.map((p) => p.project))].map((name) => ({ project: name, ...summary(pieces.filter((p) => p.project === name), { behindLimit }) })).sort((a, b) => b.totalHours - a.totalHours)
 const all = summary(pieces, { behindLimit })
@@ -28,7 +28,7 @@ const report = {
   all, projects,
   mergesBehind: { limit: behindLimit, over: merges.filter((m) => m.behind > behindLimit).length, of: merges.length },
   landedAgainLater: { pieces: new Set(again.map((a) => a.job)).size, merges: again.length },
-  landingStep: tries,
+  landingStep: tries, testsStep: testsTries,
   waitForLanding: { over60: landingWaits.filter((m) => m > 60).length, over360: landingWaits.filter((m) => m > 360).length, over1440: landingWaits.filter((m) => m > 1440).length },
   ...(has('list') ? { list: pieces } : {}),
 }
@@ -44,10 +44,11 @@ table(all)
 console.log(`\nBehind main when it landed: ${all.behind.over} of ${all.pieces} pieces were more than ${behindLimit} of main's commits behind (median ${all.behind.median}); of all ${merges.length} merges, ${report.mergesBehind.over}.`)
 console.log(`Landed by a landing job made afterwards: ${all.byLandingJob}. Landed again later (work left behind by the first merge): ${report.landedAgainLater.pieces} pieces.`)
 console.log(`Waited for the landing step more than an hour: ${report.waitForLanding.over60}; more than six hours: ${report.waitForLanding.over360}; more than a day: ${report.waitForLanding.over1440}.`)
-if (tries.tries) {
-  console.log(`\nThe track's landing step: ${tries.tries} tries, ${tries.failed} failed; ${tries.notTheWorks} of those for a reason not in the work:`)
-  for (const [why, n] of Object.entries(tries.causes).sort((a, b) => b[1] - a[1])) console.log(`    ${String(n).padStart(4)}  ${why}`)
-  console.log(`  ${tries.tripsRefusedNotForTheWork} requests were first refused for a reason not in the work: ${tries.landedLater} landed later (median ${span(tries.medianMinutesLater)} later), ${tries.notLanded} did not land on that trip; ${tries.runsAfter} runs followed, ${tries.runHoursAfter} run-hours.`)
+for (const [name, t, passed] of [['landing', tries, 'landed'], ['tests', testsTries, 'passed']]) {
+  if (!t.tries) continue
+  console.log(`\nThe track's ${name} step: ${t.tries} tries, ${t.failed} failed; ${t.notTheWorks} of those for a reason not in the work:`)
+  for (const [why, n] of Object.entries(t.causes).sort((x, y) => y[1] - x[1])) console.log(`    ${String(n).padStart(4)}  ${why}`)
+  console.log(`  ${t.tripsRefusedNotForTheWork} requests were first refused for a reason not in the work: ${t.landedLater} ${passed} later (median ${span(t.medianMinutesLater)} later), ${t.notLanded} did not on that trip; ${t.runsAfter} runs followed, ${t.runHoursAfter} run-hours.`)
 }
 console.log('\nPer project:')
 for (const p of projects) {

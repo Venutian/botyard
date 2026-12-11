@@ -52,6 +52,22 @@ function land(dir, commit, more = {}) {
   assert.equal(r.status, 0, r.stderr)
   return JSON.parse(fs.readFileSync(out, 'utf8'))
 }
+/** The builder's own folder: a worktree of the repo on its branch, with the work committed. */
+function workFolder(dir, name, files) {
+  const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'landing-work-')), name)
+  git(dir, 'worktree', 'add', '-q', '-b', name, folder, 'main')
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(folder, file), text)
+  git(folder, 'add', '.')
+  git(folder, 'commit', '-qm', `work on ${name}`)
+  return folder
+}
+/** The track's tests step, run where the engine runs it: in the builder's folder. */
+function runTests(folder, more = {}) {
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'landing-out-')), 'out.json')
+  const r = spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'tests.mjs')], { cwd: folder, env: { ...process.env, BOTYARD_MAIN: 'main', BOTYARD_IN_TEST_COMMAND: TESTS, ...more, BOTYARD_STEP_OUT: out }, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(fs.readFileSync(out, 'utf8'))
+}
 const inMain = (dir, commit) => spawnSync('git', ['-C', dir, 'merge-base', '--is-ancestor', commit, 'main']).status === 0
 
 test('failing tests are read from the output of the runners in common use, without their times', () => {
@@ -126,6 +142,43 @@ test('main\'s own result is asked once per commit of main, however many landings
   assert.equal(land(dir, second, { RAN: ran }).verdict, 'fail')
   assert.equal(fs.readFileSync(ran, 'utf8'), 'xxx', 'the second landing ran the merged tree only')
   assert.equal(git(dir, 'status', '--porcelain'), '', 'what is kept shows nowhere in the project')
+})
+
+test('the tests step passes work that fails only what main fails by itself, and sends back only the tests the work added', () => {
+  const dir = repo({ 'old.bad': '' })
+  const same = runTests(workFolder(dir, 'build-7', { 'mul.mjs': 'export const mul = (a, b) => a * b\n' }))
+  assert.equal(same.verdict, 'pass', same.findings)
+  assert.equal(same.numbers.mainFails, 1)
+  assert.match(same.summary, /failed on the work exactly as on main without this work:\n- old\.bad\nThe work adds no failure, so it goes on: main needs its own fix/)
+  const worse = runTests(workFolder(dir, 'build-8', { 'new.bad': '' }))
+  assert.equal(worse.verdict, 'fail')
+  assert.equal(worse.wait, undefined)
+  assert.match(worse.findings, /^The tests \(.*\) failed:\n/)
+  assert.match(worse.findings, /The work adds 1 failing test:\n- new\.bad\nmain fails these by itself, they are not yours to fix:\n- old\.bad/)
+})
+
+test('the tests step on a green main is as it was: a failure is the work\'s, a pass is a pass, and no command is a pass that says so', () => {
+  const dir = repo()
+  const broke = runTests(workFolder(dir, 'build-9', { 'new.bad': '' }))
+  assert.equal(broke.verdict, 'fail')
+  assert.match(broke.findings, /not ok 1 - new\.bad/)
+  assert.doesNotMatch(broke.findings, /not yours to fix/)
+  const fine = workFolder(dir, 'build-10', { 'mul.mjs': 'export const mul = (a, b) => a * b\n' })
+  assert.equal(runTests(fine).verdict, 'pass')
+  assert.deepEqual(runTests(fine, { BOTYARD_IN_TEST_COMMAND: '' }), { verdict: 'pass', summary: 'No test command is set for this project.' })
+  // A folder that is no repository has no main to ask: the failure stands as it is.
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-bare-'))
+  assert.equal(runTests(bare, { BOTYARD_IN_TEST_COMMAND: 'exit 3' }).verdict, 'fail')
+})
+
+test('the tests step and the landing step ask main once between them', () => {
+  const dir = repo({ 'old.bad': '' })
+  const ran = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'landing-ran-')), 'ran')
+  const folder = workFolder(dir, 'build-11', { 'mul.mjs': 'export const mul = (a, b) => a * b\n' })
+  assert.equal(runTests(folder, { RAN: ran }).verdict, 'pass')
+  assert.equal(fs.readFileSync(ran, 'utf8'), 'xx', 'once on the work, once on main')
+  assert.equal(land(dir, git(folder, 'rev-parse', 'HEAD'), { RAN: ran }).verdict, 'pass')
+  assert.equal(fs.readFileSync(ran, 'utf8'), 'xxx', 'the landing ran the merged tree only: main\'s result was kept')
 })
 
 test('a folder in the way is a wait that names the files, never a failure of the work', () => {

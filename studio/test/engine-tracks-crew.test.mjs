@@ -104,6 +104,7 @@ test('landing does not call it a conflict when git cannot make the trial merge a
     assert.match(out.findings, /git could not make the trial merge/)
     assert.match(out.findings, /This is not a conflict/)
     assert.doesNotMatch(out.findings, /does not merge cleanly/)
+    assert.equal(out.wait?.why, 'other', 'not the work\'s: the step is tried again later, the builder gets nothing')
   } finally { for (const f of folders) fs.chmodSync(f, 0o755) }
   assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good }).verdict, 'pass', 'the same commit lands once git can write')
 })
@@ -133,7 +134,7 @@ test('the built-in crew track runs end to end on a real repo: bots by role, a fa
   // Only the git calls are real; the bots are played here.
   const io = { ...trackIo, head: async () => '' }
   const tick = async () => { for (let n = 0; n < 50; n++) { await tickTracks(store, { dataDir, io, now: Date.now() }); const t = tripView(store, store.row('SELECT id FROM trips').id); if (t.status !== 'running' || t.steps.some((s) => s.state === 'working' && s.kind === 'bot') || t.steps.some((s) => s.state === 'working' && s.kind === 'gate')) return t; await new Promise((r) => setTimeout(r, 50)) } }
-  const request = startRequest(store, 'co', { track: 'crew', title: 'Add multiply', projectId: 'p1', words: 'OUTCOME: mul works\nPROOF: a test', inputs: { test_command: 'test -f mul.mjs' } }, { now: Date.now(), actor: { agent: 'l1' } })
+  const request = startRequest(store, 'co', { track: 'crew', title: 'Add multiply', projectId: 'p1', words: 'OUTCOME: mul works\nPROOF: a test', inputs: { test_command: 'test ! -f notes.txt || test -f mul.mjs' } }, { now: Date.now(), actor: { agent: 'l1' } })
   let trip = await tick()
   const work = (step) => trip.steps.find((s) => s.id === step).latest
   const finish = (step, text, sha = '') => {
@@ -159,7 +160,7 @@ test('the built-in crew track runs end to end on a real repo: bots by role, a fa
   // The report names its branch after the commit, as a builder did on the first live run: the commit is still read.
   finish('build', `Built it.\nCOMMIT: ${first} LH-2-build-branch\nOUTCOME: MET`, first)
   trip = await tick()
-  // The tests ran (no mul.mjs on the first try): back to the builder with the findings, continuing its commit.
+  // The tests ran (notes and no mul.mjs on the first try, which main passes): back to the builder with the findings, continuing its commit.
   assert.equal(trip.steps.find((s) => s.id === 'tests').tries[0].status, 'stale')
   // The same build job is sent back, with what failed written on it: its bot carries on there.
   assert.equal(work('build').jobId, buildJob.id)
