@@ -173,7 +173,8 @@ lines at the end of its last comment (`COMMIT: …`, `VERDICT: PASS`, `OUTCOME: 
 no commit leaves the head of its own branch when it moved.
 
 Script steps may call the tools in `studio/server/engine/track-tools/` through `$BOTYARD_TRACK_TOOLS`:
-`brief.mjs [SECTION …]` and `land.mjs` (merge into main only after the repo's release check and the
+`brief.mjs [SECTION …]`, `tests.mjs` (the request's test command on the work; a failure main has by itself is not
+sent back) and `land.mjs` (merge into main only after the repo's release check and the
 test command pass on the merged tree, apart from the project's folder; nothing is pushed). A script
 step is told the request's values as `BOTYARD_IN_<NAME>`, and `BOTYARD_PROJECT_FOLDER`, `BOTYARD_MAIN`,
 `BOTYARD_REQUEST_TITLE`, and writes its result as JSON to `BOTYARD_STEP_OUT`.

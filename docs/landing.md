@@ -11,7 +11,8 @@ file in the way, is not the work's, so the work is not sent back for it.
 node studio/tools/landing-measure.mjs --days 30
 ```
 
-Reads only: the store is opened read-only and the repositories are only asked for their history. `--list` adds every
+Reads only: the store is opened read-only and the repositories are only asked for their history. It ends with how
+the tries of the landing step and the tests step ended, and whose each failure was. `--list` adds every
 piece, slowest first; `--json` gives the same as data; `--until <ISO time>` ends the window somewhere else;
 `--behind 20` sets what counts as far behind main.
 
@@ -93,6 +94,15 @@ minutes, nine tries, about three hours. No fail line is taken and no round is us
 ("Waits, tried again in 10 min: The project's folder has changes to files this merge touches: …"). When the waits
 are used up, the failure goes to the track's ruling step with the reason, never to the builder.
 
+**The tests step, before the checks.** The built-in track's `tests` step (`track-tools/tests.mjs`) runs the test
+command in the builder's folder and follows the same table: when it fails there, main is asked, and work that fails
+only what main fails goes on to its checks. Main's result is the one the landing step uses, so the two steps run
+main's tests once between them. On the same month this step failed 22 of 370 tries, 10 of them the same way as for
+other work in the project.
+
+**Git cannot make the trial merge at all** (a repository it may not write to, a broken object). That is not a
+conflict and not the work's: the landing waits the same way.
+
 Any script step can do the same: leave `"wait": { "why": "folder", "files": [...] }` beside `"verdict": "fail"`.
 
 A conflict with main, a missing pass and a failing test the work added go back as they did.
@@ -114,6 +124,5 @@ the measurement again a week later for the legs.
   this change.
 - Something keeps writing files in the project's folder. The landing now waits for it instead of failing, and the
   row names the files, but the writer is not found here.
-- The track's `tests` step, which runs before the checks, has the same shape: it fails on main's own failures too.
 - The second longest leg, "between the builder's runs", is work that stopped before it was done. It is not a landing
   matter and is not touched.

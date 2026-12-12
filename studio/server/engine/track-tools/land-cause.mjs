@@ -82,6 +82,17 @@ export function whoseFailure(main, merged, { strip = [] } = {}) {
   return { whose: 'work', added: theirs, already: mains, known: false, mainFailed: true }
 }
 
+/**
+ * A trial tree is a bare checkout: its dependencies come from its own lockfile (npm ci, scripts off), never from a
+ * main checkout. A repo with no lockfile, or a tree that has them, is left as it is; a failed install shows in the tests.
+ * (Without them, landings are refused because the merged tree's tests cannot find the repo's own packages.)
+ * BOTYARD_LAND_INSTALL=0 turns it off.
+ */
+export function installDependencies(dir, env = process.env) {
+  if (env.BOTYARD_LAND_INSTALL === '0' || !fs.existsSync(path.join(dir, 'package-lock.json')) || fs.existsSync(path.join(dir, 'node_modules'))) return
+  spawnSync('npm', ['ci', '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline'], { cwd: dir, encoding: 'utf8', timeout: 15 * 60_000, stdio: 'ignore' })
+}
+
 /** Where main's own results are kept: in the repository's git folder, so nothing shows in the project. */
 function keepDir(repo) {
   const r = spawnSync('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' })
@@ -125,9 +136,9 @@ export function checkOnMain({ repo, main = 'main', what, run, prepare = () => {}
 }
 
 /** The words a refusal carries when main fails the check too: what the work added, and what was failing already. */
-export function causeWords(cause, what, main) {
+export function causeWords(cause, what, main, where = 'on the merged tree') {
   const list = (names) => names.slice(0, 20).map((n) => `- ${n}`).join('\n')
-  if (cause.whose === 'main') return `${what} failed on the merged tree exactly as on ${main} without this work${cause.already.length ? `:\n${list(cause.already)}` : '.'}`
+  if (cause.whose === 'main') return `${what} failed ${where} exactly as on ${main} without this work${cause.already.length ? `:\n${list(cause.already)}` : '.'}`
   if (cause.known && cause.already.length) return `The work adds ${cause.added.length} failing test${cause.added.length === 1 ? '' : 's'}:\n${list(cause.added)}\n${main} fails these by itself, they are not yours to fix:\n${list(cause.already)}`
   if (!cause.known && cause.mainFailed) return `${main} fails this check by itself too, in another way: what is the work's and what is ${main}'s could not be told apart.`
   return ''

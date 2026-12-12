@@ -160,18 +160,19 @@ export function landingsIn({ file, from, until, behindLimit = 20 }) {
       rounds: spans.filter((s) => s.kind === 'check' && s.from >= firstBuild && s.from <= first.at).length,
     })
   }
-  return { pieces, merges, unmatched, noBuilderRun, again, behindLimit, tries: landingTries({ rows, unpack, from, until }) }
+  return { pieces, merges, unmatched, noBuilderRun, again, behindLimit, tries: landingTries({ rows, unpack, from, until }), testsTries: landingTries({ rows, unpack, from, until, step: 'tests' }) }
 }
 
 /**
- * How the track's landing step ended, try by try, and whose each failure was. A failure of the tests is counted as
+ * How the track's landing step (or, with `step: 'tests'`, its tests step) ended, try by try, and whose each failure was. A failure of the tests is counted as
  * main's own when the same tests failed on the merged tree of another request in the same project (the record does
  * not hold main's own run; from now on the landing step asks main itself). The folder in the way is nobody's work.
  */
-export function landingTries({ rows, unpack, from, until }) {
-  const steps = rows("SELECT s.trip_id, s.started_at, s.finished_at, s.raw, t.status AS trip_status, r.id AS request, r.job_id, r.project_id FROM trip_steps s JOIN trips t ON t.id = s.trip_id JOIN requests r ON r.id = t.request_id WHERE s.step_id = 'land' AND s.started_at >= ? AND s.started_at <= ? ORDER BY s.created_at", from, until)
+export function landingTries({ rows, unpack, from, until, step = 'land' }) {
+  const steps = rows("SELECT s.trip_id, s.started_at, s.finished_at, s.raw, t.status AS trip_status, r.id AS request, r.job_id, r.project_id FROM trip_steps s JOIN trips t ON t.id = s.trip_id JOIN requests r ON r.id = t.request_id WHERE s.step_id = ? AND s.started_at >= ? AND s.started_at <= ? ORDER BY s.created_at", step, from, until)
     .map((s) => { let shot = {}; try { shot = unpack(s.raw).snapshot || {} } catch { /* counted as no verdict */ } return { ...s, verdict: shot.verdict || '', findings: String(shot.findings || ''), refused: Boolean(shot.refused) } })
-  const kindOf = (f) => (/does not merge cleanly/.test(f) ? 'conflict' : /failed on the merged tree/.test(f) ? 'tests' : /changes to files this merge touches|untracked working tree|untracked files this merge adds|The project's folder is on /.test(f) ? 'folder' : 'other')
+  // Every failure of the tests step is its test command's; the landing step says in its findings what stopped it.
+  const kindOf = (f) => (step !== 'land' ? 'tests' : /does not merge cleanly/.test(f) ? 'conflict' : /failed on the merged tree/.test(f) ? 'tests' : /changes to files this merge touches|untracked working tree|untracked files this merge adds|The project's folder is on /.test(f) ? 'folder' : 'other')
   const failed = steps.filter((s) => s.verdict && s.verdict !== 'pass')
   const sharedBy = new Map()   // project + how it failed -> the requests it failed for
   for (const s of failed) if (kindOf(s.findings) === 'tests') { const key = `${s.project_id}\n${failureKey(s.findings)}`; sharedBy.set(key, new Set([...(sharedBy.get(key) || []), s.request])) }
@@ -180,7 +181,7 @@ export function landingTries({ rows, unpack, from, until }) {
     const kind = kindOf(s.findings)
     if (kind === 'folder') return 'the project\'s folder was in the way'
     if (kind === 'conflict') return 'the work: it conflicts with main'
-    if (kind === 'tests') return (sharedBy.get(`${s.project_id}\n${failureKey(s.findings)}`)?.size || 0) > 1 ? 'main: the same tests failed for other work too' : 'the work: its tests failed, or it cannot be told'
+    if (kind === 'tests') return failureKey(s.findings) && (sharedBy.get(`${s.project_id}\n${failureKey(s.findings)}`)?.size || 0) > 1 ? 'main: the same tests failed for other work too' : 'the work: its tests failed, or it cannot be told'
     return 'other'
   }
   const causes = {}
