@@ -12,6 +12,9 @@ import { DEFAULTS, lookAtYard, readYard, runMinutes, standing, standingHealth, s
 import { liveView } from '../server/lib/live.mjs'
 import { newsOf, pushOf } from '../server/lib/ntfy.mjs'
 import { movingProbe } from '../server/lib/health.mjs'
+import { startEngine } from '../server/engine/main.mjs'
+import { fillSampleYard } from '../tools/sample-yard.mjs'
+import { studioSummary } from '../server/lib/engine.mjs'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -278,4 +281,46 @@ test('the fault is marked urgent on the line, ahead of the others, and a push wi
   assert.equal(other.message, 'A run failed or a job is stuck.')
   assert.equal(other.priority, 4)
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('end to end: the service\'s own look puts the fault under "Needs you" and on the phone\'s line, and takes it away when the yard works again', async (t) => {
+  const dataDir = tmp()
+  const homeDir = tmp()
+  const before = process.env.BOTYARD_HOME
+  process.env.BOTYARD_HOME = homeDir
+  const engine = await startEngine({ dataDir, port: null, runs: false, log: () => {} })
+  t.after(async () => {
+    await engine.stop()
+    if (before === undefined) delete process.env.BOTYARD_HOME; else process.env.BOTYARD_HOME = before
+    fs.rmSync(dataDir, { recursive: true, force: true })
+    fs.rmSync(homeDir, { recursive: true, force: true })
+  })
+  await fillSampleYard(engine, { dataDir, now: Date.now() })
+  const fetcher = async (url, init = {}) => {
+    const out = await engine.handle({ method: init.method || 'GET', url: new URL(url).pathname + new URL(url).search, body: init.body ? JSON.parse(init.body) : undefined })
+    return new Response(JSON.stringify(out.body), { status: out.status })
+  }
+  const needs = async () => (await studioSummary({ fetcher, fresh: true })).needsYou
+  const mine = (list) => list.filter((n) => /stood still/.test(n.title))
+  assert.deepEqual(mine(await needs()), [], 'nothing before the service has looked')
+
+  // The watch has run at this pace for two hours (what its file says), and the hour held four minutes of runs.
+  const file = path.join(homeDir, 'state', 'standing-still.json')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify({ at: Date.now() - MIN, pace: 'run', since: Date.now() - 2 * HOUR, stillSince: null }))
+  const lines = []
+  const look = (minutes) => lookAtYard({ settings: DEFAULTS, pace: async () => 'run', log: (line) => lines.push(line),
+    yard: async (at) => ({ runs: Array.from({ length: Math.ceil(minutes / 60) }, () => run(at, Math.min(minutes, 60))), openJobs: 2, oldest: ['J-1'], cards: 1 }) })
+  assert.equal((await look(4)).began, true)
+  const list = await needs()
+  assert.equal(mine(list).length, 1)
+  const line = liveView({ summary: { needsYou: list } })
+  const fault = line.faults.find((f) => f.urgent)
+  assert.match(fault.title, /^The yard has stood still since /)
+  assert.match(fault.detail, /^4 minutes of bot runs in the last hour at pace Run, with 2 jobs in bots' hands \(the longest untouched: J-1\)\. 1 card waits for your answer\./)
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).stillSince > 0, true, 'kept across a restart')
+
+  assert.equal((await look(120)).ended, true)
+  assert.deepEqual(mine(await needs()), [])
+  assert.equal(lines.length, 2)
 })
