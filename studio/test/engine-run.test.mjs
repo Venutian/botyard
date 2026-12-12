@@ -13,7 +13,7 @@ import zlib from 'node:zlib'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
 import { wakePrompt } from '../server/engine/prompt.mjs'
-import { botEnv, cancelRun, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
+import { FOLDER_SETUP_MS, botEnv, cancelRun, realIo, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
 import { Refused, addComment, createCard, createJob, patchJob, putDocument, setPaused, settleCard, wake, openChat } from '../server/engine/write.mjs'
 
 const COMPANY = 'co-1'
@@ -1068,4 +1068,37 @@ test('a run that ended because no free model answered has its own code, and is n
   assert.equal(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)[0].errorCode, 'adapter_failed')
   assert.equal(NO_FREE_MODEL, 'no_free_model')
   assert.deepEqual(KEPT_CODES, ['pace_hold', 'offline', 'no_free_model'])
+})
+
+test('a job\'s folder gets minutes to be checked out, and a checkout cut short leaves nothing for the next try to take for whole', async () => {
+  // One yard, one afternoon: a project of 4 GB took more than git's minute to check out on a busy computer, so five
+  // runs in a row failed before they started, and each left half a folder behind.
+  const s = studio()
+  const job = createJob(s.store, COMPANY, { title: 'A large checkout', projectId: 'p-game', assigneeAgentId: 'bot-builder' }, { now: NOW })
+  const read = () => s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id)
+  const asked = []
+  let repo = ''
+  const cutShort = {
+    ...realIo,
+    git: async (cwd, args, options = {}) => {
+      if (args[0] !== 'worktree' || args[1] !== 'add') return realIo.git(cwd, args, options)
+      asked.push(options.timeout)
+      repo = cwd
+      // git got as far as making the branch and half the folder, and was stopped.
+      await realIo.git(cwd, args, options)
+      const dir = args.find((a) => path.isAbsolute(a))
+      fs.rmSync(path.join(dir, 'README.md'), { force: true })
+      throw Object.assign(new Error('Command failed: git worktree add'), { killed: true, signal: 'SIGTERM' })
+    },
+  }
+  await assert.rejects(() => workspaceFor(s.store, read(), { io: cutShort }), /Command failed/)
+  assert.deepEqual(asked, [FOLDER_SETUP_MS])
+  assert.ok(FOLDER_SETUP_MS >= 10 * 60_000, 'minutes, not git\'s usual one')
+  const trees = execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
+  assert.equal(trees.split('\n').filter((l) => l.startsWith('worktree ')).length, 1, `only the main checkout is left: ${trees}`)
+  assert.equal(execFileSync('git', ['-C', repo, 'branch', '--list', `${job.identifier}-*`], { encoding: 'utf8' }).trim(), '', 'the branch the try made is gone')
+  // The next try checks the whole folder out, on a branch of the same name.
+  const ws = await workspaceFor(s.store, read())
+  assert.ok(fs.existsSync(path.join(ws.cwd, 'README.md')), `the folder is whole: ${fs.readdirSync(ws.cwd)}`)
+  assert.equal(execFileSync('git', ['-C', ws.cwd, 'status', '--porcelain'], { encoding: 'utf8' }).trim(), '')
 })

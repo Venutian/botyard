@@ -86,7 +86,7 @@ export const realIo = {
   },
   // Windows has no signals: the keeper and its tool are ended as one tree.
   stop(pid) { if (process.platform === 'win32') stopTree(pid); else try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ } },
-  git: (cwd, args) => run('git', ['-C', cwd, ...args], { timeout: 60_000 }).then((r) => r.stdout.trim()),
+  git: (cwd, args, { timeout = 60_000 } = {}) => run('git', ['-C', cwd, ...args], { timeout }).then((r) => r.stdout.trim()),
   /** Is this computer on the internet (reach.mjs)? Asked only after a run failed with a sign that it is not. */
   online: createReach(),
   /** May a free run of this kind start now (free-pace.mjs)? '' to go, else why the pace holds it. */
@@ -140,6 +140,9 @@ export function projectRepos(store) {
  * The folder a job is worked in: its own git worktree on its own branch, cut from the project's
  * main line, kept between runs. A project that is not a git repository is worked in place.
  */
+/** How long a job's folder may take to be checked out: a project of some gigabytes, on a computer that is busy. */
+export const FOLDER_SETUP_MS = 15 * 60_000
+
 export async function workspaceFor(store, job, { io = realIo, now = Date.now() } = {}) {
   let known = job.executionWorkspaceId ? store.object('SELECT raw FROM workspaces WHERE id = ?', job.executionWorkspaceId) : null
   let root = rootOfJob(store, job)
@@ -189,7 +192,19 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
       fs.mkdirSync(path.dirname(cwd), { recursive: true })
       await keepOutOfTheRepo(root, io)
       const has = await io.git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
-      await io.git(root, has ? ['worktree', 'add', cwd, branch] : ['worktree', 'add', '-b', branch, cwd, from])
+      try {
+        // A large project takes minutes to check out on a busy computer: git's usual minute here cut it short, and
+        // every run on such a project then failed before it started.
+        await io.git(root, has ? ['worktree', 'add', '-q', cwd, branch] : ['worktree', 'add', '-q', '-b', branch, cwd, from], { timeout: FOLDER_SETUP_MS })
+      } catch (err) {
+        // What a cut-short checkout left is half a folder, which the next try would take for a whole one (it is
+        // there, so nothing is checked out again): it is taken away, with the branch this try made, before the fault is said.
+        await io.git(root, ['worktree', 'remove', '--force', cwd]).catch(() => {})
+        fs.rmSync(cwd, { recursive: true, force: true })
+        await io.git(root, ['worktree', 'prune']).catch(() => {})
+        if (!has) await io.git(root, ['branch', '-D', branch]).catch(() => {})
+        throw err
+      }
     }
   }
   const workspace = {
