@@ -38,7 +38,7 @@ const view = {
 const rows = yardRows(view)
 assert.deepEqual(rows.map((r) => r.project.name), ['Busy', 'Resting', 'Quiet'])
 assert.deepEqual(rows[0].bots.map((b) => b.name), ['Amy', 'Zed'], 'working bots first')
-assert.equal(crewLine(rows[0]), '1 working: Amy, Zed')
+assert.equal(crewLine(rows[0]), '1 working: Amy')
 assert.equal(crewLine(rows[1]), 'Resting: Kim')
 assert.equal(crewLine(rows[2]), 'No bot is on it')
 assert.deepEqual(yardRows({ projects: [], bots: [] }), [])

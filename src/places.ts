@@ -25,8 +25,9 @@ export function yardRows(view: Pick<Manager, 'projects' | 'bots'>): YardRow[] {
 /** The words a yard row says about its crew. */
 export function crewLine(row: YardRow): string {
   if (!row.bots.length) return 'No bot is on it';
-  const names = row.bots.slice(0, 3).map((b) => b.name).join(', ');
-  const more = row.bots.length > 3 ? ` and ${row.bots.length - 3} more` : '';
+  const on = row.working ? row.bots.filter((b) => b.status === 'running') : row.bots;
+  const names = on.slice(0, 3).map((b) => b.name).join(', ');
+  const more = on.length > 3 ? ` and ${on.length - 3} more` : '';
   return row.working ? `${row.working} working: ${names}${more}` : `Resting: ${names}${more}`;
 }
 
