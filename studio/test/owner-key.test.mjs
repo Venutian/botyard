@@ -18,7 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { OWNER_KEY_FILE, SCRIPTS_KEY_FILE, botRunOf, ensureKeys, ownerKeyHeaders, ownerKeyPlace } from '../server/engine/caller.mjs'
-import { CODEX_REFUSED, claudePath, claudeRules, codexChoosesSandbox, codexHolds, geminiPolicy, guardedPlaces, isGuarded, keysStanding, memoryOf, namesGuarded, openCodePermission, toolRuleOf, withClaudeRules } from '../server/engine/key-rules.mjs'
+import { CODEX_NO_WRITE, CODEX_REFUSED, claudePath, claudeRules, codexChoosesSandbox, codexHolds, codexProfileArgs, codexWritableRoots, geminiPolicy, guardedPlaces, isGuarded, keysStanding, memoryOf, namesGuarded, openCodePermission, toolRuleOf, withClaudeRules } from '../server/engine/key-rules.mjs'
 import { startEngine } from '../server/engine/main.mjs'
 import { canHold } from '../server/engine/sandbox.mjs'
 import { hideWords } from '../server/engine/boundary.mjs'
@@ -229,6 +229,113 @@ test('a Codex that does not take the rule is started as before, and is said to h
   assert.equal(codexChoosesSandbox(['-c', 'default_permissions="mine"']), true)
   const own = await s.run('codex_local', { extraArgs: ['-c', 'sandbox_mode="read-only"'] })
   assert.ok(!own.args.some((a) => a.includes('default_permissions')), own.args.join(' '))
+})
+
+test('the folders a Codex bot\'s settings let it write are read from its Codex home, or from its own arguments', (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'owner-key-roots-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const home = path.join(dir, 'codex-home')
+  fs.mkdirSync(home)
+  fs.writeFileSync(path.join(home, 'config.toml'), [
+    'sandbox_mode = "workspace-write"',
+    'writable_roots = ["/not/in/the/table"]',
+    '[features]', 'apps = false', '',
+    '[sandbox_workspace_write]  # what a run may write',
+    'network_access = true',
+    '# writable_roots = ["/commented/out"]',
+    'writable_roots = [', `  "${dir}/briefs",`, `  '${dir}/notes with a space',`, `  "${dir}/briefs",`, '  "relative/one",', ']',
+    `[projects."${dir}/work"]`, 'trust_level = "trusted"', 'writable_roots = ["/of/another/table"]', '',
+  ].join('\n'))
+  const want = [path.join(dir, 'briefs'), path.join(dir, 'notes with a space')]
+  // The bot's own CODEX_HOME, as a word or as the settings page saves it; else the service's; else ~/.codex.
+  assert.deepEqual(codexWritableRoots({ env: { CODEX_HOME: home } }, { env: {}, home: dir }), want)
+  assert.deepEqual(codexWritableRoots({ env: { CODEX_HOME: { type: 'plain', value: home } } }, { env: {}, home: dir }), want)
+  assert.deepEqual(codexWritableRoots({}, { env: { CODEX_HOME: home }, home: dir }), want)
+  fs.mkdirSync(path.join(dir, '.codex'))
+  fs.copyFileSync(path.join(home, 'config.toml'), path.join(dir, '.codex', 'config.toml'))
+  assert.deepEqual(codexWritableRoots({}, { env: {}, home: dir }), want)
+  // The bot's own arguments win, as they do in Codex.
+  assert.deepEqual(codexWritableRoots({ env: { CODEX_HOME: home }, extraArgs: ['--skip-git-repo-check', '-c', 'sandbox_workspace_write.writable_roots=["/from/the/arguments"]'] }, { env: {}, home: dir }), ['/from/the/arguments'])
+  // No settings file, no table, no list: none, and never a fault.
+  assert.deepEqual(codexWritableRoots({ env: { CODEX_HOME: path.join(dir, 'nowhere') } }, { env: {}, home: dir }), [])
+  fs.writeFileSync(path.join(home, 'config.toml'), 'model = "x"\n[sandbox_workspace_write]\nnetwork_access = true\n')
+  assert.deepEqual(codexWritableRoots({ env: { CODEX_HOME: home } }, { env: {}, home: dir }), [])
+
+  // In the profile each is writable; one inside a denied folder is left out, and the deny stands.
+  const places = [path.join(dir, 'keys'), path.join(dir, 'config')]
+  const profile = codexProfileArgs(places, [...want, path.join(dir, 'config', 'inside'), want[0]]).at(-1)
+  for (const w of want) assert.equal(profile.split(`${JSON.stringify(w)} = "write"`).length, 2, profile)
+  assert.ok(!profile.includes('inside'), profile)
+  for (const p of places) assert.ok(profile.includes(`${JSON.stringify(p)} = "deny"`), profile)
+  assert.ok(!codexProfileArgs(places).at(-1).includes('"write"'))
+})
+
+test('a Codex bot keeps the folders its settings let it write when it runs under the profile', async (t) => {
+  const s = await yard(t)
+  const home = path.join(s.dir, 'codex-home')
+  const briefs = path.join(s.dir, 'briefs')
+  fs.mkdirSync(home)
+  fs.mkdirSync(briefs)
+  fs.writeFileSync(path.join(home, 'config.toml'), `[sandbox_workspace_write]\nwritable_roots = ["${briefs}", "${s.dir}/not-made-yet"]\n`)
+  const { run, args } = await s.run('codex_local', { env: { CODEX_HOME: { type: 'plain', value: home } } })
+  assert.equal(run.status, 'succeeded', `${run.error || ''} ${run.stderrExcerpt || ''}`)
+  const profile = args.find((a) => a.startsWith('permissions.botyard='))
+  assert.ok(profile, args.join(' '))
+  assert.ok(profile.includes(`${JSON.stringify(briefs)} = "write"`), profile)
+  assert.ok(profile.includes(`${JSON.stringify(path.join(s.dir, 'not-made-yet'))} = "write"`), 'a folder made later is writable then')
+  for (const place of [s.keys, s.config]) assert.ok(profile.includes(`${JSON.stringify(place)} = "deny"`), profile)
+})
+
+test('a profile that would refuse a write the bot\'s settings allow is not used: the bot runs as before it, and the reason is said', async (t) => {
+  const s = await yard(t)
+  const home = path.join(s.dir, 'codex-home')
+  const briefs = path.join(s.dir, 'briefs')
+  fs.mkdirSync(home)
+  fs.mkdirSync(briefs)
+  fs.writeFileSync(path.join(home, 'config.toml'), `[sandbox_workspace_write]\nwritable_roots = ["${briefs}"]\n`)
+  // A Codex whose sandbox takes the rule, refuses the read, and then refuses the write in the bot's own folder.
+  const strict = s.script('strict-codex.sh', `#!/bin/sh\n[ "$1" = sandbox ] && { echo ${CODEX_REFUSED}; echo "${CODEX_NO_WRITE} ${briefs}"; exit 0; }\ncat > /dev/null\nprintf '%s\\n' "$@" > "${s.notes}/codex_local.args"\n${CLOSING.codex_local}\n`)
+  const { run, args, bot } = await s.run('codex_local', { command: strict, env: { CODEX_HOME: home } })
+  assert.equal(run.status, 'succeeded', `${run.error || ''} ${run.stderrExcerpt || ''}`)
+  assert.ok(args.includes('sandbox_mode="workspace-write"'), `started as before the profile, where Codex reads the folders itself: ${args.join(' ')}`)
+  assert.ok(!args.some((a) => a.includes('default_permissions')), args.join(' '))
+  const held = codexHolds(strict, guardedPlaces(s.dataDir), { writable: [briefs] })
+  assert.equal(held.ok, false)
+  assert.equal(held.cached, true, 'asked once, with the run')
+  assert.match(held.why, new RegExp(`refused a write in a folder this bot's Codex settings let it write \\(${briefs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`))
+  const said = toolRuleOf(bot, { codex: held })
+  assert.equal(said.rule, 'none')
+  assert.ok(!/Update Codex/.test(said.words), said.words)
+  // The same Codex asked about no such folder is another question, with its own answer.
+  assert.equal(codexHolds(s.script('strict-codex-2.sh', `#!/bin/sh\necho ${CODEX_REFUSED}\n`), guardedPlaces(s.dataDir)).ok, true)
+})
+
+test('the Codex installed here lets a program it starts write a folder the profile names, and refuses the rest', { skip: spawnSync('codex', ['--version'], { stdio: 'ignore' }).status !== 0 && 'Codex is not installed here' }, (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.botyard-test-codex-write-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  for (const name of ['keys', 'config', 'briefs', 'elsewhere']) fs.mkdirSync(path.join(dir, name))
+  fs.mkdirSync(path.join(dir, 'config', 'inside'))
+  fs.writeFileSync(path.join(dir, 'keys', SCRIPTS_KEY_FILE), 'a-key\n')
+  const places = guardedPlaces(dir)
+  const briefs = path.join(dir, 'briefs')
+  const first = codexHolds('codex', places, { now: Date.now() + 10 })
+  if (!first.ok) return t.skip(`this Codex has no rule: ${first.why}`)
+  // The profile as it was first shipped, with no folders: a write in the bot's own folder is refused. This is the fault.
+  const tried = (args, file) => spawnSync('codex', ['sandbox', ...args, '--', process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(file)}, 'x')`], { encoding: 'utf8', timeout: 20_000, cwd: path.join(dir, 'elsewhere') })
+  assert.notEqual(tried(codexProfileArgs(places), path.join(briefs, 'plan.md')).status, 0, 'without the folder in the profile the write is refused')
+  assert.ok(!fs.existsSync(path.join(briefs, 'plan.md')))
+  // With it, the write goes through, the keys are still refused, and nothing is left behind by the question.
+  const held = codexHolds('codex', places, { writable: [briefs, path.join(dir, 'not-made-yet')], now: Date.now() + 11 })
+  assert.equal(held.ok, true, held.why)
+  assert.deepEqual(fs.readdirSync(briefs), [])
+  assert.equal(tried(codexProfileArgs(places, [briefs]), path.join(briefs, 'plan.md')).status, 0)
+  assert.ok(fs.existsSync(path.join(briefs, 'plan.md')))
+  // A folder the settings name that the profile cannot give (it is inside a denied one) is seen, and named.
+  const inside = path.join(dir, 'config', 'inside')
+  const refused = codexHolds('codex', places, { writable: [briefs, inside], now: Date.now() + 12 })
+  assert.equal(refused.ok, false)
+  assert.match(refused.why, /refused a write in a folder/)
+  assert.ok(refused.why.includes(inside), refused.why)
 })
 
 test('the Codex installed here refuses a read of a denied folder to a program it starts', { skip: spawnSync('codex', ['--version'], { stdio: 'ignore' }).status !== 0 && 'Codex is not installed here' }, (t) => {

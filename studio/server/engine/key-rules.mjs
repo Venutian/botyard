@@ -90,15 +90,64 @@ export const CODEX_PROFILE = 'botyard'
  * "workspace" one (writes in the work folder and the temp folder) with the network on, as `sandbox_mode =
  * "workspace-write"` with `network_access` was, and each place set to "deny". Given as one table: a path has dots,
  * which a dotted `-c` name would split.
+ *
+ * `writable` is what the bot's Codex settings let it write besides its work folder (`codexWritableRoots`). A profile
+ * does not read `sandbox_workspace_write.writable_roots`, so without them here every such folder turns read-only the
+ * day the profile is first used: a lead that writes its briefs in one then plans nothing. A folder inside a guarded
+ * place is left out: the deny stands.
  */
-export function codexProfileArgs(places) {
-  const filesystem = places.map((p) => `${JSON.stringify(p)} = "deny"`).join(', ')
+export function codexProfileArgs(places, writable = []) {
+  const inside = (file, folder) => { const rel = path.relative(folder, file); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)) }
+  const write = [...new Set(writable)].filter((w) => !places.includes(w) && !places.some((p) => inside(w, p)))
+  const filesystem = [...places.map((p) => `${JSON.stringify(p)} = "deny"`), ...write.map((w) => `${JSON.stringify(w)} = "write"`)].join(', ')
   return ['-c', `default_permissions="${CODEX_PROFILE}"`, '-c', `permissions.${CODEX_PROFILE}={ extends = ":workspace", network = { enabled = true }, filesystem = { ${filesystem} } }`]
+}
+
+/** A bot's own setting for a name of its environment: a plain word, or `{ type: 'plain', value }`. '' for a secret or none. */
+const ownEnv = (config, name) => {
+  const v = config?.env?.[name]
+  return typeof v === 'string' ? v : v && typeof v === 'object' && v.type !== 'secret' && typeof v.value === 'string' ? v.value : ''
+}
+
+/** The strings of a TOML array, as far as Codex's settings write one: "basic" and 'literal' strings, on one line or many. */
+const tomlStrings = (text) => [...String(text).matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)].map((m) => {
+  if (m[2] !== undefined) return m[2]
+  try { return JSON.parse(`"${m[1]}"`) } catch { return m[1] }
+})
+
+/**
+ * The folders a Codex bot may write besides its work folder, as its own settings say: `writable_roots` under
+ * `[sandbox_workspace_write]` in the settings file of its Codex home (the bot's `CODEX_HOME`, else `~/.codex`), and
+ * the same name given in its own arguments (`-c sandbox_workspace_write.writable_roots=[…]`), which wins as it does
+ * in Codex. Full paths only, each once. A file that is not there, or cannot be read, gives none.
+ */
+export function codexWritableRoots(config = {}, { env = process.env, home = env.HOME || os.homedir(), read = (f) => fs.readFileSync(f, 'utf8') } = {}) {
+  const extra = Array.isArray(config?.extraArgs) ? config.extraArgs.map(String) : []
+  const given = extra.map((a, i) => (a === '-c' ? extra[i + 1] || '' : a.startsWith('--config=') ? a.slice(9) : '')).map((a) => /^sandbox_workspace_write\.writable_roots\s*=\s*(\[[\s\S]*\])\s*$/.exec(a)?.[1]).filter(Boolean).pop()
+  let list = given
+  if (!list) {
+    const file = path.join(ownEnv(config, 'CODEX_HOME') || env.CODEX_HOME || path.join(home, '.codex'), 'config.toml')
+    let text = ''
+    try { text = read(file) } catch { return [] }
+    // The table's own lines: from its header to the next header. A `#` line is a comment.
+    const lines = text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l))
+    const from = lines.findIndex((l) => /^\s*\[sandbox_workspace_write\]\s*(#.*)?$/.test(l))
+    if (from < 0) return []
+    const rest = lines.slice(from + 1)
+    const until = rest.findIndex((l) => /^\s*\[\[?[^\[\]]+\]\]?\s*(#.*)?$/.test(l))
+    const table = (until < 0 ? rest : rest.slice(0, until)).join('\n')
+    list = /(^|\n)\s*writable_roots\s*=\s*(\[[^\]]*\])/.exec(table)?.[2]
+  }
+  if (!list) return []
+  return [...new Set(tomlStrings(list).filter((p) => path.isAbsolute(p)).map((p) => path.resolve(p)))]
 }
 
 const PROBE_KEEP_MS = 24 * 3600_000
 /** What the read Botyard asks Codex's sandbox to run prints when it was refused. */
 export const CODEX_REFUSED = 'botyard-read-refused'
+/** What it prints, with the folder, for a folder the bot's settings let it write and the sandbox would not. */
+export const CODEX_NO_WRITE = 'botyard-write-refused'
+const probeKey = (command, places, writable) => `${command}\0${places.join('\0')}${writable.length ? `\0write\0${writable.join('\0')}` : ''}`
 const codexAnswers = new Map()
 const readJson = (file) => { try { const got = JSON.parse(fs.readFileSync(file, 'utf8')); return got && typeof got === 'object' && !Array.isArray(got) ? got : {} } catch { return {} } }
 export const codexProbeFile = (dataDir) => (dataDir ? path.join(dataDir, 'state', 'key-rules-probe.json') : '')
@@ -108,11 +157,16 @@ export const codexProbeFile = (dataDir) => (dataDir ? path.join(dataDir, 'state'
  * of Codex itself (`codex sandbox … -- node -e <read the file>`), once a day per command, with no model called.
  * The file read is one that is really there (the scripts key). ok: the read was refused. Otherwise `why` says
  * whether Codex did not take the profile (an older Codex) or took it and let the read through (no sandbox here).
+ *
+ * The same program then makes and removes one empty file in each folder the bot's Codex settings let it write
+ * (`writable`, those that are there): a profile that refuses one of them is not used, and `why` names the folder.
+ * The run is then started as before the profile (Codex's `workspace-write`, which reads those settings itself), so
+ * the bot keeps working, and the Health page says the rule is off and why.
  * @returns {{ ok: boolean, why: string, cached: boolean }}
  */
-export function codexHolds(command, places, { env = process.env, file = '', target = '', run = spawnSync, now = Date.now(), node = process.execPath } = {}) {
+export function codexHolds(command, places, { env = process.env, file = '', target = '', run = spawnSync, now = Date.now(), node = process.execPath, writable = [] } = {}) {
   if (!places.length) return { ok: false, why: 'Botyard has no keys folder yet', cached: false }
-  const key = `${command}\0${places.join('\0')}`
+  const key = probeKey(command, places, writable)
   const kept = codexAnswers.get(key) || (file ? readJson(file)[key] : null)
   if (kept && now - Number(kept.at) < PROBE_KEEP_MS) { codexAnswers.set(key, kept); return { ok: Boolean(kept.ok), why: String(kept.why || ''), cached: true } }
   let ok = false
@@ -121,12 +175,18 @@ export function codexHolds(command, places, { env = process.env, file = '', targ
   try {
     if (!fs.existsSync(probe)) throw new Error('there is no key file to try the rule on yet')
     // The read says so itself when it is refused: a program that ends well without having tried proves nothing.
-    const read = `try { require('node:fs').readFileSync(${JSON.stringify(probe)}); process.exit(7) } catch { console.log(${JSON.stringify(CODEX_REFUSED)}) }`
-    const start = launchable(command, ['sandbox', ...codexProfileArgs(places), '--', node, '-e', read], env)
+    const there = writable.filter((w) => { try { return fs.statSync(w).isDirectory() } catch { return false } })
+    const write = there.length
+      ? `;for (const d of ${JSON.stringify(there)}) { const f = require('node:path').join(d, '.write-probe-' + process.pid); try { require('node:fs').closeSync(require('node:fs').openSync(f, 'wx')); require('node:fs').unlinkSync(f) } catch { console.log(${JSON.stringify(CODEX_NO_WRITE)} + ' ' + d) } }`
+      : ''
+    const read = `try { require('node:fs').readFileSync(${JSON.stringify(probe)}); process.exit(7) } catch { console.log(${JSON.stringify(CODEX_REFUSED)}) }${write}`
+    const start = launchable(command, ['sandbox', ...codexProfileArgs(places, writable), '--', node, '-e', read], env)
     if (!start.found) throw new Error('Codex is not installed')
     const got = run(start.command, start.args, { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000, windowsHide: true, ...start.options })
-    ok = got.status === 0 && String(got.stdout || '').includes(CODEX_REFUSED)
+    const refused = String(got.stdout || '').split('\n').filter((l) => l.startsWith(`${CODEX_NO_WRITE} `)).map((l) => l.slice(CODEX_NO_WRITE.length + 1).trim())
+    ok = got.status === 0 && String(got.stdout || '').includes(CODEX_REFUSED) && !refused.length
     if (got.status === 7) why = 'Codex took the rule, and its sandbox still let the file be read on this system'
+    else if (refused.length) why = `Codex took the rule, and its sandbox then refused a write in ${refused.length === 1 ? 'a folder' : `${refused.length} folders`} this bot's Codex settings let it write (${refused[0]}), so the rule is not used and the bot runs as before it`
     else if (!ok) why = `this Codex does not take a rule for folders it may not read (${String(got.stderr || got.error?.message || (got.status === 0 ? 'it did not run the read' : `it ended with ${got.status ?? got.signal}`)).trim().split('\n').pop().slice(0, 160)})`
   } catch (err) { why = String(err?.message || err).slice(0, 200) }
   const answer = { ok, why, at: now }
@@ -143,8 +203,8 @@ export function codexHolds(command, places, { env = process.env, file = '', targ
 }
 
 /** What Codex said the last time it was asked, without asking: null when nobody has asked in the last day. */
-export function codexHeld(command, places, { file = '', now = Date.now() } = {}) {
-  const key = `${command}\0${places.join('\0')}`
+export function codexHeld(command, places, { file = '', now = Date.now(), writable = [] } = {}) {
+  const key = probeKey(command, places, writable)
   const kept = codexAnswers.get(key) || (file ? readJson(file)[key] : null)
   return kept && now - Number(kept.at) < PROBE_KEEP_MS ? { ok: Boolean(kept.ok), why: String(kept.why || '') } : null
 }
@@ -238,15 +298,17 @@ export function namesGuarded(text, places, { home = os.homedir() } = {}) {
 /**
  * The rules for one run, made ready: the places, whether Codex's sandbox takes them (asked of Codex when the bot is
  * one that runs in Codex's own sandbox), and Gemini's policy file, written in the run's folder.
- * @returns {{ places: string[], codex: boolean, geminiPolicy: string }}
+ * `writable`: the folders a Codex bot's own settings let it write, which its profile must keep writable.
+ * @returns {{ places: string[], codex: boolean, writable: string[], geminiPolicy: string }}
  */
 export function rulesForRun({ agent, dataDir, runDir, env = process.env, home = env.HOME || os.homedir(), deps = {} }) {
   const places = guardedPlaces(dataDir)
-  const out = { places, codex: false, geminiPolicy: '' }
+  const out = { places, codex: false, writable: [], geminiPolicy: '' }
   if (!places.length) return out
   const config = agent?.adapterConfig || {}
   if (agent?.adapterType === 'codex_local' && config.dangerouslyBypassApprovalsAndSandbox !== true) {
-    out.codex = (deps.codexHolds || codexHolds)(config.command || 'codex', places, { env, file: codexProbeFile(dataDir) }).ok
+    out.writable = codexWritableRoots(config, { env, home })
+    out.codex = (deps.codexHolds || codexHolds)(config.command || 'codex', places, { env: { ...env, ...(ownEnv(config, 'CODEX_HOME') ? { CODEX_HOME: ownEnv(config, 'CODEX_HOME') } : {}) }, file: codexProbeFile(dataDir), writable: out.writable }).ok
   }
   if (agent?.adapterType === 'gemini_local' && runDir) {
     const text = geminiPolicy(places, { home })
@@ -278,7 +340,7 @@ export function toolRuleOf(agent, { codex = null } = {}) {
     case 'codex_local':
       if (config.dangerouslyBypassApprovalsAndSandbox === true) return { rule: 'none', words: 'No rule: this bot runs Codex with its sandbox off, and Codex has no other way to refuse a file.' }
       if (codexChoosesSandbox(extra)) return { rule: 'none', words: 'No rule: this bot\'s own arguments choose Codex\'s sandbox, so Botyard\'s rule for the folders is not added.' }
-      if (codex && !codex.ok) return { rule: 'none', words: `No rule: ${codex.why || 'the Codex installed here does not take one'}. Update Codex.` }
+      if (codex && !codex.ok) return { rule: 'none', words: `No rule: ${codex.why || 'the Codex installed here does not take one'}.${/refused a write/.test(codex.why || '') ? '' : ' Update Codex.'}` }
       if (!codex) return { rule: 'tool', words: 'Codex\'s own sandbox, told to refuse the folders. Whether the Codex installed here does is asked of it when this bot next runs.' }
       return { rule: 'system', words: 'Codex\'s own sandbox refuses the folders to every command it starts (asked of the Codex installed here).' }
     case 'gemini_local': {

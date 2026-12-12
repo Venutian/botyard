@@ -32,7 +32,7 @@ import { crewLinksSeen } from './crew-links.mjs'
 import { runSettings } from '../engine/boundary.mjs'
 import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { OWNER_KEY_FILE } from '../engine/caller.mjs'
-import { codexHeld, codexProbeFile, guardedPlaces, keysStanding, memoryOf } from '../engine/key-rules.mjs'
+import { codexHeld, codexProbeFile, codexWritableRoots, guardedPlaces, keysStanding, memoryOf } from '../engine/key-rules.mjs'
 import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
 import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
@@ -732,7 +732,7 @@ export async function botsIn(file) {
 const ANSWERS = { yes: 'Yes', tool: 'Only by the tool\'s own rules', no: 'No' }
 export const ownerKeyProbe = ({
   platform = process.platform, place = () => (fs.existsSync(path.join(keysDir(), OWNER_KEY_FILE)) ? 'file' : 'memory'), check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()),
-  bots = () => botsIn(storeFile(dataDir())), codexOf = (bot) => codexHeld(bot.adapterConfig?.command || 'codex', guardedPlaces(dataDir()), { file: codexProbeFile(dataDir()) }),
+  bots = () => botsIn(storeFile(dataDir())), codexOf = (bot) => codexHeld(bot.adapterConfig?.command || 'codex', guardedPlaces(dataDir()), { file: codexProbeFile(dataDir()), writable: codexWritableRoots(bot.adapterConfig || {}) }),
   hides = () => refusedHides(probeFile(dataDir())), memory = () => memoryOf(platform),
 } = {}) => ({
   id: 'owner-key', title: 'The owner key is hidden from bots', ms: 12_000,

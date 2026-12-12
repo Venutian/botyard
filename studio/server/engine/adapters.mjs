@@ -78,7 +78,7 @@ const choosesSandbox = codexChoosesSandbox
 function codex(agent, { model, session, guard = {} }) {
   const c = agent.adapterConfig || {}
   const extra = list(c.extraArgs)
-  const own = guard.codex && guard.places?.length ? codexProfileArgs(guard.places) : ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true']
+  const own = guard.codex && guard.places?.length ? codexProfileArgs(guard.places, guard.writable || []) : ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true']
   const args = (bypass) => [
     'exec', '--json',
     ...(!bypass && !choosesSandbox(extra) ? own : []),
