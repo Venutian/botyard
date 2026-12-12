@@ -317,7 +317,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
         s.failingSince = null
         raise(job, 'healed', `The helper ${job.name} works again after it was switched off, so it is back on.`)
       } else {
-        saved.jobs[job.name] = { ...off, since: ended, tries: (Number(off.tries) || 0) + 1, why: error }
+        saved.jobs[job.name] = { on: false, by: 'failures', since: ended, tries: (Number(off.tries) || 0) + 1, why: error }
       }
       return
     }
@@ -499,7 +499,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
       if (state !== 'on') continue
       const choice = saved.jobs[job.name]
       const retry = job.kind === 'timer' && choice?.on === false && choice.by === 'failures'
-      if (retry ? now() < retryAt(choice) : !isOn(job) || s.nextAt === null || now() < s.nextAt) continue
+      if (retry ? !choice.asap && now() < retryAt(choice) : !isOn(job) || s.nextAt === null || now() < s.nextAt) continue
       const why = run(job, s)
       // Not ready (a script that is not there): look again later without filling the log.
       if (why && !s.running) s.nextAt = now() + Math.max(tickMs, 60_000)
@@ -575,6 +575,21 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     tick,
     state: view,
     needs: () => needsOf(saved),
+    /**
+     * Try now every timer its failures switched off, and every keeper that waits after falling: for when what broke
+     * them all at once has just been put right (lib/crew-links.mjs). → the names. A good try turns a timer back on.
+     */
+    retryFailed() {
+      const names = []
+      for (const job of jobs) {
+        const choice = saved.jobs[job.name]
+        const s = live.get(job.name)
+        if (job.kind === 'timer' && choice?.on === false && choice.by === 'failures') { saved.jobs[job.name] = { ...choice, asap: true }; names.push(job.name) }
+        else if (job.kind === 'keeper' && isOn(job) && !s.running && s.failing > 0) { s.nextAt = now(); names.push(job.name) }
+      }
+      if (names.length) save()
+      return names
+    },
     logOf(name) {
       const job = jobs.find((entry) => entry.name === name)
       return job ? { name, log: tail(logFile(job), LOG_SHOWN) } : null
@@ -640,6 +655,8 @@ export function timetableState({ log = '' } = {}) {
   if (!current) return log ? null : NONE
   return log ? current.logOf(String(log)) : current.state()
 }
+/** Try the helpers that failures stopped now (see `retryFailed` above): → their names, [] with no timetable. */
+export const timetableRetryFailed = () => (current ? current.retryFailed() : [])
 /** `POST /api/studio/timetable`: `{ action: 'on' | 'off' | 'run', name? }` → `[status, body]`. */
 export function timetableAct(body) {
   if (!current) return [409, { error: NONE.why }]

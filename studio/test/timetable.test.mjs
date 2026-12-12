@@ -393,6 +393,45 @@ test('a timer switched off by its failures is tried again an hour later, then lo
   await table.stop()
 })
 
+test('helpers that failures stopped are tried at once when asked, without waiting the hour: a good try turns them back on', async () => {
+  const dir = temp()
+  let clock = Date.now()
+  const notices = []
+  const flag = path.join(dir, 'broken.flag')
+  fs.writeFileSync(flag, 'x')
+  const body = `import fs from 'node:fs'; if (fs.existsSync(${JSON.stringify(flag)})) { console.error('still broken'); process.exit(2) }`
+  const jobs = [
+    { name: 'lands', command: ['{node}', script(dir, 'lands.mjs', body)], every: '1h', offAfter: 2 },
+    { name: 'fine', command: ['{node}', script(dir, 'fine.mjs', '')], every: '1h' },
+  ]
+  const { table, job } = make(jobs, { dir, now: () => clock, onNotice: (n) => notices.push(n.kind) })
+  await runOnce(table, job, 'lands')
+  await runOnce(table, job, 'lands')
+  assert.equal(job('lands').offBy, 'failures')
+  // What broke it is still there: asked to try, it is tried now, fails, and waits its two hours as before.
+  assert.deepEqual(table.retryFailed(), ['lands'], 'only what failures stopped')
+  table.tick()
+  assert.equal(job('lands').running, true)
+  assert.ok(await until(() => !job('lands').running))
+  assert.equal(job('lands').offBy, 'failures')
+  table.tick()
+  assert.equal(job('lands').running, false, 'one try for one asking')
+  clock += RETRY_FIRST_MS + 1000
+  table.tick()
+  assert.equal(job('lands').running, false, 'the next try by itself waits two hours')
+  // Put right: asked again, it runs at once and is back on.
+  fs.rmSync(flag)
+  assert.deepEqual(table.retryFailed(), ['lands'])
+  table.tick()
+  assert.equal(job('lands').running, true)
+  assert.ok(await until(() => !job('lands').running))
+  assert.equal(job('lands').on, true)
+  assert.equal(job('lands').offBy, '')
+  assert.deepEqual(notices, ['first-failure', 'switched-off', 'healed'])
+  assert.deepEqual(table.retryFailed(), [], 'nothing is stopped now')
+  await table.stop()
+})
+
 test('a run that stops on a guard\'s 429 is told to wait, not a failure, so it is never switched off for it', async () => {
   const dir = temp()
   const notices = []

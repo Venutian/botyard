@@ -28,6 +28,7 @@ import { doorFile, readDoor, DOOR_PORT } from './pairing.mjs'
 import { NO_FREE_MODEL, storeFile } from '../engine/names.mjs'
 import { keptCounts } from '../engine/kept.mjs'
 import { askWords, load } from './load.mjs'
+import { crewLinksSeen } from './crew-links.mjs'
 import { runSettings } from '../engine/boundary.mjs'
 import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { OWNER_KEY_FILE } from '../engine/caller.mjs'
@@ -824,8 +825,35 @@ export const landingProbe = ({ seen = () => landingSeen(storeFile(dataDir())) } 
   },
 })
 
+/**
+ * The crew's script links point at the checkout Botyard runs from. A run that installs from its job's folder takes
+ * them; the service puts them back within seconds (lib/crew-links.mjs) and this row counts how often it had to.
+ */
+export const crewLinksProbe = ({ seen = () => crewLinksSeen() } = {}) => ({
+  id: 'crew-links', title: "The crew's scripts", ms: 5000,
+  run: async () => {
+    const title = "The crew's scripts"
+    const n = seen()
+    const count = n.heals.reduce((sum, h) => sum + (Number(h.count) || 0), 0)
+    const last = n.heals[n.heals.length - 1]
+    const healed = n.heals.length
+      ? ` In seven days they were put back ${n.heals.length} time${n.heals.length === 1 ? '' : 's'} (${count} link${count === 1 ? '' : 's'}), last from ${homeShort((last.from || [])[0] || 'a folder that is gone')}: a run installed the crew from its job's folder.`
+      : ''
+    if (n.wrong.length) {
+      return row('crew-links', title, 'needs_setup', `${n.wrong.length} of the crew's script links point at ${n.wrong[0].why === 'gone' ? 'nothing' : "a job's folder"} (${n.wrong.slice(0, 4).map((w) => w.name).join(', ')}) and could not be put back.${healed}`,
+        `Run ${homeShort(path.join(n.source, 'install.sh'))} and look at who owns the crew's folder.`)
+    }
+    if (n.other.length) {
+      return row('crew-links', title, 'needs_setup', `${n.other.length} of the crew's script links point at another copy of Botyard (${homeShort(path.dirname(n.other[0].to))}), not at the one this service runs from (${homeShort(n.source)}): bots and helpers run that copy's scripts.${healed}`,
+        `If that is not meant, run ${homeShort(path.join(n.source, 'install.sh'))}.`)
+    }
+    if (!n.looked) return row('crew-links', title, 'ready', "The crew's folder holds no links to this checkout's scripts (a copy, or not installed yet), so there is nothing to watch.")
+    return row('crew-links', title, 'ready', `All ${n.looked} links in the crew's folder point at the scripts of the checkout this service runs from.${healed}`)
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

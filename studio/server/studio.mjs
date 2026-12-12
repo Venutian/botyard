@@ -42,7 +42,8 @@ import { tailnetAddress, tailnetName } from './lib/tailnet.mjs'
 import { setupAct, setupState } from './lib/setup.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { heldFile } from './engine/hold-runs.mjs'
-import { startTimetable, stopTimetable, timetableAct, timetableState } from './lib/timetable.mjs'
+import { startTimetable, stopTimetable, timetableAct, timetableRetryFailed, timetableState } from './lib/timetable.mjs'
+import { keepCrewLinks } from './lib/crew-links.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 /** Where `npm run build` leaves the page, and the answerer that hands it out. */
@@ -54,6 +55,8 @@ const MAP_PATHS = new Set(['health', 'state'])
 const HEALTH_PATHS = new Set(['/api/health/checks', '/api/health/check'])
 /** A bot's call to a connector: /api/mcp/<connector>/<the bot's pass>. The gateway in api.mjs answers it. */
 export const GATEWAY_PATH = /^\/api\/mcp\/[a-z0-9-]+\/[\w-]+$/
+/** How often the crew's script links are looked at (lib/crew-links.mjs): a few dozen readlink calls each time. */
+const CREW_LINKS_MS = 10_000
 const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test'])
 const MAX_BODY = 64 * 1024
 
@@ -343,6 +346,17 @@ export async function createStudio({ env = process.env, demo = false, engine = t
       // A helper's notice is listed under "Needs you" (lib/engine.mjs reads it from the timetable's state):
       // the kept list is dropped so the map shows it on its next look, not after the next job moves.
       const onNotice = () => import('./lib/flow.mjs').then((flow) => flow.dropFlow()).catch(() => {})
+      // The crew's script links are looked at before the first helper runs and every few seconds after: a link a job's
+      // folder took is put back, and the helpers that fell over it are tried again at once (lib/crew-links.mjs).
+      const links = () => {
+        try { if (keepCrewLinks({ log }).healed.length) { const again = timetableRetryFailed(); if (again.length) log(`[crew-links] tried again: ${again.join(', ')}`) } } catch (err) { log(`[crew-links] ${err.message}`) }
+      }
+      if (!demo) {
+        links()
+        const every = setInterval(links, CREW_LINKS_MS)
+        every.unref?.()
+        closers.push(async () => clearInterval(every))
+      }
       startTimetable({ ...(demo ? { locked: 'This is the sample yard: its helpers are listed with made-up times, and none of them runs here.' } : {}), env: engineUrl ? { BOTYARD_API_URL: engineUrl } : {}, log, onNotice })
       closers.push(stopTimetable)
     })

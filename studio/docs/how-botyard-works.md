@@ -180,6 +180,9 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   document, a card, another job, a job started to outlive it. After `breaker.runs` (4) runs in a row that
   ended well and left none of these, with no news since, the job is blocked and says why; and a script's
   second note on a job its bot put aside starts no run at all. See [breaker.md](../../docs/breaker.md).
+- **The crew's scripts.** The links in the crew's folder are looked at every ten seconds: one that a run
+  pointed at its job's folder, or that points at nothing, is put back on the checkout the service runs from,
+  and the helpers that fell over it are tried again at once. See [crew-scripts.md](../../docs/crew-scripts.md).
 
 Settings are in `config/runs.json` in Botyard's home, all optional:
 
