@@ -39,6 +39,7 @@ import { readAnswer } from '../engine/direct.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
+import { standingNeeds } from './standing-still.mjs'
 import { KEPT_CODES } from '../engine/names.mjs'
 import { waitShown } from '../engine/overlap.mjs'
 import { keptJobs } from './jobs-kept.mjs'
@@ -432,7 +433,7 @@ export async function studioSummary(options) {
     bots: agents.map((a) => botView(a, liveAgents, looks)),
     projects: projects.map((p) => ({ id: p.id, name: p.name })),
     // A helper that failed or was switched off after its failures is said here too (lib/timetable.mjs).
-    needsYou: [...inChats, ...asked, ...helperNeeds()],
+    needsYou: [...inChats, ...asked, ...helperNeeds(), ...standingNeeds()],
     // Running means a run is going on the job (or it started in the last quarter hour): the engine keeps some
     // jobs in progress after their run ends, and those are counted apart as stalled.
     running: byNewest.filter((i) => RUNNING.has(i.status) && going(i)).map(view),
