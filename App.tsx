@@ -52,6 +52,7 @@ import { ProjectScreen, ProjectsScreen } from './src/screens/Projects';
 import { RunScreen, RunsScreen } from './src/screens/Runs';
 import { StudioScreen } from './src/screens/Studio';
 import { StyleScreen } from './src/screens/Style';
+import { BrainScreen, CrewMapScreen, SettingsScreen, YardScreen } from './src/screens/Places';
 import { BotBadge } from './src/mascot/BotBadge';
 import { portraitOf } from './src/mascot/look';
 import { LookProvider, Prefs, useLook } from './src/theme/prefs';
@@ -124,7 +125,7 @@ function TabBar({ tab, onChange }: { tab: Tab; onChange: (next: Tab) => void }) 
   );
 }
 
-function Pushed({ route, connection, crew, nav }: { route: Route; connection: Connection; crew: Crew; nav: Nav }) {
+function Pushed({ route, connection, crew, nav, onStyle, onForget }: { route: Route; connection: Connection; crew: Crew; nav: Nav; onStyle: () => void; onForget: () => void }) {
   const { t } = useLook();
   const slide = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -152,6 +153,10 @@ function Pushed({ route, connection, crew, nav }: { route: Route; connection: Co
       {route.name === 'models' ? <ModelsScreen connection={connection} nav={nav} /> : null}
       {route.name === 'improvements' ? <ImprovementsScreen connection={connection} nav={nav} /> : null}
       {route.name === 'engram' ? <EngramScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'home:yard' ? <YardScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'home:map' ? <CrewMapScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'home:brain' ? <BrainScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'settings' ? <SettingsScreen nav={nav} onStyle={onStyle} onForget={onForget} /> : null}
       {route.name === 'engramNote' ? <EngramNoteScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
       {route.name === 'status' ? <StatusScreen connection={connection} nav={nav} /> : null}
       {route.name === 'own' ? <OwnPageScreen key={route.page} page={route.page} title={route.title} connection={connection} nav={nav} /> : null}
@@ -258,7 +263,9 @@ function Studio({ connection, onForget }: { connection: Connection; onForget: ()
       <TabBar tab={tab} onChange={setTab} />
     </>
   );
-  const pushed = stack.map((route, index) => <Pushed key={`${route.name}-${index}`} route={route} connection={connection} crew={crew} nav={nav} />);
+  // Settings sends the owner to the Style tab, which sits under the pushed screens.
+  const showStyle = useCallback(() => { setStack([]); setTab('style'); }, []);
+  const pushed = stack.map((route, index) => <Pushed key={`${route.name}-${index}`} route={route} connection={connection} crew={crew} nav={nav} onStyle={showStyle} onForget={onForget} />);
 
   if (wide) {
     return (

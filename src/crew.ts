@@ -46,6 +46,11 @@ export type Route =
   | { name: 'improvements' }
   /** Engram: the owner's notes, read-only. */
   | { name: 'engram' }
+  /** The dock's own places on the PC, by the dock's ids (src/places.ts): the yard, the crew map, Engram, Settings. */
+  | { name: 'home:yard' }
+  | { name: 'home:map' }
+  | { name: 'home:brain' }
+  | { name: 'settings' }
   | { name: 'engramNote'; id: string }
   /** Status: Botyard now, every project's progress, the crew, does everything work (screens/OwnPage.tsx draws it). */
   | { name: 'status' }
