@@ -186,6 +186,10 @@ const MAIN: Section[] = [
   { title: 'Runs', short: 'Every run, and why one failed', detail: 'Every run and why one failed; who did what', icon: 'activity', route: { name: 'runs' } },
 ];
 const MORE: Section[] = [
+  { title: 'Yard', short: '', detail: 'Every project, and the crew where its work is', icon: 'home', route: { name: 'home:yard' } },
+  { title: 'Crew map', short: '', detail: 'Who does what and who tells whom', icon: 'people', route: { name: 'home:map' } },
+  { title: 'Engram', short: '', detail: 'Your notes, decisions and preferences', icon: 'sparkle', route: { name: 'home:brain' } },
+  { title: 'Settings', short: '', detail: 'Where the studio and this phone are set up: sign-ins, models, devices, pushes', icon: 'sliders', route: { name: 'settings' } },
   { title: 'Status', short: '', detail: 'What the crew is doing, where every project stands, and whether everything works', icon: 'check', route: { name: 'status' } },
   { title: 'Models', short: '', detail: 'Who runs on what, free models, and the week by bot', icon: 'chip', route: { name: 'models' } },
   { title: 'Tracks', short: '', detail: 'How each request moves step by step, what waits for you, and what it cost', icon: 'route', route: { name: 'tracks' } },
