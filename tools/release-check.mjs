@@ -255,8 +255,8 @@ export function checkVersions(root) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   // A commit being made (tools/hooks/commit-msg): its message and who it is made as, so a word the push would refuse
-  // is refused here, before it sits under every commit after it (18 and 20 Nov 2026: one such commit held back
-  // every push of main for days).
+  // is refused here, before it sits under every commit after it (one such commit holds back
+  // every push of main).
   if (args[0] === '--message') {
     const ident = (name) => { try { return execFileSync('git', ['var', name], { encoding: 'utf8' }).trim() } catch { return '' } }
     const split = (line) => { const m = line.match(/^(.*?) <([^>]*)>/); return m ? [m[1], m[2]] : ['', ''] }

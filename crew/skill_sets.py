@@ -160,7 +160,7 @@ def brain_denials(env=None):
         return {'edit': {'*': 'allow', f'{root}/*': 'deny', f'*{name}/*': 'deny'}}
     deny = {'*': 'allow', **{p: 'deny' for p in paths}}
     # Named by the vault's own path only: a bare `*money/*` refused every command on a folder that merely has the
-    # same name (pages/money, a lifecycle/ folder), 19 Nov 2026.
+    # same name (pages/money, a lifecycle/ folder).
     shell = {'*': 'allow', **{f'*{os.path.join(root, t)}*': 'deny' for t in tops}, **{f'*{name}/{t}*': 'deny' for t in tops},
              **{f'*{os.path.basename(f)}*': 'deny' for f in files}}
     # A search names a pattern, not a folder, so the whole vault is kept outside the run (OpenCode's
@@ -173,8 +173,7 @@ def brain_denials(env=None):
 
 def read_only(perm, reads, own=None):
     """The OpenCode permissions with the bot's `reads` folders opened for reading: outside its own folder OpenCode asks,
-    and an unattended run refuses, so a bot that judges a product could not open the product (18 Nov: the scout's
-    judge job read nothing and ended, every 30 minutes). Its edit tool stays refused there, and the owner's notes stay
+    and an unattended run refuses, so a bot that judges a product could not open the product (its judge job read nothing and ended, every time). Its edit tool stays refused there, and the owner's notes stay
     closed whatever `reads` says."""
     folders = [os.path.realpath(os.path.expanduser(f)).rstrip('/') for f in (reads or []) if isinstance(f, str) and f.strip()]
     if not folders:
@@ -234,7 +233,7 @@ def merged(*perms):
 
 def scratch_open(perm):
     """The run's own scratch folder (the engine's botyard-run-* folder under the temporary folder, where TMPDIR points and OpenCode keeps its
-    settings) opened outside the run's folder: a refusal there stopped runs (18 Nov: 68 free-model runs were refused in it or in /tmp)."""
+    settings) opened outside the run's folder: a refusal there stopped runs (free-model runs were refused in it or in /tmp)."""
     import tempfile
     mine = perm.get('external_directory') if isinstance(perm.get('external_directory'), dict) else {'*': 'deny'}
     scratch = {p: 'allow' for t in sorted({'/tmp', tempfile.gettempdir()}) for p in (f'{t}/botyard-run-*', f'{t}/botyard-run-*/*')}
@@ -278,8 +277,8 @@ def folder_aliases(folder=None):
 def with_aliases(perm, aliases):
     """The permissions with every path rule that covers a linked folder's target said again for the link, right after it, so the
     order (the last match wins) holds for both: an allowed folder is allowed through its link, and a refused file inside it stays refused.
-    21 Nov 2026: one bot's brief named its skills through such a link, which only the target was allowed under, and every run for a
-    day was refused them and ended without a word."""
+    A bot's brief that names its skills through such a link, when only the target is allowed, has every run refused them and ended
+    without a word."""
     if not aliases:
         return perm
     out = {}

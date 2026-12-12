@@ -11,7 +11,7 @@ import { BrainField, DAY_INKS, INKS } from './brain-field.js'
  * The owner can edit a note or start a new one (in inbox/) from here; bots never can, and nothing is deleted.
  * An edit that is not saved is never dropped without asking. While the brain is open and nothing is being read
  * it turns and its signals run; after five minutes with no hand on it, it goes to sleep and the page returns
- * to the yard (the owner's rule, 18 Nov 2026).
+ * to the yard (the owner's rule).
  */
 const IDLE_MS = 5 * 60 * 1000
 

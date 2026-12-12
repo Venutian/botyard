@@ -12,6 +12,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ALL_JOBS, EngineError, call, companyId, crewOf, orElse, plainTitle, refOf, withRefs } from './engine.mjs'
+import { keptJobs } from './jobs-kept.mjs'
+import { laneOf, laneView } from './lane.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
 import { crewLooks } from './looks.mjs'
 import { copyGroups, runningCopy } from './copies.mjs'
@@ -19,6 +21,7 @@ import { runFeed, scrub, toolLine } from './run-feed.mjs'
 import { botEvals, evalBoard, resultsIn } from '../engine/eval-board.mjs'
 import { askReplays } from '../engine/evals.mjs'
 import { KEPT_CODES } from '../engine/names.mjs'
+import { LIST_NOTE, addList, listView } from '../engine/prices.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -205,13 +208,22 @@ const tokensOf = (row) => num(row.inputTokens) + num(row.outputTokens)
 /** The company's jobs and projects, as names: every view that names a job needs them. */
 export async function jobNames(id, options) {
   return cached(`jobs:${id}`, READ_TTL_MS, options, async () => {
+    // The yard's jobs, kept (lib/jobs-kept.mjs); from an engine that cannot say what changed, every job is asked for.
+    const kept = await orElse(keptJobs(options, id), null)
     const [issues, projects] = await Promise.all([
-      orElse(call(`/companies/${id}/issues?${ALL_JOBS}`, options), []),
+      kept ? null : orElse(call(`/companies/${id}/issues?${ALL_JOBS}`, options), []),
       orElse(call(`/companies/${id}/projects`, options), []),
     ])
     const projectNames = new Map(projects.map((p) => [p.id, p.name]))
-    const jobs = new Map(issues.map((i) => [i.id, { id: i.id, ref: refOf(i, projectNames), title: cut(plainTitle(withRefs(i.title || '')), 90), status: i.status, project: projectNames.get(i.projectId) || '' }]))
-    return { jobs, projects: projectNames }
+    const named = (i) => ({ id: i.id, ref: refOf(i, projectNames), title: cut(plainTitle(withRefs(i.title || '')), 90), status: i.status, project: projectNames.get(i.projectId) || '' })
+    if (!kept) return { jobs: new Map(issues.map((i) => [i.id, named(i)])), projects: projectNames }
+    // A page names a handful of jobs: each is named when it is asked for, not all eight thousand for every page.
+    const made = new Map()
+    const get = (jobId) => {
+      if (!made.has(jobId)) { const job = kept.byId.get(jobId); made.set(jobId, job ? named(job) : undefined) }
+      return made.get(jobId)
+    }
+    return { jobs: { get, has: (jobId) => kept.byId.has(jobId) }, projects: projectNames }
   })
 }
 
@@ -242,6 +254,8 @@ export function runRow(run, names, jobs) {
     tokens: tokensOf(run),
     cached: num(run.cachedInputTokens),
     usd: num(run.costUsd),
+    // What the run would cost at list price: `{ cents, text }`, text as "$0.66 at list price" or "not priced: some-model"; null when it used nothing.
+    list: run.list ? listView(run.list) : null,
     why: failed ? plainError(run.error || run.errorCode || '') || 'It stopped without saying why' : '',
   }
 }
@@ -249,9 +263,9 @@ export function runRow(run, names, jobs) {
 // ── the Bots section ───────────────────────────────────────────────────────────────
 
 /** The crew at a glance: each bot's engine and why, its state, its spend today and this week, its waste. */
-// A bot's skills take the engine seconds to list (2.4 s each on 12 November 2026, more as skills were added),
+// A bot's skills take the engine seconds to list (a couple of seconds each, more as skills are added),
 // and change only when setup-bots.py runs: they are kept ten minutes. Reading the whole crew's at once
-// stalled the engine for every other request (13 s pages), so each bot's are read when its page asks.
+// stalls the engine for every other request, so each bot's are read when its page asks.
 const SKILLS_TTL_MS = 10 * 60_000
 const skillsSoon = (botId, options) => cached(`skills:${botId}`, SKILLS_TTL_MS, options, () => orElse(call(`/agents/${botId}/skills`, options), null))
 
@@ -356,7 +370,7 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
   if (!ID.test(botId)) throw new EngineError(400, 'That is not a bot id')
   const id = await companyId(options)
   const { today, week } = windows(now)
-  const [agent, agents, live, runs, sessions, skills, revisions, instructions, names, dayCost, weekCost] = await Promise.all([
+  const [agent, agents, live, runs, sessions, skills, revisions, instructions, names, dayCost, weekCost, lane] = await Promise.all([
     call(`/agents/${botId}`, options),
     crewOf(id, options),
     orElse(call(`/companies/${id}/live-runs`, options), []),
@@ -369,13 +383,14 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
     jobNames(id, options),
     costRange(id, today, options),
     costRange(id, week, options),
+    laneView(options),
   ])
   const files = crewFiles(folder, now)
   const nameOf = new Map(agents.map((a) => [a.id, a.name]))
   const job = live.find((r) => r.agentId === botId)
   const current = job ? names.jobs.get(job.issueId) : null
   const cost = (rows) => rows.find((r) => r.agentId === botId) || {}
-  const spend = (row) => ({ tokens: tokensOf(row), cached: num(row.cachedInputTokens), cents: num(row.costCents), runs: num(row.eventCount) })
+  const spend = (row) => ({ tokens: tokensOf(row), cached: num(row.cachedInputTokens), cents: num(row.costCents), runs: num(row.eventCount), list: listView(row.list) })
   return {
     id: agent.id,
     name: agent.name,
@@ -390,6 +405,8 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
     today: spend(cost(dayCost)),
     week: spend(cost(weekCost)),
     waste: files.waste.bots[agent.name] || null,
+    // What it was refused this week because it is outside its lane (lib/lane.mjs): null when nothing.
+    lane: laneOf(lane, agent.id),
     runs: runs.slice(0, SHOWN_BOT_RUNS).map((r) => runRow(r, nameOf, names.jobs)),
     sessions: sessions.length,
     skills: skillsOf(skills),
@@ -572,7 +589,8 @@ export async function activityPage({ page = 0, bot = '', ...options } = {}) {
 
 const PROVIDER_NAMES = { anthropic: 'Claude', openai: 'Codex', opencode: 'OpenCode free', openrouter: 'OpenRouter free', nvidia: 'NVIDIA', acpx: 'Antigravity', google: 'Antigravity', gemini: 'Antigravity', cloudflare: 'Cloudflare' }
 const providerName = (p) => PROVIDER_NAMES[p] || (p ? p[0].toUpperCase() + p.slice(1) : 'Unknown')
-const spendRow = (r) => ({ tokens: tokensOf(r), cached: num(r.cachedInputTokens), cents: num(r.costCents), runs: num(r.eventCount) })
+// `cents` is money billed (none on a subscription); `list` is what the tokens would cost at list price (engine/prices.mjs).
+const spendRow = (r) => ({ tokens: tokensOf(r), cached: num(r.cachedInputTokens), cents: num(r.costCents), runs: num(r.eventCount), list: listView(r.list) })
 
 /** The engine's tokens by provider and window as one row a provider: `{ name, '5h', '24h', '7d' }`, busiest first. */
 function windowRows(windowsSpend) {
@@ -597,12 +615,13 @@ function byName(rows, nameOf) {
   const out = new Map()
   for (const r of rows) {
     const name = nameOf(r)
-    const row = out.get(name) || { name, tokens: 0, cached: 0, cents: 0, runs: 0 }
+    const row = out.get(name) || { name, tokens: 0, cached: 0, cents: 0, runs: 0, list: null }
     const add = spendRow(r)
     for (const k of ['tokens', 'cached', 'cents', 'runs']) row[k] += add[k]
+    row.list = addList(row.list, r.list)
     out.set(name, row)
   }
-  return [...out.values()].filter((r) => r.tokens || r.cents).sort((a, b) => b.tokens - a.tokens)
+  return [...out.values()].filter((r) => r.tokens || r.cents).map((r) => ({ ...r, list: listView(r.list) })).sort((a, b) => b.tokens - a.tokens)
 }
 
 /** What the crew used since midnight here, all bots together: `{ cents, tokens }`. The home-screen widget shows it. */
@@ -660,6 +679,9 @@ export async function moneyView({ folder = crewFolder(), now = Date.now(), ...op
       at: num(pace.at) * 1000 || null,
     } : null,
     priced: [...weekBots].some((r) => num(r.costCents) > 0),
+    // The week at list price, all bots together, and what that figure is.
+    list: listView(weekBots.reduce((sum, r) => addList(sum, r.list), null)),
+    listNote: LIST_NOTE,
     at: now,
   }
 }

@@ -33,6 +33,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { builtPage } from './lib/built-page.mjs'
 import { botBehind, ownerKeyHeaders } from './engine/caller.mjs'
 import { fromThisComputer } from './lib/local-call.mjs'
+import { createGate, ensurePhrase, loopbackOnly, madePhrase, setPhrase, signInFile, signInState } from './lib/map-signin.mjs'
 import { devicesFile, readDevices } from './lib/devices.mjs'
 import { configDir, dataDir, keysDir, studioRoot } from './lib/home.mjs'
 import { DOOR_PORT, doorFile, localAddresses, pairPhone, readDoor } from './lib/pairing.mjs'
@@ -41,7 +42,8 @@ import { tailnetAddress, tailnetName } from './lib/tailnet.mjs'
 import { setupAct, setupState } from './lib/setup.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { heldFile } from './engine/hold-runs.mjs'
-import { startTimetable, stopTimetable, timetableAct, timetableState } from './lib/timetable.mjs'
+import { startTimetable, stopTimetable, timetableAct, timetableRetryFailed, timetableState } from './lib/timetable.mjs'
+import { keepCrewLinks } from './lib/crew-links.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 /** Where `npm run build` leaves the page, and the answerer that hands it out. */
@@ -53,6 +55,8 @@ const MAP_PATHS = new Set(['health', 'state'])
 const HEALTH_PATHS = new Set(['/api/health/checks', '/api/health/check'])
 /** A bot's call to a connector: /api/mcp/<connector>/<the bot's pass>. The gateway in api.mjs answers it. */
 export const GATEWAY_PATH = /^\/api\/mcp\/[a-z0-9-]+\/[\w-]+$/
+/** How often the crew's script links are looked at (lib/crew-links.mjs): a few dozen readlink calls each time. */
+const CREW_LINKS_MS = 10_000
 const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test'])
 const MAX_BODY = 64 * 1024
 
@@ -113,8 +117,12 @@ async function pairing(req, res, door) {
  * Whether a call made by a bot's run is refused here. Always, except on a test server that a test
  * starts in a temp yard with BOTYARD_REFUSE_BOTS=off: the crew's own bots run the tests, so a test's
  * own calls come from a bot's run. Turning it off changes only that server, never the live one.
+ * The demo is the same: a made-up yard in a throwaway home, which a bot that works on Botyard's page
+ * starts and clicks through.
  */
-const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off'
+const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off' && process.env.BOTYARD_DEMO !== '1'
+/** A call that only reads. */
+const reads = (req) => ['GET', 'HEAD', 'OPTIONS'].includes(String(req.method).toUpperCase())
 
 /**
  * Setup, the timetable, pairing and the PC load, for the person at this computer, and never for a bot:
@@ -164,10 +172,19 @@ async function mine(req, res, url, door) {
   }
 }
 
-/** Hand a call on to the engine's own listener, bytes in and bytes out, so nothing is read twice. */
+/**
+ * Hand a call on to the engine's own listener, bytes in and bytes out, so nothing is read twice. The owner's page
+ * sends no key of its own, so the owner key is added here: this port vouches for whoever calls it. It does not vouch
+ * for a bot's run. A read by one is answered as before (a bot's own pass reads the same); anything else goes on with
+ * only what the run itself sent, its pass or nothing, so the engine answers it as that bot or refuses it. Before
+ * 11 Dec 2026 a run that called this port with no key was the owner.
+ */
 function toEngine(req, res, engineUrl, keys = keysDir()) {
   const target = new URL(engineUrl)
-  const onward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: { ...req.headers, host: target.host, ...ownerKeyHeaders(keys) } }, (answer) => {
+  const vouch = reads(req) || !(refuseBots() && botBehind(req))
+  const headers = { ...req.headers, host: target.host }
+  if (vouch) Object.assign(headers, ownerKeyHeaders(keys))
+  const onward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers }, (answer) => {
     res.writeHead(answer.statusCode || 502, answer.headers)
     answer.pipe(res)
   })
@@ -272,6 +289,10 @@ export async function createStudio({ env = process.env, demo = false, engine = t
       engineUrl = running.apiUrl
       // One name says where the engine is: the map's client, the timetable's helpers and every run read it.
       env.BOTYARD_API_URL = engineUrl
+      // The map and the phone's door are in this process too: they ask the engine without its port (engine/direct.mjs).
+      const [{ useEngine }, { directAsk }] = await Promise.all([import('./lib/engine.mjs'), import('./engine/direct.mjs')])
+      useEngine({ url: engineUrl, ask: directAsk(running, { keysDir: keysDir(env), log }) })
+      closers.push(async () => useEngine(null))
     }
   }
 
@@ -325,18 +346,64 @@ export async function createStudio({ env = process.env, demo = false, engine = t
       // A helper's notice is listed under "Needs you" (lib/engine.mjs reads it from the timetable's state):
       // the kept list is dropped so the map shows it on its next look, not after the next job moves.
       const onNotice = () => import('./lib/flow.mjs').then((flow) => flow.dropFlow()).catch(() => {})
+      // The crew's script links are looked at before the first helper runs and every few seconds after: a link a job's
+      // folder took is put back, and the helpers that fell over it are tried again at once (lib/crew-links.mjs).
+      const links = () => {
+        try { if (keepCrewLinks({ log }).healed.length) { const again = timetableRetryFailed(); if (again.length) log(`[crew-links] tried again: ${again.join(', ')}`) } } catch (err) { log(`[crew-links] ${err.message}`) }
+      }
+      if (!demo) {
+        links()
+        const every = setInterval(links, CREW_LINKS_MS)
+        every.unref?.()
+        closers.push(async () => clearInterval(every))
+      }
       startTimetable({ ...(demo ? { locked: 'This is the sample yard: its helpers are listed with made-up times, and none of them runs here.' } : {}), env: engineUrl ? { BOTYARD_API_URL: engineUrl } : {}, log, onNotice })
       closers.push(stopTimetable)
     })
   }
 
-  /** Everything under /api; anything else is `next()`'s. */
+  // Off this computer the map needs a sign-in (lib/map-signin.mjs); on it, nothing changes.
+  const gate = createGate({ file: signInFile(env), log })
+
+  /**
+   * The sign-in, for Settings. GET, for whoever has the map open: whether the map listens past this computer, whether a
+   * pass phrase is set, how many devices are signed in, and whether this device is one of them. POST `{ action: 'new' }`,
+   * for the person at this computer and never a bot: a new pass phrase, given back this once; every device is signed out.
+   */
+  async function mapPass(req, res) {
+    const file = signInFile(env)
+    const here = fromThisComputer(req)
+    if (req.method === 'GET') {
+      if (!here && !req.signedInToMap) return send(res, 403, { error: 'Botyard only answers its own page' })
+      return send(res, 200, { open: !loopbackOnly(env.BOTYARD_HOST), ...signInState(file), signedIn: Boolean(req.signedInToMap), here })
+    }
+    if (req.method !== 'POST') return send(res, 405, { error: 'Use GET or POST' })
+    if (!here) return send(res, 403, { error: 'The pass phrase is set on the computer Botyard runs on' })
+    if (req.headers.authorization || req.headers['x-botyard-script'] || refuseBots() && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+    try {
+      const body = await readBody(req)
+      if (body.action !== 'new') return send(res, 400, { error: 'Unknown action' })
+      const phrase = madePhrase()
+      await setPhrase(phrase, { file })
+      return send(res, 200, { phrase, ...signInState(file) })
+    } catch (err) { return send(res, err.status || 400, { error: String(err?.message || err).slice(0, 200) }) }
+  }
+
+  /** Everything under /api; anything else is `next()`'s. A request from another device passes the sign-in first, the page's files too. */
   const middleware = (req, res, next) => {
+    if (gate(req, res)) return undefined
     const url = new URL(req.url, 'http://x')
     if (url.pathname.slice(0, 5) !== '/api/') return next ? next() : send(res, 404, { error: 'Nothing is here' })
+    if (url.pathname === '/api/studio/map-pass') return mapPass(req, res)
     const owner = whose(url.pathname)
     if (owner === 'mine') return mine(req, res, url, door)
-    if (owner === 'map') return apiMiddleware(req, res, next)
+    if (owner === 'map') {
+      // The map's own API acts with the owner's powers for whoever calls it: the page has no sign-in. A change asked
+      // for by a program that runs for a bot is refused (it could answer its own card, or change its own limits).
+      // The one thing a bot does call here is a connector, with its own pass in the path. Reads stay open.
+      if (!reads(req) && !GATEWAY_PATH.test(url.pathname) && refuseBots() && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+      return apiMiddleware(req, res, next)
+    }
     // The engine speaks to this computer only. Anyone else is told nothing is here.
     if (!engineUrl || !fromThisComputer(req)) return send(res, 404, { error: 'Not found' })
     return toEngine(req, res, engineUrl, keysDir(env))
@@ -357,6 +424,13 @@ export async function startStudio({ env = process.env, log = console.log, ...opt
   try { await listen(server, port, host) } catch (err) { await studio.close(); throw err.code === 'EADDRINUSE' ? inUse('Botyard', port, 'PORT') : err }
   const url = `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${server.address().port}`
   log(`Botyard → ${url}${demo ? ' (the demo: a made-up yard, gone when you stop it)' : ''}`)
+  // Listening past this computer: anyone on that network can reach the port, so they sign in.
+  if (!loopbackOnly(host)) {
+    const made = await ensurePhrase({ file: signInFile(env) })
+    log(`The map also answers other devices on the network (BOTYARD_HOST=${host}). They sign in with a pass phrase; this computer needs none.`)
+    if (made) log(`The pass phrase, shown this once:  ${made}\nIt is kept only as a hash. To set your own, run \`npm run map-pass\` in the studio folder.`)
+    else log('The pass phrase is the one already set. `npm run map-pass` in the studio folder sets a new one.')
+  }
   return {
     ...studio, server, url,
     close: async () => {
@@ -403,7 +477,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   } catch (err) {
     console.error(err.message)
     // The log is a stream that would not be written before the exit: the reason goes in at once, so the
-    // desktop app can show it (23 Nov 2026: a Windows start failed with an empty log and no reason).
+    // desktop app can show it (a Windows start once failed with an empty log and no reason).
     if (process.env.BOTYARD_LOG_DIR) {
       try { fs.appendFileSync(path.join(process.env.BOTYARD_LOG_DIR, 'server-error.log'), `${err.stack || err.message}\n`) } catch { /* nowhere to write */ }
     }

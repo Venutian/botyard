@@ -98,6 +98,10 @@ Some parts are kept beside the page they were first built for. Use them from the
 | Status list | `ul.parts` > `.part` | `shape.css` | Parts of a system, each with one line and a state chip |
 | Form section, save bar | `.form-sec`, `.save-bar` | `shape.css` | A long form in sections, with its Save always in reach |
 | Pick row | `.pick-list` > `.pick-row` | `shape.css` | A grid of things to start from |
+| Priority mark | `i.prio` + `critical`, `high`, `low` (from `prioMark()`) | `start-line.css` | A job's priority in a row, before its title. Never for medium, never on finished work |
+| Priority control | `.sl-prio` (from `prioritySeg()`) | `start-line.css` | The four priorities as one `.seg`; a click sets it. One on a page |
+| Text to copy | `[data-copy-box]` > `pre > code[data-copy-text]` + `button[data-copy]` | `mcp-section.css`, `start-line-acts.js` | A command or a settings snippet the owner pastes elsewhere |
+| Folded rest | `details.chat-rest` (from `chatList()`) | `pages/chat.css` | The rows of a list that have nothing in them yet, under one line that counts them |
 | Flow | `.flow` | `tracks.css` | Steps in order, as boxes with arrows that wrap |
 | Timeline | `.timeline` > `.tl-step` | `tracks.css` | What happened, step by step, with who, when and how long |
 | Legend | `.legend` > `.swatch` | `tracks.css` | What the colours of a bar or a picture mean |
@@ -122,6 +126,16 @@ Some parts are kept beside the page they were first built for. Use them from the
    A button says what happens when it is pressed.
 9. **Motion answers the hand.** A sheet slides in once; a page swap fades. Nothing moves by itself outside the yard,
    and everything respects `prefers-reduced-motion`.
+10. **One fact, one answer.** A count or a state shown on two pages comes from one place on the server, never worked
+   out again on a page: who is working (`server/lib/manager.mjs`), the cards that wait for the owner (`waitingCount`
+   in `server/lib/cards.mjs`), a waiting job's place (the engine's start line), work that is blocked (the Work list's
+   Blocked tab, `workCounts`: the Status tile, a project's line and the "N pieces of work are blocked" sentence all
+   say that number). A bot with no run going is never said to be working: its job reads "Holds", and its light is
+   amber (its lamp in the yard, a ring on the crew bar), never green. What a bot is on is worded in one file, `src/ui/bot-words.js` (`botDoing`: four lengths from the same
+   facts), for the crew bar, the yard's name tags, the manager's home, a project's Here now and the chat's head.
+11. **A cut is at a word and is marked.** Words the owner reads are shown whole where there is room. A text that
+   must be cut ends at the end of a word with "…", never mid-word and unmarked; a list of paths is a list under the
+   sentence, not part of it; a path under the home folder is written with `~` (`homeShort` in `server/lib/home.mjs`).
 
 ## The yard
 

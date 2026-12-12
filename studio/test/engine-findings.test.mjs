@@ -26,9 +26,9 @@ test('only the proven items block when some carry proof; a pass stays a pass; no
   assert.equal(proven('Note that `npm test` -> 2 failed'), true)
 })
 
-test('the 59 real FAIL verdicts (crew/tests/fixtures/real-fails.json) all still block, here as in findings.py; opinions do not', async () => {
+test('the 59 made-up FAIL verdicts (crew/tests/fixtures/fail-verdicts.json) all still block, here as in findings.py; opinions do not', async () => {
   const fs = await import('node:fs')
-  const docs = JSON.parse(fs.readFileSync(new URL('../../crew/tests/fixtures/real-fails.json', import.meta.url), 'utf8'))
+  const docs = JSON.parse(fs.readFileSync(new URL('../../crew/tests/fixtures/fail-verdicts.json', import.meta.url), 'utf8'))
   assert.equal(docs.length, 59)
   for (const d of docs) {
     const text = /^\W*VERDICT:/im.test(d.body) ? d.body : `${d.body}\nVERDICT: FAIL`

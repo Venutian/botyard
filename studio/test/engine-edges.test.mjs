@@ -86,7 +86,7 @@ test('what a bot asks about its own work by itself is answered: its open jobs, a
 })
 
 test('a job that waited on another goes on when that one is done, and also when it is cancelled, told so', async () => {
-  // 9 Dec 2026: a landing waited five hours on a job a ruling had closed as cancelled (its goal was already in main).
+  // A landing must not wait for ever on a job a ruling had closed as cancelled (its goal was already in main).
   const engine = await startEngine({ dataDir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-waits-')), 'data'), runs: false, log: () => {} })
   const call = (method, url, body, headers = {}) => engine.handle({ method, url, body, headers })
   const ok = async (method, url, body) => { const out = await call(method, url, body); assert.ok(out.status < 300, `${method} ${url} → ${out.status} ${JSON.stringify(out.body)}`); return out.body }

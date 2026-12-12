@@ -4,7 +4,7 @@
  * Every run gets its identity through the environment only (GIT_AUTHOR_NAME/EMAIL, GIT_COMMITTER_NAME/EMAIL): its
  * bot's first name and the yard's commit address. Git reads these before any config, so a run never needs to write
  * one. A worktree shares the repository's `config` with the main checkout, so a bot's `git config user.name` inside
- * its worktree would change the identity of everyone working in that repository (on 2 Dec 2026 a free bot set three
+ * its worktree would change the identity of everyone working in that repository (a bot once set several
  * repos to its own name). So: inside the sandbox that file is read-only (sandbox.mjs); a run without the sandbox has
  * any user.* change it made put back when it ends (run-one.mjs); and the health checklist names any project repo
  * whose own user.name or user.email differs from the yard's. A run that wants a setting of its own writes its

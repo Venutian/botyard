@@ -30,10 +30,11 @@ import { readWatch, standings } from './standing.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { copyGroups, foldKeys, runningCopy } from './copies.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
-import { readCrewFiles, kindOf, workName } from './manager.mjs'
+import { HOLDS, readCrewFiles, kindOf, workName } from './manager.mjs'
 import { readRested, readRework } from './crew.mjs'
 import { waitingCount } from './cards.mjs'
 import { call, companyId, crewOf, orElse, plainTitle, refOf, withRefs } from './engine.mjs'
+import { keptJobs } from './jobs-kept.mjs'
 import { KEPT_CODES } from '../engine/names.mjs'
 
 const MIN = 60_000
@@ -376,7 +377,8 @@ function flowOf({ agents = [], issues: jobs = [], chats = [], projects = [], liv
       ...(family ? { copies: family.copies.map((a) => ({ id: a.id, name: a.name, engine: ENGINE[a.adapterType] || 'Other', model: modelLabel(a.adapterConfig?.model), running: a.id === running.id })), on: ENGINE[running.adapterType] || 'Other' } : {}),
       status,
       why: status === 'resting' ? rested[agent.id]?.text || '' : !job && live.some((r) => r.agentId === agent.id && isChat(byId.get(r.issueId) || {})) ? 'Talking with you in its chat' : '',
-      job: job ? jobView(job) : null,
+      // A bot with no run going holds its job: the same word as on the yard and the crew list (lib/manager.mjs).
+      job: job ? { ...jobView(job), ...(status === 'waiting' ? { stage: HOLDS } : {}) } : null,
       jobs: held.map(jobView),
       runsToday: runsRow.runs,
       failedToday: runsRow.failed,
@@ -465,9 +467,10 @@ export function weekStartOf(pace = {}, now = Date.now()) {
  * What changed, in one short string: the jobs (a comment moves its job too), the live runs and the bots.
  * Two equal stamps mean nothing the flow or the cards are made of has moved.
  */
-export function changeStamp({ issues = [], live = [], agents = [], chats = [] } = {}) {
-  let newest = 0
-  for (const i of [...issues, ...chats]) newest = Math.max(newest, touched(i), stamp(i.updatedAt))
+export function changeStamp({ issues = [], live = [], agents = [], chats = [], newestJob = null } = {}) {
+  // `newestJob` is the newest of the jobs when the caller already knows it (a kept job list): they are not walked again.
+  let newest = newestJob ?? 0
+  for (const i of newestJob === null ? [...issues, ...chats] : chats) newest = Math.max(newest, touched(i), stamp(i.updatedAt))
   return [issues.length, newest, live.map((r) => r.id).sort().join(','), agents.map((a) => `${a.id}:${a.status}`).join(',')].join('|')
 }
 
@@ -503,13 +506,27 @@ export const flowCacheSize = () => flowKept.size() + needsKept.size()
 /** The records the stamp is taken from, read cheaply: the job list, the live runs and the crew. */
 async function quickRecords(options) {
   const id = await companyId(options)
+  // The yard's jobs, kept (lib/jobs-kept.mjs); from an engine that cannot say what changed, every job is asked for.
+  const kept = await keptJobs(options, id)
   const [agents, issues, live, chats] = await Promise.all([
     crewOf(id, options),
-    call(`/companies/${id}/issues?limit=100000`, options),
+    kept ? kept.list : call(`/companies/${id}/issues?limit=100000`, options),
     orElse(call(`/companies/${id}/live-runs`, options), []),
     orElse(call(`/companies/${id}/chats`, options), []),
   ])
-  return { id, agents, issues, live, chats }
+  return { id, agents, issues, live, chats, ...(kept ? { newestJob: newestOfKept(kept) } : {}) }
+}
+
+// When the newest job of a kept list last moved: worked out once per reading of the list, which changes only when a job does.
+const newestSeen = new WeakMap()
+function newestOfKept(kept) {
+  let newest = newestSeen.get(kept)
+  if (newest === undefined) {
+    newest = 0
+    for (const i of kept.list) newest = Math.max(newest, touched(i), stamp(i.updatedAt))
+    newestSeen.set(kept, newest)
+  }
+  return newest
 }
 
 /**

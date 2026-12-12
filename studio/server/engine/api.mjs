@@ -9,19 +9,21 @@
  * sends its run's pass (`Authorization: Bearer …`, the key its run was told); a pass that is not a
  * live run's is refused, so a finished run can change nothing.
  */
-import fs from 'node:fs'
 import path from 'node:path'
 import { addProduct, checkout, declineCard, noInvites, noSuch, patchSettings, release } from './extras.mjs'
 import { engineBody, engineCode, withDisplay } from './codes.mjs'
 import { attach, fileOf, fileOfForm } from './files.mjs'
 import { handle } from './http.mjs'
 import { actorOf } from './caller.mjs'
+import { load, whoOf } from '../lib/load.mjs'
 import { more } from './read-more.mjs'
 import { instructionsFile, restoreInstructions, rollbackAgent, saveInstructions, terminateAgent } from './bots.mjs'
 import { addWorkspace, archiveProject, createProject, patchWorkspace, removeWorkspace } from './projects.mjs'
-import { addTrigger, createRoutine, patchRoutine, patchTrigger, removeRoutine, removeTrigger, runRoutine } from './routines.mjs'
+import { addTrigger, createRoutine, fireHook, patchRoutine, patchTrigger, removeRoutine, removeTrigger, runRoutine } from './routines.mjs'
 import { createCompany, isSetUp, patchCompany } from './studio.mjs'
 import { cancelRun, whoHolds } from './runner.mjs'
+import { startLine } from './start-line.mjs'
+import { noteRefusedCall, refusals } from './refusals.mjs'
 import { TRACK_WRITES, readTracks } from './tracks.mjs'
 import { readTrace } from './trace.mjs'
 import { SIGNAL_WRITES, readSignals } from './signals.mjs'
@@ -30,10 +32,22 @@ import { MARK_WRITES, readMarks } from './marks.mjs'
 import { RULE_WRITES, readRules } from './card-rules.mjs'
 import { Refused, addComment, createCard, createJob, openChat, patchJob, patchProject, putAgent, resetSessions, putDocument, restoreDocument, setPaused, settleCard, wake } from './write.mjs'
 import { runLogsDir } from './names.mjs'
+import { runLogPiece, runLogSize } from './run-log.mjs'
 import { addLine } from './record.mjs'
+import { isKeptPath, keptText, textAnswer } from './kept.mjs'
 
 const one = '([^/]+)'
 const route = (method, pattern, act) => [method, new RegExp(`^${pattern}$`), act]
+
+/**
+ * A change that is the owner's or a crew script's to make, never a bot's own: a bot's run holds a pass to this
+ * API, and with it a bot could put itself on a timetable, pause the bot that checks it, or rename the studio.
+ * Said here, where the path is listed, so no such path is added without it.
+ */
+const notABot = (what, act) => (s, p, b, c) => {
+  if (c?.actor?.agent) throw new Refused(403, `Only the owner ${what}`)
+  return act(s, p, b, c)
+}
 
 /** Each path that changes something: (store, parts, body, ctx) → [status, answer]. */
 const WRITES = [
@@ -47,17 +61,17 @@ const WRITES = [
   route('POST', `/companies/${one}/agents`, (s, p, b, c) => [201, putAgent(s, p[0], null, b, c)]),
   route('PATCH', `/agents/${one}`, (s, p, b, c) => [200, putAgent(s, null, p[0], b, c)]),
   route('POST', `/companies/${one}/chats/${one}`, (s, p, b, c) => [200, openChat(s, p[0], p[1], c)]),
-  route('POST', `/agents/${one}/(pause|resume)`, (s, p, b, c) => [200, setPaused(s, p[0], p[1] === 'pause', c)]),
+  route('POST', `/agents/${one}/(pause|resume)`, notABot("pauses a bot or starts it again", (s, p, b, c) => [200, setPaused(s, p[0], p[1] === 'pause', c)])),
   // The crew's scripts name the job in the body's own words: issueId, or payload.issueId.
   route('POST', `/agents/${one}/wakeup`, (s, p, b, c) => [202, wake(s, p[0], { issueId: b.issueId || b.payload?.issueId || null, source: b.source || 'automation', reason: b.reason || 'on_demand', forceFreshSession: b.forceFreshSession === true, payload: { ...(b.payload || {}), ...(b.failedRunId ? { failedRunId: b.failedRunId } : {}) } }, c)]),
   route('PATCH', `/projects/${one}`, (s, p, b, c) => [200, patchProject(s, p[0], b, c)]),
-  route('POST', `/agents/${one}/runtime-state/reset-session`, (s, p, b, c) => [200, resetSessions(s, p[0], c)]),
-  route('POST', `/routines/${one}/run`, (s, p, b, c) => [200, runRoutine(s, p[0], c)]),
+  route('POST', `/agents/${one}/runtime-state/reset-session`, notABot("makes a bot forget its sessions", (s, p, b, c) => [200, resetSessions(s, p[0], c)])),
+  route('POST', `/routines/${one}/run`, notABot("starts a routine", (s, p, b, c) => [200, runRoutine(s, p[0], c)])),
   // A line a script or the timetable adds to the record (record.mjs).
   route('POST', `/companies/${one}/record`, (s, p, b, c) => [201, addLine(s, p[0], b, c)]),
   // The studio itself.
-  route('POST', '/companies', (s, p, b, c) => [201, createCompany(s, b, c)]),
-  route('PATCH', `/companies/${one}`, (s, p, b, c) => [200, patchCompany(s, p[0], b, c)]),
+  route('POST', '/companies', notABot("makes the studio", (s, p, b, c) => [201, createCompany(s, b, c)])),
+  route('PATCH', `/companies/${one}`, notABot("changes the studio", (s, p, b, c) => [200, patchCompany(s, p[0], b, c)])),
   // Bots: removed, their settings taken back, their instructions saved and restored.
   route('POST', `/agents/${one}/terminate`, (s, p, b, c) => [200, terminateAgent(s, p[0], c)]),
   route('DELETE', `/agents/${one}`, (s, p, b, c) => [200, terminateAgent(s, p[0], c)]),
@@ -65,19 +79,22 @@ const WRITES = [
   route('PUT', `/agents/${one}/instructions-bundle/file`, (s, p, b, c) => { instructionsFile(s, p[0], b.path === undefined || b.path === null ? {} : { path: b.path }, c); return [200, saveInstructions(s, p[0], { content: b.content, baseRevisionId: b.baseRevisionId ?? null }, c)] }),
   route('POST', `/agents/${one}/instructions-bundle/restore`, (s, p, b, c) => [200, restoreInstructions(s, p[0], { revisionId: b.revisionId, baseRevisionId: b.baseRevisionId ?? null }, c)]),
   route('PUT', `/agents/${one}/instructions`, (s, p, b, c) => [200, saveInstructions(s, p[0], { content: b.content, baseRevisionId: b.baseRevisionId ?? null }, c)]),
-  // Projects and the folders they are worked in.
+  // Projects and the folders they are worked in: the owner's, a script's, or a bot's that may shape projects (project-shape.mjs).
   route('POST', `/companies/${one}/projects`, (s, p, b, c) => [201, createProject(s, p[0], b, c)]),
   route('DELETE', `/projects/${one}`, (s, p, b, c) => [200, archiveProject(s, p[0], c)]),
   route('POST', `/projects/${one}/workspaces`, (s, p, b, c) => [201, addWorkspace(s, p[0], b, c)]),
   route('PATCH', `/projects/${one}/workspaces/${one}`, (s, p, b, c) => [200, patchWorkspace(s, p[0], p[1], b, c)]),
   route('DELETE', `/projects/${one}/workspaces/${one}`, (s, p, b, c) => [200, removeWorkspace(s, p[0], p[1], c)]),
-  // Routines and their timetables.
-  route('POST', `/companies/${one}/routines`, (s, p, b, c) => [201, createRoutine(s, p[0], b, c)]),
-  route('PATCH', `/routines/${one}`, (s, p, b, c) => [200, patchRoutine(s, p[0], b, c)]),
-  route('DELETE', `/routines/${one}`, (s, p, b, c) => [200, removeRoutine(s, p[0], c)]),
-  route('POST', `/routines/${one}/triggers`, (s, p, b, c) => [201, addTrigger(s, p[0], b, c)]),
-  route('PATCH', `/routine-triggers/${one}`, (s, p, b, c) => [200, patchTrigger(s, p[0], b, c)]),
-  route('DELETE', `/routine-triggers/${one}`, (s, p, b, c) => [200, removeTrigger(s, p[0], c)]),
+  // Routines, their timetables and their webhooks.
+  route('POST', `/companies/${one}/routines`, notABot("makes a routine", (s, p, b, c) => [201, createRoutine(s, p[0], b, c)])),
+  route('PATCH', `/routines/${one}`, notABot("changes a routine", (s, p, b, c) => [200, patchRoutine(s, p[0], b, c)])),
+  route('DELETE', `/routines/${one}`, notABot("removes a routine", (s, p, b, c) => [200, removeRoutine(s, p[0], c)])),
+  route('POST', `/routines/${one}/triggers`, notABot("sets a routine's timetable or webhook", (s, p, b, c) => [201, addTrigger(s, p[0], b, c)])),
+  route('PATCH', `/routine-triggers/${one}`, notABot("sets a routine's timetable or webhook", (s, p, b, c) => [200, patchTrigger(s, p[0], b, c)])),
+  route('DELETE', `/routine-triggers/${one}`, notABot("sets a routine's timetable or webhook", (s, p, b, c) => [200, removeTrigger(s, p[0], c)])),
+  // An event from outside, passed on by the phone's door (routines.mjs fireHook, docs/webhooks.md). The engine's
+  // own port stays this computer's: the door is what an outside sender reaches, and it holds the owner's key.
+  route('POST', '/routine-hooks/fire', notABot("passes an outside event on", (s, p, b, c) => fireHook(s, b, c))),
   // Around the edges: made things, a bot's own take and let-go, a sign-in card's "no", settings.
   route('POST', `/issues/${one}/work-products`, (s, p, b, c) => [201, addProduct(s, p[0], b, c)]),
   route('POST', `/issues/${one}/checkout`, (s, p, b, c) => [200, checkout(s, p[0], b, c)]),
@@ -113,20 +130,16 @@ function runLog(store, runId, query, { dataDir }) {
   const file = path.join(runLogsDir(dataDir), run.logRef)
   const offset = Math.max(0, Number(query.get('offset')) || 0)
   const limit = Math.min(1024 * 1024, Math.max(1, Number(query.get('limitBytes')) || 256 * 1024))
-  let size = 0
-  try { size = fs.statSync(file).size } catch { throw new Refused(404, 'This run has no log yet') }
+  // A log old enough to have been gzipped (crew/retention.py) reads the same: run-log.mjs opens whichever is there.
+  const size = runLogSize(file)
+  if (size < 0) throw new Refused(404, 'This run has no log yet')
   // `tail` asks for the last bytes of the file as it is now: a run still going has no length booked yet.
   const tail = Number(query.get('tail')) || 0
   if (tail > 0) {
     const from = Math.max(0, size - Math.min(1024 * 1024, tail))
-    const piece = Buffer.alloc(size - from)
-    const fd = fs.openSync(file, 'r')
-    try { fs.readSync(fd, piece, 0, piece.length, from) } finally { fs.closeSync(fd) }
-    return { runId, store: 'local_file', logRef: run.logRef, content: piece.toString('utf8'), offset: from, size }
+    return { runId, store: 'local_file', logRef: run.logRef, content: runLogPiece(file, from, size - from).toString('utf8'), offset: from, size }
   }
-  const buffer = Buffer.alloc(Math.max(0, Math.min(limit, size - offset)))
-  const fd = fs.openSync(file, 'r')
-  try { fs.readSync(fd, buffer, 0, buffer.length, offset) } finally { fs.closeSync(fd) }
+  const buffer = runLogPiece(file, offset, Math.max(0, Math.min(limit, size - offset)))
   return { runId, store: 'local_file', logRef: run.logRef, content: buffer.toString('utf8'), ...(offset + buffer.length < size ? { nextOffset: offset + buffer.length } : {}) }
 }
 
@@ -136,6 +149,19 @@ function runLog(store, runId, query, { dataDir }) {
  * @returns {{ status: number, body?: unknown, file?: { path: string, type: string, name: string } }}
  */
 export function answer(store, request = {}, options = {}) {
+  // Every answer is booked by the service's own meter (lib/load.mjs): which paths hold the thread, and for how long.
+  const began = performance.now()
+  let status = 500
+  try {
+    const out = answerAs(store, request, options)
+    status = out.status
+    return out
+  } finally {
+    load().note('engine', request.method, request.url, performance.now() - began, { status, who: whoOf(options.caller) })
+  }
+}
+
+function answerAs(store, request, options) {
   // A job named by its project's letters (QRY-326) is the job the engine knows as YRD-326.
   const asked = { ...request }
   if (typeof asked.url === 'string') asked.url = asked.url.replace(/^([^?#]*)/, (path) => path.split('/').map((part) => { try { return /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(part) ? engineCode(store, part) : part } catch { return part } }).join('/'))
@@ -146,11 +172,12 @@ export function answer(store, request = {}, options = {}) {
   }
   if (asked.body && typeof asked.body === 'object') asked.body = engineBody(store, asked.body)
   const out = answerOne(store, asked, options)
-  if (out.body && typeof out.body === 'object') out.body = withDisplay(store, out.body)
+  // An answer that is already text (the job list) carries its shown codes: it is not read back into objects here.
+  if (typeof out.text !== 'string' && out.body && typeof out.body === 'object') out.body = withDisplay(store, out.body)
   return out
 }
 
-function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, raw = null } = {}, { dataDir, now = Date.now(), actor: known = null, caller = null, keyMode = 'log' } = {}) {
+function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, raw = null } = {}, { dataDir, keysDir = '', now = Date.now(), actor: known = null, caller = null, keyMode = 'log', fresh = false } = {}) {
   const verb = String(method).toUpperCase()
   let at
   try { at = new URL(url, 'http://engine.local') } catch { return { status: 400, body: { error: 'Not a path' } } }
@@ -161,7 +188,7 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
   // No pass: the owner's key, a script's key, or (while the keys roll out) nothing. See caller.mjs.
   const actor = known || (bot ? { agent: bot.agentId, run: bot.runId } : actorOf(caller, keyMode))
   if (!actor) return { status: 401, body: { error: caller?.kind === 'wrong' ? 'That key is not one of this engine\'s keys' : 'Say who is calling: a run\'s pass, or the owner\'s or a script\'s key' } }
-  const ctx = { now, actor, dataDir }
+  const ctx = { now, actor, dataDir, keysDir }
   try {
     // "me" is the bot whose run is calling.
     if (/^\/agents\/me(\/|$)/.test(where)) {
@@ -171,6 +198,16 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
     }
     if (verb === 'GET') {
       if (where === '/health') return { status: 200, body: { status: 'ok', engine: 'studio', live: true, setUp: isSetUp(store) } }
+      // A list that is the same for every caller is worked out once and kept until the store changes (kept.mjs).
+      if (!fresh && isKeptPath(where)) {
+        let made = null
+        const text = keptText(store, `${where}${at.search}`, () => {
+          made = answerOne(store, { method, url, headers, body, raw }, { dataDir, keysDir, now, actor, keyMode, fresh: true })
+          if (made.status !== 200 || made.file) return null
+          return typeof made.text === 'string' ? made.text : JSON.stringify(made.body && typeof made.body === 'object' ? withDisplay(store, made.body) : made.body)
+        }, { now })
+        return text === null ? made : textAnswer(200, text)
+      }
       // A file's own bytes: the caller sends them on as they are.
       const content = new RegExp(`^/attachments/${one}/content$`).exec(where)
       if (content) return { status: 200, file: fileOf(store, content[1], ctx) }
@@ -189,6 +226,10 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
       if (rules) return rules
       const marked = readMarks(store, where, Object.fromEntries(at.searchParams))
       if (marked) return marked
+      // What bots were refused lately, by bot (refusals.mjs). Read only.
+      if (new RegExp(`^/companies/${one}/refusals$`).test(where)) return { status: 200, body: refusals(store, { days: at.searchParams.get('days'), now }) }
+      // The line of waiting runs: why each waits, its place, what is ahead (start-line.mjs). Read only.
+      if (new RegExp(`^/companies/${one}/start-line$`).test(where)) return { status: 200, body: startLine(store, { dataDir, now }) }
       const extra = more(store, where, Object.fromEntries(at.searchParams), ctx)
       if (extra) return extra
       return handle(store, 'GET', url, { now })
@@ -204,6 +245,8 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
     }
     return { status: 404, body: { error: 'API route not found' } }
   } catch (err) {
+    // A bot refused what is the owner's to do is written down (refusals.mjs): the owner sees who tried what.
+    if (err instanceof Refused && err.status === 403 && actor.agent && /^Only the owner\b/.test(err.message)) noteRefusedCall(store, actor, { method: verb, path: where, why: err.message }, now)
     if (err instanceof Refused) return { status: err.status, body: { error: err.message } }
     return { status: 500, body: { error: 'Internal server error' } }
   }

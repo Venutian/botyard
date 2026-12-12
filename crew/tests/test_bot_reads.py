@@ -1,5 +1,5 @@
 """A bot that judges a product reads the product's folder: OpenCode asked for any folder outside the run's own and an
-unattended run refused, so the scout's judge job read nothing and ended every 30 minutes (18 Nov). A stopped OpenCode
+unattended run refused, so the scout's judge job read nothing and ended every time. A stopped OpenCode
 that is slow to exit is killed instead of crashing the run."""
 import importlib.util
 import os

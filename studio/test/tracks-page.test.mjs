@@ -101,6 +101,9 @@ test('the screens draw a track, list what waits for the owner, and give the gate
   assert.match(list, /<article class="card track-card" data-track="crew">/)
   assert.match(list, /Finished when in main/)
   assert.match(tracksScreen({}), /No request is on a track yet[\s\S]*No tracks are saved/)
+  // A stopped request says why on its row, as a stuck one does.
+  const stopped = tracksScreen({ tracks: [], requests: [{ id: 's', tripId: 't2', job: 'LH-5', title: 'A bell', track: 'crew', status: 'stopped', state: 'Stopped', at: 'Stopped', cost: '$0', tripStatus: 'stopped', reason: 'Rejected at the gate: wrong colour' }] })
+  assert.match(stopped, /Stopped<\/span><small class="">Rejected at the gate: wrong colour<\/small>/)
   const trip = tripScreen({
     status: 'running', state: 'Moving', current: 'look', reason: '', commit: '', track: { key: 'write', version: 1, title: 'Write', main: 'main' }, lines: [{ from: 'draft', to: 'look', on: 'always' }],
     request: { job: 'LH-4', cost: '$0.50', title: 'A page' }, cost: '$0.50',
@@ -136,7 +139,8 @@ test('a trip names a side step it never needed in one line, and shows the one it
   assert.match(trip, /<li class="tl-step failed" data-step="tests">[\s\S]*two tests failed/)
   assert.match(trip, /<li class="tl-step todo" data-step="land">/)
   assert.match(trip, /Took 58 min/)
-  assert.match(trip, /<span class="tl-cost">\$1\.50<\/span>/)
+  assert.match(trip, /<span class="tl-cost" title="At list price; not money spent">\$1\.50<\/span>/)
+  assert.match(trip, /<dt>At list price<\/dt><dd><span title="[^"]*this is not money spent\.">\$1\.50 for the request<\/span>/)
   assert.doesNotMatch(trip, /data-part="gate"/)
 })
 

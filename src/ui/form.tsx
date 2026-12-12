@@ -157,6 +157,7 @@ const clock = (text: string) => (CLOCK.test(text.trim()) ? text.trim().padStart(
 
 /** What is wrong with a plan, in plain words; empty when the door will take it. */
 export function planProblem(plan: Plan): string {
+  if (plan.kind === 'none') return '';
   if (plan.kind === 'minutes') return Number.isInteger(plan.n) && plan.n >= 5 && plan.n <= 59 ? '' : 'Pick between 5 and 59 minutes.';
   if (plan.kind === 'hours') return Number.isInteger(plan.n) && plan.n >= 1 && plan.n <= 23 ? '' : 'Pick between 1 and 23 hours.';
   if (plan.kind === 'cron') return plan.cron.trim().split(/\s+/).length === 5 ? '' : 'The timetable needs five parts, with a space between each.';
@@ -191,6 +192,7 @@ export function WhenPicker({ start, onChange }: { start?: Plan | null; onChange:
     if (k === 'daily') return { kind: k, at: clock(x.daily) };
     if (k === 'weekdays') return { kind: k, at: clock(x.weekdays) };
     if (k === 'weekly') return { kind: k, day: Number(x.day), at: clock(x.weekly) };
+    if (k === 'none') return { kind: 'none' };
     return { kind: 'cron', cron: x.cron.trim() };
   };
   const pick = (k: Plan['kind']) => {
@@ -231,8 +233,9 @@ export function WhenPicker({ start, onChange }: { start?: Plan | null; onChange:
       {row('hours', `Every ${v.hours} hours, on the hour`, <>{word('Every')}<Inline label="Hours" value={v.hours} maxLength={2} keyboardType="number-pad" onFocus={() => kind !== 'hours' && pick('hours')} onChangeText={(text) => put('hours', 'hours', digits(text))} />{word('hours, on the hour')}</>)}
       {row('daily', `Every day at ${v.daily}`, <>{word('Every day at')}{time('daily', 'Time of day')}</>)}
       {row('weekdays', `Monday to Friday at ${v.weekdays}`, <>{word('Monday to Friday at')}{time('weekdays', 'Time on weekdays')}</>)}
-      {row('weekly', `Every ${DAY_NAMES[Number(v.day)]} at ${v.weekly}`, <>{word(`Every ${DAY_NAMES[Number(v.day)]} at`)}{time('weekly', 'Time on that day')}</>, !advanced,
+      {row('weekly', `Every ${DAY_NAMES[Number(v.day)]} at ${v.weekly}`, <>{word(`Every ${DAY_NAMES[Number(v.day)]} at`)}{time('weekly', 'Time on that day')}</>, false,
         <View style={styles.under}><Chips value={v.day} options={DAY_CHIPS} onChange={(day) => put('weekly', 'day', day)} /></View>)}
+      {row('none', 'Not on a timetable: only by hand, or by a webhook', word('Not on a timetable: only by hand, or by a webhook'), !advanced)}
       {advanced ? row('cron', 'A timetable you write yourself', (
         <TextInput
           value={v.cron}

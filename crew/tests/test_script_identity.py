@@ -70,6 +70,44 @@ class ScriptIdentity(unittest.TestCase):
         self.assertEqual(got.get('authorization'), 'Bearer run-pass')
         self.assertNotIn('x-botyard-key', got)
 
+    def test_in_a_run_that_cannot_read_the_scripts_key_the_call_carries_the_runs_pass(self):
+        # Codex's own sandbox denies the keys folder to every program the bot starts: the script is then the bot.
+        os.remove(os.path.join(self.home, 'keys', 'engine-scripts.key'))
+        saved = os.environ.get('BOTYARD_API_KEY')
+        os.environ['BOTYARD_API_KEY'] = 'run-pass'
+        try:
+            urllib.request.urlopen(f'http://127.0.0.1:{self.port}/api/companies/c/agents', timeout=5).read()
+            got = Seen.got[-1]
+            self.assertEqual(got.get('authorization'), 'Bearer run-pass')
+            self.assertNotIn('x-botyard-key', got)
+            # A call somewhere else never carries it.
+            self.assertFalse(botyard_home._to_engine('https://example.com/api/x'))
+        finally:
+            if saved is None:
+                os.environ.pop('BOTYARD_API_KEY', None)
+            else:
+                os.environ['BOTYARD_API_KEY'] = saved
+        # Outside a run, with no key yet, the call goes as it is: nothing is made up.
+        os.environ.pop('BOTYARD_API_KEY', None)
+        urllib.request.urlopen(f'http://127.0.0.1:{self.port}/api/health', timeout=5).read()
+        self.assertNotIn('authorization', Seen.got[-1])
+        self.assertNotIn('x-botyard-key', Seen.got[-1])
+        if saved is not None:
+            os.environ['BOTYARD_API_KEY'] = saved
+
+    def test_with_the_scripts_key_a_script_in_a_run_is_still_a_script(self):
+        saved = os.environ.get('BOTYARD_API_KEY')
+        os.environ['BOTYARD_API_KEY'] = 'run-pass'
+        try:
+            urllib.request.urlopen(f'http://127.0.0.1:{self.port}/api/health', timeout=5).read()
+            self.assertEqual(Seen.got[-1].get('x-botyard-key'), 'scripts-key')
+            self.assertNotIn('authorization', Seen.got[-1])
+        finally:
+            if saved is None:
+                os.environ.pop('BOTYARD_API_KEY', None)
+            else:
+                os.environ['BOTYARD_API_KEY'] = saved
+
     def test_other_addresses_get_nothing(self):
         self.assertFalse(botyard_home._to_engine('https://example.com/api/x'))
         self.assertTrue(botyard_home._to_engine(f'http://127.0.0.1:{self.port}/api/x'))

@@ -199,7 +199,18 @@ def main(argv=None):
             return json.loads(res.read() or b'null')
 
     projects = call('GET', f'/companies/{studio}/projects') or []
-    jobs = call('GET', f'/companies/{studio}/issues?limit=100000') or []
+    path = botyard_home.state(STATE)
+    # The open jobs and those of the last week (accumulating counts the jobs made in a week: each is open or ended
+    # since), and the job each check opened, however long ago: tick looks it up by its id.
+    jobs = botyard_home.jobs_since(call, days=WEEK // 86400 + 1, studio=studio)
+    have = {j.get('id') for j in jobs}
+    for job_id in dict.fromkeys(c.get('job') for mine in (read_json(path, {}).get('projects') or {}).values() if isinstance(mine, dict)
+                                for c in (mine.get('checks') or {}).values() if isinstance(c, dict)):
+        if job_id and job_id not in have:
+            job = botyard_home.job_by_code(call, job_id)
+            if job:
+                jobs.append(job)
+                have.add(job_id)
     lead = next((a for a in call('GET', f'/companies/{studio}/agents') or [] if a.get('role') == 'ceo' and a.get('status') != 'terminated'), None)
     config = read_json(os.path.expanduser(args.checks) if args.checks else os.path.join(botyard_home.config_dir(), 'watch-checks.json'), {})
 
@@ -212,7 +223,6 @@ def main(argv=None):
         call('POST', f'/issues/{job_id}/comments', {'body': text})
         call('PATCH', f'/issues/{job_id}', {'status': 'done'})
 
-    path = botyard_home.state(STATE)
     said, state = tick(projects, jobs, config, read_json(path, {}), time.time(), open_job=open_job, close_job=close_job, force=args.now, dry=args.dry)
     print('\n'.join(said) if said else 'No watch check is due.')
     for line in state['faults']:

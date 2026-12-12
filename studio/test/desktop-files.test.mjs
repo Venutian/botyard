@@ -1,6 +1,6 @@
 /**
  * The desktop app carries only the files its build lists (desktop/package.json, extraResources). Every
- * file Botyard loads must be among them: on 23 Nov 2026 the 2.10.0 app stopped as it started on every
+ * file Botyard loads must be among them: an app build once stopped as it started on every
  * Windows computer, because the server imported tools/shots.mjs and the build left it out.
  */
 import test from 'node:test'

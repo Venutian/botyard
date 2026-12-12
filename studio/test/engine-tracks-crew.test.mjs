@@ -56,8 +56,8 @@ test('landing merges a clean commit after the tests pass on the merged tree, and
   const dir = repo()
   const base = { BOTYARD_PROJECT_FOLDER: dir, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'Add multiply' }
   const good = branchCommit(dir, 'build-1', 'mul.mjs', 'export const mul = (a, b) => a * b\n')
-  // A failing test command on the merged tree: nothing is merged.
-  const failing = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good, BOTYARD_IN_TEST_COMMAND: 'test -f nothing-here' })
+  // A test command that passes on main and fails on the merged tree: nothing is merged.
+  const failing = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good, BOTYARD_IN_TEST_COMMAND: 'test ! -f mul.mjs' })
   assert.equal(failing.verdict, 'fail')
   assert.match(failing.findings, /The tests .* failed on the merged tree/)
   assert.equal(spawnSync('git', ['-C', dir, 'merge-base', '--is-ancestor', good, 'main']).status, 1)
@@ -87,6 +87,28 @@ test('landing merges a clean commit after the tests pass on the merged tree, and
   assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: `${good} on build-1` }).verdict, 'pass', 'a commit named with its branch')
 })
 
+test('landing does not call it a conflict when git cannot make the trial merge at all', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+  const dir = repo()
+  const base = { BOTYARD_PROJECT_FOLDER: dir, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'Add multiply' }
+  const good = branchCommit(dir, 'build-1', 'mul.mjs', 'export const mul = (a, b) => a * b\n')
+  fs.writeFileSync(path.join(dir, 'other.mjs'), 'export const one = 1\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'main moved')
+  // A repository the step may not write to: the merge is clean, and git cannot write its tree (it ends with 128, not 1).
+  const objects = path.join(dir, '.git', 'objects')
+  const folders = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n)).filter((f) => fs.statSync(f).isDirectory())]
+  for (const f of folders) fs.chmodSync(f, 0o555)
+  try {
+    const out = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good })
+    assert.equal(out.verdict, 'fail')
+    assert.match(out.findings, /git could not make the trial merge/)
+    assert.match(out.findings, /This is not a conflict/)
+    assert.doesNotMatch(out.findings, /does not merge cleanly/)
+    assert.equal(out.wait?.why, 'other', 'not the work\'s: the step is tried again later, the builder gets nothing')
+  } finally { for (const f of folders) fs.chmodSync(f, 0o755) }
+  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good }).verdict, 'pass', 'the same commit lands once git can write')
+})
+
 test('a bot\'s report lines are read as what it left', () => {
   const left = botLeft(new Map([['brief', 'from a document']]), 'Done.\n\n**COMMIT:** abc1234\nOUTCOME: NOT MET\nVERDICT: FAIL - two rows red\nchange expected: none')
   assert.equal(left('commit'), 'abc1234')
@@ -112,7 +134,7 @@ test('the built-in crew track runs end to end on a real repo: bots by role, a fa
   // Only the git calls are real; the bots are played here.
   const io = { ...trackIo, head: async () => '' }
   const tick = async () => { for (let n = 0; n < 50; n++) { await tickTracks(store, { dataDir, io, now: Date.now() }); const t = tripView(store, store.row('SELECT id FROM trips').id); if (t.status !== 'running' || t.steps.some((s) => s.state === 'working' && s.kind === 'bot') || t.steps.some((s) => s.state === 'working' && s.kind === 'gate')) return t; await new Promise((r) => setTimeout(r, 50)) } }
-  const request = startRequest(store, 'co', { track: 'crew', title: 'Add multiply', projectId: 'p1', words: 'OUTCOME: mul works\nPROOF: a test', inputs: { test_command: 'test -f mul.mjs' } }, { now: Date.now(), actor: { agent: 'l1' } })
+  const request = startRequest(store, 'co', { track: 'crew', title: 'Add multiply', projectId: 'p1', words: 'OUTCOME: mul works\nPROOF: a test', inputs: { test_command: 'test ! -f notes.txt || test -f mul.mjs' } }, { now: Date.now(), actor: { agent: 'l1' } })
   let trip = await tick()
   const work = (step) => trip.steps.find((s) => s.id === step).latest
   const finish = (step, text, sha = '') => {
@@ -138,7 +160,7 @@ test('the built-in crew track runs end to end on a real repo: bots by role, a fa
   // The report names its branch after the commit, as a builder did on the first live run: the commit is still read.
   finish('build', `Built it.\nCOMMIT: ${first} LH-2-build-branch\nOUTCOME: MET`, first)
   trip = await tick()
-  // The tests ran (no mul.mjs on the first try): back to the builder with the findings, continuing its commit.
+  // The tests ran (notes and no mul.mjs on the first try, which main passes): back to the builder with the findings, continuing its commit.
   assert.equal(trip.steps.find((s) => s.id === 'tests').tries[0].status, 'stale')
   // The same build job is sent back, with what failed written on it: its bot carries on there.
   assert.equal(work('build').jobId, buildJob.id)
@@ -180,9 +202,11 @@ test('landing gives the trial tree its dependencies from the lockfile, and a fai
   const landed = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good, BOTYARD_IN_TEST_COMMAND: needsDep })
   assert.equal(landed.verdict, 'pass', landed.findings)
   assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false, 'main checkout is never given node_modules')
-  // Without the install the same landing is refused: the tests cannot find the repo's own package.
+  // Without the install the tests cannot find the repo's own package, on main as on the merged tree: that failure is
+  // not the work's, so it lands and the result says main fails by itself (land-cause.mjs).
   const again = branchCommit(dir, 'build-deps-2', 'add.mjs', 'export const add = (a, b) => a + b\n')
-  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: again, BOTYARD_IN_TEST_COMMAND: needsDep, BOTYARD_LAND_INSTALL: '0' }).verdict, 'fail')
+  const onRedMain = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: again, BOTYARD_IN_TEST_COMMAND: needsDep, BOTYARD_LAND_INSTALL: '0' })
+  assert.deepEqual([onRedMain.verdict, onRedMain.numbers.mainFails], ['pass', 1])
   const second = branchCommit(dir, 'build-w', 'div.mjs', 'export const div = (a, b) => a / b\n')
-  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: second, BOTYARD_IN_TEST_COMMAND: 'exit 3' }).verdict, 'fail')
+  assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: second, BOTYARD_IN_TEST_COMMAND: 'test ! -f div.mjs' }).verdict, 'fail')
 })

@@ -1,0 +1,38 @@
+{
+  "currency": "USD",
+  "unit": "US dollars per 1,000,000 tokens",
+  "checked": "2026-12-11",
+  "how": "Each vendor's own list price for its standard tier, read from the vendor's pricing page on the date in `checked`. `match` holds model ids as the usage rows name them; `*` stands for any run of letters, and the pattern with the most fixed letters wins. `then` lists a price change the vendor has announced, from its date on. `free: true` is a model the provider gives away: it costs nothing and shows as free. A model no row matches is not priced. Your own rows go in config/prices.json in Botyard's home folder, in this same shape; a row there wins over a row here.",
+  "models": [
+    { "name": "Claude Fable 5.2", "vendor": "Anthropic", "match": ["claude-fable-5-2*", "claude-mythos-5-2*"], "input": 8, "cachedInput": 0.2, "output": 40, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Fable 5.1", "vendor": "Anthropic", "match": ["claude-fable-5-1*", "claude-mythos-5-1*"], "input": 10, "cachedInput": 0.25, "output": 50, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Fable 5", "vendor": "Anthropic", "match": ["claude-fable-5", "claude-mythos-5"], "input": 10, "cachedInput": 1, "output": 50, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Opus 5.5", "vendor": "Anthropic", "match": ["claude-opus-5-5*"], "input": 4, "cachedInput": 0.2, "output": 20, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Opus 5", "vendor": "Anthropic", "match": ["claude-opus-5"], "input": 5, "cachedInput": 0.5, "output": 25, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Opus 4.8", "vendor": "Anthropic", "match": ["claude-opus-4-8*"], "input": 5, "cachedInput": 0.5, "output": 25, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Opus 4.7", "vendor": "Anthropic", "match": ["claude-opus-4-7*"], "input": 5, "cachedInput": 0.5, "output": 25, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Opus 4.6", "vendor": "Anthropic", "match": ["claude-opus-4-6*"], "input": 5, "cachedInput": 0.5, "output": 25, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Opus 4.5", "vendor": "Anthropic", "match": ["claude-opus-4-5*"], "input": 5, "cachedInput": 0.5, "output": 25, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Sonnet 5.5", "vendor": "Anthropic", "match": ["claude-sonnet-5-5*"], "input": 2, "cachedInput": 0.1, "output": 10, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Sonnet 5", "vendor": "Anthropic", "match": ["claude-sonnet-5"], "input": 2, "cachedInput": 0.2, "output": 10, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Sonnet 4.6", "vendor": "Anthropic", "match": ["claude-sonnet-4-6*"], "input": 3, "cachedInput": 0.3, "output": 15, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "name": "Claude Haiku 5.5", "vendor": "Anthropic", "match": ["claude-haiku-5-5*"], "input": 0.1, "cachedInput": 0.01, "output": 0.5, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "note": "The price for prompts up to 100,000 tokens. A request with a longer prompt costs five times this; a run's total does not say which requests were long." },
+    { "name": "Claude Haiku 4.5", "vendor": "Anthropic", "match": ["claude-haiku-4-5*"], "input": 1, "cachedInput": 0.1, "output": 5, "checked": "2026-12-11", "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+
+    { "name": "GPT-6.2 Astra", "vendor": "OpenAI", "match": ["gpt-6.2-astra"], "input": 8, "cachedInput": 0.4, "output": 40, "checked": "2026-12-11", "source": "https://developers.openai.com/api/docs/pricing" },
+    { "name": "GPT-6.2 Sol", "vendor": "OpenAI", "match": ["gpt-6.2-sol"], "input": 2, "cachedInput": 0.1, "output": 10, "checked": "2026-12-11", "source": "https://developers.openai.com/api/docs/pricing" },
+    { "name": "GPT-6 Astra", "vendor": "OpenAI", "match": ["gpt-6-astra"], "input": 10, "cachedInput": 1, "output": 50, "checked": "2026-12-11", "source": "https://developers.openai.com/api/docs/pricing" },
+    { "name": "GPT-6.1 Sol", "vendor": "OpenAI", "match": ["gpt-6.1-sol"], "input": 2, "cachedInput": 0.1, "output": 10, "checked": "2026-12-11", "source": "https://developers.openai.com/api/docs/pricing" },
+    { "name": "GPT-6.1 Terra", "vendor": "OpenAI", "match": ["gpt-6.1-terra"], "input": 1, "cachedInput": 0.05, "output": 5, "checked": "2026-12-11", "source": "https://developers.openai.com/api/docs/pricing" },
+    { "name": "GPT-6 Luna", "vendor": "OpenAI", "match": ["gpt-6-luna"], "input": 0.1, "cachedInput": 0.01, "output": 0.5, "checked": "2026-12-11", "source": "https://developers.openai.com/api/docs/pricing", "note": "The standard price for a prompt up to 272,000 tokens." },
+    { "name": "GPT-6 Sol", "vendor": "OpenAI", "match": ["gpt-6-sol"], "input": 2, "cachedInput": 0.2, "output": 10, "checked": "2026-12-11", "source": "https://developers.openai.com/api/docs/pricing" },
+
+    { "name": "Gemini 3.8 Flash", "vendor": "Google", "match": ["gemini-3.8-flash", "gemini-3.8-flash-*"], "input": 0.75, "cachedInput": 0.075, "output": 3.75, "then": [{ "from": "2027-01-01", "input": 1.5, "cachedInput": 0.15, "output": 7.5 }], "checked": "2026-12-11", "source": "https://aistudio.google.com/docs/pricing" },
+
+    { "name": "Qwen 3.8 27B on Cloudflare Workers AI", "vendor": "Cloudflare", "match": ["cloudflare-workers-ai/@cf/qwen/qwen3.8-27b"], "input": 0.45, "cachedInput": 0.45, "output": 3.2, "checked": "2026-12-11", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/", "note": "Cloudflare lists no lower price for cached input. The first 10,000 Neurons a day are free." },
+
+    { "name": "Free on OpenRouter and Kilo", "vendor": "OpenRouter", "free": true, "match": ["*:free"], "checked": "2026-12-11", "source": "https://openrouter.ai/models?max_price=0" },
+    { "name": "Free on OpenCode", "vendor": "OpenCode", "free": true, "match": ["opencode/*-free", "opencode/big-pickle"], "checked": "2026-12-11", "source": "https://opencode.ai/docs/zen/" },
+    { "name": "NVIDIA's hosted models", "vendor": "NVIDIA", "free": true, "match": ["nvidia/*"], "checked": "2026-12-11", "source": "https://docs.api.nvidia.com/nim/docs/product", "note": "Free for prototyping to members of NVIDIA's developer programme; NVIDIA lists no price per token." }
+  ]
+}

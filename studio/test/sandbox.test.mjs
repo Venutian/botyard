@@ -339,7 +339,7 @@ test('a bubblewrap that cannot build the layout never fails the run: it runs as 
 })
 
 test('a program on the PATH that is a link (npm\'s bin) brings its package: inside the sandbox the tool is still there', () => {
-  // 2 Dec 2026: free-runner.py looked up opencode on the PATH; ~/.npm-global/bin was shown but the link's target in
+  // free-runner.py looks up opencode on the PATH; ~/.npm-global/bin was shown but the link's target in
   // lib/node_modules was not, so every free-model run failed "OpenCode is not installed".
   const links = { '/h/.npm-global/bin/opencode': '/h/.npm-global/lib/node_modules/opencode-ai/bin/opencode.exe',
     '/h/.npm-global/bin/@scope-tool': '/h/.npm-global/lib/node_modules/@scope/tool/bin/t.js',
@@ -372,7 +372,13 @@ test('a write a run was refused is said, until the place is opened for writing',
   const denied = () => [{ place, runs: 2 }]
   const bad = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [], writes: denied }).run()
   assert.equal(bad.state, 'needs_setup')
-  assert.match(bad.detail, /refused a write.*plans\/p\.md \(2 runs\)/)
+  // The sentence says how many places; each place is a line under it, its path from the home folder on.
+  assert.match(bad.detail, /refused a write they needed \(Read-only file system\) in 1 place\. What they made there was lost\./)
+  assert.equal(bad.lines.length, 1)
+  assert.match(bad.lines[0], /plans\/p\.md \(2 runs\)$/)
+  const inHome = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [], writes: () => [1, 2, 3, 4].map((n) => ({ place: path.join(os.homedir(), 'yard', `p${n}`), runs: 5 - n })) }).run()
+  assert.deepEqual(inHome.lines, ['~/yard/p1 (4 runs)', '~/yard/p2 (3 runs)', '~/yard/p3 (2 runs)'])
+  assert.match(inHome.detail, /in 4 places, the three with the most runs below\./)
   const opened = await sandboxProbe({ check: () => ({ ok: true }), settings: () => ({ sandbox: { tools: { claude_local: { write: [path.join(os.tmpdir(), 'botyard-refused-test')] } } } }), refused: () => [], lost: async () => [], writes: denied }).run()
   assert.equal(opened.state, 'ready')
 })

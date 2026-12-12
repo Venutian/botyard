@@ -4,7 +4,7 @@
     botyard-detach bash -c 'CMD > tmp/job.log 2>&1; touch tmp/job.done'
     setsid nohup botyard-detach CMD [ARGS...] > tmp/job.log 2>&1 &      (the older form; the same thing)
 
-Inside a run (9 Dec 2026): the run is held in a sandbox with a process namespace of its own, and everything in it ends
+Inside a run: the run is held in a sandbox with a process namespace of its own, and everything in it ends
 with the run, however it was detached; the sandbox also shuts the session bus systemd-run needs. So the command is handed
 to the run's keeper, outside the sandbox (studio/server/engine/detached.mjs): it writes a request into the run's detach
 folder ($BOTYARD_DETACH_DIR), and the keeper starts the command in a sandbox built like the run's own, in a scope of its

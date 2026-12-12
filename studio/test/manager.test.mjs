@@ -131,7 +131,10 @@ test('old finished work drops off, open work stays, and late work is said', () =
   const blocked = job('Release prep', 'blocked', 'senior')
   const manager = view([old, waiting, blocked])
   assert.deepEqual(manager.lines.map((l) => [l.ref, l.stage, l.late]), [['LH-3', 'blocked', false], ['LH-2', 'queued', true]])
-  assert.ok(manager.trouble.some((t) => t.level === 'bad' && t.text === '1 job is blocked: LH-3'))
+  assert.ok(manager.trouble.some((t) => t.level === 'bad' && t.text === '1 piece of work is blocked: LH-3'))
+  // The same count stands on the Work list's Blocked tab and on the project's own line.
+  assert.equal(manager.work.blocked, 1)
+  assert.equal(manager.projects.reduce((n, p) => n + p.blocked, 0), 1)
   assert.ok(manager.trouble.some((t) => t.level === 'warn' && /LH-2 has been waiting for 3000 minutes/.test(t.text)))
   assert.equal(manager.state, 'Nobody is working right now. 1 thing needs a look.')
 })
@@ -348,4 +351,30 @@ test('a request on a track is being worked on only while a run goes on its step'
   assert.deepEqual([going.steps[0], waiting.steps[0], older.steps[0]], ['now', 'queued', 'now'])
   assert.match(waiting.note, /Waiting for Builder to start build/)
   assert.match(going.note, /Builder is building it/)
+})
+
+test('a bot whose run has ended holds its job: it is not said to be running or building, on the yard or the crew map', () => {
+  number = 0
+  // The builder's run on the kit ended 40 minutes ago and none is asked for; the checker has runs going on two checks.
+  const kit = job('Town kit', 'in_progress', 'freelancer', { startedAt: ago(40) })
+  const one = job('Check LH-1: Town kit', 'in_progress', 'checker', { startedAt: ago(30) })
+  const two = job('Quay wall', 'in_progress', 'checker', { startedAt: ago(20) })
+  const live = [{ agentId: 'checker', issueId: one.id }, { agentId: 'checker', issueId: two.id }]
+  const manager = view([kit, one, two], { live })
+  const bot = (id) => manager.bots.find((b) => b.id === id)
+  // Held, not worked on: the bot keeps its own state, and the job says "Holds" where it said "Building".
+  assert.deepEqual([bot('freelancer').status, bot('freelancer').job.stage, bot('freelancer').job.ref, bot('freelancer').job.held], ['idle', 'Holds', 'LH-1', 1])
+  assert.deepEqual(bot('freelancer').jobs.map((j) => j.stage), ['Holds'])
+  assert.deepEqual([bot('checker').status, bot('checker').jobs.length], ['running', 2])
+  // One bot on two jobs is one bot working, and the held job is not counted as work.
+  assert.match(manager.state, /^1 bot is working on 2 jobs: Checker /)
+  // A job started a moment ago counts as worked on: its run may still be starting.
+  const fresh = view([job('Lamp post', 'in_progress', 'freelancer', { startedAt: ago(3) })], { live: [] })
+  assert.deepEqual([fresh.bots.find((b) => b.id === 'freelancer').status, fresh.bots.find((b) => b.id === 'freelancer').job.stage], ['running', 'Building'])
+  // A bot with a run going that names no job works on the job it holds.
+  const unnamed = view([job('Town kit', 'in_progress', 'freelancer', { startedAt: ago(40) })], { live: [{ agentId: 'freelancer' }] })
+  assert.deepEqual([unnamed.bots.find((b) => b.id === 'freelancer').status, unnamed.bots.find((b) => b.id === 'freelancer').job.stage], ['running', 'Building'])
+  // With no list of live runs in hand (an engine that does not say), the job's own word stands.
+  const blind = view([job('Town kit', 'in_progress', 'freelancer', { startedAt: ago(40) })])
+  assert.deepEqual([blind.bots.find((b) => b.id === 'freelancer').status, blind.bots.find((b) => b.id === 'freelancer').job.stage], ['running', 'Building'])
 })

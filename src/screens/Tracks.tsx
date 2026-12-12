@@ -24,7 +24,7 @@ export function TracksScreen({ connection, nav }: { connection: Connection; nav:
           {requests.length ? (
             <Group>
               {requests.map((r, index) => (
-                <Line key={r.id} title={`${r.job} ${r.title}`} detail={r.tripStatus === 'stuck' ? r.reason : r.status === 'working' ? r.at : undefined} tone={r.tripStatus === 'stuck' ? t.bad : undefined}
+                <Line key={r.id} title={`${r.job} ${r.title}`} detail={r.tripStatus === 'stuck' || r.tripStatus === 'stopped' ? r.reason || undefined : r.status === 'working' ? r.at : undefined} tone={r.tripStatus === 'stuck' ? t.bad : undefined}
                   note={[r.track, r.cost, ago(r.updatedAt)].filter(Boolean).join(', ')}
                   right={<Tag text={r.waitsForOwner ? 'Waits for you' : r.state} color={tone(r)} />}
                   onPress={r.tripId ? () => nav.push({ name: 'trip', id: r.tripId }) : undefined} last={index === requests.length - 1} />

@@ -144,7 +144,7 @@ export async function pageShot(address, { width = 1280, height = 800, scrollX = 
   const stop = () => { try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ } setTimeout(() => fs.rmSync(profile, { recursive: true, force: true }), 500) }
   try {
     let ws = ''
-    // A cold browser on a busy computer has taken more than ten seconds to say where it listens (a CI run, 11 Dec 2026):
+    // A cold browser on a busy computer can take more than ten seconds to say where it listens:
     // it gets thirty, and the wait ends at once when the browser has gone.
     let gone = false
     child.once('exit', () => { gone = true })

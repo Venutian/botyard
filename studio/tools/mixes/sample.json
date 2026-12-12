@@ -1,0 +1,18 @@
+{
+  "about": "A busy yard as its callers ask it: the map open on the Work list, one phone on the live line, a helper script that reads the whole job list and each job's comments, and bots at work. Replay it with: node tools/replay-mix.mjs --mix tools/mixes/sample.json",
+  "asks": [
+    { "door": "page", "path": "/api/studio", "every": 5, "who": "page" },
+    { "door": "page", "path": "/api/studio/work?tab=running&period=week&limit=40", "every": 10, "who": "page" },
+    { "door": "page", "path": "/api/studio/running", "every": 20, "who": "page" },
+    { "door": "page", "path": "/api/studio/needs", "every": 60, "who": "page" },
+    { "door": "phone", "path": "/v1/live", "hold": true, "who": "phone" },
+    { "door": "engine", "path": "/api/companies/:company/issues?limit=100000", "every": 15, "who": "script:helper" },
+    { "door": "engine", "path": "/api/issues/:job/comments", "perHour": 20000, "who": "script:helper" },
+    { "door": "engine", "path": "/api/companies/:company/agents", "perHour": 420, "who": "script:helper" },
+    { "door": "engine", "path": "/api/companies/:company/projects", "perHour": 225, "who": "script:helper" },
+    { "door": "engine", "path": "/api/companies/:company/heartbeat-runs?agentId=:bot&limit=10", "perHour": 300, "who": "script:helper" },
+    { "door": "engine", "path": "/api/companies/:company/issues?assigneeAgentId=:bot&status=todo", "perHour": 290, "who": "script:helper" },
+    { "door": "engine", "path": "/api/issues/:job", "perHour": 1000, "who": "bot" },
+    { "door": "engine", "path": "/api/issues/:job/comments", "perHour": 600, "who": "bot" }
+  ]
+}

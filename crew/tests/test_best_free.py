@@ -1,4 +1,4 @@
-"""23 Nov 2026: the money scout should run on the strongest free model answering. "Strongest" is measured: how surely a
+"""The money scout should run on the strongest free model answering. "Strongest" is measured: how surely a
 model's real builds pass the checks, not its benchmark grade alone."""
 import importlib.util
 import json

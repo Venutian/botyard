@@ -43,7 +43,12 @@ import { channelAct, launchView, setReleaseTo, startRelease, tellState } from '.
 import { statusView } from './lib/status.mjs'
 import { crewStatus } from './lib/status-crew.mjs'
 import { brainRoute } from './lib/brain.mjs'
+import { addWebhook, removeWebhook, setWebhook } from './lib/webhooks.mjs'
+import { LOOPBACK } from './lib/local-call.mjs'
 import { botBehind } from './engine/caller.mjs'
+import { keptCounts } from './engine/kept.mjs'
+import { sharedCounts } from './engine/direct.mjs'
+import { load, pageCaller, watch } from './lib/load.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.BOTYARD_DATA || dataDir()
@@ -104,8 +109,19 @@ const changed = (res, status, body) => { staleStudioView(); return send(res, sta
 /** The cards the engine's summary lists, read through the flow's ten-second keep (lib/flow.mjs). */
 const needsNow = () => needsList({ read: async () => (await studioSummary()).needsYou })
 
+/**
+ * Paths of the map where a change is the owner's alone, even from this computer: who the bots are and what they
+ * may do, and which projects and folders the crew works in (engine/project-shape.mjs says which bots may shape
+ * projects; they do it through the engine, as themselves).
+ */
+const OWNERS_ALONE = new Set(['/api/studio/bot', '/api/studio/project', '/api/studio/find-projects'])
+/**
+ * Off on a test's own server in a temp yard, as in studio.mjs: the crew's bots run the tests. Off in the demo too:
+ * a made-up yard in a throwaway home, which a bot that works on Botyard's page starts and clicks through.
+ */
+const refuseBots = () => process.env.BOTYARD_REFUSE_BOTS !== 'off' && process.env.BOTYARD_DEMO !== '1'
+
 /** The request came over loopback — from this computer, not another device on the network. */
-const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const fromThisMachine = (req) => LOOPBACK.has(req.socket?.remoteAddress)
 
 /**
@@ -119,6 +135,8 @@ async function studioRoute(req, res, url) {
   try {
     // The map draws the yard's own crew and nothing else: the engine knows its own runs.
     if (url.pathname === '/api/studio' && read) return send(res, 200, await studioView())
+    // The service's own load over the last hour (lib/load.mjs); `?mix=1` is the same hour as asks for tools/replay-mix.mjs.
+    if (url.pathname === '/api/studio/load' && read) return send(res, 200, url.searchParams.get('mix') ? load().mix() : { ...load().view({ top: 25 }), kept: keptCounts(), shared: sharedCounts() })
     if (url.pathname === '/api/studio/chat' && read) return send(res, 200, await chatThread(url.searchParams.get('bot') || ''))
     if (url.pathname === '/api/studio/routines' && read) return send(res, 200, { routines: await routineList() })
     if (url.pathname === '/api/studio/tracks' && read) return send(res, 200, await tracksPage())
@@ -127,8 +145,9 @@ async function studioRoute(req, res, url) {
     // Status (docs/status.md): every project's progress, read by its own reader script.
     // With the crew's sections and what the owner's own pages add to it (lib/status-crew.mjs).
     if (url.pathname === '/api/studio/status' && read) {
-      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1' }), crewStatus()])
-      return send(res, 200, { ...view, blocks })
+      const [view, blocks] = await Promise.all([statusView({ force: url.searchParams.get('force') === '1', quick: url.searchParams.get('quick') === '1' }), crewStatus()])
+      // With the runs waiting to start and what bots were refused, which only the engine knows (lib/line.mjs).
+      return send(res, 200, { ...view, blocks: await (await import('./lib/line.mjs')).withYardBlocks(blocks) })
     }
     // Trace: a run's timeline, a trip's steps, and where the week went (lib/trace-view.mjs), in the phone's view format.
     if (url.pathname === '/api/studio/trace' && read) return send(res, 200, await traceView(Object.fromEntries(url.searchParams)))
@@ -194,6 +213,12 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/bot/new' && read) return send(res, 200, await newBotChoices())
     if (url.pathname === '/api/studio/first-run' && read) return send(res, 200, await firstRun({ file: FIRST_RUN_FILE }))
     if (url.pathname === '/api/studio/setup-rows' && read) return send(res, 200, await setupState({ fresh: q('fresh') === '1' }))
+    // Botyard as an MCP server: the text that connects a tool, its tools, and whether it was used (lib/mcp-setup.mjs).
+    if (url.pathname === '/api/studio/mcp' && read) return send(res, 200, await (await import('./lib/mcp-setup.mjs')).mcpSetup())
+    // The line of waiting runs: how many wait for what, and the first to start (lib/line.mjs).
+    if (url.pathname === '/api/studio/line' && read) { const line = await import('./lib/line.mjs'); return send(res, 200, line.lineView(await line.startLine()) || { missing: true }) }
+    // What bots were refused lately, outside their lane (engine/refusals.mjs), by bot.
+    if (url.pathname === '/api/studio/lane' && read) return send(res, 200, await (await import('./lib/lane.mjs')).laneView({ days: Number(q('days')) || 7 }) || { missing: true })
     if (url.pathname === '/api/studio/helpers' && read) return send(res, 200, await helperTimetable())
     if (url.pathname === '/api/studio/instructions/diff' && read) return send(res, 200, await instructionsDiff(q('bot'), q('from'), q('to')))
     // Jobs and projects in full, routines and timers, and the library.
@@ -248,6 +273,9 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/tray/questions' && read) return send(res, 200, await waitingQuestions({ job: q('job'), bot: q('bot') }))
     if (read) return send(res, 404, { error: 'Unknown endpoint' })
     if (!fromThisMachine(req)) return send(res, 403, { ok: false, error: 'The crew only takes orders from the computer Botyard runs on' })
+    // Bots and projects are the owner's to shape here: the map calls the engine with the owner's key, so a bot's own
+    // process asking on this port would be the owner. It is refused, and asks the engine with its run's pass instead.
+    if (OWNERS_ALONE.has(url.pathname) && refuseBots() && botBehind(req)) return send(res, 403, { ok: false, error: 'This is the owner\'s to change on the map, not a bot\'s. Ask your lead, or ask the owner on a card' })
     // Every write below changes a job, a comment, a card or a bot: the kept flow and cards go with it.
     dropFlow()
     // A file for a job comes as its own bytes, named in the address.
@@ -311,6 +339,14 @@ async function studioRoute(req, res, url) {
       if (body.action === 'add') return send(res, 201, await addRoutine(body))
       if (body.action === 'schedule') return send(res, 200, await setRoutineSchedule(String(body.id || ''), body.plan ?? body.schedule, body.timezone))
       if (body.action === 'edit') return send(res, 200, await editRoutine(String(body.id || ''), body.changes || {}))
+      // A routine's webhooks (lib/webhooks.mjs): the owner's to add, switch and remove. An added one's address is in this answer and no later one.
+      if (['hook-add', 'hook-set', 'hook-remove'].includes(body.action)) {
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const [id, hook] = [String(body.id || ''), String(body.hook || '')]
+        if (body.action === 'hook-add') return send(res, 201, await addWebhook(id, { name: typeof body.name === 'string' ? body.name : '', sign: body.sign === true, only: body.only }))
+        if (body.action === 'hook-set') return send(res, 200, await setWebhook(id, hook, { on: body.on, name: body.name, only: body.only }))
+        return send(res, 200, await removeWebhook(id, hook))
+      }
     }
     // A bot made, changed or removed; its variables by name. Removing one asks for a confirm on the page first.
     if (url.pathname === '/api/studio/bot' && req.method === 'POST') {
@@ -479,6 +515,7 @@ export async function apiMiddleware(req, res, next) {
   const url = { pathname, searchParams: new URL(req.url, 'http://x').searchParams }
   if (pathname.slice(0, 5) !== '/api/') return next ? next() : send(res, 404, { error: 'Nothing is here' })
   req.startedAt = Date.now()
+  watch('page', req, res, { who: pageCaller(req) })
 
   // A bot's call to a connector carries no Origin (it is not a page); its pass is what lets it in,
   // and it must still name this computer, so a tunnel's name or a rebound name is refused.

@@ -8,10 +8,17 @@
  * command (BOTYARD_IN_TEST_COMMAND). In order:
  *   - a commit already in main is left as it is (a pass);
  *   - the folder must be on its main branch, with no changed tracked file the merge would touch;
- *   - the merge must be clean (git merge-tree), else the conflicts go back as findings;
+ *   - the merge must be clean (git merge-tree), else the conflicts go back as findings; when git cannot make the
+ *     trial merge at all, it says so and does not call it a conflict;
  *   - the merged tree is checked out apart, and there the repo's own release check (tools/release-check.mjs,
  *     when the repo has one) and the test command must pass;
  *   - then `git merge --no-ff` into main. Nothing is pushed.
+ *
+ * Only what the work did goes back to its builder (land-cause.mjs, docs/landing.md). When the checks fail on the merged
+ * tree, the same check is run on main as it stands: a check main fails the same way by itself does not stop the
+ * landing (the result says so; with the request's input `red_main: hold` the landing waits instead), and of a longer
+ * list only the tests the work added are findings. When the project's folder is in the way (another branch, a changed
+ * or untracked file the merge touches), the result carries `wait`: the engine tries the step again later.
  *
  * Delivered as a pull request instead (docs/issue-to-pr.md: BOTYARD_IN_DELIVER=pr, BOTYARD_IN_PR_REPO=owner/name, and
  * BOTYARD_IN_ISSUE when it came from an issue): the project's folder is not touched. After the same merge and checks
@@ -23,6 +30,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
 
 const env = process.env
 // The commit id, from a value that may say more around it (`1f7431e on its-branch`).
@@ -33,6 +41,7 @@ const title = String(env.BOTYARD_REQUEST_TITLE || 'a request').replace(/\s+/g, '
 const testCommand = String(env.BOTYARD_IN_TEST_COMMAND || '').trim()
 const asPr = String(env.BOTYARD_IN_DELIVER || '').trim().toLowerCase() === 'pr'
 const prRepo = String(env.BOTYARD_IN_PR_REPO || '').trim()
+const holdOnRedMain = String(env.BOTYARD_IN_RED_MAIN || '').trim().toLowerCase() === 'hold'
 const issue = /^\d{1,9}$/.test(String(env.BOTYARD_IN_ISSUE || '').trim()) ? String(env.BOTYARD_IN_ISSUE).trim() : ''
 const jobCode = String(env.BOTYARD_REQUEST_JOB || '').replace(/[^\w-]/g, '').slice(0, 40)
 const prBranch = String(env.BOTYARD_IN_PR_BRANCH || '').trim() || `botyard/${issue ? `issue-${issue}` : (jobCode || 'work').toLowerCase()}`
@@ -41,22 +50,14 @@ const waitSec = Math.max(0, Number(env.BOTYARD_PR_CHECKS_WAIT_SEC ?? 1800))
 const everySec = Math.max(1, Number(env.BOTYARD_PR_CHECKS_EVERY_SEC ?? 30))
 const noChecksSec = Math.max(0, Number(env.BOTYARD_PR_NO_CHECKS_SEC ?? 120))
 
-/**
- * The trial tree is a bare checkout: its dependencies come from its own lockfile (npm ci, scripts off), never from a
- * main checkout. A repo with no lockfile, or a tree that has them, is left as it is; a failed install shows in the tests.
- * (9 Dec 2026: landings were refused because the merged tree's tests could not find the repo's own packages.)
- */
-function installDependencies(dir) {
-  if (env.BOTYARD_LAND_INSTALL === '0' || !fs.existsSync(path.join(dir, 'package-lock.json')) || fs.existsSync(path.join(dir, 'node_modules'))) return
-  spawnSync('npm', ['ci', '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline'], { cwd: dir, encoding: 'utf8', timeout: 15 * 60_000, stdio: 'ignore' })
-}
-
 function done(out) {
   if (env.BOTYARD_STEP_OUT) fs.writeFileSync(env.BOTYARD_STEP_OUT, JSON.stringify(out))
   console.log(out.verdict === 'pass' ? out.summary : out.findings)
   process.exit(0)
 }
 const refuse = (findings) => done({ verdict: 'fail', findings })
+/** Not the work's to fix (the folder is in the way, main fails by itself): the step is tried again later, not sent back. */
+const hold = (why, findings, more = {}) => done({ verdict: 'fail', findings, wait: { why, ...more } })
 const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const ok = (...args) => spawnSync('git', ['-C', repo, ...args], { stdio: 'ignore' }).status === 0
 
@@ -71,26 +72,37 @@ if (asPr) {
 } else {
   let branch = ''
   try { branch = git('symbolic-ref', '--short', 'HEAD') } catch { branch = '' }
-  if (branch !== main) refuse(`The project's folder is on ${branch || 'no branch'}, not ${main}: nothing was merged.`)
+  if (branch !== main) hold('folder', `The project's folder is on ${branch || 'no branch'}, not ${main}: nothing was merged.`)
   const changed = git('diff', '--name-only', 'HEAD').split('\n').filter(Boolean)
   const touched = new Set(git('diff', '--name-only', `${main}...${commit}`).split('\n').filter(Boolean))
   const clash = changed.filter((f) => touched.has(f))
-  if (clash.length) refuse(`The project's folder has changes to files this merge touches: ${clash.slice(0, 10).join(', ')}. Nothing was merged.`)
+  if (clash.length) hold('folder', `The project's folder has changes to files this merge touches: ${clash.slice(0, 10).join(', ')}. Nothing was merged.`, { files: clash.slice(0, 20) })
+  // A file the work adds that lies untracked in the folder: git would refuse the merge after every check had run.
+  const lying = git('diff', '--name-only', '--diff-filter=A', `${main}...${commit}`).split('\n').filter((f) => f && fs.existsSync(path.join(repo, f)) && !ok('ls-files', '--error-unmatch', '--', f))
+  if (lying.length) hold('folder', `The project's folder holds untracked files this merge adds: ${lying.slice(0, 10).join(', ')}. Nothing was merged.`, { files: lying.slice(0, 20) })
 }
 
 // The merge, made apart first: conflicts are findings for the builder, and the checks run on what main will be.
 const tree = spawnSync('git', ['-C', repo, 'merge-tree', '--write-tree', '--name-only', main, commit], { encoding: 'utf8' })
-if (tree.status !== 0) refuse(`The commit does not merge cleanly into ${main}. Bring it up to date with ${main} and settle these:\n${tree.stdout.split('\n').slice(1).filter(Boolean).slice(0, 30).join('\n')}`)
+// Only git's own "it conflicts" (exit 1, with the files) is a conflict. Any other failure means git could not make
+// the merge at all (a repository it may not write to, a broken object): that is not the builder's to fix, and saying
+// "it conflicts" sends work back for a merge that is clean. (In 30 days to 11 Dec 2026, 67 of 126 commits a check
+// called conflicting merged cleanly when the merge was made again.)
+const conflicting = tree.status === 1 ? tree.stdout.split('\n').slice(1).map((l) => l.trim()).filter((l) => l && !/^(Auto-merging|CONFLICT)\b/.test(l)) : []
+if (tree.status === 1 && conflicting.length) refuse(`The commit does not merge cleanly into ${main}. Bring it up to date with ${main} and settle these:\n${[...new Set(conflicting)].slice(0, 30).join('\n')}`)
+if (tree.status !== 0) hold('other', `git could not make the trial merge of ${commit.slice(0, 12)} into ${main} (it ended with ${tree.status ?? tree.signal}): ${`${tree.stderr || ''}`.trim().slice(-600) || 'it said nothing'}\nThis is not a conflict, and there is nothing in the work to settle: nothing was merged. The landing step must be able to write to the project's repository.`)
 const treeId = tree.stdout.split('\n')[0].trim()
 // The trial commit is thrown away, so it needs no one's identity: a machine with no git name set still lands.
 const trial = git('-c', 'user.name=Botyard', '-c', 'user.email=botyard@localhost', 'commit-tree', treeId, '-p', main, '-p', commit, '-m', 'trial merge')
 const place = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-land-'))
 let failed = ''
+let broke = null
 try {
   git('worktree', 'add', '--detach', place, trial)
   const run = (command, args, what) => {
     const r = spawnSync(command, args, { cwd: place, encoding: 'utf8', timeout: 30 * 60_000 })
     if (r.status !== 0) failed = `${what} failed on the merged tree:\n${`${r.stdout || ''}\n${r.stderr || ''}`.trim().slice(-3000)}`
+    if (r.status !== 0) broke = { what, command, args, output: `${r.stdout || ''}\n${r.stderr || ''}`.slice(-200_000) }
   }
   installDependencies(place)
   if (fs.existsSync(path.join(place, 'tools', 'release-check.mjs'))) run(process.execPath, ['tools/release-check.mjs'], 'The release check')
@@ -99,15 +111,30 @@ try {
   spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', place], { stdio: 'ignore' })
   fs.rmSync(place, { recursive: true, force: true })
 }
-if (failed) refuse(failed)
+// Whose failure: the same check on main as it stands. What main fails by itself is not the builder's to fix.
+let mainFails = null
+if (failed) {
+  const onMain = checkOnMain({ repo, main, what: [broke.what, ...broke.args].join('\n'), prepare: installDependencies, run: (dir) => spawnSync(broke.command, broke.args, { cwd: dir, encoding: 'utf8', timeout: 30 * 60_000 }) })
+  const cause = whoseFailure(onMain, broke, { strip: [place] })
+  const words = causeWords(cause, broke.what, main)
+  if (cause.whose !== 'main') refuse([failed, words].filter(Boolean).join('\n\n'))
+  if (holdOnRedMain) hold('main', `${words}\nNothing was merged: the landing waits until ${main} passes this check.`, { tests: cause.already.slice(0, 20) })
+  mainFails = { what: broke.what, tests: cause.already, words }
+}
 if (asPr) await openPr()
 
 const merged = spawnSync('git', ['-C', repo, 'merge', '--no-ff', '--no-edit', '-m', `Merge: ${title}`, commit], { encoding: 'utf8' })
 if (merged.status !== 0) {
   spawnSync('git', ['-C', repo, 'merge', '--abort'], { stdio: 'ignore' })
-  refuse(`git merge failed: ${`${merged.stdout}\n${merged.stderr}`.trim().slice(-1500)}`)
+  const said = `git merge failed: ${`${merged.stdout}\n${merged.stderr}`.trim().slice(-1500)}`
+  if (/would be overwritten by merge/.test(said)) hold('folder', said)
+  refuse(said)
 }
-done({ verdict: 'pass', leaves: { commit: git('rev-parse', commit) }, numbers: { merged: 1 }, summary: `Merged ${commit.slice(0, 12)} into ${main} as ${git('rev-parse', '--short', 'HEAD')}. Not pushed.` })
+done({
+  verdict: 'pass', leaves: { commit: git('rev-parse', commit) }, numbers: { merged: 1, ...(mainFails ? { mainFails: Math.max(1, mainFails.tests.length) } : {}) },
+  summary: `Merged ${commit.slice(0, 12)} into ${main} as ${git('rev-parse', '--short', 'HEAD')}. Not pushed.${mainFails ? ` ${mainFails.words} The work adds no failure, so it landed: ${main} needs its own fix.` : ''}`,
+  ...(mainFails ? { mainFails: { what: mainFails.what, tests: mainFails.tests.slice(0, 20) } } : {}),
+})
 
 /** gh, with the owner's sign-in kept inside it. */
 function gh(...args) {

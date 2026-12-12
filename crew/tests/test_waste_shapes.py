@@ -91,6 +91,25 @@ class Payload(unittest.TestCase):
         self.assertLess(len(guards.cap('a' * 500_000)), 200_200)
 
 
+class PromptToAToolThatEnded(unittest.TestCase):
+    def test_a_tool_that_ended_before_reading_its_prompt_does_not_end_the_runner(self):
+        # Larger than a pipe holds, so the write cannot finish before the tool has gone.
+        child = subprocess.Popen([sys.executable, '-c', 'pass'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            fred.hand_prompt(child, 'x' * 1_000_000)
+            self.assertEqual(child.wait(timeout=30), 0)
+            self.assertTrue(child.stdin.closed)
+        finally:
+            child.stdout.close()
+
+    def test_a_tool_that_reads_gets_the_whole_prompt(self):
+        child = subprocess.Popen([sys.executable, '-c', 'import sys; print(len(sys.stdin.read()))'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        fred.hand_prompt(child, 'x' * 200_000)
+        self.assertEqual(child.stdout.read().strip(), '200000')
+        child.stdout.close()
+        child.wait(timeout=30)
+
+
 class Transient(unittest.TestCase):
     def test_which_errors_are_waited_out(self):
         for text in ('Too Many Requests: {"status":429}', 'EPROTO: The TLS handshake failed', 'socket hang up', 'overloaded',

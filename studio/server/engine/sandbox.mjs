@@ -21,8 +21,12 @@
  * talks to gVisor's own kernel, not this computer's. Without bubblewrap the run starts as before and the health page
  * says so. Neither does one whose bubblewrap cannot build the layout (canHold: a dry start, kept a day per layout).
  *
- * Settings: `sandbox` in `config/runs.json` ({ on, home, network, read, write, gvisor, sessionBus, tools: { <adapter
- * type>: { the same } } }), and `sandbox` in a bot's own settings over that. `on: false` switches it off.
+ * Settings: `sandbox` in `config/runs.json` ({ on, home, network, read, write, gvisor, sessionBus, bwrap, tools: {
+ * <adapter type>: { the same } } }), and `sandbox` in a bot's own settings over that. `on: false` switches it off.
+ *
+ * Where no sandbox holds a run (another system, no bubblewrap, switched off), the owner key is still not there to read
+ * (it is not a file: caller.mjs), bubblewrap alone still hides the keys folder where it is installed (boundary.mjs),
+ * and each tool is given its own rules for Botyard's keys and settings (key-rules.mjs).
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -76,6 +80,8 @@ export function sandboxSettings(settings = {}, own = {}, adapterType = '') {
     // The desktop session bus lets a tool reach the key ring (where a tool like Antigravity keeps its sign-in), and so
     // every secret in it: shut unless the owner opens it, for the kinds of tool that need it.
     sessionBus: pick('sessionBus', false) === true,
+    // The bubblewrap program to use, when the owner names one ('' is a computer with none: runs start without a sandbox).
+    ...(typeof pick('bwrap', undefined) === 'string' ? { bwrap: pick('bwrap', undefined) } : {}),
   }
 }
 
@@ -213,8 +219,7 @@ export function sandboxPlan(input, deps = {}) {
     if (!dir || !path.isAbsolute(dir) || tooWide(path.normalize(dir))) continue
     addR(path.normalize(dir))
     // A program on the PATH that is a link (npm puts `bin/opencode` as a link into `lib/node_modules/opencode-ai`) needs
-    // its target's package too, or inside the sandbox it is a dangling link and the tool looks not installed (2 Dec 2026:
-    // 113 free-model runs failed "OpenCode is not installed"). The system's own folders are already there.
+    // its target's package too, or inside the sandbox it is a dangling link and the tool looks not installed (runs fail "OpenCode is not installed"). The system's own folders are already there.
     if (SYSTEM_DIRS.some((d) => inside(path.normalize(dir), d))) continue
     for (const target of linkTargets(path.normalize(dir), deps)) {
       const root = packageRoot(path.dirname(target))
@@ -387,5 +392,13 @@ export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, no
 
 /** The layouts this machine's bubblewrap refused in the last day, newest first (for the health checklist). */
 export function refusedLayouts(file, { now = Date.now() } = {}) {
-  return Object.values(file ? readProbes(file) : {}).filter((v) => v && !v.ok && now - Number(v.at) < PROBE_KEEP_MS).sort((a, b) => b.at - a.at)
+  return Object.entries(file ? readProbes(file) : {}).filter(([key, v]) => !key.startsWith(HIDE_KEY) && v && !v.ok && now - Number(v.at) < PROBE_KEEP_MS).map(([, v]) => v).sort((a, b) => b.at - a.at)
+}
+
+/** What the keeper names its question "can bubblewrap hide Botyard's keys from a run no sandbox holds" (run-one.mjs). */
+export const HIDE_KEY = 'hide-'
+
+/** The times in the last day bubblewrap could not even hide the keys from a run with no sandbox, newest first. */
+export function refusedHides(file, { now = Date.now() } = {}) {
+  return Object.entries(file ? readProbes(file) : {}).filter(([key, v]) => key.startsWith(HIDE_KEY) && v && !v.ok && now - Number(v.at) < PROBE_KEEP_MS).map(([, v]) => v).sort((a, b) => b.at - a.at)
 }

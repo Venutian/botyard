@@ -1,5 +1,5 @@
 """A free run that ends without one tool call did none of its work: the model is set aside and the task starts again
-once on another model in a new session (22 Nov: four runs of one scout on one model only asked for access)."""
+once on another model in a new session (runs of one scout on one model that only ask for access)."""
 import importlib.util
 import json
 import os

@@ -12,6 +12,8 @@ import { blockers, inbox, jobContext, products, settings } from './extras.mjs'
 import { jobCounts } from './read.mjs'
 import { Refused } from './write.mjs'
 import { record } from './record.mjs'
+import { KEPT_CODES } from './names.mjs'
+import { listOfJobs } from './prices.mjs'
 
 const HOUR = 3_600_000
 const PACE_HOLD = /Held by the free pace/i
@@ -36,13 +38,15 @@ export function attention(store, companyId, { now = Date.now() } = {}) {
   }
   const seen = new Set()
   const names = new Map(store.rows('SELECT id, name FROM agents').map((a) => [a.id, a.name]))
-  for (const row of store.rows("SELECT id, agent_id, job_id, status, error, finished_at FROM runs WHERE created_at >= ? ORDER BY created_at DESC", iso(now - 2 * DAY))) {
+  // Asked by the studio, so the two days are found through the runs' index by studio and time: without it every run ever made was read (92 ms of 12,000 runs, twice a summary). Runs made in the same instant keep the order they had.
+  for (const row of store.rows("SELECT id, agent_id, job_id, status, error, error_code, finished_at FROM runs WHERE company_id = ? AND created_at >= ? ORDER BY created_at DESC, rowid", companyId, iso(now - 2 * DAY))) {
     // Only the newest run of a bot on a job counts: an old failure a later run got past is history.
     const key = `${row.agent_id}:${row.job_id}`
     if (seen.has(key)) continue
     seen.add(key)
     if (!['failed', 'timed_out'].includes(row.status) || !row.job_id) continue
-    if (PACE_HOLD.test(row.error || '')) continue
+    // A run the bot did not fail (names.mjs KEPT_CODES: held by the pace, off the network, no free model) needs no look.
+    if (KEPT_CODES.includes(row.error_code) || PACE_HOLD.test(row.error || '')) continue
     const job = store.row('SELECT status, identifier FROM jobs WHERE id = ?', row.job_id)
     if (!job || ['done', 'cancelled'].includes(job.status)) continue
     const who = names.get(row.agent_id) || 'A bot'
@@ -195,6 +199,8 @@ export function costSummary(store, jobRef) {
     }
   }
   out.costUsd = Math.round(out.costUsd * 10_000) / 10_000
+  // What all of it would cost at list price (prices.mjs); costCents above is money billed.
+  out.list = listOfJobs(store, ids)
   return out
 }
 

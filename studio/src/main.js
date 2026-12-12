@@ -92,7 +92,11 @@ async function ask() {
   if (asking) return
   asking = true
   try {
-    const answer = await fetch('/api/studio', { headers: { accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    const answer = await fetch('/api/studio', { headers: { accept: 'application/json' } }).then((r) => {
+      // On another device the session ran out, or the pass phrase was changed: the server shows its sign-in again.
+      if (r.status === 401) location.reload()
+      return r.ok ? r.json() : null
+    }).catch(() => null)
     if (!answer?.on) {
       // No answer is not "nothing here": the plate stays up and says so until the service answers.
       if (!studio.on) shell.boot('waiting', 'Botyard is not answering yet. Trying again every few seconds.')

@@ -285,6 +285,9 @@
 }
 .studio-crew .mate.running .light { background: var(--green-paint); }
 .studio-crew .mate.paused .light { background: var(--yellow-paint); }
+/* It holds a job and no run is going on it: the amber of its lamp in the yard (robots/look.js `waiting`), as a ring
+   so it is told from a paused bot's full yellow light without relying on the two hues. */
+.studio-crew .mate.holds .light { background: var(--surface); box-shadow: inset 0 0 0 2px #ffb224; }
 .studio-crew .mate.error .light { background: var(--red-paint); }
 .studio-crew .mate .text { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 128px; }
 .studio-crew .mate .text b { font: 600 var(--t-body)/1.15 var(--font-head); letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

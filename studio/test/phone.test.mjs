@@ -449,7 +449,7 @@ test('the manager view needs the token and says who is on what', async () => {
     assert.deepEqual(body.now.map((w) => [w.bot, w.ref, w.stage]), [['Scout', 'LH-1', 'Building']])
     assert.ok(body.lines.some((l) => l.ref === 'LH-2' && l.stage === 'blocked'))
     assert.ok(body.needsYou.some((n) => n.kind === 'approval'))
-    assert.ok(body.trouble.some((t) => /1 job is blocked/.test(t.text)))
+    assert.ok(body.trouble.some((t) => /1 piece of work is blocked/.test(t.text)))
     assert.equal(JSON.stringify(body).includes('/secret'), false)
     assert.equal(JSON.stringify(body).includes('hidden'), false)
   })
@@ -631,6 +631,22 @@ test('a job can be cancelled and reopened', async () => {
     assert.equal((await ask(`/v1/jobs/${JOB}/reopen`, { method: 'POST', body: {} })).status, 200)
     const sent = calls.filter((c) => c.path === `/issues/${JOB}` && c.method === 'PATCH').map((c) => c.body.status)
     assert.deepEqual(sent, ['cancelled', 'todo'])
+  }, { calls })
+})
+
+test('a job\'s priority is set by name, and nothing else about the job goes with it', async () => {
+  const calls = []
+  await withDoor(async (ask) => {
+    assert.equal((await ask(`/v1/jobs/${JOB}/priority`, { method: 'POST', body: { priority: 'critical', title: 'Not this', status: 'done' } })).status, 200)
+    assert.deepEqual(calls.filter((c) => c.path === `/issues/${JOB}` && c.method === 'PATCH').map((c) => c.body), [{ priority: 'critical' }])
+    // A priority the engine has no word for is refused before it is asked.
+    const before = calls.length
+    const bad = await ask(`/v1/jobs/${JOB}/priority`, { method: 'POST', body: { priority: 'urgent' } })
+    assert.equal(bad.status, 400)
+    assert.match(bad.body.error, /critical, high, medium or low/)
+    assert.equal((await ask(`/v1/jobs/${JOB}/priority`, { method: 'POST', body: {} })).status, 400)
+    assert.equal(calls.length, before)
+    assert.equal((await ask(`/v1/jobs/${JOB}/priority`)).status, 404, 'there is nothing to read there')
   }, { calls })
 })
 
@@ -944,7 +960,7 @@ test('a job\'s page gains its sub-jobs, documents cut short, runs and cost', asy
     assert.equal(body.documents[0].trimmed, true)
     assert.equal(body.documents[0].by, 'Scout')
     assert.equal(body.runs.length, 1)
-    assert.deepEqual(body.cost, { tokens: 15, cached: 0, cents: 0, runs: 1, seconds: 4, withSubJobs: false })
+    assert.deepEqual(body.cost, { tokens: 15, cached: 0, cents: 0, runs: 1, seconds: 4, withSubJobs: false, list: { cents: 0, priced: 0, free: 0, unpriced: [], waiting: 0, text: '', short: '' } })
     assert.deepEqual(body.files.map((f) => f.name), ['hud.png', 'File'])
     assert.equal(JSON.stringify(body).includes('/secret'), false)
   })
@@ -963,7 +979,7 @@ test('projects come in the owner\'s ranking, which the phone saves as the map do
     assert.equal(page.body.name, 'Lighthouse')
     assert.equal(page.body.shelved, true)
     assert.deepEqual(page.body.routines.map((r) => r.title), ['Nightly tests'])
-    assert.deepEqual(page.body.spend, { tokens: 330, runs: 4, cents: 0 })
+    assert.deepEqual(page.body.spend, { tokens: 330, runs: 4, cents: 0, list: { cents: 0, priced: 0, free: 0, unpriced: [], waiting: 0, text: '', short: '' } })
     assert.equal(page.body.folders, undefined)
     assert.equal(JSON.stringify(page.body).includes('/secret'), false)
   })

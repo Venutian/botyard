@@ -46,8 +46,15 @@ export function runVars(values = {}) {
 export const PASS_PREFIX = 'stu_'
 
 /** The yard's own folder inside a project's repository, and a job's own folder in it. */
-/** Codes of a failed run that the bot did not fail: the pace kept it from running, or the computer was off the network. Not counted against the bot. */
-export const KEPT_CODES = ['pace_hold', 'offline']
+/** A failed run's code when no free model answered: the bot never got a model to work on, and is woken again when one answers. */
+export const NO_FREE_MODEL = 'no_free_model'
+/**
+ * Codes of a failed run that the bot did not fail: the pace kept it from running, the computer was off the network,
+ * or no free model answered. Not counted against the bot.
+ */
+export const KEPT_CODES = ['pace_hold', 'offline', NO_FREE_MODEL]
+/** The same codes as the inside of an SQL `IN (...)`, for the pages that count failures in the store itself. */
+export const KEPT_CODES_SQL = KEPT_CODES.map((code) => `'${code}'`).join(', ')
 
 export const YARD_FOLDER = '.botyard'
 export const worktreeDir = (repo, name) => path.join(repo, YARD_FOLDER, 'worktrees', name)

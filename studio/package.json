@@ -50,7 +50,8 @@
     "check-clone": "node tools/fresh-clone-check.mjs",
     "demo": "node server/studio.mjs --demo",
     "shots": "node tools/shots.mjs",
-    "phone": "node server/phone.mjs"
+    "phone": "node server/phone.mjs",
+    "map-pass": "node tools/map-pass.mjs"
   },
   "dependencies": {
     "three": "^0.185.0"

@@ -23,7 +23,9 @@ import { readFindings } from './findings.mjs'
 import { sandboxSettings } from './sandbox.mjs'
 import { rootOfJob } from './projects.mjs'
 import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
+import { stepWait, waitOf } from './step-wait.mjs'
 import { traceStep } from './trace.mjs'
+import { addList, listOfRuns } from './prices.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -52,8 +54,8 @@ export const TRACK_TOOLS = path.join(here, 'track-tools')
 const MOST_STEPS = 40
 const MOST_ROUNDS = 20
 /**
- * The most tries one step of one trip gets, however many lines send work back to it (24 Nov 2026: each line kept its
- * own count, so a build was tried 11 times and ruled on 8). A version may set `maxTries`; past it the trip is stuck,
+ * The most tries one step of one trip gets, however many lines send work back to it (if each line kept its
+ * own count, one build could be tried far more often than any line allows). A version may set `maxTries`; past it the trip is stuck,
  * which blocks its request's job with the reason, for a person to decide.
  */
 const MAX_TRIES = 5
@@ -323,19 +325,22 @@ export const BUILD_TRACK = {
   title: 'Build, check, land',
   description: 'A bot builds, the tests run, another bot checks; work the public will see is also scored by the reviewer before it lands; a failed check or score goes back to the builder with its findings; the work is finished when it is in main.',
   inputs: ['builder', 'checker', 'lead'],
-  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark', 'land_review'],
+  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark', 'land_review', 'red_main'],
   // The ruling is the ruler's, a bot other than the one that checked, when the studio names one; else the lead's.
   // What counts as public: a project named here, a changed path starting with one of these, or a brief with this mark.
   // A script whose keeper died with no answer (a restart of the PC) is tried again before its fail line is taken.
   retry: { script: { attempts: 3, backoffSec: 30, factor: 2, on: 'error' } },
   // land_review: who looks at the whole change before it lands: '' nobody (the passes are enough), "owner" (a card with the
   // diff, answered by the owner or a standing rule) or "ruler" (the ruler reads the diff and approves, sends back or rejects).
-  defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '', land_review: '' },
+  // red_main: what the landing does when main fails its own tests and the work adds no failure: '' lands (main needs its own
+  // fix), "hold" waits until main passes (docs/landing.md).
+  defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '', land_review: '', red_main: '' },
   steps: [
     { id: 'brief', kind: 'script', title: 'Brief check', command: 'node "$BOTYARD_TRACK_TOOLS/brief.mjs"', leaves: ['brief'], timeoutSec: 60 },
     { id: 'write-brief', kind: 'bot', bot: '$lead', title: 'Write the brief', needs: ['words'], leaves: ['brief'], words: 'Turn this request into a brief the builder can work from, with every section the brief check named in its findings. Save it as the document `brief`.' },
     { id: 'build', kind: 'bot', bot: '$builder', title: 'Build', needs: ['brief'], leaves: ['commit', 'report'], words: 'Build what the brief asks, commit it on this job\'s branch, and end your report with COMMIT: <sha> and OUTCOME: MET or NOT MET.' },
-    { id: 'tests', kind: 'script', title: 'Tests', needs: ['commit'], command: 'sh -c "${BOTYARD_IN_TEST_COMMAND:-echo No test command is set for this project.}"', timeoutSec: 1800 },
+    // The test command on the work, and on main as it stands when it fails there: only what the work broke goes back (docs/landing.md).
+    { id: 'tests', kind: 'script', title: 'Tests', needs: ['commit'], command: 'node "$BOTYARD_TRACK_TOOLS/tests.mjs"', timeoutSec: 3900 },
     { id: 'check', kind: 'bot', bot: '$checker', title: 'Check', needs: ['brief', 'commit'], leaves: ['verdict'], words: 'Check the build against the brief: run what proves it, read the change. End with VERDICT: PASS or VERDICT: FAIL and, on a fail, what must change.' },
     { id: 'rule', kind: 'bot', bot: '$ruler', orBot: '$lead', title: 'Ruling', ruling: true, needs: [], leaves: ['verdict'], words: 'A step failed past its rounds. You decide in the owner\'s place: read the findings and the work, then end with one verdict. VERDICT: PASS when the work is good enough as it is (it goes on to land). When the check or the scored review did not pass and you let the work land anyway, add a line WAIVER: what you waive (the check, the review, or both) and why; without that line the land step refuses it, and a waiver that does not name the review does not cover it. VERDICT: FAIL followed by your plan, when it can be fixed: the plan goes to the builder as its note, so name the commit to start from, what to change and how it will be proven. VERDICT: STOP with the reason, when it should not go on. VERDICT: ASK OWNER followed by the options and your pick, only when it needs the owner: a spend, deleting work that is not merged, a final store release, final art or a sign-in. Everything else you decide.' },
     { id: 'review', kind: 'bot', bot: '$reviewer', orBot: '$checker', title: 'Scored review', onlyFor: 'public', needs: ['brief', 'commit'], leaves: ['verdict'], words: 'This work will be seen by the public. Score it against the bar that matches what changed: the page bar for pages, the kit bar for store listings, art and marketing kits, the release bar for release notes and public releases. Look at the real result (screenshots at phone and desktop width for pages), not only the code. End with VERDICT: PASS or VERDICT: FAIL and, on a fail, each thing that must change.' },
@@ -484,12 +489,12 @@ export function startRequest(store, companyId, body = {}, { now = Date.now(), ac
   if (missing.length) throw new Refused(400, `This track needs ${missing.join(', ')} from the request`)
   let job = body.jobId ? store.object('SELECT raw FROM jobs WHERE id = ? OR identifier = ?', body.jobId, body.jobId) : null
   if (body.jobId && !job) throw new Refused(400, 'That job does not exist')
-  // A track's own step is not a request: a track started on it would run the same work twice (24 Nov 2026: "· Build · Build").
+  // A track's own step is not a request: a track started on it would run the same work twice (a step titled "· Build · Build").
   if (job && String(job.description || '').includes(TRACK_MARK)) throw new Refused(409, `${job.identifier} is a step of a track already: ask for the work on its request instead`)
   if (job && store.row("SELECT id FROM requests WHERE job_id = ? AND status NOT IN ('done', 'stopped')", job.id)) throw new Refused(409, 'That job already has a request moving')
   const projectId = body.projectId || job?.projectId || null
   if (version.delivers === 'change' && !projectId && !given.repo) throw new Refused(400, 'This track delivers a change: say which project (or repo) it lands in')
-  // One request a goal (24 Nov 2026: one goal asked for up to four times, each running its own track): the one moving
+  // One request a goal (a goal asked for several times would run one track for each): the one moving
   // already carries it, and findings go to it instead.
   const goal = goalOf(job?.title || words(body.title, 500))
   const twin = goal && store.objects("SELECT raw FROM requests WHERE company_id = ? AND status IN ('working', 'not-in-main')", companyId)
@@ -519,8 +524,8 @@ export function valuesOf(store, trip) {
     // A ruling that says PASS and names the commit to land ("Land commit 53e702cc") hands that commit on, when its builder
     // never left one (its job was cancelled or closed without a COMMIT line). Without it the next step is stuck forever.
     // The same ruling stands in for the report its builder never left: the next step reads what was ruled and why.
-    // (10 Dec 2026: a third build round ended NOT MET waiting on the ruling, the ruling passed it with "Land NGE-1
-    // (9fcf12fa, merged with main as ...) as it is", and the track stuck on "needs commit, report".)
+    // (A build round can end NOT MET waiting on the ruling, when the ruling passed it with "Land X (commit, merged
+    // with main as ...) as it is" and the track then stuck on "needs commit, report".)
     if (rulings.has(row.stepId) && row.status === 'passed' && !row.snapshot?.leaves?.commit) {
       const named = rulingCommit(row.snapshot?.leaves?.verdict)
       if (named) {
@@ -534,7 +539,7 @@ export function valuesOf(store, trip) {
 
 /**
  * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:" or in a
- * sentence with the word "land" ("Land commit 53e702cc", "NGE-1 (9fcf12fa, merged with main as 472eeec1) lands as it
+ * sentence with the word "land" ("Land commit 53e702cc", "JOB-1 (9fcf12fa, merged with main as 472eeec1) lands as it
  * is": the first one named). A word counts as a commit only with a digit in it.
  */
 export function rulingCommit(verdict) {
@@ -561,7 +566,7 @@ function projectFolder(store, projectId) {
 /**
  * The folder a request's work is in: its job's own folder, where the job names one of its project's (rootOfJob), else
  * the project's first. A project may hold more than one repository; a request for the second was tested, landed and
- * checked against the first (9 Dec 2026: landings of one repo's work, filed in a project whose first folder is another).
+ * checked against the first (a landing of one repo's work, filed in a project whose first folder is another).
  */
 export function requestFolder(store, request) {
   const job = request?.jobId ? store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId) : null
@@ -607,8 +612,9 @@ export function verdictOf(text) {
 /** Cost of the given jobs' bot runs: dollars where the tool said them, and tokens. */
 export function costOfJobs(store, jobIds, { from = '', to = '' } = {}) {
   const out = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, runs: 0 }
+  const counted = []
   for (const id of jobIds.filter(Boolean)) {
-    for (const run of store.rows('SELECT usage_json, started_at FROM runs WHERE job_id = ?', id)) {
+    for (const run of store.rows('SELECT id, usage_json, started_at FROM runs WHERE job_id = ?', id)) {
       // A window: the runs of one round on a job that was sent back (a run with no start time counts in the first).
       if ((from && !(run.started_at && run.started_at >= from)) || (to && run.started_at && run.started_at >= to)) continue
       let usage = {}
@@ -618,13 +624,16 @@ export function costOfJobs(store, jobIds, { from = '', to = '' } = {}) {
       out.cachedInputTokens += Number(usage.cachedInputTokens) || 0
       out.outputTokens += Number(usage.outputTokens) || 0
       out.runs += 1
+      counted.push(run.id)
     }
   }
   out.usd = Math.round(out.usd * 10_000) / 10_000
+  // What those runs would cost at list price, every tool counted (prices.mjs); `usd` is only what the tools said themselves.
+  out.list = listOfRuns(store, counted)
   return out
 }
 
-const addCost = (a, b) => ({ usd: Math.round(((a.usd || 0) + (b.usd || 0)) * 10_000) / 10_000, inputTokens: (a.inputTokens || 0) + (b.inputTokens || 0), cachedInputTokens: (a.cachedInputTokens || 0) + (b.cachedInputTokens || 0), outputTokens: (a.outputTokens || 0) + (b.outputTokens || 0), runs: (a.runs || 0) + (b.runs || 0) })
+const addCost = (a, b) => ({ usd: Math.round(((a.usd || 0) + (b.usd || 0)) * 10_000) / 10_000, inputTokens: (a.inputTokens || 0) + (b.inputTokens || 0), cachedInputTokens: (a.cachedInputTokens || 0) + (b.cachedInputTokens || 0), outputTokens: (a.outputTokens || 0) + (b.outputTokens || 0), runs: (a.runs || 0) + (b.runs || 0), list: addList(a.list, b.list) })
 const ZERO = { usd: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, runs: 0 }
 
 /** One try of a step, as it costs: its bot job's runs (read now, so a run booked late counts), or what its script said. */
@@ -637,7 +646,9 @@ export function costOfRow(store, row) {
     return costOfJobs(store, [row.jobId], { from: at > 0 ? row.startedAt || '' : '', to: sharers[at + 1]?.startedAt || '' })
   }
   if (row.childTripId) return costOfTrip(store, row.childTripId)
-  return { ...ZERO, usd: Number(row.snapshot?.costUsd) || 0 }
+  // A script's own figure counts at list price as it stands.
+  const usd = Number(row.snapshot?.costUsd) || 0
+  return { ...ZERO, usd, ...(usd > 0 ? { list: { cents: Math.round(usd * 1e6) / 10_000, priced: 1, free: 0, unpriced: [], waiting: 0 } } : {}) }
 }
 export const costOfTrip = (store, tripId) => rowsOf(store, tripId).reduce((sum, row) => addCost(sum, costOfRow(store, row)), { ...ZERO })
 /** What a request cost, across all its trips, steps, rounds and reruns. */
@@ -1066,8 +1077,8 @@ async function pollStep(store, step, row, { io, now }) {
       return { verdict: 'fail', leaves: {}, findings: words(said || `The step's job ${job.identifier} is blocked`, VALUE_CHARS) }
     }
     if (job.status !== 'done') {
-      // A run that ended well without closing its job leaves the step waiting for ever (25 Nov 2026: six steps "working"
-      // for 3 to 24 hours with no run). Long after its last run it fails, and the track's fail line decides what is next.
+      // A run that ended well without closing its job leaves the step waiting for ever (steps that read "working"
+      // for hours with no run). Long after its last run it fails, and the track's fail line decides what is next.
       // A run that was held (a pace or a limit) did not end well: that job is waiting its turn, and is left alone.
       const live = store.row("SELECT id FROM runs WHERE job_id = ? AND status IN ('running', 'queued') LIMIT 1", job.id)
       const last = live ? null : store.row('SELECT status, finished_at AS at FROM runs WHERE job_id = ? ORDER BY COALESCE(finished_at, started_at) DESC LIMIT 1', job.id)
@@ -1135,7 +1146,7 @@ async function pollStep(store, step, row, { io, now }) {
     const stdout = tailOf(path.join(row.folder, 'log.ndjson'), 'stdout')
     const stderr = tailOf(path.join(row.folder, 'log.ndjson'), 'stderr')
     const findings = verdict === 'fail' ? words(out.findings || [result.timedOut ? `Stopped at its time limit of ${step.timeoutSec} s.` : `Ended with code ${result.exitCode}.`, stderr, stdout].filter(Boolean).join('\n'), VALUE_CHARS) : ''
-    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode, ...(result.timedOut ? { error: 'timeout' } : {}) }
+    return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode, ...(result.timedOut ? { error: 'timeout' } : {}), ...(verdict === 'fail' && waitOf(out.wait) ? { wait: waitOf(out.wait) } : {}) }
   }
   if (step.kind === 'gate') {
     const card = store.object('SELECT raw FROM cards WHERE id = ?', row.cardId)
@@ -1400,16 +1411,22 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'working') {
     const result = await pollStep(store, step, row, ctx)
     if (!result) return false
-    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}) }
+    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}), ...(result.wait ? { wait: result.wait } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
     if (step.kind === 'script' && row.folder) takeScriptEffects(store, path.join(path.dirname(row.folder), 'effects.json'), { tripId: trip.id, rowId: row.id }, now)
     // A failure the step's retry rule covers is tried again after its backoff, as the same round, before any line is taken.
-    const again = row.status === 'failed' ? retryAfter(version, step, row, now) : null
+    // A script that said "not now" (step-wait.mjs: the project's folder was in the way) is tried again later too; past
+    // its waits the failure goes to the ruling, not to the builder.
+    const wait = row.status === 'failed' ? stepWait(row, now) : null
+    if (wait?.refused) row = { ...row, snapshot: { ...row.snapshot, refused: wait.refused, findings: `${row.snapshot.findings}\n\n${wait.note}`.trim() } }
+    const again = wait?.again || (row.status === 'failed' ? retryAfter(version, step, row, now) : null)
     if (again) {
       putRow(store, { ...row, status: 'retried', retry: { attempt: again.attempt, waitSec: again.waitSec } }, now)
       putRow(store, { id: randomUUID(), tripId: trip.id, requestId: request.id, stepId: step.id, kind: step.kind, title: step.title, try: row.try, attempt: again.attempt, notBefore: again.notBefore, status: 'waiting', inputs: row.inputs || {}, snapshot: null, createdAt: iso(now) }, now)
+      if (wait?.again) putTrip(store, { ...trip, reason: wait.reason, waits: { step: step.id, why: row.snapshot.wait.why, files: row.snapshot.wait.files, tests: row.snapshot.wait.tests, since: trip.waits?.since || iso(now), tries: (trip.waits?.tries || 0) + 1 } }, now)
       return false
     }
+    if (trip.waits) trip = { ...trip, waits: null, reason: '' }
     putRow(store, row, now)
     if (step.onlyFor === 'public') recordReview(store, request, trip, step, row, now)
   }
@@ -1445,7 +1462,7 @@ export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(
 
 /**
  * What a track leaves open, closed on every turn, so no job stays "in progress" or "blocked" for work that has
- * moved on (24 Nov 2026: 36 such jobs, 34 blocked, 7 of 78 open jobs with a run going):
+ * moved on (otherwise most open jobs have no run going):
  *
  *   a round that ended (passed, failed or started over) whose job is still open: closed, cancelled, with why
  *   a request whose trip is stuck: its job blocked, with the reason, once
@@ -1479,8 +1496,8 @@ export function settleLeftovers(store, { now = Date.now() } = {}) {
     settled.push(job.identifier)
   }
   // A held trip (stuck or paused) whose own job was closed since, by a bot, a ruling or the owner, has nothing left to
-  // deliver: it ends there, so the Work list stops showing it as held up (9 Dec 2026: 17 of the 30 rows under Blocked
-  // were trips whose jobs had been done or cancelled for days, and nothing ever ended them).
+  // deliver: it ends there, so the Work list stops showing it as held up (otherwise rows under Blocked
+  // pile up for trips whose jobs were done or cancelled long ago).
   for (const trip of store.objects("SELECT t.raw AS raw FROM trips t WHERE t.status IN ('stuck', 'paused') AND t.parent_trip_id IS NULL")) {
     const request = store.object('SELECT raw FROM requests WHERE id = ?', trip.requestId)
     const job = request && store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId)

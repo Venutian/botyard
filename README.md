@@ -39,9 +39,12 @@ count of what every run used. The map is how you see it and steer it.
 | <img src="studio/docs/images/home-phone.png" alt="The page at a phone's width: the yard's name, a yellow block saying how many cards wait for your answer, who is working on what, and the projects, with a bar of five along the bottom."> <img src="studio/docs/images/work-phone.png" alt="The Work list at a phone's width."> <img src="studio/docs/images/job-phone.png" alt="A job at a phone's width: its steps, its summary and what the bot did."> <img src="studio/docs/images/status-phone.png" alt="Status at a phone's width."> <img src="studio/docs/images/engram-phone.png" alt="Engram at a phone's width."> | **At any width.** In a window as narrow as a phone there is no yard: a manager's home says what waits for you, who is working and how each project stands, a bar of five holds the pages you open most, and every page takes the whole window. |
 | <img src="studio/docs/images/phone.png" alt="The phone app: the crew's state, what needs the owner, and the jobs in hand, in the same look as the page."> | **The same studio on your phone.** Follow the crew, answer its cards, give it jobs and edit a bot from the Android app, through a locked door of its own. |
 
-Also in the box: routines (work that starts by itself, on a timetable you pick in plain words),
+Also in the box: routines (work that starts by itself, on a timetable you pick in plain words or when
+an outside service such as GitHub calls a [webhook](docs/webhooks.md)),
 connectors (services a bot may reach, and which bot may use which), weekly limits so the crew does
-not use up your subscription, and helper scripts that move a finished job on to its check.
+not use up your subscription, helper scripts that move a finished job on to its check, and an
+[MCP server](docs/mcp.md), so Claude Code, Codex or any tool that speaks MCP can read the yard and give the crew
+work (it cannot answer a card for you).
 
 ## What it is
 
@@ -201,6 +204,8 @@ not get in with it. The door still accepts a plain key on every way, so an older
 service's version and what it can do, by name. The app decides what to show from those names. An app
 older than the door can serve gets one **Update the app** screen instead of errors.
 
+The phone app (1.x) and the studio and desktop app (2.x) have separate version numbers, because each is released on its own and its number counts only its own releases.
+
 **Away from home.** On your home network pairing is all it needs. From elsewhere there are three ways,
 and the app keeps whichever answers first:
 
@@ -257,7 +262,8 @@ ships.
 `~/.botyard/crew/bots/<slug>.json` and `<slug>.md` in the shape of the ones in
 [`crew/bots/`](crew/bots), then `python3 crew/setup-bots.py --only <slug>`. A file of yours with the
 name of one of the starter bots replaces it. A bot's colour, build and gear on the map are the
-`look` in its settings, with defaults by role.
+`look` in its settings, with defaults by role. [docs/bot-instructions.md](docs/bot-instructions.md) says how
+to write its instructions, and how a daily check finds what has gone stale in them.
 
 **A helper of your own.** Put the script in `~/.botyard/crew/own/` and list it in
 `~/.botyard/crew/own/timetable.json`, in the same shape as [`crew/timetable.json`](crew/timetable.json):

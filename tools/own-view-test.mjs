@@ -4,6 +4,9 @@ import { readView, viewPath } from '../src/ownView.ts'
 
 assert.deepEqual(readView(null), { title: '', note: '', blocks: [] })
 assert.deepEqual(readView({ blocks: 'nope' }).blocks, [])
+// A first answer says so with `reading: true`; anything else is not taken as it.
+assert.equal(readView({ reading: true }).reading, true)
+assert.equal('reading' in readView({ reading: 'yes' }), false)
 
 const v = readView({
   title: 'Shop', note: 'Orders this month',

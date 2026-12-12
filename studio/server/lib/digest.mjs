@@ -5,6 +5,7 @@
  * only adds the short words a screen prints.
  */
 import { EngineError, call, companyId } from './engine.mjs'
+import { homeShort } from './home.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -27,7 +28,9 @@ export function cardLine(card, now = Date.now()) {
 
 /** The engine's digest with the words a screen prints. */
 export function shapeDigest(raw = {}, now = Date.now()) {
-  const cards = (raw.cards || []).map((c) => ({ ...c, line: cardLine(c, now) }))
+  // A path under the home folder is written with `~` (lib/home.mjs): shorter, and no account name on a card.
+  const tidy = (c) => ({ ...c, ...(typeof c.title === 'string' ? { title: homeShort(c.title) } : {}), ...(typeof c.question === 'string' ? { question: homeShort(c.question) } : {}) })
+  const cards = (raw.cards || []).map((c) => ({ ...tidy(c), line: cardLine(c, now) }))
   // What answered it is said first: a standing rule of the owner's (and which), or the card's own default.
   const how = (a) => (a.by === 'rule' ? `Answered by your rule (${a.rule?.line || 'a standing rule'}): ${a.answer}.` : `Applied by default: ${a.answer}.`)
   const applied = (raw.applied || []).map((a) => ({ ...a, line: a.canReverse ? `${how(a)} Take back ${untilWords(a.reverseUntil, now).replace(/^in /, 'within ')}.` : `${how(a)} ${a.whyNot || 'It can no longer be taken back'}.` }))

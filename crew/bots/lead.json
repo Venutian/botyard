@@ -20,7 +20,10 @@
     "hours": 12
   },
   "folder": null,
-  "skills": "all",
+  "skills": [
+    "botyard",
+    "engram"
+  ],
   "variables": [],
   "on": true,
   "look": {

@@ -8,7 +8,7 @@ const statusSample = {
   title: 'Status', note: 'Projects read 3 min ago',
   blocks: [
     { kind: 'hero', label: 'Botyard now', value: 'Working: 2 runs', tone: 'good', note: 'Builder, Checker' },
-    { kind: 'tiles', items: [{ label: 'Running now', value: '2', tone: 'good' }, { label: 'Waiting to start', value: '5' }, { label: 'Blocked', value: '1', tone: 'warn' }, { label: 'Waiting for you', value: '2', tone: 'warn', note: 'cards in Needs you' }, { label: 'Last finished run', value: '12 min ago' }] },
+    { kind: 'tiles', items: [{ label: 'Running now', value: '2', tone: 'good' }, { label: 'Up next', value: '5', note: 'and 3 in the backlog' }, { label: 'Blocked', value: '1', tone: 'warn' }, { label: 'Waiting for you', value: '2', tone: 'warn', note: 'cards in Needs you' }, { label: 'Last finished run', value: '12 min ago' }] },
     { kind: 'heading', text: 'Projects' },
     { kind: 'bars', items: [
       { label: 'Lighthouse', value: 88, mark: 100, shown: '88%', note: 'Next: fix the 19 rows, waits for the crew' },
@@ -445,7 +445,7 @@ const skillList = [
 ];
 type SampleBot = Record<string, unknown> & { id: string; name: string; variables: { name: string; secret: boolean; set: boolean }[] };
 const teaBot = (id: string, name: string, title: string, does: string, role: string, ai: string, model: string, mayNot: string[], more: object = {}): SampleBot => ({
-  id, name, title, does, role, reportsTo: id === 'lead' ? '' : 'lead', paused: false, ai, model, effort: '', minutes: 60, turns: null, atOnce: 1, mayNot, mayNotKept: ai === 'claude',
+  id, name, title, does, role, reportsTo: id === 'lead' ? '' : 'lead', paused: false, ai, model, effort: '', minutes: 60, turns: null, atOnce: 1, mayNot, mayNotKept: ai === 'claude', shapesProjects: id === 'lead',
   skills: { mode: 'set', all: skillList }, variables: [], openJobs: 0, reports: [],
   connectors: [{ id: 'cloudflare', name: 'Cloudflare', level: id === 'builder' ? 'read' : 'off' }], look: looks[id]?.look, ...more,
 });
@@ -529,8 +529,11 @@ const routinePage = (id: string) => {
       { id: 'rr3', at: minutes(4180), state: 'Done', failed: false, why: '', by: 'By hand', job: { id: 'j2', ref: 'LH-27', title: 'Nightly tests: 2 failed in the map loader' } },
     ],
     revisions: [{ id: 'rv1', number: 1, at: minutes(9000), by: 'You or a crew script', title: r.title }],
+    webhooks: previewHooks, hookDoor: { open: true, outside: true },
   };
 };
+/** The preview's webhooks: one that fires, kept in memory so adding, switching and removing show on the screen. */
+let previewHooks = [{ id: 'wh1', name: 'GitHub Actions', on: true, signed: true, ends: 'x7Qa', lastAt: minutes(95) as string | null, count: 3, refusedAt: null as string | null, refusal: '', only: 'action = completed\nworkflow_run.conclusion = failure' }];
 const docRevisions = [
   { id: 'd2', number: 2, at: minutes(20), note: 'Added the test step', by: 'Builder' },
   { id: 'd1', number: 1, at: minutes(95), note: 'First plan', by: 'Builder' },
@@ -624,6 +627,18 @@ function shaping(route: string, method: string, body: Record<string, any> = {}):
   }
   if (route === '/jobs' && !get && !firstNotes.job) firstNotes.job = { id: 'j1', ref: 'LH-34', title: String(body.title || 'Your first job') };
   if (/^\/routines\/[^/]+\/schedule$/.test(route)) return { ok: true, when: 'Saved' };
+  const hookRoute = /^\/routines\/[^/]+\/hooks(?:\/([^/]+))?$/.exec(route);
+  if (hookRoute && !hookRoute[1]) {
+    const hook = { id: `wh${Date.now()}`, name: String(body?.name ?? ''), on: true, signed: body?.sign === true, ends: 'k3Zd', lastAt: null, count: 0, refusedAt: null, refusal: '', only: String(body?.only ?? '') };
+    previewHooks = [...previewHooks, hook];
+    // A made-up address and secret for the preview: plainly samples, and no real webhook's.
+    const sample = `${'sample-address-'.repeat(2)}preview-k3Zd`;
+    return { webhook: hook, address: { outside: `https://studio.example.org/v1/hooks/${sample}?g=sample`, local: `http://127.0.0.1:5288/v1/hooks/${sample}` }, secret: hook.signed ? 'sample-secret-'.repeat(3) : null, door: { open: true, outside: true } };
+  }
+  if (hookRoute) {
+    previewHooks = body?.remove === true ? previewHooks.filter((h) => h.id !== hookRoute[1]) : previewHooks.map((h) => (h.id === hookRoute[1] ? { ...h, ...(typeof body?.on === 'boolean' ? { on: body.on } : {}), ...(typeof body?.only === 'string' ? { only: body.only } : {}) } : h));
+    return { ok: true };
+  }
   if (/^\/routines\/[^/]+\/edit$/.test(route)) return { ok: true };
   if (/^\/routines\/[^/]+$/.test(route) && get) return routinePage(route.split('/')[2]);
   if (/^\/jobs\/[^/]+\/documents\/[^/]+\/revisions$/.test(route)) return { revisions: docRevisions };

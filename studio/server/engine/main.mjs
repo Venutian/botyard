@@ -17,7 +17,8 @@ import http from 'node:http'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { answer } from './api.mjs'
-import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse } from './caller.mjs'
+import { callerOf, ensureKeys, keyMode as modeFromEnv, logUnkeyed, onWouldRefuse, ownerKeyPlace } from './caller.mjs'
+import { CALLS_FILE, scriptCalls } from './script-calls.mjs'
 import { notFromHere } from '../lib/local-call.mjs'
 import { paceReader, markPace } from './pace.mjs'
 import { holdRuns } from './hold-runs.mjs'
@@ -30,12 +31,12 @@ import { costOfRow, tickTracks } from './tracks.mjs'
 import { dailyBlockedSweep } from './signals.mjs'
 import { applyDefaults } from './digest.mjs'
 import { openStore } from './store.mjs'
-import { convertBookedRuns } from './run-usage.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
 import { unitSweeper } from './boundary.mjs'
 import { blockerSweeper } from './write.mjs'
 import { listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
+import { keepShapers } from './project-shape.mjs'
 import { resumeTrips } from './journal.mjs'
 import { tracer } from './trace.mjs'
 import { exporter } from './trace-export.mjs'
@@ -57,31 +58,36 @@ const MAX_BODY = 12 * 1024 * 1024
  * @param {'log'|'enforce'} [options.keyMode]  a call with no pass and no key: still the owner and written down, or refused (caller.mjs)
  * @returns {Promise<{ store, server: http.Server|null, apiUrl: string, handle: (req) => Promise<object>, turn: () => Promise<void>, stop: () => Promise<void> }>}
  */
-export async function startEngine({ dataDir, port = null, runs = true, tracks = runs, log = console.log, apiUrl = '', tickMs = TICK_MS, keysDir = '', keyMode = modeFromEnv() } = {}) {
+export async function startEngine({ dataDir, port = null, runs = true, tracks = runs, log = console.log, apiUrl = '', tickMs = TICK_MS, keysDir = '', keyMode = modeFromEnv(), ownerKey = ownerKeyPlace() } = {}) {
   if (!dataDir) throw new Error('The engine needs its data folder')
   const dir = path.resolve(dataDir)
   // The yard's limits on the crew's own upkeep and on repeated work (lib/work-mix.mjs), read by the job guard.
   useMixFile(mixFile())
-  const store = openStore(storeFile(dir))
+  // Opening brings the store's file up to this Botyard (migrate.mjs) and says here what it did.
+  const store = openStore(storeFile(dir), { log: (line) => log(`[store] ${line}`) })
   const made = ensureStudio(store)
-  const converted = convertBookedRuns(store)
-  if (converted) log(`[engine] ${converted} runs booked before now were set to their own share of a resumed session`)
   if (made) log(`[engine] a new studio was made in ${dir}`)
   // Trips still moving go on from the last step that ended; the step journal says so (journal.mjs).
   const resumed = tracks ? resumeTrips(store) : []
   if (resumed.length) log(`[engine] ${resumed.length} trip(s) go on from where they were`)
+  // A yard from before bots needed a permission to shape projects: the ones that did keep it (project-shape.mjs).
+  const shapers = keepShapers(store)
+  if (shapers?.decided) log(`[engine] "May shape projects" is now a setting on each bot. Kept by: ${shapers.kept.map((k) => k.name).join(', ') || 'no bot'}. Every other bot asks its lead or the owner.`)
 
   /**
    * Answer one call in-process: `{ method, url, headers, body, raw }` → `{ status, body }`, or
    * `{ status, file }` for a file's own bytes. `headers` are lower-cased; `raw` is an upload's bytes.
    */
-  const keys = ensureKeys(keysDir || keysIn(dir))
+  // The owner key is held here, in memory, unless the owner chose a file (caller.mjs).
+  const keys = ensureKeys(keysDir || keysIn(dir), { ownerKey })
   const callersLog = path.join(dir, 'engine-callers.log')
+  // Which scripts call, how often and when last (script-calls.mjs): the MCP server's use is read from it.
+  const calls = scriptCalls(path.join(dir, CALLS_FILE))
   onWouldRefuse((line) => log(`[engine] would refuse: ${line}`))
   const handle = async (req = {}, caller = null) => {
     const call = { method: 'GET', url: '/', headers: {}, body: {}, ...req }
     try {
-      return call.notJson ? { status: 400, body: { error: 'That was not JSON' } } : answer(store, call, { dataDir: dir, caller, keyMode })
+      return call.notJson ? { status: 400, body: { error: 'That was not JSON' } } : answer(store, call, { dataDir: dir, keysDir: keysDir || keysIn(dir), caller, keyMode })
     } catch (err) {
       return { status: 500, body: { error: `The engine failed on this call: ${String(err?.message || err).slice(0, 160)}` } }
     }
@@ -90,8 +96,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   let server = null
   if (port !== null && port !== undefined && port !== false) {
     server = http.createServer((req, res) => {
-      const send = (status, body) => {
-        const text = JSON.stringify(body)
+      // `ready` is an answer that is already JSON text (http.mjs AsText): the job list, sent as the store keeps it.
+      const send = (status, body, ready) => {
+        const text = ready ?? JSON.stringify(body)
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' })
         res.end(text)
         if (status >= 400) log(`[engine] ${status} ${req.method} ${String(req.url).slice(0, 160)}: ${String(body?.error || '').slice(0, 200)}`)
@@ -111,6 +118,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
         logUnkeyed(callersLog, { req, why: 'no key', enginePort })
       }
       const write = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method).toUpperCase())
+      if (caller.kind === 'script') calls.note(caller.script, { write })
       const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
       const plain = write && type !== 'application/json' && type !== 'multipart/form-data'
       const chunks = []
@@ -127,11 +135,14 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
           if (keyMode === 'enforce') return send(415, { error: 'The engine takes JSON: send Content-Type: application/json' })
           logUnkeyed(callersLog, { req, why: `not JSON (${type || 'no type'})`, enginePort })
         }
+        const tally = notJson ? null : calls.answer({ method: req.method, url: req.url, caller, body })
+        if (tally) return send(tally.status, tally.body)
         const out = await handle({ method: req.method, url: req.url, headers: req.headers, body, raw: form ? raw : null, notJson }, caller)
         if (out.file) {
           res.writeHead(200, { 'Content-Type': out.file.type, 'Content-Length': fs.statSync(out.file.path).size, 'Content-Disposition': `${/[?&]download=1/.test(req.url) ? 'attachment' : 'inline'}; filename="${encodeURIComponent(out.file.name)}"`, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' })
           return fs.createReadStream(out.file.path).pipe(res)
         }
+        if (typeof out.text === 'string') return send(out.status, null, out.text)
         send(out.status, out.body)
       })
     })
@@ -153,6 +164,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   let stopped = false
   let lastKept = 0
   let lastOffline = 0
+  let lastPaceHeld = 0
+  let lastModelHeld = 0
   // The pace tool named in this engine's own data folder, so an engine on another folder (a test) is never held by the yard's.
   const paceStopped = paceReader({ read: () => throttleState({ tool: throttleTool({ settingsFile: path.join(dir, 'config', 'pc-load.json'), env: {} }) }) })
   /** One turn of the engine's own work: routines whose time has come, runs that ended, wakes that may start. */
@@ -174,6 +187,12 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
         lastKept = held ? report.paced || 0 : 0
         if ((report.offline || 0) !== lastOffline) log(report.offline ? `[engine] this computer is off the network: ${report.offline} wake(s) wait and start by themselves when it is back` : '[engine] the network is back: the waiting wakes start')
         lastOffline = report.offline || 0
+        const paceHeld = report.paceHeld?.length || 0
+        if (paceHeld !== lastPaceHeld) log(paceHeld ? `[engine] the free pace holds ${paceHeld} wake(s): ${report.paceHeld[0].why}; they stay queued and start when it opens` : '[engine] the free pace is open again: the waiting wakes start')
+        lastPaceHeld = paceHeld
+        const modelHeld = report.modelHeld?.length || 0
+        if (modelHeld !== lastModelHeld) log(modelHeld ? `[engine] ${modelHeld} free wake(s) wait for a free model: ${report.modelHeld[0].why}; they stay queued` : '[engine] no free wake waits for a model any more')
+        lastModelHeld = modelHeld
         for (const skip of report.skipped) log(`[engine] wake ${skip.id} not started: ${skip.why}`)
         // Runs already going are paused at Stop (SIGSTOP) and continued when it lifts (hold-runs.mjs); never replaced.
         try {
@@ -225,9 +244,10 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
     // A turn that is halfway through finishes before the store closes under it.
     for (let n = 0; ticking && n < 200; n++) await new Promise((resolve) => setTimeout(resolve, 25))
     store.close()
+    calls.stop()
   }
 
-  return { store, server, apiUrl: address, dataDir: dir, keyMode, handle, turn, stop, close: stop }
+  return { store, server, apiUrl: address, dataDir: dir, keyMode, ownerKey: keys.ownerKey, handle, turn, stop, close: stop, calls }
 }
 
 // Run by itself: the engine as its own service.
@@ -235,7 +255,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   const dataDir = path.resolve(process.env[ENGINE_VARS.dataDir] || defaultDataDir())
   const port = Number(process.env[ENGINE_VARS.port]) || DEFAULT_PORT
   const runs = process.env[ENGINE_VARS.runs] !== 'off'
-  const engine = await startEngine({ dataDir, port, runs })
+  // By itself the engine has no map or door in its process to hold the owner key for: it is kept in a file, as
+  // whatever calls it as the owner is another program. BOTYARD_OWNER_KEY=memory says no such program is wanted.
+  const engine = await startEngine({ dataDir, port, runs, ownerKey: process.env.BOTYARD_OWNER_KEY ? ownerKeyPlace() : 'file' })
   console.log(`Botyard engine → ${engine.apiUrl} (${runs ? 'running bots' : 'reading only'}), store ${storeFile(dataDir)}`)
+  if (engine.ownerKey === 'file') console.log('The owner key is kept in keys/engine-owner.key, for the program that calls this engine as the owner. Only the run sandbox keeps a bot from reading it there.')
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { engine.stop().finally(() => process.exit(0)) })
 }

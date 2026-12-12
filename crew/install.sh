@@ -4,6 +4,11 @@
 #
 #   install.sh          link the crew's scripts into the crew's folder
 #   install.sh --copy   copy instead of link, for a crew folder that must not point into a clone
+#   install.sh --from-job-folder   install from a job's folder over a crew that another checkout installed
+#
+# Run from a job's folder (a git worktree), it does not replace a crew that another checkout installed: the
+# whole crew would run that one job's code, and nothing once the folder is removed. A job tries its installer
+# with BOTYARD_HOME set to a folder of its own.
 #
 # The crew's folder is $BOTYARD_HOME/crew (default ~/.botyard/crew). Nothing else is installed:
 # Botyard's own timetable runs the helpers (crew/timetable.json), and setup-bots.py seeds the bots.
@@ -11,16 +16,29 @@ set -e
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 . "$here/botyard-home.sh"
 copy=
+from_job=
 for arg in "$@"; do
   case "$arg" in
     --no-timers) ;;  # accepted for older callers: there are no timers to leave out
     --copy) copy=1;;
-    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    --from-job-folder) from_job=1;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "install.sh: unknown option $arg (try --help)" >&2; exit 1;;
   esac
 done
 crew=$BOTYARD_CREW_DIR
 repo=$(dirname "$here")
+# A job's folder is a linked worktree: its .git is a file. Whose the crew is, its links say (or .repo, for a copy).
+theirs=
+if [ -L "$crew/botyard_home.py" ]; then theirs=$(dirname "$(readlink "$crew/botyard_home.py")")
+elif [ -s "$crew/.repo" ]; then theirs="$(head -n1 "$crew/.repo")/crew"
+fi
+if [ -z "$from_job" ] && [ -f "$repo/.git" ] && [ -n "$theirs" ] && [ "$theirs" != "$here" ]; then
+  echo "install.sh: not installed. $here is a job's folder, and the crew in $crew runs from $theirs." >&2
+  echo "Installing from here would point the whole crew at this one job. To try the installer, give it a home of" >&2
+  echo "its own: BOTYARD_HOME=\$(mktemp -d) sh crew/install.sh. To do it all the same: --from-job-folder." >&2
+  exit 1
+fi
 mkdir -p "$crew" "$HOME/.local/bin"
 
 put() {  # put NAME: one script or folder of the crew's, linked or copied into the crew's folder

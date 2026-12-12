@@ -173,10 +173,16 @@ lines at the end of its last comment (`COMMIT: …`, `VERDICT: PASS`, `OUTCOME: 
 no commit leaves the head of its own branch when it moved.
 
 Script steps may call the tools in `studio/server/engine/track-tools/` through `$BOTYARD_TRACK_TOOLS`:
-`brief.mjs [SECTION …]` and `land.mjs` (merge into main only after the repo's release check and the
+`brief.mjs [SECTION …]`, `tests.mjs` (the request's test command on the work; a failure main has by itself is not
+sent back) and `land.mjs` (merge into main only after the repo's release check and the
 test command pass on the merged tree, apart from the project's folder; nothing is pushed). A script
 step is told the request's values as `BOTYARD_IN_<NAME>`, and `BOTYARD_PROJECT_FOLDER`, `BOTYARD_MAIN`,
 `BOTYARD_REQUEST_TITLE`, and writes its result as JSON to `BOTYARD_STEP_OUT`.
+
+A script that fails for a reason not in the work leaves `"wait": { "why": "folder", "files": [...] }` beside
+`"verdict": "fail"`. The engine then tries the step again later as the same round and takes no fail line; when its
+waits are used up, the failure goes to the ruling step, not the builder. `land.mjs` does this when the project's
+folder is in the way, and it does not send work back for tests that main fails by itself ([landing](landing.md)).
 
 ## How today's crew maps onto a track
 

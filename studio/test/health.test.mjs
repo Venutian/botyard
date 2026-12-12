@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  CORE, aiProbe, awayProbe, createHealth, diskProbe, doorProbe, edgeProbe, engineProbe, freeProbe, memoryProbe, readMeminfo, storeProbe, timetableProbe,
+  CORE, aiProbe, awayProbe, createHealth, diskProbe, doorProbe, edgeProbe, engineProbe, freeProbe, instructionsProbe, memoryProbe, readMeminfo, storeProbe, timetableProbe,
 } from '../server/lib/health.mjs'
 import { setupScreen } from '../src/ui/studio-shape.js'
 
@@ -187,7 +187,7 @@ test('disk space, memory and swap are read from the computer, and only on Linux 
   assert.equal(readMeminfo(info(1, 2)).SwapTotal, 8000000 * 1024)
   const easy = await memoryProbe({ platform: 'linux', read: () => info(8000000, 7900000) }).run()
   assert.deepEqual(easy.map((r) => [r.id, r.state]), [['memory', 'ready'], ['swap', 'ready']])
-  // Swap half used with memory to spare is pages nobody asked back (29 Nov 2026: 11.6 of 20 GB, 11 GB free): not a fault.
+  // Swap half used with memory to spare is pages nobody asked back (for example 11.6 of 20 GB used, 11 GB free): not a fault.
   const parked = await memoryProbe({ platform: 'linux', read: () => info(8000000, 3400000) }).run()
   assert.deepEqual(parked.map((r) => [r.id, r.state]), [['memory', 'ready'], ['swap', 'ready']])
   const tight = await memoryProbe({ platform: 'linux', read: () => info(300000, 1000000) }).run()
@@ -220,4 +220,31 @@ test('the Setup page leads with what needs a fix, then every part in one list, i
   assert.match(page, /<h3>Your phone<\/h3>/)
   assert.doesNotMatch(setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, {}), /Works|data-health/)
   assert.match(setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, { health: { rows: [] } }), /class="banner good"/)
+})
+
+test('the instruction check is a row: its count and its three worst lines, and never green from an old result', async () => {
+  const dir = temp()
+  const file = path.join(dir, 'instruction-check.json')
+  const now = Date.parse('2026-12-11T12:00:00Z')
+  const at = (kept) => { fs.writeFileSync(file, JSON.stringify(kept)); return instructionsProbe({ file: () => file, now: () => now }).run() }
+  // Never run: not checked, never green.
+  assert.equal((await instructionsProbe({ file: () => path.join(dir, 'none.json'), now: () => now }).run()).state, 'not_checked')
+  const clean = await at({ at: now / 1000 - 3600, count: 0, sizes: [{}, {}], worst: [], kinds: {} })
+  assert.equal(clean.state, 'ready')
+  assert.match(clean.detail, /nothing stale in the instructions and settings of 2 bots/)
+  const lines = ['unfilled: ~/crew/a.md:3: Maker: {{x}} was never filled in', 'missing: ~/crew/a.md:9: Maker: names /nowhere', 'name: ~/crew/b.md:2: Boss: names Clerk, which is retired', 'twice: a fourth line']
+  const found = await at({ at: now / 1000 - 3600, count: 7, sizes: [{}], worst: lines, kinds: { missing: 4, unfilled: 2, name: 1 } })
+  assert.equal(found.state, 'needs_setup')
+  assert.match(found.detail, /^7 stale lines .*\(4 missing, 2 unfilled, 1 name\)/)
+  assert.deepEqual(found.lines, lines.slice(0, 3), 'the three worst, as the check ordered them')
+  assert.match(found.fix, /one job, at most once a week/)
+  assert.equal((await at({ at: now / 1000 - 4 * 86400, count: 0, sizes: [] })).state, 'not_checked', 'a result four days old says nothing about today')
+  // The lines travel through the checklist and onto the page, escaped.
+  const h = createHealth({ probes: [instructionsProbe({ file: () => file, now: () => now })] })
+  fs.writeFileSync(file, JSON.stringify({ at: now / 1000, count: 2, sizes: [{}], worst: ['missing: a.md:1: <b>x</b>', 'name: b.md:2: y'], kinds: { missing: 1, name: 1 } }))
+  const rows = await h.check()
+  assert.deepEqual(rows.rows[0].lines, ['missing: a.md:1: <b>x</b>', 'name: b.md:2: y'])
+  const page = setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, { health: rows })
+  assert.match(page, /<ul class="found"><li>missing: a\.md:1: &lt;b&gt;x&lt;\/b&gt;<\/li><li>name: b\.md:2: y<\/li><\/ul>/)
+  assert.equal((page.match(/class="found"/g) || []).length, 2, 'in the fix banner at the top and in its own row, where the count is')
 })

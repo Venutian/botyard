@@ -13,8 +13,7 @@
  *     switched off with the last error as the reason, and one last notice is raised. Turning it on
  *     again starts the count over. A timer switched off by its failures is not left off for good: it
  *     is tried once an hour later, then after 2, 4 and at most 8 hours, and the first good try turns it
- *     back on with a notice. (On 6 Dec 2026 the helper that lands passed work was switched off after a
- *     slow night, its fix landed the next day, and it stayed off for three days with nothing landing.) A keeper is never switched off: its restarts wait longer each
+ *     back on with a notice. (Without that, a helper switched off after one slow night stays off after its fix lands.) A keeper is never switched off: its restarts wait longer each
  *     time, and it raises one notice when it keeps falling over.
  *   - a run that stops because it was told to wait (a 429: one of the engine's guards, or a service's rate limit) is
  *     not a failure: its time comes round again;
@@ -318,7 +317,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
         s.failingSince = null
         raise(job, 'healed', `The helper ${job.name} works again after it was switched off, so it is back on.`)
       } else {
-        saved.jobs[job.name] = { ...off, since: ended, tries: (Number(off.tries) || 0) + 1, why: error }
+        saved.jobs[job.name] = { on: false, by: 'failures', since: ended, tries: (Number(off.tries) || 0) + 1, why: error }
       }
       return
     }
@@ -500,7 +499,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
       if (state !== 'on') continue
       const choice = saved.jobs[job.name]
       const retry = job.kind === 'timer' && choice?.on === false && choice.by === 'failures'
-      if (retry ? now() < retryAt(choice) : !isOn(job) || s.nextAt === null || now() < s.nextAt) continue
+      if (retry ? !choice.asap && now() < retryAt(choice) : !isOn(job) || s.nextAt === null || now() < s.nextAt) continue
       const why = run(job, s)
       // Not ready (a script that is not there): look again later without filling the log.
       if (why && !s.running) s.nextAt = now() + Math.max(tickMs, 60_000)
@@ -576,6 +575,21 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     tick,
     state: view,
     needs: () => needsOf(saved),
+    /**
+     * Try now every timer its failures switched off, and every keeper that waits after falling: for when what broke
+     * them all at once has just been put right (lib/crew-links.mjs). → the names. A good try turns a timer back on.
+     */
+    retryFailed() {
+      const names = []
+      for (const job of jobs) {
+        const choice = saved.jobs[job.name]
+        const s = live.get(job.name)
+        if (job.kind === 'timer' && choice?.on === false && choice.by === 'failures') { saved.jobs[job.name] = { ...choice, asap: true }; names.push(job.name) }
+        else if (job.kind === 'keeper' && isOn(job) && !s.running && s.failing > 0) { s.nextAt = now(); names.push(job.name) }
+      }
+      if (names.length) save()
+      return names
+    },
     logOf(name) {
       const job = jobs.find((entry) => entry.name === name)
       return job ? { name, log: tail(logFile(job), LOG_SHOWN) } : null
@@ -641,6 +655,8 @@ export function timetableState({ log = '' } = {}) {
   if (!current) return log ? null : NONE
   return log ? current.logOf(String(log)) : current.state()
 }
+/** Try the helpers that failures stopped now (see `retryFailed` above): → their names, [] with no timetable. */
+export const timetableRetryFailed = () => (current ? current.retryFailed() : [])
 /** `POST /api/studio/timetable`: `{ action: 'on' | 'off' | 'run', name? }` → `[status, body]`. */
 export function timetableAct(body) {
   if (!current) return [409, { error: NONE.why }]

@@ -26,8 +26,8 @@ if (command in NEVER or (not os.environ.get('BOTYARD_GIT_MAIN_ONLY') and command
         or (not os.environ.get('BOTYARD_GIT_MAIN_ONLY') and command == 'worktree' and rest[:1] == ['remove'])):
     sys.exit(f'git {command}: refused. It needs the owner\'s approval, so leave it to a Claude Code session or the owner.')
 # A repository's main checkout is what the service and the scripts run from: a bot never moves it to another branch or
-# rewinds it (19 Nov 2026: a build's `git checkout -b` in a main checkout left it on the job branch for seven hours, and
-# twelve commits meant for main landed there). Bots work in their job's worktree.
+# rewinds it (a build's `git checkout -b` in a main checkout leaves it on the job branch, and
+# commits meant for main land there). Bots work in their job's worktree.
 MOVES = {'checkout', 'switch', 'reset', 'restore'}
 
 
@@ -46,7 +46,7 @@ def main_checkout(args):
     if os.path.realpath(out[0]) != os.path.realpath(common):
         return False
     # Only a repository the studio runs from: one directly in the projects folder. A test's own temporary repository
-    # (20 Nov 2026: the crew's suite runs `git checkout -qb fix` in temp repos, and this guard refused all of them) is
+    # (the crew's suite runs `git checkout -qb fix` in temp repos, which this guard must not refuse) is
     # not a main checkout of anything.
     top = os.path.dirname(os.path.realpath(out[0]))
     return os.path.dirname(top) == projects_folder()
@@ -65,7 +65,7 @@ if command in MOVES and not os.environ.get('BOTYARD_MAIN_CHECKOUT_OK') and main_
 
 # Commands that make commits. In a repository that publishes (it has tools/release-check.mjs, as public Botyard does), a
 # bot whose own first name its push check refuses commits as PUBLIC_NAME instead: one such commit holds back every push
-# after it (20 Nov 2026: a merge signed with the lead's name did, a day after four commit messages had for days).
+# after it (a merge signed with the lead's name will, as commit messages do).
 # Repositories that do not publish keep every bot's own name.
 MAKES_COMMITS = {'commit', 'merge', 'cherry-pick', 'revert', 'rebase', 'am', 'pull'}
 PUBLIC_NAME = 'Botyard crew'

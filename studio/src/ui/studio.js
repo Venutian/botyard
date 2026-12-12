@@ -18,8 +18,11 @@ import { CrewMap } from './crew-map.js'
 import { DESCRIBE } from './describe.js'
 import { BrainMap } from './brain-map.js'
 import { claudeChip } from './usage.js'
+import { chatList } from './chat-list.js'
+import { botDoing } from './bot-words.js'
 import { isDecision, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
+import { mapPassHtml } from './map-pass-view.js'
 import { alwaysHtml, rulesHtml, scopeFrom, tryHtml } from './card-rules-view.js'
 import { botFace, botStyle, learnColours } from './crew-colours.js'
 import { markdown } from './markdown.js'
@@ -42,6 +45,8 @@ import { mountTrace, traceMethods } from './trace-view.js'
 import { readWhen } from './studio-shape.js'
 import { mountThrottle } from './throttle.js'
 import { busyWords, copyTag, jobsTitle } from './copies-view.js'
+import { prioMark } from './start-line.js'
+import './start-line-acts.js'
 
 /**
  * The yard's panels: everything over the map.
@@ -121,7 +126,6 @@ function since(at, now = Date.now()) {
 
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-const BOT_STATE = { running: 'Working', idle: 'Free', paused: 'Paused', error: 'Stopped on an error' }
 // The third step is the lead's own check: called a ruling only when a bot whose role is ruler makes it.
 const STEP_NAMES = ['Build', 'Check', 'Final check', 'Merge', 'Push']
 const CHAT_MS = 4000
@@ -175,7 +179,8 @@ const noteOf = (l) => {
   const who = first(l.bot)
   // The bot's whole name in the note is said by its first name, like everywhere else in the row.
   const said = l.bot ? String(l.note || l.stage || '').split(l.bot).join(who) : String(l.note || l.stage || '')
-  return who && !said.startsWith(who) ? `${who}: ${said}` : said
+  // A note that names the bot anywhere ("2nd in line for Builder") is not given its name a second time.
+  return who && !said.includes(who) ? `${who}: ${said}` : said
 }
 
 /** The engine's own phrases, said the way the owner says things. */
@@ -250,8 +255,8 @@ const ICONS = {
 }
 
 /**
- * The answers a question form holds: the options picked, and what the owner typed in Other (the owner,
- * 12 November 2026: "add other box option in the answers incase i want to give another answer"). A
+ * The answers a question form holds: the options picked, and what the owner typed in Other
+ * (so the owner can give another answer). A
  * typed answer to a one-choice question replaces the choice. Null when a required question has neither.
  */
 export function answersFrom(form, items) {
@@ -803,6 +808,7 @@ export class Studio {
       if (el.dataset.act === 'job') return this._jobAct(el.dataset.do)
       if (el.dataset.verb) return this._answerJobCard(el.closest('[data-card]').dataset.card, el.dataset.verb)
       if (el.dataset.act === 'device') return this._revoke(el.dataset.id, el.dataset.name)
+      if (el.dataset.act === 'map-pass-new') return this._newMapPass()
       if (el.dataset.act === 'invite-add') return this._invite()
       if (el.dataset.act === 'invite-revoke') return this._takeBackInvite(el.dataset.id)
       if (el.dataset.act === 'goal-edit') return this._goalEdit(true)
@@ -1442,11 +1448,13 @@ setView(view) {
     const crew = this.view.manager.bots
     this._put('crew', this.crewBar, crew.map((b, n) => {
       const many = busyWords(b.jobs)
-      const doing = many || (b.job ? `${b.job.stage}${/[A-Z]+-\d+/.test(b.job.stage) ? '' : ` ${b.job.ref}`}` : b.why || (b.last ? `Last on ${b.last.ref}` : 'Nothing given yet'))
+      // What it is on, from the one place that words it (bot-words.js); a bot that holds a job with no run going
+      // gets the amber light the yard gives it.
+      const d = botDoing(b)
       const tier = n > 0 && b.tier !== crew[n - 1].tier ? `<i class="tier-gap" aria-hidden="true"></i>` : ''
-      return `${tier}<button type="button" class="mate ${esc(b.status)} ${this.chatBot === b.id ? 'on' : ''}" style="${botStyle(b.name)}" data-bot="${esc(b.id)}" title="${esc(b.name)}: ${esc(doing)}${many ? `\n${esc(jobsTitle(b.jobs))}` : ''}" aria-label="${esc(b.name)}: ${esc(doing)}${b.copies ? `, on ${esc(b.on)}` : ''}">
+      return `${tier}<button type="button" class="mate ${esc(b.status)}${d.state === 'holds' ? ' holds' : ''} ${this.chatBot === b.id ? 'on' : ''}" style="${botStyle(b.name)}" data-bot="${esc(b.id)}" title="${esc(b.name)}: ${esc(d.line)}${many ? `\n${esc(jobsTitle(b.jobs))}` : ''}" aria-label="${esc(b.name)}: ${esc(d.line)}${b.copies ? `, on ${esc(b.on)}` : ''}">
         <span class="who">${this._face(b)}<i class="light"></i></span>
-        <span class="text"><b>${esc(b.name.split(' ')[0])}${copyTag(b)}</b><small>${esc(b.status === 'running' ? doing : b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : 'Free')}</small></span>
+        <span class="text"><b>${esc(b.name.split(' ')[0])}${copyTag(b)}</b><small>${esc(d.short)}</small></span>
       </button>`
     }).join(''))
     this._putManager()
@@ -1465,8 +1473,7 @@ setView(view) {
     const waiting = waitingCount(this._cards || this._needs || [])
     const busy = m.bots.filter((b) => b.status === 'running')
     const rest = m.bots.filter((b) => b.status !== 'running')
-    const word = (b) => (b.status === 'error' ? 'Stopped on an error' : b.status === 'paused' ? 'Paused' : 'Free')
-    const bot = (b) => `<button type="button" class="mh-row" data-bot="${esc(b.id)}" style="${botStyle(b.name)}">${this._face(b)}<span class="mh-text"><b>${esc(b.name)}</b><small>${esc(b.status === 'running' ? (busyWords(b.jobs) || (b.job ? `${b.job.stage}: ${b.job.title}` : 'Working')) : word(b))}</small></span><i class="dot ${esc(b.status)}" aria-hidden="true"></i></button>`
+    const bot = (b) => { const d = botDoing(b); return `<button type="button" class="mh-row" data-bot="${esc(b.id)}" style="${botStyle(b.name)}">${this._face(b)}<span class="mh-text"><b>${esc(b.name)}</b><small>${esc(d.line)}</small></span><i class="dot ${esc(b.status)}${d.state === 'holds' ? ' warn' : ''}" aria-hidden="true"></i></button>` }
     const project = (p) => {
       const parts = [p.running ? `<span class="go">${p.running} in hand</span>` : '', p.queued ? `${p.queued} waiting` : '', p.blocked ? `<span class="bad">${p.blocked} blocked</span>` : '', p.doneToday ? `${p.doneToday} done today` : ''].filter(Boolean)
       return `<button type="button" class="mh-row" data-project="${esc(p.name)}"><span class="mh-text"><b>${esc(p.name)}</b><small>${parts.join(', ') || 'Nothing open'}</small></span>${ICONS.back.replace('<svg', '<svg class="mh-go"')}</button>`
@@ -1515,7 +1522,7 @@ setView(view) {
         + (also ? `<h3>Also going on</h3><div class="also-list">${also}</div>` : '')
         + (m.feed.length ? `<h3>Lately</h3><div class="feed">${m.feed.slice(0, SHOWN_FEED).map((f) => `<p class="event ${esc(f.kind)}"><time>${clock(f.at)}</time><span>${esc(f.text)}</span></p>`).join('')}</div>` : '')
     } else if (this.tab === 'work') {
-      head('Work', 'Every piece of work, newest step first. A build with its checks and fixes is one row')
+      head('Work', 'Every piece of work. A build with its checks and fixes is one row; Up next is in the order it starts')
       return this._putWork()
     } else if (this.tab === 'projects') {
       const order = this._rankedProjects()
@@ -1606,7 +1613,7 @@ setView(view) {
     const html = projectGoal(info?.page?.goal || (info && !info.loading ? { goal: '', about: '' } : null), { standing: this._standing(name) })
       + (p.unpushed ? `<p class="trouble info"><i></i>${p.unpushed} merged piece${p.unpushed === 1 ? ' is' : 's are'} not pushed yet</p>` : '')
       + `<h3>Going on now</h3>${this._lines(m.lines.filter((l) => l.project === name), shelved ? 'On the shelf: nothing is given out here.' : 'Nothing is running or queued here.')}`
-      + (bots.length ? `<h3>Here now</h3>${bots.map((b) => `<button class="bot ${esc(b.status)}" data-bot="${esc(b.id)}"><span class="who">${this._face(b)}<i class="light"></i></span><span class="name">${esc(b.name)}</span><span class="model">${esc(b.model || '')}</span><span class="doing">${esc(b.job ? `${b.job.stage} ${b.job.title}` : b.why || 'Free')}</span></button>`).join('')}` : '')
+      + (bots.length ? `<h3>Here now</h3>${bots.map((b) => `<button class="bot ${esc(b.status)}" data-bot="${esc(b.id)}"><span class="who">${this._face(b)}<i class="light"></i></span><span class="name">${esc(b.name)}</span><span class="model">${esc(b.model || '')}</span><span class="doing">${esc(botDoing(b).line)}</span></button>`).join('')}` : '')
       + projectPlan(info?.page?.plan)
       + (info?.page ? projectExtras(info.page) : '')
       + `<h3>Reviews</h3><div class="acts"><button class="btn ghost" data-act="reviews" data-project="${esc(p.id)}" data-title="${esc(name)}">Every piece approved or sent back, with its marks</button></div>`
@@ -1696,7 +1703,7 @@ setView(view) {
           <button class="btn ghost" data-clear="${esc(l.id)}" data-answer="no">Keep it</button>
         </div>`
         : `<div class="row"><button class="line ${l.late ? 'late' : ''}" style="${l.bot ? botStyle(l.bot) : ''}" data-line="${esc(l.id)}" data-job="${esc(l.ref)}" data-bot="${esc(m.bots.find((b) => b.name === l.bot)?.id || '')}">
-        <span class="ref">${esc(l.ref)}</span><span class="title">${esc(l.title)}</span>
+        <span class="ref">${esc(l.ref)}</span><span class="title">${prioMark(l.priority)}${esc(l.title)}</span>
         <span class="stage ${esc(STAGE[l.pill || l.stage]?.[1] || '')}" title="${esc([DESCRIBE.status[STAGE[l.pill || l.stage]?.[0]], l.steps.map((s, i) => `${STEP_NAMES[i]}: ${s}`).join(', ')].filter(Boolean).join('. '))}">${esc(STAGE[l.pill || l.stage]?.[0] || l.stage)}</span>
         <span class="note">${esc(noteOf(l))}</span>
       </button>${CLEARABLE.has(l.stage) ? `<button class="clear" data-clear="${esc(l.id)}" title="Clear ${esc(l.ref)}: no longer needed" aria-label="Clear ${esc(l.ref)}">${CLOSE_ICON}</button>` : ''}</div>`)).join('')
@@ -2244,7 +2251,9 @@ setView(view) {
     this._reopen = () => this.openRoutine(id)
     const seq = ++this._sheetSeq
     const m = this.view.manager
-    const r = await this._fill('routine', seq, () => call(`/api/studio/routine?id=${encodeURIComponent(id)}`), (page) => routineScreen(page, { crew: m.bots, projects: m.projects }))
+    // A webhook just added on this routine keeps its address on the page until the owner says it is copied.
+    if (this._hookOnce && this._hookOnce.routineId !== id) this._hookOnce = null
+    const r = await this._fill('routine', seq, () => call(`/api/studio/routine?id=${encodeURIComponent(id)}`), (page) => routineScreen(page, { crew: m.bots, projects: m.projects, once: this._hookOnce }))
     const col = this._colOf('routine')
     if (!r || !col) return
     this._routinePage = r
@@ -2429,14 +2438,16 @@ setView(view) {
     const col = this._colOf('chats')
     if (!col) return
     const rows = [...chats].sort((a, b) => Date.parse(b.lastActiveAt || 0) - Date.parse(a.lastActiveAt || 0))
-    col.el.querySelector('.sheet-body').innerHTML = rows.map((c) => {
+    const row = (c) => {
       const said = c.lastMessage ? `${c.lastMessage.mine ? 'You: ' : ''}${c.lastMessage.text}` : 'Nothing said yet'
       return `<button type="button" class="chat-row ${c.lastMessage ? '' : 'quiet'}" data-bot="${esc(c.id)}">
         ${this._face(c)}
         <span class="name">${esc(c.name)}</span><time>${c.lastActiveAt ? esc(since(Date.parse(c.lastActiveAt))) : ''}</time>
         <span class="said">${esc(said)}</span>
       </button>`
-    }).join('') || '<p class="none">There is nobody to talk to yet.</p>'
+    }
+    // The chats with something said come first; the bots nobody has written to yet fold under them (chatList).
+    col.el.querySelector('.sheet-body').innerHTML = chatList(rows, row) || '<p class="none">There is nobody to talk to yet.</p>'
   }
 
   async _loadSettings() {
@@ -2470,6 +2481,8 @@ setView(view) {
     <p class="hint">Each one has its own key to the studio. Removing one locks it out at once.</p>
     <div data-part="settings-devices"><p class="none">Reading…</p></div>
     <div class="acts"><button class="btn" type="button" data-act="first-open" data-step="phone">Pair a phone</button></div>
+    <h3>Other devices on your network</h3>
+    <div data-part="settings-map-pass"><p class="none">Reading…</p></div>
     <h3>Pushes to the phone</h3>
     <div data-part="settings-ntfy"><p class="none">Reading…</p></div>
     <h3>Company</h3>
@@ -2477,8 +2490,36 @@ setView(view) {
     this._shelved = new Set(g.shelved || [])
     this._putSettingsCrew()
     this._loadDevices()
+    this._loadMapPass()
     this._loadNtfy()
     this._loadCompany()
+  }
+
+  /**
+   * The sign-in other devices pass to open the map (server/lib/map-signin.mjs). On this computer: whether the map
+   * is open to the network, how many devices are signed in, and a new pass phrase, shown once. On a device that
+   * signed in: that it is, and the way out.
+   */
+  async _loadMapPass(made = '') {
+    const el = () => this.deck.querySelector('[data-part="settings-map-pass"]')
+    try {
+      const m = await call('/api/studio/map-pass')
+      if (!el()) return
+      el().innerHTML = mapPassHtml(m, made)
+    } catch (err) {
+      if (el()) el().innerHTML = `<p class="none">${esc(err.message)}</p>`
+    }
+  }
+
+  _newMapPass() {
+    this._confirmAsk('<b>Make a new pass phrase?</b> Every other device that is signed in to the map is signed out, and signs in again with the new one.', 'Make a new one', async () => {
+      try {
+        const out = await call('/api/studio/map-pass', { action: 'new' })
+        this._loadMapPass(out.phrase)
+      } catch (err) {
+        this.actions.toast(err.message || 'That did not work', 'err')
+      }
+    })
   }
 
   /**
@@ -2617,7 +2658,7 @@ setView(view) {
     this._put('sheet', el, this.view.manager.bots.map((b) => `<div class="crew-row ${esc(b.status)}">
       ${this._face(b)}
       <span class="name">${esc(b.name)}${copyTag(b)}</span>
-      <span class="said">${esc(b.status === 'paused' ? b.why || 'Paused' : busyWords(b.jobs) || BOT_STATE[b.status] || b.status)}</span>
+      <span class="said">${esc(botDoing(b).line)}</span>
       <button class="btn ghost" type="button" data-act="pause" data-bot="${esc(b.id)}">${b.status === 'paused' ? 'Resume' : 'Pause'}</button>
     </div>`).join(''))
   }
@@ -2753,9 +2794,7 @@ setView(view) {
       }
       const face = thread.crew ? this._face(crew) : ''
       // Under the name, what the bot is on: the map answers "who is doing what" without a click.
-      const doing = !thread.crew ? 'Click to open'
-        : crew.job ? (/[A-Z]+-\d+/.test(crew.job.stage) ? crew.job.stage : `${crew.job.stage} ${crew.job.ref}`)
-        : crew.status === 'paused' ? (crew.resting ? crew.why : 'Paused') : crew.status === 'error' ? 'Stopped on an error' : crew.last ? `Free, last on ${crew.last.ref}` : 'Free'
+      const doing = !thread.crew ? 'Click to open' : botDoing(crew).tag
       const text = `${crew.status}|${crew.name}|${face}|${doing}`
       if (tag.text !== text) {
         tag.text = text
@@ -2980,9 +3019,7 @@ setView(view) {
     this.chat.style.cssText = botStyle(bot.name)
     const button = this.chat.querySelector('[data-act="pause"]')
     button.textContent = paused ? 'Resume' : 'Pause'
-    const doing = bot.job
-      ? `${bot.job.stage} ${bot.job.ref} ${bot.job.title}${bot.job.minutes ? `, ${bot.job.minutes} min in` : ''}`
-      : bot.why || `${BOT_STATE[bot.status] || bot.status}${bot.last ? `. Last on ${bot.last.ref} ${bot.last.title}, ${since(bot.last.at)} ago` : ''}`
+    const doing = botDoing(bot, { ago: since }).full
     this._put('chat-doing', this.chat.querySelector('.doing'), esc(doing))
   }
 
@@ -3046,7 +3083,7 @@ setView(view) {
       this._chatCards = new Map((chat.cards || []).map((c) => [c.id, c]))
       // Messages and the cards a bot put between them, in the order they happened.
       // A question still waiting stays pinned at the top until it is answered, so no later message buries
-      // it (the owner, 12 November 2026); where it was asked, the conversation keeps a line pointing up.
+      // it; where it was asked, the conversation keeps a line pointing up.
       const waiting = (chat.cards || []).filter((c) => c.state === 'pending')
       const parts = [
         ...chat.messages.map((m) => ({ at: Date.parse(m.at), html: `<div class="msg ${m.mine ? 'mine' : ''}"><span class="from">${esc(m.mine ? 'You' : m.from)} <time>${clock(m.at)}</time></span>${pictureStrip(m.pictures)}${m.text ? `<div class="said">${markdown(m.text, { jobs: true })}</div>` : ''}</div>` })),

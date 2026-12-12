@@ -3,9 +3,14 @@
  * its time comes; if its last job is still open it is not started again on top of it. The timetable
  * is the five-field form the owner's choices are saved in (minute, hour, day, month, weekday), read
  * in the routine's own time zone.
+ *
+ * A routine may also start on an event from outside: a webhook (hooks.mjs, docs/webhooks.md). Its
+ * token's hash and its signing secret are kept in a table of their own that no read answers from.
  */
 import { randomUUID } from 'node:crypto'
 import { Refused, createJob, note } from './write.mjs'
+import { attach } from './files.mjs'
+import { MAX_EVENT_BYTES, MAX_SECRET, MIN_SECRET, STARTS_PER_HOUR, TOKEN, conditionsOf, deliveryKey, eventFile, eventKind, eventMatches, hashToken, isPing, newSecret, newToken, quoteEvent, signedBy } from './hooks.mjs'
 
 const iso = (now) => new Date(now).toISOString()
 
@@ -53,13 +58,17 @@ export function nextTime(cron, after, timeZone = 'UTC') {
   return null
 }
 
-/** Start a routine now: its job is made and given to its bot. */
-export function runRoutine(store, routineId, { now = Date.now(), actor, source = 'manual', triggerId = null } = {}) {
+/**
+ * Start a routine now: its job is made and given to its bot. `brief` is added to the routine's own
+ * text in the job (an outside event, quoted as data); `eventKey` is kept on the run, so the same
+ * event sent again is known.
+ */
+export function runRoutine(store, routineId, { now = Date.now(), actor, source = 'manual', triggerId = null, brief = '', eventKey = null } = {}) {
   const routine = store.object('SELECT raw FROM routines WHERE id = ?', routineId)
   if (!routine) throw new Refused(404, 'Routine not found')
   if (routine.status === 'archived') throw new Refused(409, 'This routine was removed')
   const position = store.row('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM routine_runs WHERE routine_id = ?', routineId).n
-  const base = { id: randomUUID(), companyId: routine.companyId, routineId, triggerId, source, triggeredAt: iso(now), createdAt: iso(now), updatedAt: iso(now) }
+  const base = { id: randomUUID(), companyId: routine.companyId, routineId, triggerId, source, ...(eventKey ? { eventKey } : {}), triggeredAt: iso(now), createdAt: iso(now), updatedAt: iso(now) }
   // One at a time: a routine whose last job is still open is not started again on top of it.
   const last = store.objects('SELECT raw FROM routine_runs WHERE routine_id = ? ORDER BY triggered_at DESC LIMIT 1', routineId)[0]
   const open = last?.linkedIssueId ? store.object('SELECT raw FROM jobs WHERE id = ?', last.linkedIssueId) : null
@@ -68,7 +77,7 @@ export function runRoutine(store, routineId, { now = Date.now(), actor, source =
     store.put('routine_runs', run, { position })
     return run
   }
-  const job = createJob(store, routine.companyId, { title: routine.title, description: routine.description || '', projectId: routine.projectId || null, assigneeAgentId: routine.assigneeAgentId || null, priority: routine.priority }, { now, actor })
+  const job = createJob(store, routine.companyId, { title: routine.title, description: `${routine.description || ''}${brief}`, projectId: routine.projectId || null, assigneeAgentId: routine.assigneeAgentId || null, priority: routine.priority }, { now, actor })
   const run = { ...base, status: 'issue_created', linkedIssueId: job.id }
   store.tx(() => {
     store.put('routine_runs', run, { position })
@@ -199,10 +208,12 @@ function triggerFields(body, before, now) {
   return { cronExpression, timezone, enabled, nextRunAt: iso(next) }
 }
 
-/** POST /routines/:id/triggers: when the routine starts by itself. */
+/** POST /routines/:id/triggers: when the routine starts by itself: a timetable, or a webhook for events from outside. */
 export function addTrigger(store, routineId, body = {}, { now = Date.now(), actor } = {}) {
   const routine = routineOr404(store, routineId)
-  if ((body.kind || 'schedule') !== 'schedule') throw new Refused(400, 'A routine starts on a timetable. Other ways are not built')
+  const kind = body.kind || 'schedule'
+  if (kind === 'webhook') return addHook(store, routine, body, { now, actor })
+  if (kind !== 'schedule') throw new Refused(400, 'A routine starts on a timetable or by a webhook. Other ways are not built')
   const fields = triggerFields(body, null, now)
   return store.tx(() => {
     const trigger = {
@@ -217,13 +228,14 @@ export function addTrigger(store, routineId, body = {}, { now = Date.now(), acto
 
 function triggerOr404(store, id) {
   const trigger = store.object('SELECT raw FROM routine_triggers WHERE id = ?', id)
-  if (!trigger) throw new Refused(404, 'Timetable not found')
+  if (!trigger) throw new Refused(404, 'Timetable or webhook not found')
   return trigger
 }
 
-/** PATCH /routine-triggers/:id: another timetable, another time zone, on or off. */
+/** PATCH /routine-triggers/:id: another timetable, another time zone, on or off; a webhook's name, on or off, its secret. */
 export function patchTrigger(store, id, body = {}, { now = Date.now(), actor } = {}) {
   const trigger = triggerOr404(store, id)
+  if (trigger.kind === 'webhook') return patchHook(store, trigger, body, { now, actor })
   const fields = triggerFields(body, trigger, now)
   return store.tx(() => {
     const next = { ...trigger, ...fields, ...(body.label !== undefined ? { label: text(body.label, 120) || null } : {}), updatedAt: iso(now) }
@@ -234,13 +246,145 @@ export function patchTrigger(store, id, body = {}, { now = Date.now(), actor } =
   })
 }
 
-/** DELETE /routine-triggers/:id: the routine no longer starts by that timetable. */
+/** DELETE /routine-triggers/:id: the routine no longer starts by that timetable, or that webhook's address stops working. */
 export function removeTrigger(store, id, { now = Date.now(), actor } = {}) {
   const trigger = triggerOr404(store, id)
   return store.tx(() => {
     store.drop('routine_triggers', id)
+    if (trigger.kind === 'webhook') store.drop('routine_hooks', id)
     const routine = routineOf(store, trigger.routineId)
-    if (routine) saveRoutine(store, routine, 'Removed a timetable', { now, actor })
+    if (routine) saveRoutine(store, routine, trigger.kind === 'webhook' ? 'Removed a webhook' : 'Removed a timetable', { now, actor })
     return { ok: true }
   })
+}
+
+// ── webhooks: an event from outside starts the routine ──────────────────────────────
+
+const MAX_HOOKS = 10
+const HOUR = 3_600_000
+
+/**
+ * The secret a request asks for: `sign: true` makes one (given back once), `secret` is the owner's
+ * own, `sign: false` takes it off. `undefined` when the request says nothing about it.
+ */
+function secretAsked(body) {
+  if (typeof body.secret === 'string' && body.secret) {
+    if (body.secret.length < MIN_SECRET || body.secret.length > MAX_SECRET) throw new Refused(400, `A webhook's secret is ${MIN_SECRET} to ${MAX_SECRET} characters`)
+    return { secret: body.secret, made: false }
+  }
+  if (body.sign === true) return { secret: newSecret(), made: true }
+  if (body.sign === false || body.secret === null || body.secret === '') return { secret: null, made: false }
+  return undefined
+}
+
+/** The events a webhook starts on, as a request names them; undefined when it says nothing about them. */
+function onlyAsked(body) {
+  if (body.only === undefined) return undefined
+  try { return conditionsOf(body.only) } catch (err) { throw new Refused(400, err.message) }
+}
+
+/** A webhook for a routine. Its token, and a secret made here, are in this answer and in no later one. */
+function addHook(store, routine, body, { now, actor }) {
+  if (routine.status === 'archived') throw new Refused(409, 'This routine was removed')
+  if (triggersOf(store, routine.id).filter((t) => t.kind === 'webhook').length >= MAX_HOOKS) throw new Refused(409, `A routine has at most ${MAX_HOOKS} webhooks. Remove one first`)
+  const asked = secretAsked(body) || { secret: null, made: false }
+  const only = onlyAsked(body) || []
+  const token = newToken()
+  return store.tx(() => {
+    const trigger = {
+      id: randomUUID(), companyId: routine.companyId, routineId: routine.id, kind: 'webhook', label: text(body.label, 120).trim() || null,
+      enabled: body.enabled !== undefined ? Boolean(body.enabled) : true, signed: Boolean(asked.secret), tokenEnd: token.slice(-4), only,
+      lastFiredAt: null, fireCount: 0, lastResult: null, lastRefusedAt: null, lastRefusal: null, lastPingAt: null, lastSkippedAt: null,
+      createdByAgentId: actor?.agent || null, createdByUserId: actor?.agent ? null : actor?.user || 'local-board', createdAt: iso(now), updatedAt: iso(now),
+    }
+    store.put('routine_triggers', trigger, { routine_id: routine.id })
+    store.put('routine_hooks', { id: trigger.id, routineId: routine.id, tokenHash: hashToken(token), secret: asked.secret })
+    note(store, 'routine.webhook_added', { type: 'routine', id: routine.id }, actor, { triggerId: trigger.id }, now)
+    saveRoutine(store, routine, 'Added a webhook', { now, actor })
+    return { ...trigger, token, ...(asked.made ? { secret: asked.secret } : {}) }
+  })
+}
+
+/** A webhook's name, on or off, the events it starts on, and its secret: a new one (given back once), the owner's own, or none. */
+function patchHook(store, trigger, body, { now, actor }) {
+  const asked = secretAsked(body)
+  const only = onlyAsked(body)
+  return store.tx(() => {
+    const next = {
+      ...trigger,
+      ...(body.label !== undefined ? { label: text(body.label, 120).trim() || null } : {}),
+      ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+      ...(asked ? { signed: Boolean(asked.secret) } : {}),
+      ...(only ? { only } : {}),
+      updatedAt: iso(now),
+    }
+    store.put('routine_triggers', next, { routine_id: trigger.routineId })
+    if (asked) {
+      const hook = store.object('SELECT raw FROM routine_hooks WHERE id = ?', trigger.id)
+      if (hook) store.put('routine_hooks', { ...hook, secret: asked.secret })
+    }
+    const routine = routineOf(store, trigger.routineId)
+    if (routine) saveRoutine(store, routine, body.enabled !== undefined && Boolean(body.enabled) !== Boolean(trigger.enabled) ? `Switched a webhook ${body.enabled ? 'on' : 'off'}` : 'Changed a webhook', { now, actor })
+    return { ...next, ...(asked?.made ? { secret: asked.secret } : {}) }
+  })
+}
+
+/**
+ * POST /routine-hooks/fire `{ token, body, headers }`: an event from outside, passed on by the door.
+ * `body` is the event's own bytes in base64, so the signature is checked over exactly what was sent;
+ * `headers` are the few the door passes on, lower-cased.
+ *
+ * A token that is no webhook's is a plain 404, the same as a path that does not exist. A right token
+ * with a wrong signature is a 401, so the sender's own delivery log says what to fix. Both are bad
+ * tries for the door to count. The event starts the routine's job once: the same delivery sent again
+ * starts nothing, and neither does an event that comes while the routine's last job is still open, a
+ * sender's test ping, or an event the webhook's own conditions (`only`) leave out.
+ * @returns {[number, object]}
+ */
+export function fireHook(store, body = {}, { now = Date.now(), dataDir } = {}) {
+  const token = typeof body.token === 'string' ? body.token : ''
+  const hook = TOKEN.test(token) ? store.object('SELECT raw FROM routine_hooks WHERE token_hash = ?', hashToken(token)) : null
+  const trigger = hook ? store.object('SELECT raw FROM routine_triggers WHERE id = ?', hook.id) : null
+  const routine = trigger ? routineOf(store, trigger.routineId) : null
+  if (!trigger || trigger.kind !== 'webhook' || !routine || routine.status === 'archived') throw new Refused(404, 'Not found')
+  const headers = Object.fromEntries(Object.entries(body.headers && typeof body.headers === 'object' ? body.headers : {}).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k.toLowerCase(), v.slice(0, 400)]))
+  const bytes = Buffer.from(typeof body.body === 'string' ? body.body : '', 'base64')
+  /** Refused, and written on the webhook so its page says why nothing started. */
+  const refuse = (status, short, words) => {
+    store.put('routine_triggers', { ...trigger, lastRefusedAt: iso(now), lastRefusal: short, updatedAt: iso(now) }, { routine_id: trigger.routineId })
+    return new Refused(status, words)
+  }
+  if (bytes.length > MAX_EVENT_BYTES) throw refuse(413, 'The event was too large', `An event is limited to ${MAX_EVENT_BYTES / 1024} KB`)
+  if (hook.secret && !signedBy(hook.secret, bytes, headers)) throw refuse(401, 'Its signature did not match the secret', 'The signature does not match this webhook\'s secret')
+  const idle = (why, more = {}) => [200, { ok: true, started: false, why, ...more }]
+  if (!trigger.enabled) return idle('This webhook is switched off')
+  if (routine.status !== 'active') return idle('The routine is paused')
+  const mark = (fields) => store.put('routine_triggers', { ...trigger, ...fields, updatedAt: iso(now) }, { routine_id: trigger.routineId })
+  // The sender asking whether the address works, and an event this webhook does not start on: written down, nothing started.
+  if (isPing(headers)) { mark({ lastPingAt: iso(now) }); return idle('A ping: this webhook can be reached', { ping: true }) }
+  if (!eventMatches(trigger.only, bytes)) { mark({ lastSkippedAt: iso(now) }); return idle('This event is not one this webhook starts on', { skipped: true }) }
+  const codeOf = (jobId) => (jobId ? store.object('SELECT raw FROM jobs WHERE id = ?', jobId)?.identifier || null : null)
+  // The same event sent again (a retry, a redelivery) starts nothing.
+  const { key, ms } = deliveryKey(bytes, headers)
+  const recent = store.objects('SELECT raw FROM routine_runs WHERE routine_id = ? AND triggered_at >= ?', routine.id, iso(now - Math.max(ms, HOUR))).filter((r) => r.triggerId === trigger.id)
+  const before = recent.find((r) => r.eventKey === key && Date.parse(r.triggeredAt) >= now - ms)
+  if (before) return idle('This event was already received', { duplicate: true, job: codeOf(before.linkedIssueId) })
+  if (recent.filter((r) => r.status === 'issue_created' && Date.parse(r.triggeredAt) >= now - HOUR).length >= STARTS_PER_HOUR) {
+    throw refuse(429, `It had started ${STARTS_PER_HOUR} jobs in an hour`, `This webhook started ${STARTS_PER_HOUR} jobs in the last hour. Try again later`)
+  }
+  const actor = { user: 'webhook' }
+  const file = dataDir && bytes.length ? eventFile(bytes) : null
+  const brief = quoteEvent(bytes, { label: trigger.label || '', at: iso(now), kind: eventKind(headers), file: file?.name || '' })
+  let run
+  try {
+    run = runRoutine(store, routine.id, { now, actor, source: 'webhook', triggerId: trigger.id, eventKey: key, brief })
+  } catch (err) {
+    if (err instanceof Refused) throw refuse(err.status === 429 ? 429 : 409, `The job was not made: ${err.message}`.slice(0, 300), err.message)
+    throw err
+  }
+  const started = run.status === 'issue_created'
+  // The whole event, as a file on the job. A file that cannot be written does not undo the job: the brief quotes the event.
+  if (started && file) { try { attach(store, routine.companyId, run.linkedIssueId, file, { now, actor, dataDir }) } catch { /* the quote in the brief stands */ } }
+  store.put('routine_triggers', { ...trigger, lastFiredAt: iso(now), fireCount: (Number(trigger.fireCount) || 0) + 1, lastResult: started ? 'started' : 'joined', updatedAt: iso(now) }, { routine_id: trigger.routineId })
+  return started ? [200, { ok: true, started: true, job: codeOf(run.linkedIssueId) }] : idle('The routine\'s last job is still open', { joined: true, job: codeOf(run.linkedIssueId) })
 }

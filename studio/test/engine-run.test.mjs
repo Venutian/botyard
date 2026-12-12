@@ -5,14 +5,15 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
 import { wakePrompt } from '../server/engine/prompt.mjs'
-import { botEnv, cancelRun, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
+import { FOLDER_SETUP_MS, botEnv, cancelRun, realIo, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
 import { Refused, addComment, createCard, createJob, patchJob, putDocument, setPaused, settleCard, wake, openChat } from '../server/engine/write.mjs'
 
 const COMPANY = 'co-1'
@@ -20,7 +21,7 @@ const NOW = Date.parse('2026-11-12T12:00:00Z')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** A studio with one project (a real git repository) and two bots whose "tool" is a shell script. */
-function studio({ script, timeoutSec = 30, limit = 1 } = {}) {
+function studio({ script, timeoutSec = 30, limit = 1, file = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-'))
   const repo = path.join(dir, 'game')
   fs.mkdirSync(repo)
@@ -34,7 +35,8 @@ function studio({ script, timeoutSec = 30, limit = 1 } = {}) {
   fs.chmodSync(tool, 0o755)
   const rules = path.join(dir, 'builder.md')
   fs.writeFileSync(rules, 'You are a builder. FINISH with a report.\n')
-  const store = openStore(':memory:')
+  // `file`: the store is a file, for what reads it from outside the engine (the health checks).
+  const store = openStore(file ? path.join(dir, 'studio.db') : ':memory:')
   store.put('company', { id: COMPANY, name: 'Lighthouse Works', issuePrefix: 'LH', issueCounter: 700 })
   store.put('projects', { id: 'p-game', companyId: COMPANY, name: 'Game', primaryWorkspace: { cwd: repo } }, { position: 0 })
   const bot = (id, name, adapterType = 'claude_local') => store.put('agents', {
@@ -97,7 +99,10 @@ test('a job given to a bot runs in its own worktree, with the names the crew use
   assert.deepEqual(args.slice(0, 4), ['--print', '--output-format', 'stream-json', '--verbose'])
   assert.equal(args[args.indexOf('--append-system-prompt-file') + 1], s.rules)
   assert.ok(args.includes('--strict-mcp-config'))
-  assert.ok(args.includes('Bash(git push:*)'))
+  // The bot's own deny list, with Botyard's keys and settings folders added to it (key-rules.mjs).
+  const deny = args[args.indexOf('--disallowedTools') + 1].split(',')
+  assert.ok(deny.includes('Bash(git push:*)'))
+  assert.ok(deny.some((rule) => /^Read\(\/\/.*\/keys\/\*\*\)$/.test(rule)), deny.join(' '))
   assert.ok(!args.includes('--resume'))
   // The names the crew's rules and scripts use.
   const env = Object.fromEntries(read('env').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
@@ -316,6 +321,16 @@ echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"result\\":\\"patch
     const end = await ask('GET', `/api/heartbeat-runs/${run.id}/log?tail=64`)
     assert.ok(end.body.content.length <= 64 && end.body.content.length > 0)
     assert.equal(end.body.offset + Buffer.byteLength(end.body.content), end.body.size)
+    // Once the log is old it is gzipped beside its name (crew/retention.py): the same questions get the same answers.
+    const logFile = path.join(s.dataDir, 'run-logs', s.store.object('SELECT raw FROM runs WHERE id = ?', run.id).logRef)
+    fs.writeFileSync(`${logFile}.gz`, zlib.gzipSync(fs.readFileSync(logFile)))
+    fs.rmSync(logFile)
+    const packed = await ask('GET', `/api/heartbeat-runs/${run.id}/log?offset=0&limitBytes=4096`)
+    assert.deepEqual(packed.body, log.body)
+    assert.deepEqual((await ask('GET', `/api/heartbeat-runs/${run.id}/log?tail=64`)).body, end.body)
+    const second = await ask('GET', `/api/heartbeat-runs/${run.id}/log?offset=10&limitBytes=20`)
+    assert.equal(second.body.content, log.body.content.slice(10, 30))
+    assert.equal(second.body.nextOffset, 30)
     assert.equal((await ask('POST', `/api/heartbeat-runs/${run.id}/cancel`)).status, 409)
     assert.equal((await ask('DELETE', `/api/issues/${made.body.id}`)).status, 404)
   } finally {
@@ -546,7 +561,7 @@ test('a fix round whose commit is in another project\'s repository is worked the
   gitB('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'the crew fix')
   const built = gitB('rev-parse', 'HEAD')
   s.store.put('projects', { id: 'p-crew', companyId: COMPANY, name: 'Crew', primaryWorkspace: { cwd: repoB } }, { position: 1 })
-  // Filed under the game it serves, its commit in the crew's repository (9 Dec 2026: 28 such starts refused in a week).
+  // Filed under the game it serves, its commit in the crew's repository (such starts were once refused).
   const fix = createJob(s.store, COMPANY, { title: 'Fix 2 of the crew fix', projectId: 'p-game', assigneeAgentId: 'bot-builder', baseRef: built })
   const ws = await workspaceFor(s.store, fix)
   assert.ok(ws.cwd.startsWith(repoB), `worked in the repository that has the commit: ${ws.cwd}`)
@@ -557,7 +572,7 @@ test('a fix round whose commit is in another project\'s repository is worked the
 })
 
 test('a job that names another of its project\'s folders is never run in a worktree it still holds in the first', async () => {
-  // 10 Dec 2026: a landing was moved to its own repository while a run was queued on it, which keeps the old worktree;
+  // A landing was moved to its own repository while a run was queued on it, which keeps the old worktree;
   // every later run woke in the old repository, where the sandbox refused its writes.
   const s = studio()
   const repoB = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-')), 'crew')
@@ -775,4 +790,315 @@ test('a run that failed for want of the network is not counted as the bot failin
   assert.equal(runRow({ ...run, errorCode: 'adapter_failed' }, new Map(), jobs).failed, true)
   assert.equal(runRow({ ...run, errorCode: 'offline' }, new Map(), jobs).failed, false)
   assert.equal(runRow({ ...run, errorCode: 'pace_hold' }, new Map(), jobs).failed, false)
+})
+
+test('waiting runs start by their job\'s priority, oldest first among equals, and a long wait lifts a low one', async () => {
+  const { startOrder, WAIT_LIFTS_MS } = await import('../server/engine/runner.mjs')
+  const s = studio({ script: 'sleep 1; echo \'{"type":"result","subtype":"success","usage":{}}\'' })
+  // A run is going; three jobs queue behind it for the same bot, the critical one asked for last.
+  createJob(s.store, COMPANY, { title: 'Busy', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  assert.equal((await tick(s.store, s.opts())).started.length, 1)
+  createJob(s.store, COMPANY, { title: 'Medium, first asked', projectId: 'p-game', assigneeAgentId: 'bot-builder', priority: 'medium' })
+  createJob(s.store, COMPANY, { title: 'Low', projectId: 'p-game', assigneeAgentId: 'bot-builder', priority: 'low' })
+  createJob(s.store, COMPANY, { title: 'Critical, last asked', projectId: 'p-game', assigneeAgentId: 'bot-builder', priority: 'critical' })
+  await until(s, () => s.store.rows('SELECT id FROM runs').length >= 4 && !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 30000)
+  const titles = s.store.objects('SELECT raw FROM runs ORDER BY created_at').map((run) => s.store.object('SELECT raw FROM jobs WHERE id = ?', run.issueId).title)
+  assert.deepEqual(titles, ['Busy', 'Critical, last asked', 'Medium, first asked', 'Low'])
+  // The order itself: a low job that has waited three half hours stands ahead of a critical one asked for now.
+  const now = Date.parse('2026-12-11T12:00:00Z')
+  const asked = (ms) => new Date(now - ms).toISOString()
+  assert.ok(startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'critical' } }, now) < startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'high' } }, now))
+  assert.equal(startOrder({ wake: { requestedAt: asked(0) }, job: {} }, now), startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'medium' } }, now), 'no priority counts as medium')
+  assert.ok(startOrder({ wake: { requestedAt: asked(4 * WAIT_LIFTS_MS) }, job: { priority: 'low' } }, now) < startOrder({ wake: { requestedAt: asked(0) }, job: { priority: 'critical' } }, now))
+})
+
+test('a bot kept from pushing cannot push by calling git past the guard: by its full path, by an alias, or to a folder', async () => {
+  const { noPushEnv, NO_PUSH } = await import('../server/engine/runner.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-push-'))
+  const run = (args, env = {}) => spawnSync('git', args, { cwd: path.join(dir, 'work'), encoding: 'utf8', env: { ...process.env, ...env } })
+  spawnSync('git', ['init', '-q', '--bare', path.join(dir, 'remote.git')])
+  spawnSync('git', ['init', '-q', path.join(dir, 'work')])
+  run(['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'one'])
+  run(['remote', 'add', 'origin', path.join(dir, 'remote.git')])
+  run(['remote', 'add', 'web', 'https://example.invalid/x/y.git'])
+  run(['remote', 'add', 'key', 'git@example.invalid:x/y.git'])
+  // Settings a run already carries are kept, and the refusal is added after them.
+  const env = noPushEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'Kept' })
+  assert.equal(env.GIT_CONFIG_KEY_0, undefined, 'what was there is not written over')
+  const held = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'Kept', ...env }
+  assert.equal(run(['config', 'user.name'], held).stdout.trim(), 'Kept')
+  const branches = () => spawnSync('git', ['--git-dir', path.join(dir, 'remote.git'), 'branch'], { encoding: 'utf8' }).stdout.trim()
+  for (const args of [['push', 'origin', 'HEAD:refs/heads/main'], ['push', 'web', 'HEAD:refs/heads/main'], ['push', 'key', 'HEAD:refs/heads/main'], ['push', path.join(dir, 'remote.git'), 'HEAD:refs/heads/main'], ['-c', 'alias.p=push', 'p', 'origin', 'HEAD:refs/heads/main']]) {
+    const out = run(args, held)
+    assert.notEqual(out.status, 0, args.join(' '))
+    assert.match(out.stderr, new RegExp(NO_PUSH.replace('://', '')), args.join(' '))
+  }
+  assert.equal(branches(), '', 'nothing reached the other repository')
+  // Everything but a push is untouched; and with no such settings the same push goes through.
+  assert.equal(run(['fetch', 'origin'], held).status, 0)
+  assert.equal(run(['push', 'origin', 'HEAD:refs/heads/main']).status, 0)
+  assert.match(branches(), /main/)
+})
+
+test('a run of a bot that is kept from something carries the no-push settings; a bot kept from nothing does not', async () => {
+  const s = studio({})
+  const builder = s.store.object('SELECT raw FROM agents WHERE id = ?', 'bot-builder')
+  s.store.put('agents', { ...builder, adapterConfig: { ...builder.adapterConfig, mayNot: ['push'] } })
+  createJob(s.store, COMPANY, { title: 'Kept from pushing', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  createJob(s.store, COMPANY, { title: 'Kept from nothing', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  const started = (await tick(s.store, s.opts())).started
+  assert.equal(started.length, 2)
+  const envOf = (agentId) => JSON.parse(fs.readFileSync(path.join(s.dataDir, 'runs', started.find((r) => r.agentId === agentId).id, 'spec.json'), 'utf8')).env
+  const kept = envOf('bot-builder')
+  assert.equal(kept.GIT_CONFIG_COUNT, '7')
+  assert.equal(kept.GIT_CONFIG_KEY_0, 'url.botyard-may-not-push://.pushInsteadOf')
+  assert.match(kept.PATH, /guard/)
+  assert.equal(envOf('bot-free').GIT_CONFIG_COUNT, undefined)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 15000)
+})
+
+// ── the free pace is asked before a free run is made (free-pace.mjs) ─────────────────
+
+/** Give the free bot a pace gate, as a yard's crew settings do. */
+function withGate(s, gate, more = {}) {
+  const bot = s.store.object('SELECT raw FROM agents WHERE id = ?', 'bot-free')
+  s.store.put('agents', { ...bot, adapterConfig: { ...bot.adapterConfig, env: { ...bot.adapterConfig.env, BOTYARD_FREE_PACE: gate, ...more } } })
+}
+
+test('a free run the pace holds is a queued wake, not a run: no run row, the reason on the wake and the job, started once the gate opens', async () => {
+  const { realIo } = await import('../server/engine/runner.mjs')
+  const { createPaceAsker, ASK_AGAIN_MS } = await import('../server/engine/free-pace.mjs')
+  const read = await import('../server/engine/read.mjs')
+  const { paceWaits, paceProbe } = await import('../server/lib/health.mjs')
+  const s = studio({ file: true })
+  withGate(s, '/yard/free-pace.py', { BOTYARD_CHECKER: '1' })
+  let open = false
+  const asked = []
+  const io = { ...realIo, paceAsk: createPaceAsker({ run: async (gate, kind) => { asked.push([gate, kind]); return open ? { code: 0, out: 'go\n' } : { code: 3, out: 'pacing the free allowance: 117 free starts today, 116 allowed by now of about 300 a day\n' } } }) }
+  const turn = (now) => tick(s.store, { ...s.opts(now), io })
+  const held = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  const paid = createJob(s.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const T = Date.now()
+  let report = await turn(T)
+  // The bot on a paid AI is not the pace's to hold and is never asked about.
+  assert.deepEqual(report.started.map((r) => r.issueId), [paid.id])
+  assert.deepEqual(asked, [['/yard/free-pace.py', 'check']], 'the gate is asked with the kind the runner would ask with')
+  assert.equal(report.paceHeld.length, 1)
+  assert.equal(s.store.rows('SELECT id FROM runs WHERE job_id = ?', held.id).length, 0, 'no run was made, so none failed')
+  const waiting = s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'")
+  assert.equal(waiting.length, 1)
+  assert.equal(waiting[0].paceHold.since, new Date(T).toISOString())
+  assert.match(waiting[0].paceHold.why, /117 free starts today/)
+  assert.equal(waiting[0].paceHold.kind, 'check')
+  assert.match(read.job(s.store, held.id).paceHold.why, /pacing the free allowance/, 'the job says what it waits for')
+  assert.equal(read.job(s.store, paid.id).paceHold, undefined)
+  // Turns come every few seconds: a gate that held is not asked again on each of them, and the wake is not rewritten.
+  report = await turn(T + 5000)
+  assert.equal(asked.length, 1)
+  assert.equal(report.paceHeld.length, 1)
+  assert.equal(s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'")[0].updatedAt, new Date(T).toISOString())
+  // What the health check counts while it waits: one wake, for how long, and no run that slept.
+  const file = path.join(s.dir, 'studio.db')
+  const seen = await paceWaits(file, T + 20 * 60_000)
+  assert.deepEqual({ waiting: seen.waiting, longest: seen.longest, asleep: seen.asleep, started: seen.started }, { waiting: 1, longest: 20, asleep: 0, started: 0 })
+  let row = await paceProbe({ waits: async () => seen }).run()
+  assert.equal(row.state, 'ready')
+  assert.match(row.detail, /holds 1 wake, the longest for 20 min \(pacing the free allowance: 117/)
+  // The gate opens: the wake starts by itself, its run is told the gate was asked, and how long it waited is kept.
+  for (;;) { await turn(T + 6000); if (!s.store.rows("SELECT id FROM runs WHERE status = 'running'").length) break; await sleep(80) }
+  open = true
+  const later = T + ASK_AGAIN_MS + 25 * 60_000
+  report = await turn(later)
+  assert.deepEqual(report.started.map((r) => r.issueId), [held.id])
+  assert.equal(report.paceHeld, undefined)
+  const started = s.store.object('SELECT raw FROM wakes WHERE id = ?', waiting[0].id)
+  assert.equal(started.status, 'claimed')
+  assert.equal(started.paceHold.until, new Date(later).toISOString())
+  assert.equal(read.job(s.store, held.id).paceHold, undefined)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  const ran = s.store.objects('SELECT raw FROM runs WHERE job_id = ?', held.id)
+  assert.equal(ran.length, 1)
+  assert.match(fs.readFileSync(path.join(os.tmpdir(), `env-${ran[0].id}.txt`), 'utf8'), /^BOTYARD_FREE_PACE_ASKED=1$/m)
+  const after = await paceWaits(file, later + 60_000)
+  assert.deepEqual({ waiting: after.waiting, started: after.started, waited: after.waited, longestStarted: after.longestStarted }, { waiting: 0, started: 1, waited: 26, longestStarted: 26 })
+  row = await paceProbe({ waits: async () => after }).run()
+  assert.match(row.detail, /No wake waits for the free pace\. In the last 24 hours 1 held wake started after waiting 26 min in all/)
+  // A run that still slept inside itself and ended held is the fault this row is for.
+  row = await paceProbe({ waits: async () => ({ ...after, asleep: 3, asleepHours: 2.2 }) }).run()
+  assert.equal(row.state, 'needs_setup')
+  assert.match(row.detail, /3 free runs slept inside the run and ended held by the pace in the last 24 hours \(2\.2 run-hours\)/)
+  assert.deepEqual(await paceWaits(path.join(s.dir, 'none.db')), { waiting: 0, longest: 0, why: '', started: 0, waited: 0, longestStarted: 0, asleep: 0, asleepHours: 0, noModel: 0, resting: 0, restingLongest: 0 })
+})
+
+test('the pace gate is a real script: it holds every free wake of a kind with one question, counts each start once, and never holds the owner\'s chat', async () => {
+  const { realIo } = await import('../server/engine/runner.mjs')
+  const { createPaceAsker, paceKind, paceGateOf } = await import('../server/engine/free-pace.mjs')
+  const s = studio({ limit: 3 })
+  // A gate with the contract a yard's own has: exit 3 and a line to hold, exit 0 to go, a start written down on --grant.
+  const gate = path.join(s.dir, 'gate.py')
+  const flag = path.join(s.dir, 'hold')
+  const ledger = path.join(s.dir, 'starts.txt')
+  fs.writeFileSync(gate, `import os, sys\nif os.path.exists(${JSON.stringify(flag)}):\n    print('pacing the free allowance: the share is spent')\n    sys.exit(3)\nif '--grant' in sys.argv:\n    open(${JSON.stringify(ledger)}, 'a').write(sys.argv[sys.argv.index('--kind') + 1] + '\\n')\nprint('go')\n`)
+  fs.writeFileSync(flag, '')
+  withGate(s, gate)
+  const io = { ...realIo, paceAsk: createPaceAsker() }
+  const turn = (now) => tick(s.store, { ...s.opts(now), io })
+  const jobs = ['One', 'Two'].map((title) => createJob(s.store, COMPANY, { title, projectId: 'p-game', assigneeAgentId: 'bot-free' }))
+  const chat = openChat(s.store, COMPANY, 'bot-free')
+  addComment(s.store, chat.id, { body: 'Are you there?' }, { actor: { user: 'local-board' } })
+  const T = Date.now()
+  let report = await turn(T)
+  assert.deepEqual(report.started.map((r) => r.issueId), [chat.id], 'the owner\'s word is not held by the pace')
+  assert.equal(report.paceHeld.length, 2)
+  assert.ok(report.paceHeld.every((h) => h.why === 'pacing the free allowance: the share is spent'))
+  assert.equal(fs.existsSync(ledger), false, 'a hold records no start, and neither does the chat')
+  assert.equal(s.store.rows('SELECT id FROM runs WHERE job_id IN (?, ?)', jobs[0].id, jobs[1].id).length, 0)
+  for (;;) { await turn(T + 1000); if (!s.store.rows("SELECT id FROM runs WHERE status = 'running'").length) break; await sleep(80) }
+  fs.rmSync(flag)
+  report = await turn(T + 60_000)
+  assert.equal(report.started.length, 2)
+  assert.equal(fs.readFileSync(ledger, 'utf8'), 'build\nbuild\n', 'each start is recorded once, by the engine')
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  assert.equal(s.store.rows("SELECT id FROM runs WHERE error_code IS NOT NULL").length, 0)
+  // A gate that is missing or breaks lets the run go, as the runner's own check does.
+  assert.equal(await createPaceAsker()(path.join(s.dir, 'no-gate.py'), 'build'), '')
+  fs.writeFileSync(gate, 'import sys\nsys.exit(1)\n')
+  assert.equal(await createPaceAsker()(gate, 'build'), '')
+  // The kind is read the way crew/free-runner.py reads it, and only a free-model bot with a gate has one.
+  assert.deepEqual([{}, { BOTYARD_CHECKER: '1' }, { BOTYARD_FREE_TIER: 'light' }, { BOTYARD_PACE_KIND: 'scout', BOTYARD_CHECKER: '1' }, { BOTYARD_PACE_KIND: 'nonsense' }].map(paceKind), ['build', 'check', 'scout', 'scout', 'build'])
+  assert.equal(paceGateOf({ adapterType: 'claude_local' }, { BOTYARD_FREE_PACE: gate }), null)
+  assert.equal(paceGateOf({ adapterType: 'opencode_local' }, {}), null)
+})
+
+test('after a run found no free model, free runs of that kind rest and then one goes first: no run is spent asking the same models again', async () => {
+  const read = await import('../server/engine/read.mjs')
+  const { paceWaits, paceProbe } = await import('../server/lib/health.mjs')
+  const { MODEL_REST_MS } = await import('../server/engine/free-pace.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-model-'))
+  const [out, slow] = [path.join(dir, 'out'), path.join(dir, 'slow')]
+  const s = studio({ limit: 3, file: true, script: `if [ -e ${out} ]; then echo "No free model answers now: each one asked was busy or did not reply (2 asked)." >&2; exit 1; fi\nwhile [ -e ${slow} ]; do sleep 0.1; done\n${DONE}` })
+  fs.writeFileSync(out, '')
+  const first = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  await tick(s.store, s.opts())
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  const ended = s.store.objects('SELECT raw FROM runs WHERE job_id = ?', first.id)[0]
+  assert.equal(ended.errorCode, 'no_free_model')
+  const F = Date.parse(ended.finishedAt)
+  const jobs = ['One', 'Two'].map((title) => createJob(s.store, COMPANY, { title, projectId: 'p-game', assigneeAgentId: 'bot-free' }))
+  const paid = createJob(s.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const freeRuns = () => s.store.rows("SELECT r.id FROM runs r JOIN agents a ON a.id = r.agent_id WHERE a.adapter_type = 'opencode_local'").length
+  const waiting = () => s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'")
+  // Inside the rest nothing free starts: the wakes stay queued, saying what they wait for. A paid bot is not held.
+  let report = await tick(s.store, s.opts(F + 60_000))
+  assert.deepEqual(report.started.map((r) => r.issueId), [paid.id])
+  assert.equal(report.modelHeld.length, waiting().length)
+  assert.ok(report.modelHeld.length >= 2)
+  assert.equal(freeRuns(), 1, 'no run was made to ask the same models again')
+  const held = waiting().find((wake) => wake.payload.issueId === jobs[0].id)
+  assert.equal(held.paceHold.for, 'model')
+  assert.match(held.paceHold.why, /^no free model answered at \d\d:\d\d UTC; free runs of this kind wait until \d\d:\d\d UTC$/)
+  assert.deepEqual(read.job(s.store, jobs[0].id).paceHold, { since: new Date(F + 60_000).toISOString(), why: held.paceHold.why, for: 'model' })
+  const seen = await paceWaits(path.join(s.dir, 'studio.db'), F + 5 * 60_000)
+  assert.deepEqual({ waiting: seen.waiting, resting: seen.resting, restingLongest: seen.restingLongest, noModel: seen.noModel }, { waiting: 0, resting: report.modelHeld.length, restingLongest: 4, noModel: 1 })
+  const row = await paceProbe({ waits: async () => seen }).run()
+  assert.equal(row.state, 'ready')
+  assert.match(row.detail, /wakes wait for a free model after such an ending, the longest for 4 min; no run is spent asking again\./)
+  // The rest is over: one run goes first, and the others wait for it instead of all asking at once.
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  fs.rmSync(out)
+  fs.writeFileSync(slow, '')
+  const queuedBefore = waiting().length
+  report = await tick(s.store, s.opts(F + MODEL_REST_MS + 1000))
+  assert.equal(report.started.length, 1)
+  assert.equal(report.modelHeld.length, queuedBefore - 1)
+  assert.match(report.modelHeld[0].why, /one run asks the models first \(since \d\d:\d\d UTC\)$/)
+  assert.equal(freeRuns(), 2)
+  // It got a model and ended well: the others start.
+  fs.rmSync(slow)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  assert.equal(s.store.rows("SELECT id FROM runs WHERE status = 'succeeded'").length >= 2, true)
+  report = await tick(s.store, s.opts(F + MODEL_REST_MS + 2000))
+  assert.equal(report.modelHeld, undefined)
+  assert.equal(waiting().length, 0)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+})
+
+test('the rest after a no-model ending: ten minutes for that kind, then one run first, over once a run has a model', async () => {
+  const { modelRest, MODEL_REST_MS, MODEL_TASTE_MS } = await import('../server/engine/free-pace.mjs')
+  const T = Date.parse('2026-12-11T14:05:00Z')
+  const at = (ms) => new Date(T + ms).toISOString()
+  const none = { startedAt: at(-300_000), finishedAt: at(0), code: 'no_free_model' }
+  assert.equal(modelRest([], T), '')
+  assert.equal(modelRest([{ startedAt: at(-60_000), finishedAt: at(0), code: 'adapter_failed' }, { startedAt: at(-60_000), finishedAt: null, code: null }], T + 1000), '')
+  assert.equal(modelRest([none], T + 1000), 'no free model answered at 14:05 UTC; free runs of this kind wait until 14:15 UTC')
+  assert.equal(modelRest([none], T + MODEL_REST_MS), '', 'the rest is over: the next run goes')
+  // That run is the one that asks first; a run already going before the ending says nothing about a model being free.
+  const first = { startedAt: at(MODEL_REST_MS), finishedAt: null, code: null }
+  const older = { startedAt: at(-3600_000), finishedAt: null, code: null }
+  assert.equal(modelRest([none, older, first], T + MODEL_REST_MS + 5000), 'no free model answered at 14:05 UTC; one run asks the models first (since 14:15 UTC)')
+  assert.equal(modelRest([none, older], T + MODEL_REST_MS + 5000), '')
+  // It has worked past the time the asking takes, or ended another way: it has a model, the others go.
+  assert.equal(modelRest([none, first], T + MODEL_REST_MS + MODEL_TASTE_MS), '')
+  assert.equal(modelRest([none, { ...first, finishedAt: at(MODEL_REST_MS + 30_000) }], T + MODEL_REST_MS + 31_000), '')
+  // An ending over an hour old holds nothing, whatever started since.
+  assert.equal(modelRest([none, { startedAt: at(2 * 3600_000), finishedAt: null, code: null }], T + 2 * 3600_000 + 5000), '')
+  // It found none either: a new rest from its ending.
+  assert.equal(modelRest([none, { ...first, finishedAt: at(MODEL_REST_MS + 120_000), code: 'no_free_model' }], T + MODEL_REST_MS + 130_000), 'no free model answered at 14:17 UTC; free runs of this kind wait until 14:27 UTC')
+})
+
+test('a run that ended because no free model answered has its own code, and is not counted as the bot failing', async () => {
+  const { runRow } = await import('../server/lib/crew.mjs')
+  const { KEPT_CODES, NO_FREE_MODEL } = await import('../server/engine/names.mjs')
+  for (const said of ["No free model answers now: each one asked was busy or did not reply (2 asked). Free models come back by themselves.", 'Every free model is out now; this run stops and is woken again when one answers.']) {
+    const s = studio({ script: `echo "${said}" >&2; exit 1` })
+    const job = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+    await tick(s.store, s.opts())
+    await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+    const [run] = s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)
+    assert.equal(run.status, 'failed')
+    assert.equal(run.errorCode, 'no_free_model')
+    assert.match(run.error, /free model/)
+    assert.equal(runRow(run, new Map(), new Map()).failed, false)
+  }
+  // Any other failure of a free run is still the adapter's.
+  const s = studio({ script: 'echo "Too Many Requests" >&2; exit 1' })
+  const job = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  await tick(s.store, s.opts())
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  assert.equal(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)[0].errorCode, 'adapter_failed')
+  assert.equal(NO_FREE_MODEL, 'no_free_model')
+  assert.deepEqual(KEPT_CODES, ['pace_hold', 'offline', 'no_free_model'])
+})
+
+test('a job\'s folder gets minutes to be checked out, and a checkout cut short leaves nothing for the next try to take for whole', async () => {
+  // One yard, one afternoon: a project of 4 GB took more than git's minute to check out on a busy computer, so five
+  // runs in a row failed before they started, and each left half a folder behind.
+  const s = studio()
+  const job = createJob(s.store, COMPANY, { title: 'A large checkout', projectId: 'p-game', assigneeAgentId: 'bot-builder' }, { now: NOW })
+  const read = () => s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id)
+  const asked = []
+  let repo = ''
+  const cutShort = {
+    ...realIo,
+    git: async (cwd, args, options = {}) => {
+      if (args[0] !== 'worktree' || args[1] !== 'add') return realIo.git(cwd, args, options)
+      asked.push(options.timeout)
+      repo = cwd
+      // git got as far as making the branch and half the folder, and was stopped.
+      await realIo.git(cwd, args, options)
+      const dir = args.find((a) => path.isAbsolute(a))
+      fs.rmSync(path.join(dir, 'README.md'), { force: true })
+      throw Object.assign(new Error('Command failed: git worktree add'), { killed: true, signal: 'SIGTERM' })
+    },
+  }
+  await assert.rejects(() => workspaceFor(s.store, read(), { io: cutShort }), /Command failed/)
+  assert.deepEqual(asked, [FOLDER_SETUP_MS])
+  assert.ok(FOLDER_SETUP_MS >= 10 * 60_000, 'minutes, not git\'s usual one')
+  const trees = execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
+  assert.equal(trees.split('\n').filter((l) => l.startsWith('worktree ')).length, 1, `only the main checkout is left: ${trees}`)
+  assert.equal(execFileSync('git', ['-C', repo, 'branch', '--list', `${job.identifier}-*`], { encoding: 'utf8' }).trim(), '', 'the branch the try made is gone')
+  // The next try checks the whole folder out, on a branch of the same name.
+  const ws = await workspaceFor(s.store, read())
+  assert.ok(fs.existsSync(path.join(ws.cwd, 'README.md')), `the folder is whole: ${fs.readdirSync(ws.cwd)}`)
+  assert.equal(execFileSync('git', ['-C', ws.cwd, 'status', '--porcelain'], { encoding: 'utf8' }).trim(), '')
 })

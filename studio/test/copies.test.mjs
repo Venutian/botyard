@@ -44,15 +44,21 @@ test('a copy is known by what its settings say, else by its name', () => {
 
 test('the manager view has one card for a bot and its copies, with the jobs of all of them', () => {
   const issues = [check('checker'), check('checker-codex'), check('checker-codex')]
-  const view = buildManager({ agents: AGENTS, issues, projects: PROJECTS, live: [{ agentId: 'checker-codex', issueId: issues[1].id }], files, now: NOW })
-  assert.deepEqual(view.bots.map((b) => b.name), ['Lead', 'Checker'])
+  // A run is going on each: the bot's own job and its copy's two.
+  const live = [{ agentId: 'checker', issueId: issues[0].id }, { agentId: 'checker-codex', issueId: issues[1].id }, { agentId: 'checker-codex', issueId: issues[2].id }]
+  const all = buildManager({ agents: AGENTS, issues, projects: PROJECTS, live, files, now: NOW })
+  assert.deepEqual(all.bots.map((b) => b.name), ['Lead', 'Checker'])
+  assert.deepEqual([all.bots[1].status, all.bots[1].jobs.length], ['running', 3])
+  assert.ok(all.now.every((w) => w.bot === 'Checker' && w.botId === 'checker'), 'a copy working shows as the bot working')
+  // With a run going on the copy's job only, the card says the job it works on (the others are held, not worked
+  // on) and the tag is the copy that runs.
+  const view = buildManager({ agents: AGENTS, issues, projects: PROJECTS, live: live.slice(1, 2), files, now: NOW })
   const card = view.bots.find((b) => b.name === 'Checker')
   assert.equal(card.status, 'running')
-  assert.equal(card.jobs.length, 3)
+  assert.deepEqual(card.jobs.map((j) => j.id), [issues[1].id])
   assert.equal(card.where, 'Codex', 'the tag is the copy that runs')
   assert.equal(card.on, 'Codex')
   assert.deepEqual(card.copies.map((c) => [c.name, c.running]), [['Checker', false], ['Checker on Codex', true], ['Checker on Claude', false]])
-  assert.ok(view.now.every((w) => w.bot === 'Checker' && w.botId === 'checker'), 'a copy working shows as the bot working')
   assert.doesNotMatch(JSON.stringify(view.lines), /on Codex/)
   assert.equal(view.projects[0].bots.includes('Checker'), true)
 })

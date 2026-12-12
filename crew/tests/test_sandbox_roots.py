@@ -1,4 +1,4 @@
-"""A retired folder left in the Codex bots' sandbox config made every shell command fail (18 Nov: the lead's chat could
+"""A retired folder left in the Codex bots' sandbox config made every shell command fail (so the lead's chat could
 not answer). sandbox-roots.py finds such folders and takes them out, keeping the rest of the config as it was."""
 import importlib.util
 import os

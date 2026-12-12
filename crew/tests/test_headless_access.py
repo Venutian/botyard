@@ -1,4 +1,4 @@
-"""19 Nov 2026: a headless run had nobody to answer OpenCode's "ask", so writes to plain /tmp were refused and the run
+"""A headless run had nobody to answer OpenCode's "ask", so writes to plain /tmp were refused and the run
 ended on the refusal; the notes rules refused any command naming a folder called money/ or life/; and the connectors
 file name grew a ".with-connectors" each start."""
 import importlib.util

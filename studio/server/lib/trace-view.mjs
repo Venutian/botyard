@@ -63,7 +63,7 @@ export function runBlocks(trace) {
     title: run.name.replace(/^invoke_agent /, ''), note: `${run.attributes?.['botyard.run.status'] || run.status} · ${new Date(start).toISOString().slice(0, 16).replace('T', ' ')} UTC`,
     blocks: [
       { kind: 'tiles', items: [
-        { label: 'Time', value: took(run.durationMs) }, { label: 'Cost', value: dollars(run.costUsd) },
+        { label: 'Time', value: took(run.durationMs) }, { label: 'At list price', value: dollars(run.costUsd) },
         { label: 'Tokens', value: count(run.inputTokens + run.outputTokens), note: `${count(run.inputTokens)} in, ${count(run.outputTokens)} out${run.cachedInputTokens ? `, ${count(run.cachedInputTokens)} cached` : ''}` },
         { label: 'Calls', value: `${models.length} model, ${tools.length} tool` },
       ] },
@@ -101,7 +101,7 @@ export function tripBlocks(trace) {
   return {
     title: top.name.replace(/^trip /, 'Trip: '), note: top.attributes?.['botyard.trip.status'] || '',
     blocks: [
-      { kind: 'tiles', items: [{ label: 'Time', value: took((end || start) - start) }, { label: 'Cost', value: dollars(cost) }, { label: 'Tries', value: String(steps.length) }, { label: 'Runs', value: String(runs.length) }] },
+      { kind: 'tiles', items: [{ label: 'Time', value: took((end || start) - start) }, { label: 'At list price', value: dollars(cost) }, { label: 'Tries', value: String(steps.length) }, { label: 'Runs', value: String(runs.length) }] },
       ...rowsInFolds('Steps and runs', items),
     ],
   }
@@ -123,17 +123,17 @@ export function weekBlocks(week) {
     blocks: [
       choose,
       { kind: 'tiles', items: [
-        { label: 'Cost', value: dollars(t.usd) }, { label: 'Bot time', value: took(t.ms) },
+        { label: 'At list price', value: dollars(t.usd) }, { label: 'Bot time', value: took(t.ms) },
         { label: 'Tokens', value: count(t.inputTokens + t.outputTokens), note: `${count(t.inputTokens)} in, ${count(t.outputTokens)} out` },
         { label: 'Runs', value: String(t.count), note: t.errors ? `${t.errors} failed` : '', tone: t.errors ? 'warn' : '' },
       ] },
-      { kind: 'bars', title: 'Cost by bot', items: week.bots.slice(0, 12).map((b) => ({ label: b.name, value: b.usd, shown: dollars(b.usd), note: `${b.count} run${b.count === 1 ? '' : 's'}, ${count(b.inputTokens + b.outputTokens)} tokens` })) },
+      { kind: 'bars', title: 'List price by bot', items: week.bots.slice(0, 12).map((b) => ({ label: b.name, value: b.usd, shown: dollars(b.usd), note: `${b.count} run${b.count === 1 ? '' : 's'}, ${count(b.inputTokens + b.outputTokens)} tokens` })) },
       { kind: 'bars', title: 'Time by bot', items: [...week.bots].sort((a, b) => b.ms - a.ms).slice(0, 12).map((b) => ({ label: b.name, value: b.ms, shown: took(b.ms), tone: b.errors ? 'warn' : '', note: b.errors ? `${b.errors} failed` : '' })) },
       ...(week.kinds.length ? [{ kind: 'split', title: 'Step time by kind', items: week.kinds.map((k) => ({ label: KIND[k.kind] || k.kind || 'step', value: k.ms, shown: took(k.ms) })) }] : []),
-      ...(stepRows.length ? [{ kind: 'table', title: 'By step', columns: ['Cost', 'Tokens', 'Time', 'Tries'], rows: stepRows.slice(0, MAX_ROWS) }] : []),
-      ...(week.models.length ? [{ kind: 'bars', title: 'Cost by model', items: week.models.map((m) => ({ label: m.model, value: m.usd, shown: dollars(m.usd), note: `${m.count} calls, ${count(m.inputTokens + m.outputTokens)} tokens` })) }] : []),
+      ...(stepRows.length ? [{ kind: 'table', title: 'By step', columns: ['At list price', 'Tokens', 'Time', 'Tries'], rows: stepRows.slice(0, MAX_ROWS) }] : []),
+      ...(week.models.length ? [{ kind: 'bars', title: 'List price by model', items: week.models.map((m) => ({ label: m.model, value: m.usd, shown: dollars(m.usd), note: `${m.count} calls, ${count(m.inputTokens + m.outputTokens)} tokens` })) }] : []),
       ...(week.tools.length ? [{ kind: 'bars', title: 'Time in tools', items: week.tools.map((x) => ({ label: x.tool, value: x.ms, shown: took(x.ms), note: `${x.count} calls${x.errors ? `, ${x.errors} failed` : ''}` })) }] : []),
-      { kind: 'rows', title: 'Costliest runs', items: week.costliest.map((r) => ({ title: r.bot || 'A bot', detail: `${took(r.ms)}${r.stepId ? `, step ${r.stepId}` : ''}, ${r.at.slice(0, 16).replace('T', ' ')}`, note: `${count(r.tokens)} tokens`, right: dollars(r.usd), tone: toneOf(r.status), open: { run: r.runId } })) },
+      { kind: 'rows', title: 'Dearest runs, at list price', items: week.costliest.map((r) => ({ title: r.bot || 'A bot', detail: `${took(r.ms)}${r.stepId ? `, step ${r.stepId}` : ''}, ${r.at.slice(0, 16).replace('T', ' ')}`, note: `${count(r.tokens)} tokens`, right: dollars(r.usd), tone: toneOf(r.status), open: { run: r.runId } })) },
     ],
   }
 }

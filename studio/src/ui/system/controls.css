@@ -49,6 +49,8 @@
 .hud :is(button.link, .btn.link) {
   display: inline; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none;
   color: var(--accent); font: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer;
+  /* A link that wraps reads from the start of its line, as the words around it do: a button centres its text otherwise. */
+  text-align: start;
 }
 .hud :is(button.link, .btn.link):hover { text-decoration-thickness: 2px; background: none; }
 

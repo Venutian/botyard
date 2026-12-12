@@ -9,6 +9,8 @@
  */
 import { JOB_PAGE_ONLY, unpack } from './store.mjs'
 import { cardAsRead } from './write.mjs'
+import { displayInText } from './codes.mjs'
+import { LIST_COLUMNS, listByRun, sumList } from './prices.mjs'
 
 export class Refused extends Error {
   constructor(status, message) {
@@ -152,7 +154,13 @@ function current(store, page) {
 }
 
 /** GET /issues/:id, by id or by code. */
-export const job = (store, ref) => current(store, unpack(jobOr404(store, ref).raw))
+export const job = (store, ref) => withPaceHold(store, current(store, unpack(jobOr404(store, ref).raw)))
+
+/** A job whose wake the free pace holds (runner.mjs) says so: `paceHold: { since, why }`, read from the waiting wake itself. */
+function withPaceHold(store, found) {
+  const held = store.objects("SELECT raw FROM wakes WHERE status = 'queued'").find((wake) => wake.payload?.issueId === found.id && wake.paceHold && !wake.paceHold.until)
+  return held ? { ...found, paceHold: { since: held.paceHold.since, why: held.paceHold.why, ...(held.paceHold.for ? { for: held.paceHold.for } : {}) } } : found
+}
 
 // What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).
 const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
@@ -301,6 +309,8 @@ const settledAt = (row) => (row.status === 'cancelled' ? row.cancelled_at || row
 // The same two rules in SQL, for the job list (GLOB is the regex above: case kept, any text between).
 const LISTABLE_SQL = "NOT (COALESCE(origin_kind, '') GLOB 'plugin:*:operation' OR COALESCE(origin_kind, '') GLOB 'plugin:*:operation:*')"
 const SETTLED_AT_SQL = "COALESCE(CASE WHEN status = 'cancelled' THEN COALESCE(NULLIF(cancelled_at, ''), updated_at) ELSE COALESCE(NULLIF(completed_at, ''), updated_at) END, '')"
+/** The jobs the plain list holds (no search): one company's, not hidden, not a chat, not a plugin's own operation. Takes the company's id. */
+export const JOBS_LISTED_SQL = `company_id = ? AND hidden_at IS NULL AND harness_kind IS NULL AND ${LISTABLE_SQL} AND conversation_agent_id IS NULL`
 const RANK_SQL = `CASE priority ${Object.entries(PRIORITY).map(([name, n]) => `WHEN '${name}' THEN ${n}`).join(' ')} ELSE 4 END`
 
 /**
@@ -310,6 +320,46 @@ const RANK_SQL = `CASE priority ${Object.entries(PRIORITY).map(([name, n]) => `W
  * The filters, the order and the page are the store's work; only the page's own rows are read whole.
  */
 export function jobs(store, companyId, query = {}) {
+  const { rows, view } = jobTexts(store, companyId, query)
+  const page = rows.map((row) => JSON.parse(row.list_raw))
+  return view === 'compact' ? page.map(compact) : page
+}
+
+// The last answers of the job list as text, each good while the store has not changed (storeStamp).
+const LIST_KEPT = 8
+const listTexts = new WeakMap()
+
+/** A number that moves whenever anything is written to the store, by this engine or by another program. */
+export function storeStamp(store) {
+  const row = store.row('SELECT total_changes() AS own')
+  const other = store.row('PRAGMA data_version')
+  return `${row?.own ?? ''}:${other ? Object.values(other)[0] : ''}`
+}
+
+/**
+ * The job list as the JSON text to send, for the engine's own port. A job's list row is kept as text in the
+ * store, so the answer is those texts joined: nothing is read into objects and written out again. With eight
+ * thousand jobs that took the engine half a second a call, forty scripts and every page asking; while it ran,
+ * no run was started and no page was answered. The same question asked again before anything is written
+ * gets the same text back.
+ */
+export function jobsText(store, companyId, query = {}) {
+  if (query.view === 'compact') return null   // the short shape is made from objects: the caller answers it the old way
+  const key = JSON.stringify([companyId, Object.entries(query).sort(([a], [b]) => a.localeCompare(b))])
+  const stamp = storeStamp(store)
+  let kept = listTexts.get(store)
+  if (!kept || kept.stamp !== stamp) listTexts.set(store, kept = { stamp, texts: new Map() })
+  if (kept.texts.has(key)) return kept.texts.get(key)
+  // Each job's shown code goes in as the answer leaves (codes.mjs), so the engine has nothing left to add to it.
+  const shown = displayInText(store)
+  const text = `[${jobTexts(store, companyId, query).rows.map((row) => shown(row.list_raw, row.identifier, row.project_id)).join(',')}]`
+  if (kept.texts.size >= LIST_KEPT) kept.texts.delete(kept.texts.keys().next().value)
+  kept.texts.set(key, text)
+  return text
+}
+
+/** The list's rows in order, each with the JSON text the store keeps (`list_raw`), its code and its project, and the view asked for. */
+function jobTexts(store, companyId, query = {}) {
   const { limit: rawLimit, offset: rawOffset, view } = query
   if (view !== undefined && view !== 'compact') throw new Refused(400, "view must be 'compact' when provided")
   const parsedLimit = rawLimit !== undefined && /^\d+$/.test(rawLimit) ? Number.parseInt(rawLimit, 10) : null
@@ -345,25 +395,28 @@ export function jobs(store, companyId, query = {}) {
   if (parentId) and('parent_id = ?', parentId)
   const filter = where.join(' AND ')
 
-  let ids
-  if (q) {
-    const rows = store.rows(`SELECT id, identifier, title, description, status, priority, updated_at, last_activity_at FROM jobs WHERE ${filter}`, ...params)
-    const scores = searchScores(store, rows, q, () => true)
-    ids = rows.filter((row) => scores.has(row.id))
-      .sort((a, b) => scores.get(b.id) - scores.get(a.id)
-        || rank(a.priority) - rank(b.priority)
-        || backwards(a.last_activity_at ?? '', b.last_activity_at ?? '')
-        || backwards(a.updated_at ?? '', b.updated_at ?? '')
-        || backwards(a.id, b.id))
-      .slice(offset, offset + limit).map((row) => row.id)
-  } else {
-    ids = store.rows(`SELECT id FROM jobs WHERE ${filter} ORDER BY ${RANK_SQL}, COALESCE(last_activity_at, '') DESC, COALESCE(updated_at, '') DESC, id DESC LIMIT ? OFFSET ?`,
+  const FIELDS = 'id, list_raw, identifier, project_id'
+  if (!q) {
+    // The order is worked out on the ids alone: sorting the rows themselves carried every job's text through the sort.
+    const ids = store.rows(`SELECT id FROM jobs WHERE ${filter} ORDER BY ${RANK_SQL}, COALESCE(last_activity_at, '') DESC, COALESCE(updated_at, '') DESC, id DESC LIMIT ? OFFSET ?`,
       ...params, limit === Infinity ? -1 : limit, offset).map((row) => row.id)
+    const every = limit === Infinity && offset === 0
+    const found = every ? store.rows(`SELECT ${FIELDS} FROM jobs WHERE ${filter}`, ...params) : store.rows(`SELECT ${FIELDS} FROM jobs WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids))
+    const byId = new Map(found.map((row) => [row.id, row]))
+    return { rows: ids.map((id) => byId.get(id)).filter(Boolean), view }
   }
+  const rows = store.rows(`SELECT id, identifier, title, description, status, priority, updated_at, last_activity_at FROM jobs WHERE ${filter}`, ...params)
+  const scores = searchScores(store, rows, q, () => true)
+  const ids = rows.filter((row) => scores.has(row.id))
+    .sort((a, b) => scores.get(b.id) - scores.get(a.id)
+      || rank(a.priority) - rank(b.priority)
+      || backwards(a.last_activity_at ?? '', b.last_activity_at ?? '')
+      || backwards(a.updated_at ?? '', b.updated_at ?? '')
+      || backwards(a.id, b.id))
+    .slice(offset, offset + limit).map((row) => row.id)
   // The page's rows as the list shows them: the store keeps each job's list row beside its page.
-  const byId = new Map(store.rows('SELECT id, list_raw FROM jobs WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)).map((row) => [row.id, row.list_raw]))
-  const page = ids.map((id) => JSON.parse(byId.get(id)))
-  return view === 'compact' ? page.map(compact) : page
+  const byId = new Map(store.rows(`SELECT ${FIELDS} FROM jobs WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)).map((row) => [row.id, row]))
+  return { rows: ids.map((id) => byId.get(id)), view }
 }
 
 /** An ISO time from a query, or '' when none was asked for. */
@@ -434,10 +487,11 @@ export const attachments = (store, ref) => store.objects('SELECT raw FROM attach
  */
 export function jobRuns(store, ref) {
   const links = store.objects('SELECT raw FROM job_runs WHERE job_id = ? ORDER BY position', jobOr404(store, ref).id)
+  const lists = listByRun(store, links.map((link) => link.runId))
   return links.map((link) => {
     const run = link.runId ? store.object('SELECT raw FROM runs WHERE id = ?', link.runId) : null
     if (!run) return link
-    return { ...link, status: run.status, agentId: run.agentId, invocationSource: run.invocationSource, startedAt: run.startedAt, finishedAt: run.finishedAt, createdAt: run.createdAt, error: run.error, errorCode: run.errorCode, usageJson: run.usageJson }
+    return { ...link, ...withList(lists, link.runId), status: run.status, agentId: run.agentId, invocationSource: run.invocationSource, startedAt: run.startedAt, finishedAt: run.finishedAt, createdAt: run.createdAt, error: run.error, errorCode: run.errorCode, usageJson: run.usageJson }
   })
 }
 
@@ -513,7 +567,7 @@ export function runs(store, companyId, query = {}) {
     params.push(query.agentId)
   }
   const rows = store.rows(`SELECT summary_raw, CASE WHEN summary_raw IS NULL OR ? THEN raw END AS raw FROM runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC${limit ? ' LIMIT ?' : ''}`, summary ? 0 : 1, ...(limit ? [...params, limit] : params))
-  return rows.map((row) => {
+  const shown = rows.map((row) => {
     const page = row.raw ? unpack(row.raw) : null
     const short = row.summary_raw ? JSON.parse(row.summary_raw) : shortRun(page)
     if (summary) return short
@@ -522,14 +576,20 @@ export function runs(store, companyId, query = {}) {
     out.resultJson = resultSummary(page.resultJson)
     return out
   })
+  // What each run would cost at list price (prices.mjs), for the runs that used anything.
+  const lists = listByRun(store, shown.map((r) => r.id))
+  return shown.map((r) => ({ ...r, ...withList(lists, r.id) }))
 }
+
+/** A run's list-price sum as a field, when the run has one. */
+const withList = (lists, runId) => (lists.has(runId) ? { list: lists.get(runId) } : {})
 
 export function run(store, id) {
   const raw = String(id ?? '')
   if (raw !== raw.trim() || !ID.test(raw)) throw new Refused(400, 'Invalid heartbeat run ID')
   const found = store.object('SELECT raw FROM runs WHERE id = ?', raw.toLowerCase())
   if (!found) throw missing('Heartbeat run')
-  return found
+  return { ...found, ...withList(listByRun(store, [found.id]), found.id) }
 }
 
 const liveLimit = (value, fallback) => {
@@ -660,6 +720,8 @@ function tally(rows, { runs: withRuns = false, unpriced = false } = {}) {
     cachedInputTokens: sum((row) => row.cached_input_tokens || 0),
     outputTokens: sum((row) => row.output_tokens || 0),
   }
+  // What the tokens would cost at list price, apart from the money billed above (prices.mjs).
+  out.list = sumList(rows)
   if (unpriced) out.unpricedEventCount = rows.filter((row) => row.cost_status === 'unpriced' && row.billing_type !== 'subscription_included').length
   if (withRuns) {
     out.apiRunCount = distinctRuns((row) => row.billing_type === METERED)
@@ -680,7 +742,7 @@ function grouped(rows, keyOf) {
   }
   return [...groups.values()]
 }
-const dearestFirst = (a, b) => b.costCents - a.costCents
+const dearestFirst = (a, b) => b.costCents - a.costCents || b.list.cents - a.list.cents
 
 /**
  * GET /companies/:id/costs/by-agent | by-agent-model | by-provider | by-project, with from and to.
@@ -692,7 +754,7 @@ export function costs(store, companyId, kind, query = {}, now = Date.now()) {
   const params = [companyId]
   if (from) { where.push('occurred_at >= ?'); params.push(from) }
   if (to) { where.push('occurred_at <= ?'); params.push(to) }
-  const rows = store.rows(`SELECT run_id, agent_id, project_id, provider, biller, billing_type, model, cost_status, receipt_hash, input_tokens, cached_input_tokens, output_tokens, cost_cents FROM usage WHERE ${where.join(' AND ')}`, ...params)
+  const rows = store.rows(`SELECT run_id, agent_id, project_id, provider, biller, billing_type, model, cost_status, receipt_hash, input_tokens, cached_input_tokens, output_tokens, cost_cents, ${LIST_COLUMNS} FROM usage WHERE ${where.join(' AND ')}`, ...params)
   const bots = new Map(store.objects('SELECT raw FROM agents WHERE company_id = ?', companyId).map((a) => [a.id, a]))
   const face = (agentId) => {
     const bot = agentId ? bots.get(agentId) : null

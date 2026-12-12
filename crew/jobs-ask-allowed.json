@@ -1,0 +1,4 @@
+{
+  "not-in-main.py": "Maps every branch left behind in a repo to the job it is named after, whatever that job's age, and looks through every finished job for a later one with the same goal that landed. Runs every two hours.",
+  "rework.py": "Groups every builder job of any age into pieces of work by goal: the first try of a piece can be weeks before the round that landed it, and the first try decides whose count it is. Runs hourly."
+}

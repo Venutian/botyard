@@ -73,7 +73,7 @@ test('a routine is made, given a timetable, rescheduled, paused, switched back o
 
   assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'schedule', cronExpression: 'every morning' })).status, 400)
   assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'schedule', cronExpression: '0 8 * * *', timezone: 'Mars/Olympus' })).status, 400)
-  assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'webhook' })).status, 400)
+  assert.equal((await call('POST', `/api/routines/${routine.id}/triggers`, { kind: 'carrier-pigeon' })).status, 400, 'a way to start that is not built')
   const trigger = await ok('POST', `/api/routines/${routine.id}/triggers`, { kind: 'schedule', cronExpression: '0 8 * * *', timezone: 'Europe/Berlin' })
   assert.equal(trigger.enabled, true)
   assert.ok(Date.parse(trigger.nextRunAt) > Date.now())
@@ -123,4 +123,42 @@ test('a routine is made, given a timetable, rescheduled, paused, switched back o
   assert.equal((await call('POST', `/api/routines/${routine.id}/run`, {})).status, 409)
   assert.equal((await ok('GET', `/api/issues/${job.id}`)).status, 'done')
   await engine.stop()
+})
+
+test('a bot\'s own pass does not make or change a routine, pause a bot, drop its sessions or rename the studio; the owner and a script do', async () => {
+  const { answer } = await import('../server/engine/api.mjs')
+  const store = openStore(':memory:')
+  const CO = 'c0000000-0000-4000-8000-000000000001'
+  store.put('company', { id: CO, name: 'Lighthouse Works', issuePrefix: 'LH', issueCounter: 1 })
+  store.put('agents', { id: 'bot-a', companyId: CO, name: 'Builder', status: 'idle', adapterType: 'claude_local', adapterConfig: {}, runtimeConfig: {} })
+  const as = (actor) => (method, url, body = {}) => answer(store, { method, url, body, headers: {} }, { actor })
+  const bot = as({ agent: 'bot-a', run: 'run-1' })
+  const refused = [
+    ['POST', `/api/companies/${CO}/routines`, { title: 'Wake me nightly', assigneeAgentId: 'bot-a' }],
+    ['PATCH', '/api/routines/r-1', { title: 'x' }],
+    ['DELETE', '/api/routines/r-1'],
+    ['POST', '/api/routines/r-1/run'],
+    ['POST', '/api/routines/r-1/triggers', { kind: 'schedule', cronExpression: '0 3 * * *' }],
+    ['PATCH', '/api/routine-triggers/t-1', { enabled: false }],
+    ['DELETE', '/api/routine-triggers/t-1'],
+    ['POST', '/api/agents/bot-a/pause'],
+    ['POST', '/api/agents/bot-a/resume'],
+    ['POST', '/api/agents/bot-a/runtime-state/reset-session'],
+    ['PATCH', `/api/companies/${CO}`, { name: 'Mine now' }],
+    ['POST', '/api/companies', { name: 'A second studio' }],
+  ]
+  for (const [method, url, body] of refused) {
+    const out = bot(method, url, body)
+    assert.equal(out.status, 403, `${method} ${url}`)
+    assert.match(out.body.error, /^Only the owner /, `${method} ${url}`)
+  }
+  assert.equal(store.object('SELECT raw FROM company LIMIT 1').name, 'Lighthouse Works')
+  assert.equal(store.rows('SELECT id FROM routines').length, 0)
+  // The same calls from the owner or a crew script get past the door (and are then judged on what they ask).
+  for (const actor of [{ user: 'local-board' }, { script: 'review-guard.py' }]) {
+    assert.equal(as(actor)('POST', '/api/agents/bot-a/pause').status, 200)
+    assert.equal(as(actor)('POST', '/api/agents/bot-a/resume').status, 200)
+    assert.notEqual(as(actor)('PATCH', '/api/routines/r-1', { title: 'x' }).status, 403)
+  }
+  store.close()
 })

@@ -120,6 +120,9 @@ async function main() {
       PORT: String(port), BOTYARD_ENGINE_PORT: String(enginePort), BOTYARD_PHONE_PORT: String(await freePort()),
       // The crew's helper scripts are not part of this check, and must never be started beside a real yard's.
       BOTYARD_TIMETABLE: 'off', NODE_NO_WARNINGS: '1',
+      // This check acts as the owner of its own temp yard. When a bot runs it, the check is a bot's run too, and the
+      // service would refuse it the owner's calls (studio.mjs): this yard is the check's own, so that is switched off.
+      BOTYARD_REFUSE_BOTS: 'off',
     }
     const at = `http://127.0.0.1:${port}`
     service = await startStudio(studio, env)
@@ -138,7 +141,7 @@ async function main() {
     } else fail('setup answers', `answered ${setup.status}`)
 
     // Every free provider in the crew's list has its key row, read from the clone's own list (a provider added later
-    // showed nowhere until a restart, 6 Dec 2026).
+    // would show nowhere until a restart).
     if (setup.status === 200) {
       let listed = []
       try { listed = JSON.parse(fs.readFileSync(path.join(clone, 'crew', 'free-providers.json'), 'utf8')).providers.filter((p) => p.env && /^https:/.test(p.signup || '')).map((p) => p.id) } catch { listed = [] }

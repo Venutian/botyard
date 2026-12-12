@@ -18,6 +18,11 @@
 .sheet-body .chat-row time { grid-area: time; color: var(--dim); font-size: var(--t-caption); }
 .sheet-body .chat-row .said { grid-area: said; color: var(--muted); font-size: var(--t-small); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sheet-body .chat-row.quiet .said { color: var(--dim); }
+/* The bots nobody has written to yet, folded under the chats in use (chat-list.js). */
+.sheet-body .chat-rest { border-top: 1px solid var(--line); }
+.sheet-body .chat-rest > summary { min-height: var(--h-lg); display: flex; align-items: center; padding: 0 var(--s-3); color: var(--muted); font-size: var(--t-small); font-weight: 500; }
+.sheet-body .chat-rest > summary:hover { color: var(--text); }
+.sheet-body .chat-rest[open] > summary { border-bottom: 1px solid var(--line); }
 
 /* ── the drawer ──────────────────────────────────────────────────────────────────── */
 .studio-chat {

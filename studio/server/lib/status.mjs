@@ -52,7 +52,7 @@ export function runReader(file, { project = '', doneWhen = '', timeout = READER_
     execFile(runner, [file, '--project', project, '--done-when', doneWhen], { timeout, maxBuffer: MAX_OUT, cwd: path.dirname(path.dirname(file)) }, (err, stdout) => {
       const out = String(stdout || '').trim()
       // A reader that did not exit 0 did not finish its read: what it printed on the way out is not
-      // measured progress, whatever it says (the check of 1 Dec 2026: percent 100 from an exiting-1 reader).
+      // measured progress, whatever it says (a reader that exits 1 may still print percent 100).
       if (err) return resolve({ ok: false, why: err.code === 'ENOENT' ? 'its reader file could not be run' : `its reader stopped: ${String(err.message || err).slice(0, 160)}` })
       let data = null
       try { data = JSON.parse(out) } catch { return resolve({ ok: false, why: 'its reader printed no JSON the page can read' }) }
@@ -253,9 +253,12 @@ async function engineJobs(id, now) {
 
 let cached = { at: 0, view: null }
 
-/** Every project's row, with the readers run at most once a minute. */
-export async function statusView({ force = false, now = Date.now() } = {}) {
+/** Every project's row, with the readers run at most once a minute. `quick` never runs them: it answers at once. */
+export async function statusView({ force = false, quick = false, now = Date.now() } = {}) {
   if (!force && cached.view && now - cached.at < FRESH_MS) return cached.view
+  // The page's first ask does not wait for the readers (ten seconds on a yard with many projects): it is given
+  // the last answer however old, or no rows yet, marked as being read again, and asks once more for the fresh one.
+  if (quick && !force) return { ...(cached.view || { rows: [], mix: null, noReader: [], checkedAt: 0 }), reading: true }
   const id = await companyId().catch(() => '')
   const projects = id ? await call(`/companies/${id}/projects`).catch(() => []) : []
   // The rows still come when the job lists do not answer: each then says its jobs were not read.

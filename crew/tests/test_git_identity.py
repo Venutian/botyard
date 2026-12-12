@@ -11,7 +11,7 @@ NO_REPLY = '12345+example@users.noreply.github.com'
 os.environ['BOTYARD_GIT_NOREPLY'] = NO_REPLY
 # The whole suite runs with a sandbox gitconfig of its own: a bot's launcher reads GIT_CONFIG_GLOBAL, and a test that
 # ran `git config --global` would otherwise write the real one every bot commits under (how t@users.noreply.github.com,
-# a stranger's GitHub account, got into it on 19 Nov).
+# a stranger's GitHub account, once got into it).
 SUITE_GITCONFIG = os.path.join(tempfile.mkdtemp(prefix='botyard-suite-git-'), 'gitconfig')
 with open(SUITE_GITCONFIG, 'w') as _f:
     _f.write(f'[user]\n\tname = Botyard bot\n\temail = {NO_REPLY}\n')

@@ -25,19 +25,23 @@ export function engineBase(env = process.env) {
 function companyFromEnv(env = process.env) {
   return env.BOTYARD_ID || ''
 }
-// The engine's plain job list stops at 500, sorted by priority, so low-priority and older jobs fell off it
-// (the research bot's, on 11 November, and about a hundred others). Every full read asks for all of them.
+// The engine's plain job list stops at 500, sorted by priority, so low-priority and older jobs fall off it. Every full read asks for all of them.
 export const ALL_JOBS = 'limit=100000'
 const TIME_LIMIT_MS = 10_000
 
-import { ownerKeyHeaders } from '../engine/caller.mjs'
+import fs from 'node:fs'
+import path from 'node:path'
+import { KEY_HEADER, SCRIPT_HEADER, SCRIPTS_KEY_FILE, ownerKeyHeaders } from '../engine/caller.mjs'
 import { kindWords, ruleKindOf } from '../engine/card-kind.mjs'
 import { guardFolder, readGuard } from './guard.mjs'
-import { keysDir } from './home.mjs'
+import { homeShort, keysDir, places } from './home.mjs'
+import { readAnswer } from '../engine/direct.mjs'
 import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
 import { KEPT_CODES } from '../engine/names.mjs'
+import { waitShown } from '../engine/overlap.mjs'
+import { keptJobs } from './jobs-kept.mjs'
 
 export const MAX_TITLE = 200
 export const MAX_TEXT = 8000
@@ -55,7 +59,7 @@ const FAILED_RUNS = new Set(['failed', 'timed_out'])
 const SHOWN_RUNS = 50
 const MAX_ANSWERS = 20
 const REPORT_MS = 24 * 60 * 60 * 1000
-// The engine's attention feed took about a second on 10 November, and it is the slowest part of the
+// The engine's attention feed takes about a second, and it is the slowest part of the
 // phone's first screen. The door keeps the last answer, so a refresh never waits longer than this.
 const ATTENTION_TTL_MS = 20_000
 const ATTENTION_WAIT_MS = 800
@@ -65,7 +69,31 @@ export const PROOF_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'im
 const MAX_PROOF_BYTES = 12 * 1024 * 1024
 
 /** The owner's side of Botyard calls the engine with the owner's key (engine/caller.mjs). */
-const ownerKey = () => { try { return ownerKeyHeaders(keysDir()) } catch { return {} } }
+// The keys folder is made and closed to others once per folder, not on every call: that was two system calls an ask.
+const keysMade = new Set()
+const ownerKey = () => {
+  try {
+    const dir = places().keys
+    if (!keysMade.has(dir)) { keysDir(); keysMade.add(dir) }
+    return ownerKeyHeaders(dir)
+  } catch { return {} }
+}
+
+/**
+ * A helper this Botyard starts as its own program (a timetable tool such as github-issues) is not the program that
+ * runs the engine, so it holds no owner key: that key is in the engine's memory. It names itself here and calls as
+ * that script, with the scripts key, the way the crew's Python helpers do. What only the owner may do stays
+ * refused to it. A program that holds the owner's key calls as the owner whatever it named itself.
+ */
+let scriptName = ''
+export function callAsScript(name) { scriptName = String(name || '').trim() }
+const scriptKey = () => { try { return fs.readFileSync(path.join(places().keys, SCRIPTS_KEY_FILE), 'utf8').trim() } catch { return '' } }
+const callerHeaders = () => {
+  const owner = ownerKey()
+  if (owner[KEY_HEADER] || !scriptName) return owner
+  const key = scriptKey()
+  return key ? { [KEY_HEADER]: key, [SCRIPT_HEADER]: scriptName } : {}
+}
 
 export class EngineError extends Error {
   constructor(status, message) {
@@ -84,11 +112,38 @@ export async function crewOf(id, options) {
   return retired.size ? agents.filter((agent) => !retired.has(agent.name)) : agents
 }
 
-export async function call(path, { method = 'GET', body, fetcher = fetch } = {}) {
+/**
+ * The engine in this same process, when there is one: asked without its port (engine/direct.mjs).
+ * `studio.mjs` names it when it starts the engine beside the map, and takes it away when it stops.
+ */
+let inProcess = null
+export function useEngine(engine) {
+  inProcess = engine?.ask ? { url: String(engine.url || '').replace(/\/+$/, '').replace(/\/api$/, ''), ask: engine.ask } : null
+}
+const OVER_THE_PORT = Symbol('over the port')
+
+/** One call answered in this process: the same answer and the same errors as over the port. */
+async function callDirect(path, method, body) {
+  // Each ask takes its own turn, as an ask over the port did: a screen of ten asks does not hold every other caller until all ten are answered.
+  await new Promise((resolve) => setImmediate(resolve))
+  const out = await inProcess.ask({ method, url: `/api${path}`, headers: { 'Content-Type': 'application/json', ...ownerKey() }, body })
+  // A file's own bytes still go over the port.
+  if (out.file) return OVER_THE_PORT
+  if (out.status >= 400) throw new EngineError(out.status, out.body?.error || `The crew's engine answered ${out.status}`)
+  if (typeof out.text === 'string') return out.text ? readAnswer(out.text, { key: path }) : null
+  return out.body === undefined ? null : readAnswer(JSON.stringify(out.body), { key: path })
+}
+
+export async function call(path, { method = 'GET', body, fetcher } = {}) {
+  if (inProcess && !fetcher && engineBase() === inProcess.url) {
+    const answered = await callDirect(path, method, body)
+    if (answered !== OVER_THE_PORT) return answered
+  }
+  fetcher ||= fetch
   let res
   const ask = (base) => fetcher(`${base}/api${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...ownerKey() },
+    headers: { 'Content-Type': 'application/json', ...callerHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(TIME_LIMIT_MS),
   })
@@ -102,9 +157,13 @@ export async function call(path, { method = 'GET', body, fetcher = fetch } = {})
   const text = await res.text()
   let json = null
   try { json = text ? JSON.parse(text) : null } catch { /* a non-JSON error page */ }
+  // The owner key is in the memory of the Botyard that runs the engine (engine/caller.mjs). A second program beside
+  // it (a dev page on the same yard) holds none, and is told so in place of "you need a key".
+  if (res.status === 401 && !callerHeaders()[KEY_HEADER]) throw new EngineError(401, NO_OWNER_KEY)
   if (!res.ok) throw new EngineError(res.status, json?.error || `The crew's engine answered ${res.status}`)
   return json
 }
+const NO_OWNER_KEY = 'This program is not the Botyard that runs the engine, so it does not hold the owner key, which is kept in that Botyard\'s memory. Use that Botyard\'s own page, or start it with BOTYARD_OWNER_KEY=file to keep the key in a file both can read'
 
 /** For extras a screen can live without: losing one must not take the whole screen down. */
 export const orElse = (promise, fallback) => promise.catch(() => fallback)
@@ -181,8 +240,8 @@ const jobView = (issue, names, projects = new Map()) => ({
 const attentionView = (item, kind) => ({
   kind,
   id: item.subject?.metadata?.issueId || '',
-  title: withRefs(item.subject?.title || item.whyNow || 'Needs a look'),
-  detail: withRefs(item.whyNow || ''),
+  title: homeShort(withRefs(item.subject?.title || item.whyNow || 'Needs a look')),
+  detail: homeShort(withRefs(item.whyNow || '')),
 })
 
 function needsYou({ approvals, attention, issues, names, projects, failedRuns }) {
@@ -297,13 +356,52 @@ function attentionSoon(id, options) {
   return Promise.race([running, waitUpTo(ATTENTION_WAIT_MS)]).then(() => seen.items || { items: [] })
 }
 
+/** The newest activity first; jobs level in that keep the order they were given in. */
+const newestFirst = (a, b) => String(b.lastActivityAt || '').localeCompare(String(a.lastActivityAt || ''))
+const isOpen = (issue) => !FINISHED.has(issue.status)
+
+/**
+ * The jobs the summary reads, out of every job: the open ones, the finished work last active (as many as the
+ * summary shows), the work done lately for the day's report, and a way to find any job by its id.
+ */
+function summaryJobs(issues, { doneFrom = -Infinity, byId = null } = {}) {
+  // The first `SHOWN_DONE` of the finished work, newest activity first: what sorting them all and cutting gives.
+  const top = []
+  for (const issue of issues) {
+    if (isOpen(issue) || isCheck(issue)) continue
+    if (top.length === SHOWN_DONE && newestFirst(top[SHOWN_DONE - 1], issue) <= 0) continue
+    let at = top.length
+    while (at > 0 && newestFirst(top[at - 1], issue) > 0) at -= 1
+    top.splice(at, 0, issue)
+    if (top.length > SHOWN_DONE) top.pop()
+  }
+  return {
+    open: issues.filter(isOpen),
+    finished: top,
+    doneWork: issues.filter((i) => i.status === 'done' && !isCheck(i) && Date.parse(i.completedAt || i.updatedAt || 0) >= doneFrom),
+    doneFrom,
+    byId: byId || new Map(issues.map((i) => [i.id, i])),
+  }
+}
+
+// The same, from a kept job list: worked out when a job changes, not for every summary (the phone asks every three seconds).
+const summarySeen = new WeakMap()
+function summaryOfKept(kept, now) {
+  let jobs = summarySeen.get(kept)
+  // The day's report looks back a day from now: the done work is gathered from two days back, and again before that runs out.
+  if (!jobs || now - REPORT_MS < jobs.doneFrom) summarySeen.set(kept, jobs = summaryJobs(kept.list, { doneFrom: now - 2 * REPORT_MS, byId: kept.byId }))
+  return jobs
+}
+
 /** Everything the phone's first screen needs, in one call. */
 export async function studioSummary(options) {
   const id = await companyId(options)
+  // The yard's jobs, kept (lib/jobs-kept.mjs); from an engine that cannot say what changed, every job is asked for.
+  const kept = await keptJobs(options, id)
   const [company, agents, issues, approvals, dashboard, badges, live, projects, attention, spend] = await Promise.all([
     call(`/companies/${id}`, options),
     crewOf(id, options),
-    call(`/companies/${id}/issues?${ALL_JOBS}`, options),
+    kept ? null : call(`/companies/${id}/issues?${ALL_JOBS}`, options),
     call(`/companies/${id}/approvals?status=pending`, options),
     call(`/companies/${id}/dashboard`, options),
     call(`/companies/${id}/sidebar-badges`, options),
@@ -314,20 +412,21 @@ export async function studioSummary(options) {
   ])
   const names = new Map(agents.map((a) => [a.id, a.name]))
   const projectNames = new Map(projects.map((p) => [p.id, p.name]))
-  for (const issue of issues) refOf(issue, projectNames)
-  const asked = needsYou({ approvals, attention: attention?.items || [], issues, names, projects: projectNames, failedRuns: badges?.failedRuns || 0 })
+  // A kept list has every job's shown code already.
+  if (!kept) for (const issue of issues) refOf(issue, projectNames)
+  const now = Date.now()
+  const jobs = kept ? summaryOfKept(kept, now) : summaryJobs(issues)
+  const asked = needsYou({ approvals, attention: attention?.items || [], issues: jobs.open, names, projects: projectNames, failedRuns: badges?.failedRuns || 0 })
   const inChats = (await chatQuestions(id, names, options)).filter((q) => !asked.some((a) => a.id === q.id))
   // Which project each one belongs to, where it is about a job: the map marks that project's bay.
-  const projectOfJob = new Map(issues.map((i) => [i.id, projectNames.get(i.projectId) || '']))
-  for (const need of [...asked, ...inChats]) need.project = projectOfJob.get(need.id) || ''
+  for (const need of [...asked, ...inChats]) need.project = projectNames.get(jobs.byId.get(need.id)?.projectId) || ''
   const view = (issue) => jobView(issue, names, projectNames)
   const liveAgents = new Set(live.map((run) => run.agentId))
   const liveJobs = new Set(live.map((run) => run.issueId).filter(Boolean))
   const unnamed = new Set(live.filter((run) => !run.issueId).map((run) => run.agentId))
-  const now = Date.now()
   const going = (i) => liveJobs.has(i.id) || unnamed.has(i.assigneeAgentId) || now - (Date.parse(i.startedAt || '') || 0) < 15 * 60_000
   const looks = crewLooks(agents)
-  const byNewest = [...issues].sort((a, b) => String(b.lastActivityAt || '').localeCompare(String(a.lastActivityAt || '')))
+  const byNewest = [...jobs.open].sort(newestFirst)
   return {
     company: company.name,
     bots: agents.map((a) => botView(a, liveAgents, looks)),
@@ -339,9 +438,9 @@ export async function studioSummary(options) {
     running: byNewest.filter((i) => RUNNING.has(i.status) && going(i)).map(view),
     stalled: byNewest.filter((i) => RUNNING.has(i.status) && !going(i)).length,
     queued: byNewest.filter((i) => QUEUED.has(i.status)).map(view),
-    finished: byNewest.filter((i) => FINISHED.has(i.status) && !isCheck(i)).slice(0, SHOWN_DONE).map(view),
+    finished: jobs.finished.map(view),
     usage: usageView(spend),
-    report: dayReport({ issues, names, projects: projectNames, spend }),
+    report: dayReport({ issues: jobs.doneWork, names, projects: projectNames, spend }),
     spentCents: dashboard?.costs?.monthSpendCents || 0,
     at: Date.now(),
   }
@@ -351,12 +450,13 @@ export async function studioSummary(options) {
  * The crew's own records as the engine keeps them, for the manager's view: who there is, every job,
  * the projects with their folders, and what is running now. Nothing here is shaped for a screen.
  */
-export async function crewRecords(options) {
-  const id = await companyId(options)
+export async function crewRecords(options, { issues: jobsInHand = null, id: known = null } = {}) {
+  const id = known || await companyId(options)
   const [company, agents, issues, projects, live, runs] = await Promise.all([
     orElse(call(`/companies/${id}`, options), null),
     crewOf(id, options),
-    call(`/companies/${id}/issues?${ALL_JOBS}`, options),
+    // A caller that keeps the job list (lib/jobs-kept.mjs) hands it over: every job is not asked for again.
+    jobsInHand || call(`/companies/${id}/issues?${ALL_JOBS}`, options),
     orElse(call(`/companies/${id}/projects`, options), []),
     orElse(call(`/companies/${id}/live-runs`, options), []),
     orElse(call(`/companies/${id}/heartbeat-runs?limit=${SHOWN_RUNS}&summary=true`, options), []),
@@ -496,6 +596,9 @@ function runView(runs, live, names) {
   }
 }
 
+/** The wait the overlap rule put on a job, with the other job's code as people read it; null when it does not wait. */
+const waitOf = (issue) => { const wait = waitShown(issue); return wait ? { ...wait, on: withRefs(wait.on), why: withRefs(wait.why) } : null }
+
 export async function jobDetail(jobId, options) {
   if (!ID.test(jobId)) throw new EngineError(400, 'That is not a job id')
   const [issue, comments, interactions, live, attachments] = await Promise.all([
@@ -517,8 +620,12 @@ export async function jobDetail(jobId, options) {
     ...jobView(issue, names, new Map(projects.map((p) => [p.id, p.name]))),
     description: issue.description || '',
     run: runView(runs.filter((r) => r.issueId === jobId), live, names),
+    // Its start waits for the free pace (engine/free-pace.mjs): no run is made until the pace opens.
+    ...(issue.paceHold && !live.length ? { waits: { for: issue.paceHold.for || 'pace', since: issue.paceHold.since, why: issue.paceHold.why } } : {}),
     questions: interactions.filter((i) => i.status === 'pending').map(questionView).filter(Boolean),
     proof: attachments.filter((a) => PROOF_TYPES.has(a.contentType)).map((a) => ({ id: a.id, name: a.originalFilename || 'Screenshot' })),
+    // Held by the overlap rule (engine/overlap.mjs): the job it waits for and the file both would change, or null.
+    waitsForJob: waitOf(issue),
     comments: comments.map((c) => ({
       id: c.id,
       from: authorOf(c, names),
@@ -703,7 +810,7 @@ export async function proofImage(attachmentId, { fetcher = fetch } = {}) {
   if (!ID.test(attachmentId)) throw new EngineError(400, 'That is not an image id')
   let res
   try {
-    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: ownerKey(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
+    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: callerHeaders(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
   } catch {
     throw new EngineError(503, 'The crew\'s engine is not running on this computer')
   }
@@ -725,7 +832,7 @@ export async function attachmentFile(attachmentId, { fetcher = fetch } = {}) {
   if (!ID.test(attachmentId)) throw new EngineError(400, 'That is not a file id')
   let res
   try {
-    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: ownerKey(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
+    res = await fetcher(`${engineBase()}/api/attachments/${attachmentId}/content`, { method: 'GET', headers: callerHeaders(), signal: AbortSignal.timeout(TIME_LIMIT_MS) })
   } catch {
     throw new EngineError(503, 'The crew\'s engine is not running on this computer')
   }
@@ -759,7 +866,7 @@ async function postFile(jobId, { name, type, bytes } = {}, { fetcher = fetch, ..
   form.append('file', new Blob([bytes], { type }), file)
   let res
   try {
-    res = await fetcher(`${engineBase()}/api/companies/${id}/issues/${jobId}/attachments`, { method: 'POST', headers: ownerKey(), body: form, signal: AbortSignal.timeout(TIME_LIMIT_MS * 3) })
+    res = await fetcher(`${engineBase()}/api/companies/${id}/issues/${jobId}/attachments`, { method: 'POST', headers: callerHeaders(), body: form, signal: AbortSignal.timeout(TIME_LIMIT_MS * 3) })
   } catch {
     throw new EngineError(503, 'The crew\'s engine is not running on this computer')
   }
@@ -768,8 +875,15 @@ async function postFile(jobId, { name, type, bytes } = {}, { fetcher = fetch, ..
   return { id: json?.id || '', name: file }
 }
 
+/** When a routine starts, in words: its timetable, and "by a webhook" when it has one switched on. */
+export const whenWords = (cron, hooks = 0) => {
+  if (!hooks) return wordsOf(cron)
+  return cron ? `${wordsOf(cron)}, and by a webhook` : 'When a webhook calls it, or by hand'
+}
+
 const routineView = (routine, names, projects) => {
   const schedule = (routine.triggers || []).find((t) => t.kind === 'schedule' && !t.archived)
+  const hooks = (routine.triggers || []).filter((t) => t.kind === 'webhook' && t.enabled).length
   return {
     id: routine.id,
     title: routine.title,
@@ -777,8 +891,9 @@ const routineView = (routine, names, projects) => {
     bot: names.get(routine.assigneeAgentId) || '',
     project: projects.get(routine.projectId) || '',
     cron: schedule?.cronExpression || '',
-    when: wordsOf(schedule?.cronExpression),
+    when: whenWords(schedule?.cronExpression, hooks),
     plan: planOf(schedule?.cronExpression),
+    hooks,
     nextAt: schedule?.nextRunAt || null,
     lastAt: routine.lastTriggeredAt || routine.lastRun?.triggeredAt || null,
     lastStatus: routine.lastRun?.status || '',
@@ -823,7 +938,8 @@ export async function addRoutine({ title, description = '', botId, projectId, sc
     method: 'POST',
     body: { title: name, description: description.trim(), assigneeAgentId: owner.id, ...(projectId ? { projectId } : {}) },
   })
-  await call(`/routines/${routine.id}/triggers`, { ...options, method: 'POST', body: { kind: 'schedule', cronExpression, timezone } })
+  // No timetable (`{ kind: 'none' }`): the routine starts by hand, or by a webhook added on its page.
+  if (cronExpression) await call(`/routines/${routine.id}/triggers`, { ...options, method: 'POST', body: { kind: 'schedule', cronExpression, timezone } })
   return { id: routine.id }
 }
 

@@ -177,6 +177,9 @@
 .sheet-body ul.bars li { display: grid; grid-template-columns: minmax(0, 1fr) 84px 48px; align-items: center; gap: var(--s-3); font-size: var(--t-small); }
 .sheet-body ul.bars .b-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-body ul.bars .b-n { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+/* What tokens would cost at list price, under a token count: equivalent cost, never money spent (docs/prices.md). */
+.sheet-body .list-price { display: block; color: var(--muted); font-weight: 400; font-size: var(--t-small); overflow-wrap: anywhere; }
+.sheet-body ul.bars .b-list { grid-column: 1 / -1; margin: calc(var(--s-1) - var(--s-3)) 0 var(--s-1); }
 .sheet-body td.n.warn { color: var(--amber); }
 @container sheet (max-width: 560px) {
   .sheet-body li.limit { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--s-1); }

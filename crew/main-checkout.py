@@ -2,7 +2,7 @@
 """Keeps each repository's main checkout on its main branch. No AI.
 
 The service and the scripts run from the main checkouts in the projects folder; bots work in worktrees. A main checkout
-found on another branch (19 Nov 2026: a build's `git checkout -b` left one on its job branch for seven hours) is put
+found on another branch (a build's `git checkout -b` can leave one on its job branch for hours) is put
 back on main when nothing would be lost: no tracked file changed, and the commits it holds stay on their branch. Anything
 else is a fault line for the health check, saying what is there.
 
@@ -57,8 +57,8 @@ def ignored(repo, settings=None):
         return ()
 
 
-# A session editing in place is working, not forgetting: its files are judged once they have sat this long (9 Dec 2026: the
-# check failed 424 times running while edits to a different file were open every time it looked, then were committed).
+# A session editing in place is working, not forgetting: its files are judged once they have sat this long (a check that
+# failed every time it looked, while edits to a file were open, would only cry wolf).
 GRACE = 3 * 3600
 
 
@@ -72,7 +72,7 @@ def _settled(repo, path, now=None):
 
 def uncommitted(repo, settings=None):
     """'' unless code files in the main checkout differ from its commit and have for over GRACE: the service runs them, and
-    nothing tested them (20 Nov 2026: six engine and runner files edited in place ran live through every restart)."""
+    nothing tested them (engine files edited in place would run live through every restart)."""
     skip = ignored(repo, settings)
     files = [line.split(None, 1)[-1] for line in git(repo, 'status', '--porcelain', '--untracked-files=no')[1].splitlines() if line.strip()]
     code = [f for f in files if f.endswith(CODE) and not f.startswith(skip) and _settled(repo, f)]

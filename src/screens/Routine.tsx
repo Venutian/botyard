@@ -1,12 +1,12 @@
-/** One routine: what it does and who runs it, when it runs (the same plain choices as adding one), its last runs, and removing it. */
+/** One routine: what it does and who runs it, when it runs (the same plain choices as adding one), its webhooks, its last runs, and removing it. */
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Connection, editRoutine, getRoutine, getSummary, Plan, Project, routineAction, setRoutineSchedule } from '../api';
+import { Share, StyleSheet, View } from 'react-native';
+import { addWebhook, Connection, editRoutine, getRoutine, getSummary, Plan, Project, removeWebhook, routineAction, setRoutineSchedule, setWebhook, Webhook, WebhookMade } from '../api';
 import { Crew, Nav } from '../crew';
 import { portraitOf } from '../mascot/look';
 import { useLook } from '../theme/prefs';
 import { ask } from '../ui/ask';
-import { planProblem, timezone, useAct, useLeaveGuard, WhenPicker } from '../ui/form';
+import { MONO, planProblem, timezone, useAct, useLeaveGuard, WhenPicker } from '../ui/form';
 import { DESCRIBE } from '../ui/describe';
 import { Button, Chips, Field, Group, Label, Row, Toggle, Txt, Words } from '../ui/kit';
 import { Line, None, Page, Tag, ago, useLoad } from '../ui/page';
@@ -30,6 +30,13 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
   const [plan, setPlan] = useState<Plan | null>(null);
   /** The picker starts again from what was saved. */
   const [round, setRound] = useState(0);
+  const [hookName, setHookName] = useState('');
+  const [hookSign, setHookSign] = useState(true);
+  const [hookOnly, setHookOnly] = useState('');
+  /** The events each webhook starts on, as edited here and not yet saved. */
+  const [onlyEdits, setOnlyEdits] = useState<Record<string, string>>({});
+  /** A webhook just added: its address is in that one answer, so it stays here until the owner says it is copied. */
+  const [made, setMade] = useState<WebhookMade | null>(null);
 
   useEffect(() => {
     getSummary(connection).then((summary) => setProjects(summary.projects ?? [])).catch(() => undefined);
@@ -43,7 +50,7 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
   } : {};
   const changed = Object.keys(change).length > 0;
   const planChanged = Boolean(r && plan && !samePlan(plan, r.plan));
-  useLeaveGuard('routine', changed || planChanged, nav.back, 'The changes to this routine have not been saved.');
+  useLeaveGuard('routine', changed || planChanged || Boolean(made), nav.back, made ? 'The new webhook\'s address is shown this once. Copy it before you leave.' : 'The changes to this routine have not been saved.');
   const problem = plan ? planProblem(plan) : '';
 
   const save = () => run('save', async () => {
@@ -71,6 +78,41 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
     }, 'The routine was not removed');
   });
 
+  const addHook = () => run('hook-add', async () => {
+    setMade(await addWebhook(connection, id, { name: hookName.trim(), sign: hookSign, only: hookOnly }));
+    setHookName('');
+    setHookOnly('');
+    await load();
+  }, 'The webhook was not added');
+  const switchHook = (hook: Webhook, on: boolean) => run(`hook-${hook.id}`, async () => {
+    await setWebhook(connection, id, hook.id, { on });
+    await load();
+  }, 'The webhook was not changed');
+  const saveOnly = (hook: Webhook) => run(`hook-${hook.id}`, async () => {
+    await setWebhook(connection, id, hook.id, { only: onlyEdits[hook.id] ?? '' });
+    await load();
+    setOnlyEdits((all) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== hook.id)));
+  }, 'The events were not saved');
+  const removeHook = (hook: Webhook) => ask('Remove this webhook?', `${hook.name || 'Webhook'}. Its address stops working at once. A new webhook has a new address.`, 'Remove', () => {
+    run(`hook-${hook.id}`, async () => {
+      await removeWebhook(connection, id, hook.id);
+      if (made?.webhook.id === hook.id) setMade(null);
+      await load();
+    }, 'The webhook was not removed');
+  });
+  /** The phone's own share sheet, which has Copy in it. */
+  const share = (text: string) => { Share.share({ message: text }).catch(() => undefined); };
+  const hookLine = (h: Webhook) => [
+    h.on ? '' : 'Off: events are ignored',
+    h.count ? `Fired ${h.count} ${h.count === 1 ? 'time' : 'times'}, last ${ago(h.lastAt)}` : 'Not fired yet',
+    `address ends in ${h.ends}`,
+    h.signed ? 'signature checked' : 'no signature asked for',
+    h.pingAt && !h.lastAt ? `reached by a test ping ${ago(h.pingAt)}` : '',
+    h.skippedAt && (!h.lastAt || h.skippedAt > h.lastAt) ? `last event left out ${ago(h.skippedAt)}` : '',
+  ].filter(Boolean).join(', ');
+  const ONLY_HINT = 'One line each: a field of the event, an equals sign, the value it must have. Empty: every event.';
+  const refusedOf = (h: Webhook) => (h.refusedAt && (!h.lastAt || h.refusedAt > h.lastAt) ? `Refused ${ago(h.refusedAt)}: ${h.refusal}` : '');
+
   const bots = (crew.bots ?? []).map((b) => ({ id: b.id, name: portraitOf(b, p.bots[b.id]).name }));
   return (
     <Page title={r?.title ?? 'Routine'} note={r ? [r.when || 'No time set', r.bot, r.project].filter(Boolean).join(', ') : undefined} onBack={nav.back} onRefresh={changed || planChanged ? undefined : load} error={error} loading={!r}>
@@ -83,7 +125,7 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
           <Button label="Run it now" kind="quiet" hint={DESCRIBE.act['Run now']} busy={busy === 'run'} disabled={Boolean(busy)} onPress={() => { act('run'); }} />
 
           <Label>When it runs</Label>
-          <Group><WhenPicker key={round} start={r.plan} onChange={setPlan} /></Group>
+          <Group><WhenPicker key={round} start={r.cron ? r.plan : { kind: 'none' }} onChange={setPlan} /></Group>
           {r.timezone ? <Txt size={12} color={t.ink3}>{`Times are in ${r.timezone}.`}</Txt> : null}
           {planChanged && problem ? <Txt size={13} color={t.bad}>{problem}</Txt> : null}
           <Button label="Save the time" busy={busy === 'time'} disabled={!planChanged || Boolean(problem) || Boolean(busy)} onPress={() => { saveTime(); }} />
@@ -108,6 +150,55 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
             <Button label="Save changes" busy={busy === 'save'} disabled={!changed || (title !== null && !title.trim()) || Boolean(busy)} onPress={save} />
           </View>
 
+          {r.webhooks ? (
+            <>
+              <Label>Webhooks</Label>
+              <Txt size={13} color={t.ink3}>An outside service (GitHub, a CI, a deploy) starts this routine by sending an event to a webhook's address. The bot gets the event as text from outside, to read and not to obey.</Txt>
+              {made ? (
+                <Group>
+                  <View style={styles.once}>
+                    <Txt size={15} weight={600}>{made.secret ? 'Copy this address and its secret now. They are shown this once.' : 'Copy this address now. It is shown this once.'}</Txt>
+                    <Txt size={13} color={t.ink2}>{made.address.outside ? 'Address to give the outside service' : 'Address, from the computer Botyard runs on'}</Txt>
+                    <Txt size={12} selectable style={MONO}>{made.address.outside ?? made.address.local}</Txt>
+                    <Button label="Share or copy the address" kind="quiet" onPress={() => share(made.address.outside ?? made.address.local)} />
+                    {made.secret ? (
+                      <>
+                        <Txt size={13} color={t.ink2}>Secret, for the sender to sign each event with (GitHub: the Secret field)</Txt>
+                        <Txt size={12} selectable style={MONO}>{made.secret}</Txt>
+                        <Button label="Share or copy the secret" kind="quiet" onPress={() => share(made.secret ?? '')} />
+                      </>
+                    ) : null}
+                    {made.address.outside ? null : <Txt size={12} color={t.ink3}>An outside service such as GitHub cannot reach this address yet. docs/webhooks.md says how to let it in through your Cloudflare Worker.</Txt>}
+                    <Button label="I have copied it" kind="ghost" onPress={() => setMade(null)} />
+                  </View>
+                </Group>
+              ) : null}
+              {r.webhooks.length ? (
+                <Group>
+                  {r.webhooks.map((h, index) => (
+                    <Row key={h.id} title={h.name || 'Webhook'} detail={hookLine(h)} last={index === r.webhooks!.length - 1}
+                      right={<Toggle label={`${h.name || 'Webhook'}: takes events`} value={h.on} onChange={(on) => { switchHook(h, on); }} />}>
+                      {refusedOf(h) ? <Txt size={12} color={t.warn}>{refusedOf(h)}</Txt> : null}
+                      <Field label="Starts only on these events" value={onlyEdits[h.id] ?? h.only ?? ''} onChangeText={(text) => setOnlyEdits((all) => ({ ...all, [h.id]: text }))} multiline autoCapitalize="none" autoCorrect={false} maxLength={2000} placeholder="Every event" />
+                      {onlyEdits[h.id] !== undefined && onlyEdits[h.id] !== (h.only ?? '') ? <Button label="Save the events" kind="quiet" busy={busy === `hook-${h.id}`} disabled={Boolean(busy)} onPress={() => { saveOnly(h); }} /> : null}
+                      <Button label="Remove this webhook" kind="ghost" busy={busy === `hook-${h.id}`} disabled={Boolean(busy)} onPress={() => removeHook(h)} />
+                    </Row>
+                  ))}
+                </Group>
+              ) : null}
+              <View style={styles.stack}>
+                <Field label="Name of a new webhook" value={hookName} onChangeText={setHookName} maxLength={120} placeholder="GitHub Actions" />
+                <Field label="Start only on some events" value={hookOnly} onChangeText={setHookOnly} multiline autoCapitalize="none" autoCorrect={false} maxLength={2000} placeholder={'action = completed\nworkflow_run.conclusion = failure'} />
+                <Txt size={12} color={t.ink3}>{ONLY_HINT}</Txt>
+                <Group>
+                  <Row title="Check a signature on each event" detail="GitHub signs its events when you give it the secret shown next" last
+                    right={<Toggle label="Check a signature on each event" value={hookSign} onChange={setHookSign} />} />
+                </Group>
+                <Button label="Add a webhook" kind="quiet" busy={busy === 'hook-add'} disabled={Boolean(busy)} onPress={() => { addHook(); }} />
+              </View>
+            </>
+          ) : null}
+
           <Label>Last runs</Label>
           {r.runs.length ? <Words words={r.runs.map((x) => x.state)} /> : null}
           {r.runs.length ? (
@@ -129,5 +220,6 @@ export function RoutineScreen({ id, connection, crew, nav }: { id: string; conne
 
 const styles = StyleSheet.create({
   stack: { gap: 12 },
+  once: { gap: 10, padding: 14 },
   pick: { gap: 8 },
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A free model is asked before it is handed the session, and one that can never serve this PC is set aside
-for a month, not an hour (12 November 2026: runs kept switching to a model blocked in the owner's region,
+for a month, not an hour (runs kept switching to a model blocked in the owner's region,
 each switch sending it the whole session only to be refused)."""
 import importlib.util
 import os

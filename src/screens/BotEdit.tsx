@@ -21,8 +21,10 @@ import { Line, None, Page, plural, Tag, useLoad } from '../ui/page';
 export type Draft = {
   name: string; title: string; does: string; role: string; reportsTo: string; ai: string; model: string; effort: string;
   minutes: string; turns: string; atOnce: string; mayNot: string; skillsMode?: BotSkills['mode']; skills: string[];
+  /** Left out where the door does not send it (an older Botyard, or a bot being added). */
+  shapesProjects?: boolean;
 };
-type Was = BotFields & { skills?: BotSkills | null };
+type Was = BotFields & { skills?: BotSkills | null; shapesProjects?: boolean };
 /** Which AIs can run now, by their row in Setup. */
 export type Ready = Record<string, string>;
 
@@ -32,6 +34,7 @@ export const draftOf = (s: Was): Draft => ({
   name: s.name, title: s.title, does: s.does, role: s.role, reportsTo: s.reportsTo || '', ai: s.ai, model: s.model, effort: s.effort || '',
   minutes: String(s.minutes ?? ''), turns: s.turns == null ? '' : String(s.turns), atOnce: String(s.atOnce || 1), mayNot: top(s.mayNot),
   skillsMode: s.skills?.mode, skills: s.skills?.all.filter((k) => k.on).map((k) => k.name) ?? [],
+  ...(typeof s.shapesProjects === 'boolean' ? { shapesProjects: s.shapesProjects } : {}),
 });
 
 /** The form as the fields the door takes. Effort and turns only where the AI has them. */
@@ -43,6 +46,7 @@ export function fieldsOf(d: Draft, choices: BotChoices): BotChange {
     ...(ai?.effort ? { effort: d.effort } : {}),
     ...(ai?.turns ? { turns: d.turns.trim() === '' ? null : Number(d.turns) } : {}),
     ...(d.skillsMode ? { skills: d.skillsMode === 'list' ? d.skills : d.skillsMode } : {}),
+    ...(typeof d.shapesProjects === 'boolean' ? { shapesProjects: d.shapesProjects } : {}),
   };
 }
 
@@ -52,6 +56,7 @@ export function changedFields(now: BotChange, was: Was): BotChange {
   const before: Record<string, unknown> = {
     name: was.name, title: was.title, does: was.does, role: was.role, reportsTo: was.reportsTo || '', ai: was.ai, model: was.model,
     minutes: was.minutes, atOnce: was.atOnce, mayNot: [top(was.mayNot)], effort: was.effort || '', turns: was.turns ?? null,
+    shapesProjects: was.shapesProjects === true,
     skills: was.skills ? (was.skills.mode === 'list' ? was.skills.all.filter((k) => k.on).map((k) => k.name) : was.skills.mode) : undefined,
   };
   const out: Record<string, unknown> = {};
@@ -169,6 +174,17 @@ export function BotForm({ draft, set, choices, was, ready, adding, kept }: {
         ))}
       </Group>
       {draft.ai && !kept && !adding ? <Txt size={12} color={t.ink3}>On Claude these are enforced by the tool itself. On the other AIs they are written into the bot's settings, and its instructions should say the same.</Txt> : null}
+
+      {!adding && typeof draft.shapesProjects === 'boolean' ? (
+        <>
+          <Label>Projects</Label>
+          <Group>
+            <Row title="May shape projects" detail="Make, change and archive projects, and add, move or remove their folders." last
+              right={<Toggle label="May shape projects" value={draft.shapesProjects} onChange={put('shapesProjects')} />} />
+          </Group>
+          <Txt size={12} color={t.ink3}>A folder on a project is a folder the crew can be given work in, so this is for the bot that leads. A bot without it asks its lead or you.</Txt>
+        </>
+      ) : null}
 
       {!adding && was?.skills && draft.skillsMode ? (
         <>

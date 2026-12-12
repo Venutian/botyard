@@ -33,6 +33,14 @@ function yard() {
   return { store, fetcher, ask, dataDir }
 }
 
+test('a path under the home folder is written with ~ on a card, in its title and its question', async () => {
+  const os = await import('node:os')
+  const home = os.homedir()
+  const shaped = shapeDigest({ cards: [{ id: 'c', kind: 'must', why: 'Sending', title: `Send ${home}/shop/mails`, question: `Should you send the drafts in ${home}/shop/launch/mails/ today?` }] }, Date.parse('2026-11-25T09:00:00Z'))
+  assert.equal(shaped.cards[0].question, 'Should you send the drafts in ~/shop/launch/mails/ today?')
+  assert.equal(shaped.cards[0].title, 'Send ~/shop/mails')
+})
+
 test('the words a screen prints: when a default applies, and one line per card', () => {
   const now = Date.parse('2026-11-25T09:00:00Z')
   assert.equal(untilWords('2026-11-25T09:00:30Z', now), 'now')
