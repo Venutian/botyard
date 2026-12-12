@@ -577,7 +577,8 @@ def run_headers(env=None, json_body=True):
 # owner's side of Botyard by the owner key, and a crew script by the scripts key and its own name, so
 # its comments and jobs show as `script:<name>` and never as the owner. A script needs nothing for
 # this: importing this module adds the scripts key to every urllib call it makes to the engine that
-# carries no pass of its own. The owner key is never read here.
+# carries no pass of its own. Where the key cannot be read and the script is in a bot's run, the call
+# carries that run's pass instead: the script is then the bot. The owner key is never read here.
 
 SCRIPTS_KEY_FILE = 'engine-scripts.key'
 KEY_HEADER = 'X-Botyard-Key'
@@ -625,7 +626,13 @@ def _install_script_identity():
         def _add(self, req):
             try:
                 if _to_engine(req.full_url) and not req.has_header('Authorization') and not req.has_header(KEY_HEADER.capitalize()):
-                    for name, value in script_headers().items():
+                    headers = script_headers()
+                    # A script a bot starts inside a tool whose own sandbox denies the keys folder (Codex's) cannot read
+                    # the scripts key: it then calls as the bot whose run it is in, by the run's pass, and never with
+                    # no name at all (which the engine refuses: a lead's cost check then failed in every run).
+                    if not headers and run_var('API_KEY'):
+                        headers = {'Authorization': f"Bearer {run_var('API_KEY')}"}
+                    for name, value in headers.items():
                         req.add_unredirected_header(name, value)
             except Exception:  # noqa: BLE001  the key is a help; a call never fails over it
                 pass
