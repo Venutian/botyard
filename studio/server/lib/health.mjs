@@ -29,6 +29,7 @@ import { NO_FREE_MODEL, storeFile } from '../engine/names.mjs'
 import { keptCounts } from '../engine/kept.mjs'
 import { askWords, load } from './load.mjs'
 import { crewLinksSeen } from './crew-links.mjs'
+import { standingHealth } from './standing-still.mjs'
 import { runSettings } from '../engine/boundary.mjs'
 import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { OWNER_KEY_FILE } from '../engine/caller.mjs'
@@ -853,7 +854,16 @@ export const crewLinksProbe = ({ seen = () => crewLinksSeen() } = {}) => ({
 })
 
 /** Every probe, in the order the checklist shows them. */
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+/**
+ * The yard as a whole is working: the last hour's runs against the jobs in bots' hands (lib/standing-still.mjs).
+ * Every other row looks at one part; this one is not ready when all of them read fine and nothing moves.
+ */
+export const movingProbe = ({ seen = () => standingHealth() } = {}) => ({
+  id: 'moving', title: 'The crew is working',
+  run: async () => { const n = seen(); return row('moving', 'The crew is working', n.state, n.detail, n.fix) },
+})
+
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), movingProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

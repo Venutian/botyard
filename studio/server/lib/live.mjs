@@ -7,11 +7,13 @@
  * between, so Cloudflare and the tunnel never close a quiet stream. Nobody listening, nothing runs.
  *
  *   { working, waiting, jobs, pace, spend: { cents, tokens }, decisions: [{ key, kind, title, job, id, yes, no, options }],
- *     faults: [{ key, title }], done: [{ key, id, title }] }
+ *     faults: [{ key, title, urgent?, detail?, plain? }], done: [{ key, id, title }] }
  *
  * `jobs` counts the jobs running now and `spend` is what the crew used today; the home-screen widget
  * shows both. `faults` (a failed run, a blocked job) and `done` (jobs finished in the last day) are
- * what ntfy pushes (lib/ntfy.mjs) besides the decisions.
+ * what ntfy pushes (lib/ntfy.mjs) besides the decisions. A fault marked `urgent` (the yard has stood still,
+ * lib/standing-still.mjs) also alerts on the phone through this line; it carries its `detail`, and `plain`: what a
+ * push may say of it without naming anything of the yard's.
  *
  * `kind` is `approval`, `confirm` or `choice`. A choice gets `options` (at most three, one pick) when it
  * can be answered from a notification; any other choice is opened in the app.
@@ -25,6 +27,7 @@ const MOST_DECISIONS = 20
 const MOST_FAULTS = 10
 const MOST_DONE = 10
 const MAX_TITLE = 200
+const MAX_DETAIL = 400
 
 const cut = (text, max = MAX_TITLE) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -64,7 +67,9 @@ export function liveView({ summary, questions = new Map(), pace = '', spend = nu
   const waiting = needs.filter((n) => n.kind === 'approval' || n.kind === 'question').length
   // A fault without an id (the token guard's notice, "3 failed runs") is known by its words.
   const faults = needs.filter((n) => n.kind === 'failed' || n.kind === 'blocked')
-    .map((n) => ({ key: `${n.kind}:${n.id || cut(n.title, 80)}`, title: cut(n.title) })).slice(0, MOST_FAULTS)
+    .map((n) => ({ key: `${n.kind}:${n.id || cut(n.title, 80)}`, title: cut(n.title), ...(n.urgent ? { urgent: true, detail: cut(n.detail, MAX_DETAIL), ...(n.plain ? { plain: cut(n.plain) } : {}) } : {}) }))
+    // An urgent fault is never the one cut off the end of a long list.
+    .sort((a, b) => Number(Boolean(b.urgent)) - Number(Boolean(a.urgent))).slice(0, MOST_FAULTS)
   const done = (summary?.report?.finished || []).filter((f) => f?.id)
     .map((f) => ({ key: `done:${f.id}`, id: f.id, title: cut(`${f.ref ? `${f.ref} ` : ''}${f.title || ''}`) })).slice(0, MOST_DONE)
   return {

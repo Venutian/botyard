@@ -663,7 +663,8 @@ export function timetableAct(body) {
   return current.act(body)
 }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const atWords = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())} on ${d.getDate()} ${MONTHS[d.getMonth()]}` }
+/** A moment as the owner reads it: "14:05 on 3 Dec". */
+export const atWords = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())} on ${d.getDate()} ${MONTHS[d.getMonth()]}` }
 
 /**
  * The notices that are still true, as "Needs you" items: a timer switched off after its failures,
