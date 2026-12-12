@@ -100,7 +100,7 @@ export function PushScreen({ connection, nav }: { connection: Connection; nav: N
           <Group>
             <Row title="Cards that wait on you" right={<Toggle label="Cards" value={state.send.cards} onChange={(cards) => save({ send: { cards } }, 'cards')} />} />
             <Row title="Finished jobs" right={<Toggle label="Finished jobs" value={state.send.done} onChange={(done) => save({ send: { done } }, 'done')} />} />
-            <Row title="Faults" detail="A failed run or a stuck job" right={<Toggle label="Faults" value={state.send.faults} onChange={(faults) => save({ send: { faults } }, 'faults')} />} />
+            <Row title="Faults" detail="A failed run, a stuck job, or a yard that stands still" right={<Toggle label="Faults" value={state.send.faults} onChange={(faults) => save({ send: { faults } }, 'faults')} />} />
             <Row title="Say what it is about" detail={state.public ? 'Off keeps card and job titles away from ntfy.sh, where anyone who knows the topic can read it' : 'The title of the card or job in the push'} last right={<Toggle label="Say what it is about" value={state.details} onChange={(details) => save({ details }, 'details')} />} />
           </Group>
 

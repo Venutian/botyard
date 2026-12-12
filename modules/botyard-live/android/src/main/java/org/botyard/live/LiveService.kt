@@ -153,7 +153,19 @@ class LiveService : Service() {
         nm.notify(Alerts.idOf(key), Alerts.decision(this, d))
       }
     }
-    // A decision answered anywhere else leaves the phone too.
+    // A fault the PC marks urgent (the yard has stood still) alerts once as well; the other faults are read in the app.
+    val faults = json.optJSONArray("faults")
+    if (faults != null) for (i in 0 until faults.length()) {
+      val f = faults.getJSONObject(i)
+      if (!f.optBoolean("urgent")) continue
+      val key = f.getString("key")
+      keys.add(key)
+      if (!first && key !in seen) {
+        Log.i(TAG, "alert $key at ${System.currentTimeMillis()}")
+        nm.notify(Alerts.idOf(key), Alerts.fault(this, f))
+      }
+    }
+    // A decision answered anywhere else leaves the phone too, and so does a fault that is over.
     for (key in seen - keys) nm.cancel(Alerts.idOf(key))
     prefs.edit().putStringSet("seen", keys).apply()
   }

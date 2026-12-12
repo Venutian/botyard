@@ -168,7 +168,7 @@ export function pushOf(item, { topic, details }) {
     return { ...base, message, actions }
   }
   if (item.type === 'fault') {
-    return { topic, title: 'Something needs fixing', message: said(item.title, 'A run failed or a job is stuck.'), priority: 4, tags: ['warning'], click: openLink('home') }
+    return { topic, title: 'Something needs fixing', message: said(item.title, item.plain ? cut(item.plain) : 'A run failed or a job is stuck.'), priority: item.urgent ? 5 : 4, tags: ['warning'], click: openLink('home') }
   }
   return { topic, title: 'Job finished', message: said(item.title, 'A job is done.'), priority: 2, tags: ['white_check_mark'], click: openLink('jobs') }
 }

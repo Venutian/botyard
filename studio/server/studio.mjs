@@ -44,6 +44,7 @@ import { throttleAct, throttleState } from './lib/throttle.mjs'
 import { heldFile } from './engine/hold-runs.mjs'
 import { startTimetable, stopTimetable, timetableAct, timetableRetryFailed, timetableState } from './lib/timetable.mjs'
 import { keepCrewLinks } from './lib/crew-links.mjs'
+import { lookAtYard, STILL_EVERY_MS } from './lib/standing-still.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 /** Where `npm run build` leaves the page, and the answerer that hands it out. */
@@ -356,6 +357,20 @@ export async function createStudio({ env = process.env, demo = false, engine = t
         const every = setInterval(links, CREW_LINKS_MS)
         every.unref?.()
         closers.push(async () => clearInterval(every))
+        // The yard as a whole is looked at every few minutes (lib/standing-still.mjs). When it has stood still for an
+        // hour it is listed under "Needs you" at once, and the helpers that failures stopped are tried again.
+        const still = async () => {
+          try {
+            const seen = await lookAtYard({ log })
+            if (seen.began || seen.ended) onNotice()
+            if (seen.began) { const again = timetableRetryFailed(); if (again.length) log(`[standing-still] tried again: ${again.join(', ')}`) }
+          } catch (err) { log(`[standing-still] ${err.message}`) }
+        }
+        const first = setTimeout(still, 20_000)
+        first.unref?.()
+        const looks = setInterval(still, STILL_EVERY_MS)
+        looks.unref?.()
+        closers.push(async () => { clearTimeout(first); clearInterval(looks) })
       }
       startTimetable({ ...(demo ? { locked: 'This is the sample yard: its helpers are listed with made-up times, and none of them runs here.' } : {}), env: engineUrl ? { BOTYARD_API_URL: engineUrl } : {}, log, onNotice })
       closers.push(stopTimetable)

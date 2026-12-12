@@ -11,12 +11,13 @@ import android.os.Build
 import org.json.JSONObject
 
 /**
- * The notifications: the ongoing status line the foreground service must show anyway, and one alert
- * per decision with its answers on it. Nothing here goes through any server but the PC's own door.
+ * The notifications: the ongoing status line the foreground service must show anyway, one alert
+ * per decision with its answers on it, and one per urgent fault (the yard has stood still). Nothing here goes through any server but the PC's own door.
  */
 object Alerts {
   const val STATUS_CHANNEL = "botyard-status"
   const val DECISION_CHANNEL = "botyard-decisions"
+  const val FAULT_CHANNEL = "botyard-faults"
   const val STATUS_ID = 4201
   const val REPLY = "reply"
   private const val GROUP = "botyard-decisions"
@@ -30,6 +31,9 @@ object Alerts {
     })
     nm.createNotificationChannel(NotificationChannel(DECISION_CHANNEL, "Decisions", NotificationManager.IMPORTANCE_HIGH).apply {
       description = "A decision that waits on you, the moment it does"
+    })
+    nm.createNotificationChannel(NotificationChannel(FAULT_CHANNEL, "Yard stands still", NotificationManager.IMPORTANCE_HIGH).apply {
+      description = "Little or nothing ran for an hour while jobs are open"
     })
   }
 
@@ -104,6 +108,19 @@ object Alerts {
         b.addAction(answer(context, d, "pick", o.getString("label"), o.getString("id")))
       }
     }
+    return b.build()
+  }
+
+  /** A fault that cannot wait for the next look at the app: its words, and a tap opens the app. */
+  fun fault(context: Context, f: JSONObject): Notification {
+    val detail = f.optString("detail")
+    val b = builder(context, FAULT_CHANNEL)
+      .setSmallIcon(icon(context))
+      .setContentTitle(f.optString("title"))
+      .setCategory(Notification.CATEGORY_ERROR)
+      .setAutoCancel(true)
+      .setContentIntent(openApp(context, idOf(f.getString("key"))))
+    if (detail.isNotEmpty()) b.setContentText(detail).setStyle(Notification.BigTextStyle().bigText(detail))
     return b.build()
   }
 
