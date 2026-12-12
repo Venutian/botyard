@@ -33,5 +33,8 @@ export default defineConfig({
   // In a worktree node_modules is a link to the main checkout's (tools/link-node-modules.mjs): the fonts in it are
   // served from where the link points, which the dev server only does for a folder it was told about.
   server: { port: Number(process.env.PORT) || 5274, strictPort: false, fs: { allow: ['.', linked('node_modules')] } },
+  // Relative asset paths: the page is also opened from a folder served under a prefix (the phone test bay serves it at
+  // /bay/<run>/), where /assets/... would 404 and leave the page a blank dark screen.
+  base: './',
   build: { target: 'esnext' },
 })
