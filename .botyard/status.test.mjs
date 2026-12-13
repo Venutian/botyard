@@ -115,6 +115,15 @@ test('both suites: a count under the floor is measured and not met; a run with n
   assert.match(partOf(r.json, 'Crew test suite').what, /no test count found/)
 })
 
+test('both suites: a failing test is never a pass, even when the passed count is above the floor', () => {
+  const r = read(yard({ evidence: ran(studioOut(119, 1), crewOut(70, 1)) }))
+  const studio = partOf(r.json, 'studio: 1 tests failed')
+  const crew = partOf(r.json, 'crew: 1 tests failed')
+  assert.equal(studio.number, 1)
+  assert.equal(crew.number, 1)
+  assert.ok(!r.json.done.some((d) => /^(studio|crew):/.test(d)))
+})
+
 test('both suites: failing tests count against the pass total', () => {
   const r = read(yard({ evidence: ran(studioOut(120), crewOut(55, 8)) }))
   const crew = partOf(r.json, 'crew: 47 tests passed')

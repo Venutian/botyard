@@ -112,6 +112,8 @@ function runSuiteRaw(suite) {
  * A suite part, from the evidence file: its count lines are counted again by tools/test-floor.mjs and judged against
  * the floors as they stand now. The evidence counts only for the commit it ran on, with the tracked files unchanged.
  */
+const floorOf = (result) => /floor (\d+)/.exec(result.line)?.[1] ?? '?'
+
 async function suitePart(suite) {
   const part = `${SUITE_NAME[suite]} test suite passes on main`
   const how = 'run `node .botyard/status.mjs --record` (minutes; it runs tools/test-floor.mjs) on the commit to measure'
@@ -131,6 +133,9 @@ async function suitePart(suite) {
   }
   if (!result.count) return { part, measured: false, why: result.line }
   if (!result.ok) return { part, measured: true, met: false, text: result.line, number: Math.max(1, result.count.tests - result.count.passed) }
+  // test-floor.mjs judges the floor on the passed count alone, so a run with failing tests can still clear it.
+  // A pass here also needs zero failures in the real run output.
+  if (result.count.failed > 0) return { part, measured: true, met: false, text: `${suite}: ${result.count.failed} tests failed in the run (${result.count.passed} passed, floor ${floorOf(result)})`, number: result.count.failed }
   const onMain = ['main', 'origin/main'].some((ref) => git('merge-base', '--is-ancestor', head, ref) !== null)
   const where = onMain ? `commit ${head.slice(0, 8)}, in main` : `commit ${head.slice(0, 8)} on ${ev.branch}, not in main yet: a worktree result, not a main pass`
   return { part, measured: true, met: true, text: `${result.line.replace(/\.$/, '')}, counted from the run output at ${where}` }
