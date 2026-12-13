@@ -109,6 +109,9 @@ test('at Stop the processes of a running run are paused (SIGSTOP), the owner\'s 
   const { holdRuns, heldFile, heldMs, heldState } = await import('../server/engine/hold-runs.mjs')
   const { quietRuns } = await import('../server/engine/watch.mjs')
   const stateOf = (pid) => fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(')').pop().trim()[0]
+  // A signal is delivered when the target next runs: on a loaded computer the state reads 'R' for a moment after SIGSTOP was sent.
+  const settled = async (pid) => { for (let n = 0; n < 100 && stateOf(pid) !== 'T'; n++) await new Promise((r) => setTimeout(r, 20)); return stateOf(pid) }
+  const resumed = async (pid) => { for (let n = 0; n < 100 && stateOf(pid) === 'T'; n++) await new Promise((r) => setTimeout(r, 20)); return stateOf(pid) }
   const kidsOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(/\s+/).filter(Boolean).map(Number) } catch { return [] } }
   const store = openStore(':memory:')
   store.put('company', { id: 'co', name: 'Works', issuePrefix: 'LH', issueCounter: 0 })
@@ -134,8 +137,8 @@ test('at Stop the processes of a running run are paused (SIGSTOP), the owner\'s 
     const held = holdRuns(store, { dataDir, stopped: true, kept: 3, now: t0 })
     assert.equal(held.runs, 1)
     assert.equal(held.paused, 2)
-    assert.equal(stateOf(tools[0].pid), 'T')
-    assert.equal(stateOf(grandchild), 'T')
+    assert.equal(await settled(tools[0].pid), 'T')
+    assert.equal(await settled(grandchild), 'T')
     assert.notEqual(stateOf(tools[1].pid), 'T', 'the owner\'s chat goes on')
     // Again on the next turn: nothing more to pause, and the count stays.
     assert.equal(holdRuns(store, { dataDir, stopped: true, kept: 3, now: t0 + 5000 }).paused, 0)
@@ -147,8 +150,8 @@ test('at Stop the processes of a running run are paused (SIGSTOP), the owner\'s 
     assert.deepEqual(quietRuns(store, { dataDir, settings: { quietMinutes: 1 }, now: t0 + 3_600_000 }).map((q) => q.run.id).filter((id) => id === 'run-0'), [])
     const lifted = holdRuns(store, { dataDir, stopped: false, now: t0 + 120_000 })
     assert.equal(lifted.resumed, 2)
-    assert.notEqual(stateOf(tools[0].pid), 'T')
-    assert.notEqual(stateOf(grandchild), 'T')
+    assert.notEqual(await resumed(tools[0].pid), 'T')
+    assert.notEqual(await resumed(grandchild), 'T')
     assert.equal(heldState(path.join(dataDir, 'runs', 'run-0')).held, false)
     assert.equal(heldMs(path.join(dataDir, 'runs', 'run-0'), t0 + 999_999), 120_000, 'the held time is added to the run\'s limit')
     assert.equal(JSON.parse(fs.readFileSync(heldFile(dataDir), 'utf8')).runs, 0)

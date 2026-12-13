@@ -281,8 +281,10 @@ test('one git ask and four give the same state: with a remote, without one, and 
 
 test('the manager\'s view is worked out again only when a job, a file or the clock has moved, and no asker changes it', async () => {
   const s = await yard('enforce')
-  const had = { home: process.env.BOTYARD_HOME, url: process.env.BOTYARD_API_URL }
+  const had = { home: process.env.BOTYARD_HOME, url: process.env.BOTYARD_API_URL, id: process.env.BOTYARD_ID }
   process.env.BOTYARD_HOME = s.root
+  // This studio's company is the test's own, whatever company a bot's run that starts the suite is in (lib/engine.mjs).
+  process.env.BOTYARD_ID = s.co
   process.env.BOTYARD_API_URL = s.url
   useEngine({ url: s.url, ask: s.inside })
   const folder = path.join(s.root, 'crew')
@@ -317,7 +319,7 @@ test('the manager\'s view is worked out again only when a job, a file or the clo
   } finally {
     useEngine(null)
     forgetManagerView()
-    for (const [name, value] of [['BOTYARD_HOME', had.home], ['BOTYARD_API_URL', had.url]]) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
+    for (const [name, value] of [['BOTYARD_HOME', had.home], ['BOTYARD_API_URL', had.url], ['BOTYARD_ID', had.id]]) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
     await s.engine.stop()
   }
 })
