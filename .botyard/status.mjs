@@ -5,19 +5,18 @@
  *   node .botyard/status.mjs --project "Botyard" --done-when "TEXT"
  *
  * The DONE WHEN text is passed in by the page; the parts below are Botyard's, so every one is read whatever the text.
- * Prints one JSON object and exits 0 when the read finished. It runs no test suite and no build: every figure is
- * counted from this repository's files or from a report file the crew already keeps. A part it cannot read is
- * listed as "not measured" with the reason, and the percent counts only the parts it measured.
+ * Prints one JSON object and exits 0 when the read finished. A read runs no test suite and no build: every figure is
+ * counted from this repository's files or from a report file. A part it cannot read is listed as "not measured"
+ * with the reason, and the percent counts only the parts it measured.
  *
  * Botyard's DONE WHEN, part by part, and where each part is read:
- *   1. The studio test suite passes on main. Its documented command (`npm test` in studio/) builds the map first
- *      and runs every file in studio/test: far past the 20 second limit, so it is not run here. No report of it on main is kept,
- *      so the part is "not measured" until one is.
- *   2. The crew test suite passes on main. The nightly crew watch (crew/own/crew-watch.py) runs this repository's
- *      crew suite on a fresh worktree of main every night and writes the failures in crew-watch.json, signal
- *      `tests_red`, one line "botyard: <test>" each. A listed failure means not met. No failure is not proof of a
- *      pass (the file does not say which repos were run), so then the part is not measured. A report older than two
- *      days is not used.
+ *   1 and 2. The studio and crew test suites pass on main. Their commands run minutes, far past the 20 second limit
+ *      of a read, so `node .botyard/status.mjs --record` runs them (detached) through tools/test-floor.mjs, the
+ *      runner that holds the commands, the counting and the floors in tools/test-floor.json. It keeps the count
+ *      lines of each run in .botyard/test-evidence.json with the commit and whether the tracked files were
+ *      clean. A read counts those lines again with test-floor.mjs and judges them against the floors as they
+ *      are. Evidence for another commit, or with uncommitted changes, is not measured. The text says whether the
+ *      commit is in main yet: a worktree result is never called a main pass.
  *   3. Every page has a phone view. The pages are the dock of the PC page (`const DOCK` in studio/src/ui/studio.js);
  *      a phone view is a screen the phone app draws (`route.name === '...'` in App.tsx, or a bottom tab). Three
  *      pages go by another name on the phone (PHONE_NAME below); a page with no screen of its name has none.
@@ -27,14 +26,13 @@
  *      met. Zero cannot be proven: the watch keeps no record of a clean night, so then the part is not measured.
  */
 
-import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DAY_MS = 24 * 3600 * 1000
-/** A nightly report older than this is not taken as the state of main. */
-const FRESH_MS = 2 * DAY_MS
 const WATCH_DAYS = 7
 /** A PC page whose phone screen has another name. Anything not here must have a phone screen of its own name. */
 const PHONE_NAME = { attention: 'home', work: 'jobs', chats: 'chat' }
@@ -59,39 +57,83 @@ const readJson = (file) => {
 }
 /** The local date, the way the crew watch dates its records. */
 const dayOf = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60e3).toISOString().slice(0, 10)
-const hoursAgo = (ms, now) => Math.round((now - ms) / 3600e3)
 
 /** Each part returns { part, measured, met, text, number } or { part, measured: false, why }. */
 
-function studioSuite() {
-  const tests = join(REPO, 'studio', 'test')
-  const files = existsSync(tests) ? readdirSync(tests, { recursive: true }).filter((f) => String(f).endsWith('.test.mjs')).length : 0
-  return {
-    part: 'Studio test suite passes on main',
-    measured: false,
-    why: `its command (npm test in studio/) builds the map and runs ${files} test files, past the 20 s limit, and no report of it on main is kept`,
-  }
+/** Run git in this repository; null when it fails. */
+function git(...args) {
+  const out = spawnSync('git', args, { cwd: REPO, encoding: 'utf8' })
+  return out.status === 0 ? out.stdout.trim() : null
+}
+/** True when the tracked files differ from HEAD (the evidence file is not tracked, so it never counts). */
+const treeDirty = () => (git('status', '--porcelain', '--untracked-files=no') || '').length > 0
+const EVIDENCE = join(REPO, '.botyard', 'test-evidence.json')
+const SUITE_NAME = { studio: 'Studio', crew: 'Crew' }
+const floorLib = () => import(pathToFileURL(join(REPO, 'tools', 'test-floor.mjs')).href)
+
+/** The lines of a suite's output that carry its count: enough for test-floor.mjs to count them again. */
+function summaryOf(suite, text) {
+  const lines = String(text).split('\n')
+  if (suite === 'studio') return lines.filter((l) => /^(?:ℹ|#) (?:tests|pass|fail|skipped|cancelled) \d+\s*$/.test(l)).join('\n')
+  const at = lines.map((l, i) => (/^Ran \d+ tests? in /.test(l) ? i : -1)).filter((i) => i >= 0).at(-1)
+  return at === undefined ? '' : lines.slice(at).join('\n')
 }
 
-function crewSuite(now) {
-  const part = 'Crew test suite passes on main'
-  const file = join(crewDir(), 'crew-watch.json')
-  const read = readJson(file)
-  if (read.missing) return { part, measured: false, why: 'crew-watch.json, the nightly run of it on main, is not there' }
-  if (read.bad) return { part, measured: false, why: `crew-watch.json cannot be read: ${read.bad}` }
-  const watch = read.data
-  const signal = (watch.signals || []).find((s) => s.id === 'tests_red')
-  const at = Number(watch.at) * 1000
-  if (!signal || !Number.isFinite(at)) return { part, measured: false, why: 'crew-watch.json has no tests_red signal' }
-  if (/not run/i.test(signal.detail || '')) return { part, measured: false, why: `the last crew watch did not run the suites (${signal.detail})` }
-  if (now - at > FRESH_MS) return { part, measured: false, why: `the last nightly run is ${hoursAgo(at, now)} h old` }
-  const failing = (signal.evidence || []).filter((line) => String(line).startsWith('botyard:'))
-  const when = `nightly crew watch on main, ${dayOf(at)}`
-  if (failing.length) return { part, measured: true, met: false, text: `crew tests failing on main (${when})`, number: failing.length }
-  // No failure of this repo is listed. That is not proof of a green suite: crew-watch.json does not say which repos
-  // it ran (it skips one past its 30 minute budget, and a worktree it cannot make reads as no failures), and it
-  // lists at most eight failures over all repos.
-  return { part, measured: false, why: `the ${when} lists no failure of this repo, but it does not record which repos it ran, so a pass cannot be told from a skipped run` }
+/**
+ * `node .botyard/status.mjs --record` runs both suites through tools/test-floor.mjs (its commands, its counting) and
+ * keeps their count lines in .botyard/test-evidence.json, tied to the commit and to the tracked files being unchanged
+ * while they ran. It takes minutes, so it is run apart from a read (detached), never by the Status page.
+ */
+async function record() {
+  const lib = await floorLib()
+  const floors = lib.readFloors()
+  const head = git('rev-parse', 'HEAD')
+  const dirty = treeDirty()
+  const raw = {}
+  const { results } = lib.checkFloors({ floors, read: (suite) => (raw[suite] = runSuiteRaw(suite)) })
+  const evidence = { head, dirty: dirty || treeDirty(), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), at: new Date().toISOString(), floors, suites: {} }
+  for (const r of results) evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line }
+  writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
+  for (const r of results) console.log(r.line)
+  process.exit(results.every((r) => r.ok) ? 0 : 1)
+}
+
+/** The same run test-floor.mjs makes of one suite, kept here so the raw output can be saved as it is counted. */
+function runSuiteRaw(suite) {
+  const win = process.platform === 'win32'
+  const [cwd, command, args] = suite === 'studio'
+    ? [join(REPO, 'studio'), win ? 'npm.cmd' : 'npm', ['test']]
+    : [join(REPO, 'crew'), win ? 'python' : 'python3', ['-m', 'unittest', 'discover', '-s', 'tests']]
+  const out = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: win })
+  return `${out.stdout || ''}\n${out.stderr || ''}`
+}
+
+/**
+ * A suite part, from the evidence file: its count lines are counted again by tools/test-floor.mjs and judged against
+ * the floors as they stand now. The evidence counts only for the commit it ran on, with the tracked files unchanged.
+ */
+async function suitePart(suite) {
+  const part = `${SUITE_NAME[suite]} test suite passes on main`
+  const how = 'run `node .botyard/status.mjs --record` (minutes; it runs tools/test-floor.mjs) on the commit to measure'
+  const read = readJson(EVIDENCE)
+  if (read.missing) return { part, measured: false, why: `no test evidence is kept for this commit: ${how}` }
+  if (read.bad) return { part, measured: false, why: `.botyard/test-evidence.json cannot be read: ${read.bad}` }
+  const ev = read.data
+  const head = git('rev-parse', 'HEAD')
+  if (!head || ev.head !== head) return { part, measured: false, why: `the test evidence is for commit ${String(ev.head).slice(0, 8)}, not ${String(head).slice(0, 8)}: ${how}` }
+  if (ev.dirty || treeDirty()) return { part, measured: false, why: 'the tests ran, or the files now stand, with uncommitted changes, so the evidence is not tied to the commit' }
+  let result
+  try {
+    const lib = await floorLib()
+    result = lib.judge(suite, ev.suites?.[suite]?.summary ?? '', lib.readFloors()[suite])
+  } catch (e) {
+    return { part, measured: false, why: `tools/test-floor.mjs could not count the evidence: ${e.message}` }
+  }
+  if (!result.count) return { part, measured: false, why: result.line }
+  if (!result.ok) return { part, measured: true, met: false, text: result.line, number: Math.max(1, result.count.tests - result.count.passed) }
+  const onMain = ['main', 'origin/main'].some((ref) => git('merge-base', '--is-ancestor', head, ref) !== null)
+  const where = onMain ? `commit ${head.slice(0, 8)}, in main` : `commit ${head.slice(0, 8)} on ${ev.branch}, not in main yet: a worktree result, not a main pass`
+  return { part, measured: true, met: true, text: `${result.line.replace(/\.$/, '')}, counted from the run output at ${where}` }
 }
 
 function phoneViews() {
@@ -135,14 +177,15 @@ function crewWatch(now) {
   return { part, measured: true, met: false, text: `crew watch critical faults since ${since} (on ${nights} of the last ${WATCH_DAYS} nights)`, number: faults.size }
 }
 
-function main() {
+async function main() {
+  if (process.argv.includes('--record')) return record()
   const project = argOf('--project')
   if (!project) {
     console.error('Usage: node .botyard/status.mjs --project "NAME" --done-when "TEXT"')
     process.exit(2)
   }
   const now = Date.now()
-  const parts = [studioSuite(), crewSuite(now), phoneViews(), crewWatch(now)]
+  const parts = [await suitePart('studio'), await suitePart('crew'), phoneViews(), crewWatch(now)]
   const measured = parts.filter((p) => p.measured)
   const met = measured.filter((p) => p.met)
   const notMet = measured.filter((p) => !p.met)
