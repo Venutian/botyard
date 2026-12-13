@@ -55,6 +55,16 @@ function shapeOf(output, strip) {
   return plain(output, strip).split('\n').map((l) => l.trim().replace(/\b[0-9a-f]{7,40}\b/g, 'H').replace(/\d+(?:\.\d+)?/g, 'N')).filter(Boolean).slice(-80).join('\n')
 }
 
+/**
+ * Two failed runs' last words, compared with their layout taken out: an error printer wraps a line by its length, so
+ * the same failure from a folder with a longer name breaks onto more lines (Node prints `requireStack: [ '...' ]` on
+ * one line or on three). Only the last 6000 characters that are not spaces count.
+ */
+const sameShape = (a, b, strip) => {
+  const flat = (output) => shapeOf(output, strip).replace(/\s+/g, '')
+  return flat(a).slice(-6000) === flat(b).slice(-6000)
+}
+
 /** One word for how a run failed, the same for two runs that failed alike: its failing tests, else its first line that says "error". */
 export function failureKey(output, { strip = [] } = {}) {
   const names = failingTests(output, { strip })
@@ -78,7 +88,7 @@ export function whoseFailure(main, merged, { strip = [] } = {}) {
     return { whose: added.length ? 'work' : 'main', added, already: mains, known: true, mainFailed: true }
   }
   // Neither run names a test (it broke before any ran, or the runner is not one read here): the same last words are the same failure.
-  if (!mains.length && !theirs.length && shapeOf(main.output, strip) === shapeOf(merged?.output, strip)) return { whose: 'main', added: [], already: [], known: true, mainFailed: true }
+  if (!mains.length && !theirs.length && sameShape(main.output, merged?.output, strip)) return { whose: 'main', added: [], already: [], known: true, mainFailed: true }
   return { whose: 'work', added: theirs, already: mains, known: false, mainFailed: true }
 }
 
