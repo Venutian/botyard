@@ -311,7 +311,11 @@ test('a profile that would refuse a write the bot\'s settings allow is not used:
 })
 
 test('the Codex installed here lets a program it starts write a folder the profile names, and refuses the rest', { skip: spawnSync('codex', ['--version'], { stdio: 'ignore' }).status !== 0 && 'Codex is not installed here' }, (t) => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.botyard-test-codex-write-')))
+  // Codex's own profile lets a program write the temp folder, so the folders are made outside it: in the home, and
+  // when the home is itself in the temp folder (a test run with a temporary HOME), in the studio folder.
+  const inTemp = (folder) => [os.tmpdir(), '/tmp', '/var/tmp'].some((t) => { const rel = path.relative(fs.realpathSync(t), fs.realpathSync(folder)); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)) })
+  const base = inTemp(os.homedir()) ? studioRoot : os.homedir()
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, '.botyard-test-codex-write-')))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   for (const name of ['keys', 'config', 'briefs', 'elsewhere']) fs.mkdirSync(path.join(dir, name))
   fs.mkdirSync(path.join(dir, 'config', 'inside'))
