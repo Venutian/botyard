@@ -73,7 +73,8 @@ without scrolling sideways.
 Under the line over the cards, the page shows how much of what the crew opened in the last days was a project's own
 work, how much was the crew looking after itself (audits, improvement findings, digests, model grading, second reads,
 notices, jobs in no project), and how much was looking for new work, with the most common kinds of upkeep. A check,
-fix, ruling or answer that names another job counts as that job's kind (`server/lib/work-mix.mjs`).
+fix, ruling or answer that names another job counts as that job's kind, and a job in no project that opened project jobs
+under itself (a plan of the next work) counts as work; a plan that opened none is upkeep (`server/lib/work-mix.mjs`).
 
 A yard can hold the crew to it in `<config>/work-mix.json`:
 

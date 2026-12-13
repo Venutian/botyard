@@ -10,7 +10,7 @@ import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { createJob } from '../server/engine/write.mjs'
 import { refusalsSince, setMixSettings } from '../server/engine/guard.mjs'
-import { kindOf, mixOf, mixSettings, refusable, workKey } from '../server/lib/work-mix.mjs'
+import { childrenOf, kindOf, mixOf, mixSettings, refusable, workKey } from '../server/lib/work-mix.mjs'
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
 const MIN = 60_000
@@ -51,6 +51,24 @@ test('a job is work when it is a project\'s, upkeep when it is the crew\'s own, 
   // A build the lead opens from its plan: filed in its project, under a plan that is in none. It is the project's work.
   assert.equal(k({ title: 'Lamp: rebuild the rejected shades', projectId: 'p1', parentId: 'plan' }, { parent: () => ({ title: 'Plan: next work across the ranked projects, 10 Dec' }) }), 'work')
   assert.equal(k({ title: 'Tidy the notes', parentId: 'plan' }, { parent: () => ({ title: 'Plan: next work across the ranked projects, 10 Dec' }) }), 'upkeep', 'in no project, it is its parent\'s kind')
+})
+
+test('a plan in no project that opened project jobs is work; one that opened none is upkeep', () => {
+  // 13 Dec 2026: the lead's 67 plans of the week counted as upkeep and held every audit and second read back.
+  const s = settings()
+  const plan = { id: 'plan', title: 'Plan: next work across the ranked projects, 13 Dec' }
+  const builds = [{ id: 'b1', title: 'Lamp: the shade', projectId: 'p1', parentId: 'plan' }, { id: 'b2', title: 'Tidy the notes', parentId: 'plan' }]
+  const under = childrenOf(builds)
+  const k = (job, children = (id) => under.get(id) || []) => kindOf(job, { settings: s, children, parent: (id) => (id === 'plan' ? plan : null) })
+  assert.equal(k(plan), 'work')
+  assert.equal(k(plan, () => []), 'upkeep', 'a plan that made no job')
+  assert.equal(k(plan, () => [{ title: 'Tidy the notes' }]), 'upkeep', 'a plan whose jobs are in no project')
+  assert.equal(k(builds[1]), 'upkeep', 'a job in no project under the plan is not made work by the plan\'s builds')
+  assert.equal(k({ id: 'd', title: 'Doctor: Builder, 2026-12-13' }, () => [{ projectId: 'p1' }]), 'upkeep', 'an audit stays upkeep whatever it opened')
+  const now = Date.parse('2026-12-13T12:00:00Z')
+  const at = '2026-12-13T08:00:00Z'
+  const mix = mixOf([{ ...plan, createdAt: at }, ...builds.map((b) => ({ ...b, createdAt: at })), { id: 'e', title: 'Plan: next work, 12 Dec', createdAt: at }], { now, settings: s })
+  assert.deepEqual([mix.work, mix.upkeep], [2, 2], 'the plan that opened a build is work; the empty plan and the job in no project are upkeep')
 })
 
 test('the same work is one key whatever its day, time, round or job number', () => {

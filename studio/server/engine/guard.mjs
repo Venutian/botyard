@@ -5,7 +5,7 @@
  */
 import { Refused, createCard, createJob, note } from './write.mjs'
 import { careIn, parseCare, withCare } from '../lib/goal.mjs'
-import { continuesBuild, kindOf, mixSettings, refusable, workKey } from '../lib/work-mix.mjs'
+import { childrenOf, continuesBuild, kindOf, mixSettings, refusable, workKey } from '../lib/work-mix.mjs'
 
 /** The limits, per creator and per hour. */
 export const GUARD = { jobsPerHour: 20, runsPerHour: 30 }
@@ -159,7 +159,10 @@ export function mixRows(store, since, settings) {
   const lookup = (ref) => byRef.get(ref) || store.row(`${pick}identifier = ?`, ref) || null
   const parent = (id) => byId.get(id) || store.row(`${pick}id = ?`, id) || null
   const projects = store.rows('SELECT name FROM projects WHERE archived_at IS NULL').map((r) => r.name)
-  return { rows, kind: (job) => kindOf(job, { lookup, parent, settings, projects }) }
+  // A job's children are opened after it, so the window holds them all for any job in it.
+  const under = childrenOf(rows)
+  const children = (id) => under.get(id) || []
+  return { rows, kind: (job) => kindOf(job, { lookup, parent, children, settings, projects }) }
 }
 
 /** Why the mix refuses this new job, or '' when it may be made. */

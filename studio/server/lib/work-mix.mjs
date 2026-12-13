@@ -4,7 +4,8 @@
  * Every job is one of three kinds:
  *   work     a project's own work: built, checked, fixed or landed in a project. A check, fix, ruling, unblock or answer
  *            that names another job (`LH-12`) is the kind of the job it names; a job in no project under a parent is its
- *            parent's kind.
+ *            parent's kind. A job in no project that opened project jobs under itself (the lead's plan of the next work)
+ *            is work too: it is how the projects' work is made. A plan that opened none stays upkeep.
  *   hunt     looking for new work to take on (money ideas, scouting), when the yard names its patterns.
  *   upkeep   everything else: audits of the crew, improvement findings, digests, model grading, second reads, notices,
  *            and any job in no project that names no project's job.
@@ -67,9 +68,10 @@ export function mixSettings(file = mixFile()) {
 
 /**
  * A job's kind: 'work', 'hunt' or 'upkeep'. `lookup(ref)` and `parent(id)` give the named job and the parent job
- * ({ title, projectId, parentId }) or null; a chain is followed three deep at most.
+ * ({ title, projectId, parentId }) or null; `children(id)` the jobs opened under one ([{ projectId }]); a chain is
+ * followed three deep at most.
  */
-export function kindOf(job, { lookup = () => null, parent = () => null, settings = mixSettings(), projects = [] } = {}, depth = 0) {
+export function kindOf(job, { lookup = () => null, parent = () => null, children = () => [], settings = mixSettings(), projects = [] } = {}, depth = 0) {
   const title = String(job?.title || '')
   if (settings.hunt.some((p) => p.test(title))) return 'hunt'
   if (settings.upkeep.some((p) => p.test(title))) return 'upkeep'
@@ -84,6 +86,10 @@ export function kindOf(job, { lookup = () => null, parent = () => null, settings
     if (above) return kindOf(above, { lookup, parent, settings, projects }, depth + 1)
   }
   if (job?.projectId) return 'work'
+  // A job in no project that opened jobs in a project under itself made the projects' work (13 Dec 2026: the lead's 67
+  // plans of the week counted as upkeep, put the crew's share at 18% and so had every audit and second read refused).
+  // Only the job itself is looked at: a job in no project under such a plan is not made work by its plan's builds.
+  if (depth === 0 && job?.id && (children(job.id) || []).some((c) => c?.projectId)) return 'work'
   // A job filed in no project whose title starts with a project's name ("Lamp: the roof") is that project's work.
   // So is a ruling, plan, check or review whose subject is a project ("Ruling: Lamp: allow one merge").
   const lower = title.toLowerCase().replace(/^\s*(ruling|plan|check|review|idea|second read|unblock|decide next step)\s*:\s*/, '')
@@ -113,6 +119,13 @@ export function workKey(title) {
     .trim()
 }
 
+/** The jobs opened under each job: Map(parent id → [job]). */
+export function childrenOf(jobs) {
+  const out = new Map()
+  for (const j of jobs || []) if (j?.parentId) out.set(j.parentId, [...(out.get(j.parentId) || []), j])
+  return out
+}
+
 /**
  * The mix of the jobs opened in the window: counts of each kind and the upkeep share.
  * @param {Array<{ title: string, projectId?: string, parentId?: string, identifier?: string, id?: string, createdAt?: string }>} jobs
@@ -122,12 +135,13 @@ export function mixOf(jobs, { now = Date.now(), settings = mixSettings(), projec
   const list = Array.isArray(jobs) ? jobs : []
   const byRef = new Map(list.filter((j) => j.identifier).map((j) => [j.identifier, j]))
   const byId = new Map(list.filter((j) => j.id).map((j) => [j.id, j]))
+  const under = childrenOf(list)
   const since = now - settings.days * 86_400_000
   const counts = { work: 0, hunt: 0, upkeep: 0 }
   const upkeepTitles = new Map()
   for (const j of list) {
     if ((Date.parse(j.createdAt || '') || 0) < since) continue
-    const kind = kindOf(j, { lookup: (r) => byRef.get(r) || null, parent: (id) => byId.get(id) || null, settings, projects })
+    const kind = kindOf(j, { lookup: (r) => byRef.get(r) || null, parent: (id) => byId.get(id) || null, children: (id) => under.get(id) || [], settings, projects })
     counts[kind] += 1
     if (kind === 'upkeep') { const k = workKey(j.title).replace(/\d+/g, ' ').trim().split(/\s+/).slice(0, 3).join(' '); upkeepTitles.set(k, (upkeepTitles.get(k) || 0) + 1) }
   }
