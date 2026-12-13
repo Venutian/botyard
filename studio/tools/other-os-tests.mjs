@@ -31,6 +31,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   const left = Object.keys(LEFT_OUT[process.platform] || {}).length
   console.log(`${files.length} test files on ${process.platform}; ${left} left out (tools/other-os-tests.json says why)`)
   // Run through the checkout's own folder, with each file named: no shell, so no quoting to differ by system.
-  const run = spawnSync(process.execPath, ['--test', ...files.map((name) => path.join('test', name))], { cwd: studio, stdio: 'inherit' })
+  // With the watchdog (tools/test-watchdog.mjs): a file that never ends is stopped and named, not left to the job's limit.
+  const run = spawnSync(process.execPath, ['--import', './tools/test-watchdog.mjs', '--test', ...files.map((name) => path.join('test', name))], { cwd: studio, stdio: 'inherit' })
   process.exit(run.status ?? 1)
 }
