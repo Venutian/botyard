@@ -5,10 +5,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const studio = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const watchdog = path.join(studio, 'tools', 'test-watchdog.mjs')
+// As an address: Windows takes a full path to --import only as a file:// one.
+const watchdog = pathToFileURL(path.join(studio, 'tools', 'test-watchdog.mjs')).href
 
 /** Run `node --test` over made-up files as a fresh run would: not as a file of this run. */
 function runTests(dir, files, minutes) {
