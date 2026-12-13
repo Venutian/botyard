@@ -77,7 +77,11 @@ test('the tally keeps thirty days, refuses odd names, and never fails for want o
   assert.deepEqual(Object.keys(tally.view().scripts), ['free-pace'])
   assert.equal(tally.flush(), false, 'nothing to write to')
   assert.equal(inLastDays({ '2026-12-11': 2, '2026-12-01': 5 }, 7, at), 2)
-  const nowhere = scriptCalls('/proc/no/such/folder/calls.json', { everyMs: 0 })
+  // A folder that cannot be made on any system: its parent is a file. (Not a path under /proc: Node 24.22 never
+  // returns from making a folder there, and Windows makes one.)
+  const taken = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'script-calls-')), 'a-file')
+  fs.writeFileSync(taken, '')
+  const nowhere = scriptCalls(path.join(taken, 'no', 'such', 'folder', 'calls.json'), { everyMs: 0 })
   nowhere.note('x')
   assert.equal(nowhere.flush(), false)
 })

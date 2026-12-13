@@ -215,7 +215,7 @@ test('templates are listed by name and what they are for; their instructions fil
   const t = { set: 'starter', slug: 'lead', dir: path.join(crewRepoDir, 'starter'), bot: {}, crew: {} }
   const rules = renderInstructions(t, { name: 'Lea', title: 'Lead', studio: 'Acme', ai: 'free' })
   assert.match(rules, /^You are Lea, the lead of Acme\.\nLong jobs: say where you are every hour\./)
-  assert.match(rules, new RegExp(`Home is ${os.homedir()}`))
+  assert.ok(rules.includes(`Home is ${os.homedir()}`), 'the home folder as this system writes it')
   assert.equal(rules.includes('{{'), false, 'no mark is left for the bot to read')
   assert.deepEqual(templates({ crewRepo: tmp('none') }), [])
 })
