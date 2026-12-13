@@ -87,6 +87,30 @@ test('landing merges a clean commit after the tests pass on the merged tree, and
   assert.equal(tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: `${good} on build-1` }).verdict, 'pass', 'a commit named with its branch')
 })
 
+// The object folders under a git objects folder. Git removes transient files here (maintenance.lock) between the listing and the stat, so a name that has gone is skipped; any other error is raised.
+function objectFolders(objects, io = fs) {
+  const found = []
+  for (const n of io.readdirSync(objects)) {
+    const f = path.join(objects, n)
+    try { if (io.statSync(f).isDirectory()) found.push(f) } catch (e) { if (e?.code !== 'ENOENT') throw e }
+  }
+  return found
+}
+
+test('the object folder scan skips an entry that disappears after the listing, and raises any other error', () => {
+  const gone = Object.assign(new Error('gone'), { code: 'ENOENT' })
+  const io = {
+    readdirSync: () => ['ab', 'maintenance.lock', 'info', 'cd'],
+    statSync: (f) => {
+      if (f.endsWith('maintenance.lock')) throw gone
+      return { isDirectory: () => !f.endsWith('info') }
+    },
+  }
+  assert.deepEqual(objectFolders('/o', io), [path.join('/o', 'ab'), path.join('/o', 'cd')])
+  const denied = { ...io, statSync: () => { throw Object.assign(new Error('no'), { code: 'EACCES' }) } }
+  assert.throws(() => objectFolders('/o', denied), /no/)
+})
+
 test('landing does not call it a conflict when git cannot make the trial merge at all', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
   const dir = repo()
   const base = { BOTYARD_PROJECT_FOLDER: dir, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'Add multiply' }
@@ -96,7 +120,7 @@ test('landing does not call it a conflict when git cannot make the trial merge a
   git(dir, 'commit', '-qm', 'main moved')
   // A repository the step may not write to: the merge is clean, and git cannot write its tree (it ends with 128, not 1).
   const objects = path.join(dir, '.git', 'objects')
-  const folders = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n)).filter((f) => fs.statSync(f).isDirectory())]
+  const folders = [objects, ...objectFolders(objects)]
   for (const f of folders) fs.chmodSync(f, 0o555)
   try {
     const out = tool('land.mjs', { ...base, BOTYARD_IN_COMMIT: good })
