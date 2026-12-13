@@ -164,9 +164,14 @@ async function main() {
     if (table.status === 200 && table.json?.state === 'off' && table.json.jobs?.length) ok('the timetable answers', `${table.json.jobs.length} helpers listed, off for this check`)
     else fail('the timetable answers', `answered ${table.status} ${table.text.slice(0, 120)}`)
 
-    const outside = await ask(at + '/api/companies', { headers: { 'x-forwarded-for': '203.0.113.9' } })
-    if (outside.status === 404) ok('the engine is hidden from a caller that came through a tunnel')
-    else fail('the engine is hidden from a caller that came through a tunnel', `answered ${outside.status}`)
+    // A caller from another device is asked to sign in before anything (lib/map-signin.mjs), with the same answer for
+    // the engine's paths as for a path that does not exist. Signed in, the engine's paths are 404 (test/map-signin.test.mjs).
+    const tunnel = { headers: { 'x-forwarded-for': '203.0.113.9' } }
+    const outside = await ask(at + '/api/companies', tunnel)
+    const nowhere = await ask(at + '/api/no-such-thing', tunnel)
+    const hidden = outside.status === 404 || (outside.status === 401 && nowhere.status === 401 && outside.text === nowhere.text)
+    if (hidden) ok('the engine is hidden from a caller that came through a tunnel', outside.status === 401 ? 'asked to sign in, as for a path that does not exist' : 'answered 404')
+    else fail('the engine is hidden from a caller that came through a tunnel', `answered ${outside.status} ${outside.text.slice(0, 120)}`)
 
     // ── an empty yard ──
     const studios = await ask(at + '/api/companies')
