@@ -55,7 +55,7 @@ const ran = (studio, crew) => ({ suites: { studio: { summary: studio }, crew: { 
 function read(y, args = ['--project', 'Botyard', '--done-when', DONE_WHEN]) {
   const started = Date.now()
   const out = spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), ...args], {
-    cwd: y.repo, encoding: 'utf8', timeout: 20000, env: { ...process.env, BOTYARD_HOME: y.home, BOTYARD_STATUS_RECORD: y.record || 'off' },
+    cwd: y.repo, encoding: 'utf8', timeout: 20000, env: { ...process.env, BOTYARD_HOME: y.home },
   })
   rmSync(y.root, { recursive: true, force: true })
   return { code: out.status, json: out.status === 0 ? JSON.parse(out.stdout) : null, ms: Date.now() - started, stderr: out.stderr }
@@ -68,7 +68,7 @@ const partOf = (json, words) => json.left.find((l) => l.what.includes(words))
 
 test('the real repo: exits 0 well inside 20 s with one JSON object in the documented shape', () => {
   const started = Date.now()
-  const out = spawnSync(process.execPath, [READER, '--project', 'Botyard', '--done-when', 'x'], { cwd: join(HERE, '..'), encoding: 'utf8', timeout: 20000, env: { ...process.env, BOTYARD_STATUS_RECORD: 'off' } })
+  const out = spawnSync(process.execPath, [READER, '--project', 'Botyard', '--done-when', 'x'], { cwd: join(HERE, '..'), encoding: 'utf8', timeout: 20000 })
   assert.equal(out.status, 0, out.stderr)
   assert.ok(Date.now() - started < 20000)
   const json = JSON.parse(out.stdout)
@@ -141,37 +141,6 @@ test('both suites: no evidence, evidence for another commit, or one taken with u
   assert.match(partOf(dirtyRun.json, 'Crew test suite').what, /uncommitted changes/)
   const edited = read(yard({ evidence: ran(studioOut(120), crewOut(60)), afterCommit: (repo) => writeFileSync(join(repo, 'App.tsx'), 'changed') }))
   assert.match(partOf(edited.json, 'Studio test suite').what, /uncommitted changes/)
-})
-
-test('both suites: a read with no evidence for main\'s commit starts the recording itself, once, and says no job is needed', () => {
-  // 14 Dec 2026: nothing started it, so the crew opened a job to record the run, and the job could not put the
-  // evidence in the project's main folder (a bot's run may not write there). `dry` decides and starts nothing.
-  const dry = (y) => read({ ...y, record: 'dry' })
-  const fresh = dry(yard())
-  assert.match(partOf(fresh.json, 'Studio test suite').what, /no test evidence is kept for this commit: the reader started recording it now \(\d\d:\d\d, it takes minutes\): no job is needed/)
-  assert.match(partOf(fresh.json, 'Crew test suite').what, /the reader started recording it now/, 'one run records both suites')
-  // Evidence for an older commit: the same.
-  const older = dry(yard({ evidence: { head: 'a'.repeat(40), ...ran(studioOut(120), crewOut(60)) } }))
-  assert.match(partOf(older.json, 'Studio test suite').what, /evidence is for commit aaaaaaaa.*the reader started recording it now/)
-  // One is running: nothing new starts.
-  const y = yard()
-  writeFileSync(join(y.repo, '.botyard', 'test-evidence.attempt'), JSON.stringify({ head: y.head, pid: process.pid, at: new Date().toISOString() }))
-  assert.match(partOf(dry(y).json, 'Studio test suite').what, /the reader is recording it now \(started \d\d:\d\d, it takes minutes\): no job is needed/)
-  // One ran for this commit within the hour and kept nothing: not started again and again.
-  const z = yard()
-  writeFileSync(join(z.repo, '.botyard', 'test-evidence.attempt'), JSON.stringify({ head: z.head, pid: 1, at: new Date().toISOString(), ended: new Date().toISOString() }))
-  assert.match(partOf(dry(z).json, 'Studio test suite').what, /kept no evidence for this commit; the reader tries again an hour after that/)
-  // An hour later it is tried again.
-  const late = yard()
-  writeFileSync(join(late.repo, '.botyard', 'test-evidence.attempt'), JSON.stringify({ head: late.head, pid: 1, at: new Date(Date.now() - 2 * 3600e3).toISOString(), ended: new Date(Date.now() - 2 * 3600e3).toISOString() }))
-  assert.match(partOf(dry(late).json, 'Studio test suite').what, /the reader started recording it now/)
-  // Not on main, or with uncommitted changes: a run now would not be a main pass, so none starts.
-  const branch = dry(yard({ afterCommit: (repo) => git(repo, 'checkout', '-q', '-b', 'work') }))
-  assert.match(partOf(branch.json, 'Studio test suite').what, /this checkout is not on main/)
-  const edited = dry(yard({ afterCommit: (repo) => writeFileSync(join(repo, 'App.tsx'), 'changed') }))
-  assert.match(partOf(edited.json, 'Studio test suite').what, /uncommitted changes/)
-  // Switched off, it only says how to do it by hand.
-  assert.match(partOf(read(yard()).json, 'Studio test suite').what, /run `node \.botyard\/status\.mjs --record`/)
 })
 
 test('both suites: the floors are read as they stand now, so raising one past the saved count unmeets it', () => {
@@ -293,4 +262,27 @@ test('two reads of the same files print the same figures', () => {
 test('no --project is a usage error, not a read', () => {
   const r = read(yard(), ['--done-when', 'x'])
   assert.notEqual(r.code, 0)
+})
+
+/** `--record` on a repo whose two suites are stubs that print the given summary lines. */
+function record({ studio, crewPasses }) {
+  const y = yard({ floors: { studio: 1, crew: 1 } })
+  writeFileSync(join(y.repo, 'studio', 'say.mjs'), `console.log(${JSON.stringify(studio)})\n`)
+  writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' } }))
+  mkdirSync(join(y.repo, 'crew', 'tests'), { recursive: true })
+  writeFileSync(join(y.repo, 'crew', 'tests', 'test_a.py'), `import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertTrue(${crewPasses ? 'True' : 'False'})\n    def test_b(self): pass\n`)
+  const out = spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: { ...process.env, BOTYARD_HOME: y.home } })
+  rmSync(y.root, { recursive: true, force: true })
+  return out
+}
+
+test('--record: a failing test makes the run exit 1 even above the floor, so the evidence helper tries again; a clean run exits 0', () => {
+  const clean = record({ studio: studioOut(5), crewPasses: true })
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr)
+  const red = record({ studio: studioOut(5), crewPasses: false })
+  assert.equal(red.status, 1, red.stdout + red.stderr)
+  assert.match(red.stdout, /crew: .*but 1 failed in the run/)
+  const redStudio = record({ studio: studioOut(5, 1), crewPasses: true })
+  assert.equal(redStudio.status, 1, redStudio.stdout + redStudio.stderr)
+  assert.match(redStudio.stdout, /studio: .*but 1 failed in the run/)
 })
