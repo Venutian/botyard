@@ -47,8 +47,9 @@ const LANDS = /\b(lands?|landed|landing)\s+(in|into|on)\s+main\b/i
 
 const patterns = (list) => (Array.isArray(list) ? list : []).flatMap((p) => { try { return [new RegExp(String(p), 'i')] } catch { return [] } })
 
-/** The yard's own settings file. */
-export const mixFile = () => path.join(configDir(), 'work-mix.json')
+/** The yard's own settings file: in the engine's own data folder when it is given one (a test's yard stays in its own
+ * folder), else in the home folder's config. */
+export const mixFile = (dataDir = '') => (dataDir ? path.join(path.resolve(dataDir), 'config', 'work-mix.json') : path.join(configDir(), 'work-mix.json'))
 
 /** The yard's settings, over the defaults ('' for none: the defaults alone). */
 export function mixSettings(file = mixFile()) {

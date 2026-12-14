@@ -63,7 +63,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   if (!dataDir) throw new Error('The engine needs its data folder')
   const dir = path.resolve(dataDir)
   // The yard's limits on the crew's own upkeep and on repeated work (lib/work-mix.mjs), read by the job guard.
-  useMixFile(mixFile())
+  useMixFile(mixFile(dir))
   // Opening brings the store's file up to this Botyard (migrate.mjs) and says here what it did.
   const store = openStore(storeFile(dir), { log: (line) => log(`[store] ${line}`) })
   const made = ensureStudio(store)
