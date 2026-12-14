@@ -258,5 +258,17 @@ class Command(Owner):
         self.assertIn('cannot: mesh-3d', out)
 
 
+
+class LooksWork(unittest.TestCase):
+    def test_the_lead_sends_looks_to_the_art_bot_or_the_strongest_builder_and_never_to_a_free_model(self):
+        # Art made on a free or light model, and judged by a checker that cannot see it, is what a yard must not ship.
+        text = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bots', 'lead.md'), encoding='utf8').read()
+        line = next(l for l in text.splitlines() if l.startswith('- Work that changes how something looks'))
+        self.assertIn('the art bot', line)
+        self.assertIn('{{bot: senior-builder}}', line)
+        self.assertIn('never to a free or light model', line)
+        self.assertIn('{{bot: reviewer}} from a render or screenshot', line)
+        self.assertIn('never by the bot that made it', line)
+
 if __name__ == '__main__':
     unittest.main()
