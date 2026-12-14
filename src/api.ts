@@ -491,9 +491,9 @@ export type TripReview = {
   view: unknown;
 };
 /** A project's GitHub switches (docs/issue-to-pr.md): labelled issues become jobs; the work ends as pull requests. Both off until set. */
-export type ProjectGithub = { issues: boolean; prs: boolean; label: string; repo: string; taken: { issue: string; job: string; refused: string; said: string }[] };
+export type ProjectGithub = { issues: boolean; own: boolean | null; every: boolean; needsLabel: boolean; cap: number; prs: boolean; label: string; repo: string; taken: { issue: string; job: string; refused: string; said: string; end?: string }[] };
 export const getProjectGithub = (c: Connection, id: string) => call<ProjectGithub>(c, `/projects/${encodeURIComponent(id)}/github`);
-export const setProjectGithub = (c: Connection, id: string, body: { issues?: boolean; prs?: boolean }) => call<ProjectGithub>(c, `/projects/${encodeURIComponent(id)}/github`, 'POST', body);
+export const setProjectGithub = (c: Connection, id: string, body: { issues?: boolean; prs?: boolean; every?: boolean }) => call<ProjectGithub>(c, `/projects/${encodeURIComponent(id)}/github`, 'POST', body);
 export type ReviewComment = { path: string; line: number; side: 'new' | 'old'; text: string };
 export const getTripReview = (c: Connection, id: string) => call<TripReview>(c, `/trips/${encodeURIComponent(id)}/review`);
 export const answerTripReview = (c: Connection, id: string, body: { action: 'approve' | 'back' | 'stop'; note?: string; comments?: ReviewComment[] }) => call<{ ok: boolean }>(c, `/trips/${encodeURIComponent(id)}/review`, 'POST', body);

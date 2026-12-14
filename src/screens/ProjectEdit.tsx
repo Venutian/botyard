@@ -89,7 +89,7 @@ export function ProjectEditScreen({ id, connection, nav }: { id: string; connect
   const [moved, setMoved] = useState('');
   const title = name ?? p?.name ?? '';
   const { data: github, load: loadGithub } = useLoad(() => getProjectGithub(connection, id), [connection, id]);
-  const flip = (which: 'issues' | 'prs', on: boolean) => run(which, async () => {
+  const flip = (which: 'issues' | 'prs' | 'every', on: boolean) => run(which, async () => {
     await setProjectGithub(connection, id, { [which]: on });
     await loadGithub();
   }, 'The switch was not saved');
@@ -148,10 +148,11 @@ export function ProjectEditScreen({ id, connection, nav }: { id: string; connect
 
           <Label>GitHub issues</Label>
           <View style={styles.stack}>
+            {github ? <Toggle label="Every project" hint={`Reads the open issues of every project with a GitHub repo, labelled or not, at most ${github.cap ?? 3} jobs open per project. Issues by outside people are handled as reports.`} value={github.every} onChange={(on) => { flip('every', on); }} /> : null}
             {github && !github.repo ? <Txt size={13} color={t.ink2}>Its folder has no GitHub remote, so there are no issues to read.</Txt> : null}
             {github?.repo ? (
               <>
-                <Toggle label={`Issues labelled "${github.label}" become jobs`} hint={`On ${github.repo}. Progress is posted on each issue.`} value={github.issues} onChange={(on) => { flip('issues', on); }} />
+                <Toggle label={github.needsLabel ? `Issues labelled "${github.label}" become jobs` : 'Its open issues become jobs'} hint={`On ${github.repo}. Progress is posted on each issue, and it is closed when the change is on GitHub.${github.own === null && github.every ? ' On through Every project.' : github.own === false && github.every ? ' Switched off by name.' : ''}`} value={github.issues} onChange={(on) => { flip('issues', on); }} />
                 <Toggle label="The work ends as a pull request" hint="With GitHub's checks, closing the issue when merged. Not merged here." value={github.prs} onChange={(on) => { flip('prs', on); }} />
                 {github.taken.length ? <Txt size={13} color={t.ink3}>{`Taken: ${github.taken.slice(-8).map((x) => `${x.issue.split('/').pop()}${x.job ? ` as ${x.job}` : ''}`).join(', ')}`}</Txt> : null}
               </>

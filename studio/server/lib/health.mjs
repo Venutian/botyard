@@ -38,6 +38,7 @@ import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
 import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
 import { landingNumbers, spanWords } from '../engine/landing-time.mjs'
+import { issuesHealth } from './github-issues.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -853,6 +854,15 @@ export const crewLinksProbe = ({ seen = () => crewLinksSeen() } = {}) => ({
   },
 })
 
+/**
+ * The yard's GitHub issues (docs/issue-to-pr.md): how many are open, how many have a job, and why any has none. Read
+ * from what the timer's last pass saw, so a page load never asks GitHub.
+ */
+export const githubIssuesProbe = ({ read = () => issuesHealth() } = {}) => ({
+  id: 'github-issues', title: 'GitHub issues', ms: 5000,
+  run: async () => read(),
+})
+
 /** Every probe, in the order the checklist shows them. */
 /**
  * The yard as a whole is working: the last hour's runs against the jobs in bots' hands (lib/standing-still.mjs).
@@ -863,7 +873,7 @@ export const movingProbe = ({ seen = () => standingHealth() } = {}) => ({
   run: async () => { const n = seen(); return row('moving', 'The crew is working', n.state, n.detail, n.fix) },
 })
 
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), movingProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), movingProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), githubIssuesProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 
