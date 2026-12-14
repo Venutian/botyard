@@ -24,7 +24,8 @@
  *   4. Crew watch 0 critical faults for 7 days. A critical fault is a signal the nightly watch found over its
  *      threshold and wanted fixed: each is a fix record in crew-watch-state.json (topic and date) or, for the last
  *      night, a topic in crew-watch.json `tonight` (fixed or skipped). Any of them in the last 7 days means not
- *      met. Zero cannot be proven: the watch keeps no record of a clean night, so then the part is not measured.
+ *      met. Zero is proven only by `nights` in crew-watch-state.json, one { date, critical } record per run: all 7
+ *      local dates present and each critical list empty. A missing date or malformed history is not measured.
  */
 
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -128,11 +129,27 @@ function crewWatch(now) {
   if (tonight && night >= since) {
     for (const topic of [...(tonight.fixes || []), ...(tonight.skipped || []).map((s) => (Array.isArray(s) ? s[0] : s))]) faults.set(`${night} ${topic}`, night)
   }
-  if (!faults.size) {
-    return { part, measured: false, why: 'no critical fault is on record since ' + since + ', but the watch keeps no record of a clean night, so 7 clean nights cannot be shown' }
+  // The history job writes one record per run: { date, critical: [topic, ...] }, an empty list for a clean night.
+  const covered = new Set()
+  let malformed = 0
+  const history = state.data?.nights
+  if (state.data && 'nights' in state.data && !Array.isArray(history)) malformed++
+  for (const n of Array.isArray(history) ? history : []) {
+    const ok = n && typeof n === 'object' && typeof n.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(n.date) && Array.isArray(n.critical) && n.critical.every((t) => typeof t === 'string' && t)
+    if (!ok) { malformed++; continue }
+    if (n.date < since || n.date > dayOf(now)) continue
+    for (const topic of n.critical) faults.set(`${n.date} ${topic}`, n.date)
+    covered.add(n.date)
   }
-  const nights = new Set(faults.values()).size
-  return { part, measured: true, met: false, text: `crew watch critical faults since ${since} (on ${nights} of the last ${WATCH_DAYS} nights)`, number: faults.size }
+  if (faults.size) {
+    const nights = new Set(faults.values()).size
+    return { part, measured: true, met: false, text: `crew watch critical faults since ${since} (on ${nights} of the last ${WATCH_DAYS} nights)`, number: faults.size }
+  }
+  const days = Array.from({ length: WATCH_DAYS }, (_, i) => dayOf(now - i * DAY_MS))
+  const missing = days.filter((d) => !covered.has(d)).reverse()
+  if (!missing.length) return { part, measured: true, met: true, text: `crew watch recorded ${WATCH_DAYS} nights in a row (${since} to ${dayOf(now)}), each with 0 critical faults` }
+  const bad = malformed ? `; ${malformed} history record(s) are malformed and were not used` : ''
+  return { part, measured: false, why: `no critical fault is on record since ${since}, but only ${WATCH_DAYS - missing.length} of the last ${WATCH_DAYS} nights have a clean record in nights (missing ${missing.join(', ')}), so 7 clean nights cannot be shown${bad}` }
 }
 
 function main() {

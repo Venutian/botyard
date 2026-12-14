@@ -135,11 +135,63 @@ test('crew watch: fix records in the last 7 days and the last night\'s faults ar
   assert.match(faults.what, /on 3 of the last 7 nights/)
 })
 
-test('crew watch: no fault on record is not proof of 7 clean nights, so it is not measured', () => {
+test('crew watch: no fault on record and no night history is not proof of 7 clean nights, so it is not measured', () => {
   const r = read(yard({ crew: { 'crew-watch-state.json': { fixes: [{ date: today(9), topic: 'blocked' }] }, 'crew-watch.json': watch() } }))
   const part = partOf(r.json, 'Crew watch 0 critical faults')
   assert.equal(part.number, 'not measured')
-  assert.match(part.what, /keeps no record of a clean night/)
+  assert.match(part.what, /only 0 of the last 7 nights/)
+})
+
+const nights = (days, critical = []) => days.map((d) => ({ date: today(d), critical: [...critical] }))
+const SEVEN = [0, 1, 2, 3, 4, 5, 6]
+const crewOf = (state) => ({ 'crew-watch-state.json': state, 'crew-watch.json': watch() })
+
+test('crew watch: seven dated clean records are measured and met', () => {
+  const r = read(yard({ crew: crewOf({ fixes: [{ date: today(9), topic: 'old' }], nights: nights(SEVEN) }) }))
+  assert.equal(partOf(r.json, 'Crew watch 0 critical faults'), undefined, 'not among the parts still left')
+  assert.ok(r.json.done.some((d) => /7 nights in a row.*0 critical faults/.test(d)), JSON.stringify(r.json.done))
+})
+
+test('crew watch: a missing date is not measured', () => {
+  const r = read(yard({ crew: crewOf({ nights: nights([0, 1, 2, 4, 5, 6]) }) }))
+  const part = partOf(r.json, 'Crew watch 0 critical faults')
+  assert.equal(part.number, 'not measured')
+  assert.match(part.what, new RegExp('only 6 of the last 7.*missing ' + today(3)))
+})
+
+test('crew watch: duplicates of one date do not make seven nights', () => {
+  const r = read(yard({ crew: crewOf({ nights: [...nights([0, 1, 2]), ...nights([0, 1, 2])] }) }))
+  assert.equal(partOf(r.json, 'Crew watch 0 critical faults').number, 'not measured')
+})
+
+test('crew watch: a topic on one date is measured and not met', () => {
+  const list = nights(SEVEN)
+  list[3].critical = ['blocked']
+  const r = read(yard({ crew: crewOf({ nights: list }) }))
+  const part = partOf(r.json, 'crew watch critical faults')
+  assert.equal(part.number, 1)
+  assert.match(part.what, /on 1 of the last 7 nights/)
+})
+
+test('crew watch: history overlapping legacy fixes and tonight is counted once per date and topic', () => {
+  const list = nights(SEVEN)
+  list[0].critical = ['playbook', 'sandbox']
+  list[2].critical = ['blocked']
+  const state = { fixes: [{ date: today(2), topic: 'blocked' }, { date: today(0), topic: 'playbook' }], nights: list }
+  const last = watch({ tonight: { fixes: ['playbook'], skipped: [['sandbox', 'cap']] } })
+  const r = read(yard({ crew: { 'crew-watch-state.json': state, 'crew-watch.json': last } }))
+  const part = partOf(r.json, 'crew watch critical faults')
+  assert.equal(part.number, 3)
+  assert.match(part.what, /on 2 of the last 7 nights/)
+})
+
+test('crew watch: malformed history is not used and is not clean', () => {
+  for (const bad of ['yes', [{ date: 'today', critical: [] }, { date: today(0) }, { date: today(1), critical: 'none' }, null, ...nights([2, 3, 4, 5, 6])]]) {
+    const r = read(yard({ crew: crewOf({ nights: bad }) }))
+    const part = partOf(r.json, 'Crew watch 0 critical faults')
+    assert.equal(part.number, 'not measured')
+    assert.match(part.what, /malformed/)
+  }
 })
 
 test('a broken state file is not measured with the reason, and the read still finishes', () => {
