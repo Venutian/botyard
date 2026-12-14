@@ -1,0 +1,55 @@
+tmp/run2.log: 1,826 lines
+Totals: ℹ tests 1431 | ℹ suites 0 | ℹ pass 1398 | ℹ fail 16 | ℹ cancelled 0 | ℹ skipped 16 | ℹ todo 1 | ℹ duration_ms 596460.56111
+Problems: 31 distinct
+  line 128: ✖ the leftover sweep, reading real processes from /proc, spares a detached job and stops a plain leftover (168.967699ms)  (x2)
+  line 130: ✖ a detached job is not a leftover until its time cap, and its scope ends once its job is closed (8.654236ms)  (x2)
+  line 252: ✖ the manager's view is worked out again only when a job, a file or the clock has moved, and no asker changes it (743.457642ms)  (x2)
+  line 458: ✖ landing gives the trial tree its dependencies from the lockfile, and a failing test run still refuses (2045.274711ms)  (x2)
+  line 511: ✖ over real HTTP through the door: a signed GitHub event starts the job once, and the door slows wrong tries (281.959876ms)  (x2)
+  line 516: ✖ over real HTTP: a right webhook token does not clear the count of wrong phone keys, and the owner switches a webhook off and removes it from the phone (115.806335ms)  (x2)
+  line 554: ✖ sandboxed: a run's `git config user.name X` in its worktree is refused, its own worktree config is not, and it commits under its environment's name (0.582681ms)  (x2)
+  line 687: ✖ only programs of runs that ended ten minutes ago or more are stopped, shared servers and unknown runs stay (9.348615ms)  (x2)
+  line 688: ✖ the engine sweeps at most every five minutes, and only on Linux (5.554184ms)  (x2)
+  line 788: ✖ only pages on this computer are opened; the relay adds the pointer to HTML, passes the rest, and drops what forbids a frame (1179.551437ms)  (x2)
+  line 854: [own page notes] Error: it broke
+      at handle (file:///tmp/botyard-run-nge-8538-FzDSAr/botyard-own-pages-7552/notes-1797232595756-3/server.mjs:5:31)
+      at ownPagesRequest (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/server/lib/own-pages.mjs:252:25)
+  line 882: ✖ the Codex installed here lets a program it starts write a folder the profile names, and refuses the rest (0.676126ms)  (x2)
+  line 1037: fatal: not a git repository (or any parent up to mount point /tmp)  (x2)
+  line 1134: ✖ a sandboxed run writes its worktree and commits, and cannot write the home, the system or another repository, nor read the ssh keys (0.675774ms)  (x2)
+  line 1135: ✖ a run with its network closed cannot reach even this computer; with it open it can (3.656122ms)  (x2)
+  line 1136: ✖ without bubblewrap the run starts as before, and its record says it was not sandboxed (0.255618ms)  (x2)
+  line 1137: ✖ a tool that leaves its own sandbox to this one gets its other arguments only in a run this sandbox holds (0.239298ms)  (x2)
+  line 1140: ✖ a bubblewrap that cannot build the layout never fails the run: it runs as before, and the record and health say why (0.337111ms)  (x2)
+  line 1502: ✖ failing tests:
+  line 1522: actual: [],  (x4)
+  line 1523: expected: [ [ 619, 'SIGTERM' ] ],  (x3)
+  line 1576: actual: { manager: { state: 'Nobody is working right now.', trouble: [], now: [], lines: [], bots: [], projects: [], feed: [], work: [Object], piles: [], at: 1796990402000 }, records: { name: '', agents: [], issues: [], 
+  line 1577: expected: { manager: { state: 'Nobody is working right now.', trouble: [], now: [], lines: [], bots: [], projects: [], feed: [], work: [Object], piles: [], at: 1796990400000 }, records: { name: '', agents: [], issues: []
+  line 1584: TypeError [Error]: Cannot read properties of undefined (reading 'mainFails')
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/engine-tracks-crew.test.mjs:209:58)
+  line 1596: TypeError [Error]: Cannot read properties of undefined (reading 'local')  (x2)
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/engine-webhooks.test.mjs:384:32)
+  line 1612: Error: EACCES: permission denied, mkdtemp '/home/venus/.cache/git-identity-XXXXXX'
+      errno: -13,
+      code: 'EACCES',
+      at repoWithWorktree (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/git-identity.test.mjs:30:34)
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/git-identity.test.mjs:124:13)
+  line 1674: expected: [ 'SIGTERM' ],
+  line 1681: Error: The browser for screenshots did not start:
+  line 1686: [7336:7336:1214/081632.313747:ERROR:third_party/crashpad/crashpad/util/linux/socket.cc:120] recvmsg: Connection reset by peer (104)
+  line 1697: Error: EACCES: permission denied, mkdtemp '/home/venus/.botyard-test-codex-write-XXXXXX'
+      errno: -13,
+      code: 'EACCES',
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/owner-key.test.mjs:314:34)
+  line 1715: Error: EACCES: permission denied, mkdtemp '/home/venus/.cache/botyard-sandbox-test-XXXXXX'  (x5)
+      errno: -13,
+      code: 'EACCES',
+      at world (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/sandbox.test.mjs:175:34)
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/sandbox.test.mjs:230:13)
+Last lines:
+  	Socket messages received: 0
+  	Signals delivered: 0
+  	Page size (bytes): 4096
+  	Exit status: 1
+  EXIT 1

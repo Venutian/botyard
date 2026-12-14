@@ -71,7 +71,7 @@ async function start(homeDir, extra = {}) {
   let code = null
   exited.then((c) => { code = c ?? -1 })
   const listening = env.BOTYARD_HOST && !loopbackOnly(env.BOTYARD_HOST)
-  await until(() => (listening ? /pass phrase/i.test(out) : out.includes('Botyard →')) || code !== null)
+  await until(() => (listening ? /pass phrase, shown this once|pass phrase is the one already set/i.test(out) : out.includes('Botyard →')) || code !== null)
   return { env, port: Number(env.PORT), out: () => out, code: () => code, stop: async () => { if (code === null) child.kill('SIGTERM'); return exited } }
 }
 

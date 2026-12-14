@@ -231,6 +231,24 @@ def provider_wide(text, model=None):
     return any(w in text for w in PER_DAY)
 
 
+# A model's own counted quota used up (Google: "Quota exceeded for metric: ...free_tier_requests, limit: 20, model: ..."),
+# as against a provider-wide cap above or a per-minute rate. A short "retry in 33s" hint means a rate, which is
+# back in seconds: only a quota without one is a day's count.
+QUOTA_WORDS = ('quota exceeded', 'exceeded your current quota')
+RATE_RETRY_SECONDS = 120
+
+
+def model_quota(text):
+    """True when an error says one model's counted quota is used up and it will not be back within a rate
+    window. Which quota it is (the day's, the minute's) is only known by the retry hint, so a hint of two minutes or
+    less is read as a rate and is not this."""
+    text = (text or '').lower()
+    if not any(w in text for w in QUOTA_WORDS):
+        return False
+    hint = re.search(r'retry in (\d+(?:\.\d+)?)\s*s\b', text)
+    return not (hint and float(hint.group(1)) <= RATE_RETRY_SECONDS)
+
+
 # What each asked model last said, so a one-word ask refused for a provider's daily cap is understood as
 # one and sets the whole provider aside, instead of every model of it being asked in turn.
 SAID = {}
@@ -241,7 +259,7 @@ def said(model, got):
     if got == 'gone':
         return 'model is unavailable (asked before the switch)'
     text = SAID.get(model) or ''
-    return text if provider_wide(text, model) else None
+    return text if provider_wide(text, model) or model_quota(text) else None
 
 
 # What OpenCode logs when a provider refuses for its allowance. OpenCode then retries for minutes and prints nothing,
@@ -292,7 +310,7 @@ def probe(opencode, model, timeout=30):
     if 'pong' in text.lower() and not refused:
         return 'ok'
     said_text = (text + ' ' + ''.join(refused or err[-2:]))
-    SAID[model] = said_text[-300:]
+    SAID[model] = said_text[-600:]
     return 'gone' if any(w in said_text.lower() for w in GONE) else 'out'
 
 
@@ -326,6 +344,15 @@ def provider_reset(fallback, model, now=None):
     return got or next_utc_day(now)
 
 
+def model_reset(fallback, model, now=None):
+    """When the provider turns this model's free day over, or None when it publishes none (the caller then goes by
+    the model's own history)."""
+    try:
+        return fallback.limits().reset_at(model, now)
+    except (AttributeError, TypeError):
+        return None
+
+
 def set_aside(fallback, bots, model, why):
     """Sets a model aside for as long as the reason lasts: a month when it can never serve us, the rest of
     the provider's day for its daily cap (every model of that provider), else what its history says."""
@@ -338,9 +365,20 @@ def set_aside(fallback, bots, model, why):
         for m, _, _ in bots.free_list():
             if m.startswith(provider):
                 fallback.set_free_aside(bots, m, f'its provider\'s daily free cap: {why}'[:200], until=until)
+    elif model_quota(text):
+        # One model's quota is used up: until the provider's reset where it publishes one, else as its history says
+        # (the reason is kept either way, so free-limits learns it as a quota and not as "did not answer").
+        fallback.set_free_aside(bots, model, f"this model's quota is used up: {why}"[:200], until=model_reset(fallback, model))
     else:
         fallback.set_free_aside(bots, model, (why or 'did not answer: its free limit, or the offer ended')[:200])
     return fallback.setup()
+
+
+def engine_model(bots, model, asked):
+    """The model the engine started this run on, as the last one to ask when pick() has none left: not when it was
+    already asked, and not when it is set aside now (its own words said it is out until a time not yet reached), so a
+    run with every free model out ends at once with "no free model answers" and does not spend a request to learn it."""
+    return model if model and model not in asked and model not in bots.free_aside() else None
 
 
 def next_working(fallback, bots, avoid_family=None, tries=4):
@@ -954,7 +992,7 @@ def main():
         NEVER.discard(None)
     answered, asked = False, []
     for _ in range(MOST_SWITCHES):
-        chosen = pick(bots) or (model if model not in asked else None)
+        chosen = pick(bots) or engine_model(bots, model, asked)
         claim(chosen)  # before asking it, so a run starting at the same moment picks another
         if not chosen:
             break

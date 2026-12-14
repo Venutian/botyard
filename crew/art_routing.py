@@ -7,8 +7,9 @@ the checkers, the free builder, the researcher) has no Codex assignment, fallbac
 A crew turns the rule on with "codexPolicy": "art-only" in its crew.json. From then on crew_set.py drops Codex from every
 other bot's fallbacks however a file or an engine copy says, and refuses to run the art bot on anything but Codex.
 
-What the art bot can make is what the installed Codex route is known to do, not what would be convenient: it makes raster
-images, and it has no way to make a 3D mesh (no mesh, rig or GLB generation), so it refuses 3D production.
+What the art bot can make is what the installed Codex route is known to do, not what would be convenient: raster images
+through its image generation, vector art written as code (SVG), and 3D made by code (a script it writes and runs, such as
+a headless Blender script that exports a GLB, or a Three.js scene). It has no mesh generator, so it refuses a generated mesh.
 """
 import copy
 import json
@@ -23,9 +24,11 @@ TEMPLATE = os.path.join(HERE, 'art')
 POLICY = 'art-only'
 ART_SLUG = 'art-codex'
 PAID = ('codex', 'gemini', 'claude')
-# What the installed Codex route is proven to make. Add a kind here only once a run of it has made one.
-PROVEN = ('raster-image',)
-MISSING = {'mesh-3d': 'Codex here exposes raster image generation only: it has no native mesh generation, so there is no 3D mesh, rig or GLB pipeline.'}
+# What the installed Codex route is proven to make. Add a kind here only once a run of it has made one: a picture from its
+# image generation tool (raster-image), an SVG it wrote (vector-svg), a GLB exported by a Blender script it wrote and ran
+# headless (3d-code).
+PROVEN = ('raster-image', 'vector-svg', '3d-code')
+MISSING = {'mesh-3d': 'Codex has no native mesh generation: it makes no mesh from text or a picture. 3D is made only by code it writes (3d-code).'}
 # Where a bot that ran on Codex goes: the order the ruling gives (Gemini, then Claude).
 MOVE_TO = ('gemini', 'claude')
 CHECK_LANES = ('gemini', 'claude')
@@ -119,9 +122,10 @@ def findings(files, free_only=()):
 
 
 def live_findings(agents, art_names):
-    """What the engine holds that breaks the rule: a Codex agent that is not the art bot."""
+    """What the engine holds that breaks the rule: a Codex agent that is not the art bot and can still run. A paused agent
+    (the Codex lane apply pauses) runs nothing, so it is no fault."""
     return [f"live engine: {a.get('name')} runs on Codex" for a in agents
-            if a.get('adapterType') == 'codex_local' and a.get('name') not in art_names]
+            if a.get('adapterType') == 'codex_local' and a.get('name') not in art_names and a.get('status') != 'paused']
 
 
 # ── planning ─────────────────────────────────────────────────────────────────────────

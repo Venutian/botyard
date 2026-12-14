@@ -278,6 +278,7 @@ class Routing(Lanes):
                        {'id': 'a-gemini', 'name': 'Checker on Gemini'}, {'id': 'a-claude', 'name': 'Checker on Claude'}]
         self.jobs = {'a-checker': [], 'a-codex': [], 'a-gemini': [], 'a-claude': []}
         self.runs = {}
+        self.pages = {}
         self.sent = []
 
     def tearDown(self):
@@ -296,6 +297,8 @@ class Routing(Lanes):
             return [j for j in self.jobs[path.split('assigneeAgentId=')[1].split('&')[0]] if j.get('status', 'todo') == status]
         if path.endswith('/runs'):
             return self.runs.get(path.split('/')[2], [])
+        if method == 'GET' and path.startswith('/issues/') and '/' not in path[len('/issues/'):]:
+            return self.pages.get(path[len('/issues/'):], {})
         return {}
 
     def job(self, text='', title='Check TST-1: x'):
@@ -326,6 +329,37 @@ class Routing(Lanes):
     def test_a_free_only_check_never_leaves_free_models(self):
         self.jobs['a-checker'] = [self.job('<!-- check-engines: free -->')]
         self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
+
+    def test_a_check_kept_to_one_lane_is_not_moved_to_a_free_model_while_that_lane_rests(self):
+        # A check that only a model that reads pictures may make was moved up to a free text model when its lane rested.
+        self.rested = {}                                   # free models answer
+        fb.rest_engine('gemini')                           # by the clock: what answers now is read by the clock
+        self.jobs['a-gemini'] = [self.job('<!-- check-engines: gemini -->')]
+        self.assertEqual(fb.route_checks(self.call), [])
+        self.assertEqual([b for m, p, b in self.sent if m == 'PATCH'], [])
+
+    def test_a_check_kept_to_one_lane_leaves_a_free_model_that_answers(self):
+        self.rested = {}                                   # free models answer, and the check has not waited at all
+        import datetime
+        fresh = datetime.datetime.fromtimestamp(1795000000 - 10, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
+        self.jobs['a-checker'] = [{**self.job('<!-- check-engines: gemini -->'), 'createdAt': fresh}]
+        fb.route_checks(self.call, now=1795000000)
+        self.assertEqual([b for m, p, b in self.sent if m == 'PATCH'], [{'assigneeAgentId': 'a-gemini'}])
+
+    def test_a_checks_own_list_comes_before_its_projects_rule(self):
+        spec = dict(self.files.spec('checker'), freeOnly=['Hidden Project'])
+        self.assertEqual(fb.never_for('<!-- check-engines: gemini -->', spec, 'Hidden Project'), ('free', 'codex', 'claude'))
+        self.assertEqual(fb.never_for('<!-- check-engines: free -->', spec, 'Other'), ('codex', 'gemini', 'claude'))
+        self.assertEqual(fb.never_for('no list here', spec, 'Hidden Project'), ('codex', 'gemini', 'claude'))
+        self.assertEqual(fb.never_for('no list here', spec, 'Other'), ())
+
+    def test_marks_past_the_cut_of_the_list_are_read_from_the_whole_job(self):
+        # The list cuts a description at 1,200 letters and the marks are its last lines: none of them was ever read.
+        cut = {**self.job('Check the build. ' + 'x' * 1200), 'descriptionTruncated': True}
+        self.jobs['a-checker'] = [cut]
+        self.pages['j1'] = {**cut, 'description': cut['description'] + '\n<!-- check-engines: free -->'}
+        self.assertEqual(fb.route_checks(self.call, now=1795000000), [])
+        self.assertEqual([b for m, p, b in self.sent if m == 'PATCH'], [])
 
     def test_a_check_whose_run_failed_moves_at_once_though_it_is_in_progress(self):
         # Checks sat in progress, woken again and again on free models that failed, never routed.

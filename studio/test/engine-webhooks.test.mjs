@@ -342,6 +342,8 @@ const post = (url, body, headers = {}) => new Promise((resolve, reject) => {
 
 /** A real engine on its own port (keys enforced) behind a real door on another, as the service runs them. */
 async function yard({ edge = null } = {}) {
+  // The crew's own bots run this suite: a call from a process under a bot's run would be refused as a bot's (phone.mjs), and these calls are the owner's.
+  process.env.BOTYARD_REFUSE_BOTS = 'off'
   const { startEngine } = await import('../server/engine/main.mjs')
   const home = tmp('hooks-yard')
   // A test yard says plainly that no bot is behind its calls: the crew's own bots run the tests, and a call is traced up its

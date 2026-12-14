@@ -20,13 +20,6 @@ import { openStore } from '../server/engine/store.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const keeper = path.join(here, '..', 'server', 'engine', 'run-one.mjs')
-/**
- * The sweep's own scope check, but for a process that is in another scope than the test's own. A suite that a bot started
- * with botyard-detach runs wholly inside a detached scope, so every process the test starts is in one too, and the plain
- * leftover could never be told from the job: a scope is a mark only when it is not the one everything here is in.
- */
-const cgroupOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/cgroup`, 'utf8') } catch { return '' } }
-const ownScopeIgnored = (pid) => inDetachedScope(pid) && cgroupOf(pid) !== cgroupOf(process.pid)
 const detachPy = path.join(here, '..', '..', 'crew', 'detach.py')
 
 test('a request is only its shape: a list of words, a full folder, a full output path or none', () => {
@@ -100,15 +93,19 @@ test('the leftover sweep, reading real processes from /proc, spares a detached j
   const store = openStore(':memory:')
   const runId = `ended-${process.pid}-${NOW}`
   store.put('runs', { id: runId, companyId: 'co', agentId: 'b', issueId: 'j9', status: 'succeeded', createdAt: new Date(NOW - 7_200_000).toISOString(), updatedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW - GRACE_MS - 60_000).toISOString() })
-  // A suite started with botyard-detach carries the detached mark itself: the plain leftover must not inherit it.
-  const { BOTYARD_DETACHED: _inherited, ...ambient } = process.env
-  const start = (extra) => spawn('sleep', ['30'], { env: { ...ambient, BOTYARD_RUN_ID: runId, ...extra }, stdio: 'ignore' })
+  // The plain leftover carries no detached mark, even when this suite itself runs inside a detached job (whose environment has one).
+  const plainEnv = { ...process.env }
+  delete plainEnv.BOTYARD_DETACHED
+  const start = (extra) => spawn('sleep', ['30'], { env: { ...plainEnv, BOTYARD_RUN_ID: runId, ...extra }, stdio: 'ignore' })
   const plain = start({})
   const detached = start({ BOTYARD_DETACHED: '1' })
   try {
     await new Promise((r) => setTimeout(r, 150))
     const sent = []
-    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: process.pid, detachedScope: ownScopeIgnored })
+    // A suite run inside a detached job's own scope (botyard-detach) has that scope on its children too: leave it out of the reading.
+    const ownScopes = new Set(fs.readFileSync('/proc/self/cgroup', 'utf8').split('\n').flatMap((l) => l.split('/')).filter((part) => part.endsWith('.scope')))
+    const detachedScope = (pid) => inDetachedScope(pid, { read: (file) => fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.split('/').some((part) => ownScopes.has(part))).join('\n') })
+    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: process.pid, detachedScope })
     const mine = sent.filter(([pid]) => pid === plain.pid || pid === detached.pid)
     assert.deepEqual(mine, [[plain.pid, 'SIGTERM']], 'only the plain leftover is stopped; the detached job keeps its time')
   } finally {
@@ -140,7 +137,7 @@ test('a process in a real detached scope is never stopped by the sweep, even wit
     assert.ok(pid, `the job is running in ${unit}`)
     assert.equal(readAll().get(pid).env.BOTYARD_DETACHED, undefined, 'its environment carries no detached mark')
     const sent = []
-    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (p, sig) => sent.push([p, sig]), self: process.pid, detachedScope: ownScopeIgnored })
+    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (p, sig) => sent.push([p, sig]), self: process.pid })
     const mine = sent.filter(([p]) => p === pid || p === plain.pid)
     assert.deepEqual(mine, [[plain.pid, 'SIGTERM']], 'the plain leftover is stopped; the job in the detached scope is not')
   } finally {

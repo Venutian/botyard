@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const READER = join(HERE, 'status.mjs')
+const FLOOR = join(HERE, '..', 'tools', 'test-floor.mjs')
 const DONE_WHEN = 'studio test suite and crew test suite pass on main (run their documented test commands, count), every page has a phone view (count pages versus phone views from the repo), crew watch 0 critical faults for 7 days (read the watch state file; not measured if absent)'
 const NOW_S = Date.now() / 1000
 const today = (daysBack = 0) => {
@@ -21,21 +22,35 @@ const today = (daysBack = 0) => {
 }
 
 /** A repo with the reader in .botyard/, a dock of pages, phone screens, and a crew folder with the given files. */
-function yard({ dock = ['attention', 'work', 'status'], screens = ['jobs', 'status'], tabs = ['home', 'studio'], studioTests = 3, crew = {} } = {}) {
+function yard({ dock = ['attention', 'work', 'status'], screens = ['jobs', 'status'], tabs = ['home', 'studio'], crew = {}, floors = { studio: 100, crew: 50 }, evidence = null, afterCommit = null } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'botyard-status-'))
   const repo = join(root, 'repo')
   mkdirSync(join(repo, '.botyard'), { recursive: true })
   copyFileSync(READER, join(repo, '.botyard', 'status.mjs'))
   mkdirSync(join(repo, 'studio', 'src', 'ui'), { recursive: true })
   mkdirSync(join(repo, 'studio', 'test'), { recursive: true })
-  for (let i = 0; i < studioTests; i++) writeFileSync(join(repo, 'studio', 'test', `t${i}.test.mjs`), '')
+  mkdirSync(join(repo, 'tools'), { recursive: true })
+  copyFileSync(FLOOR, join(repo, 'tools', 'test-floor.mjs'))
+  writeFileSync(join(repo, 'tools', 'test-floor.json'), JSON.stringify(floors))
   writeFileSync(join(repo, 'studio', 'src', 'ui', 'studio.js'), `const DOCK = [\n${dock.map((id) => `  { id: '${id}', name: 'X' },`).join('\n')}\n]\n`)
   writeFileSync(join(repo, 'App.tsx'), `export type Tab = ${tabs.map((t) => `'${t}'`).join(' | ')};\n${screens.map((s) => `{route.name === '${s}' ? <X /> : null}`).join('\n')}\n`)
   const home = join(root, 'home')
   mkdirSync(join(home, 'crew'), { recursive: true })
   for (const [name, data] of Object.entries(crew)) writeFileSync(join(home, 'crew', name), typeof data === 'string' ? data : JSON.stringify(data))
-  return { root, repo, home }
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'add', '-A')
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  if (evidence) writeFileSync(join(repo, '.botyard', 'test-evidence.json'), JSON.stringify({ head, dirty: false, branch: 'main', ...evidence }))
+  if (afterCommit) afterCommit(repo)
+  return { root, repo, home, head }
 }
+
+const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' }).stdout.trim()
+/** What node --test and unittest print at the end of a run. */
+const studioOut = (pass, fail = 0) => `ℹ tests ${pass + fail}\nℹ pass ${pass}\nℹ fail ${fail}`
+const crewOut = (n, bad = 0) => `Ran ${n} tests in 3.2s\n\n${bad ? `FAILED (failures=${bad})` : 'OK'}`
+const ran = (studio, crew) => ({ suites: { studio: { summary: studio }, crew: { summary: crew } } })
 
 function read(y, args = ['--project', 'Botyard', '--done-when', DONE_WHEN]) {
   const started = Date.now()
@@ -73,12 +88,69 @@ test('no crew files: the watch and the crew suite are not measured, and the perc
   assert.match(r.json.percentHow, /1 of 1 measured parts met; 3 of 4 parts not measured/)
 })
 
-test('the studio suite is never counted as passing: it is not measured, with the file count read from studio/test', () => {
-  const r = read(yard({ studioTests: 7 }))
-  const studio = partOf(r.json, 'Studio test suite')
-  assert.equal(studio.number, 'not measured')
-  assert.match(studio.what, /runs 7 test files/)
-  assert.ok(!r.json.done.some((d) => /studio/i.test(d)))
+test('both suites: the saved run output is counted again against the floors and both parts are met', () => {
+  const r = read(yard({ evidence: ran(studioOut(120), crewOut(60)) }))
+  assert.match(r.json.done.find((d) => d.startsWith('studio:')), /^studio: 120 tests passed \(floor 100\)/)
+  assert.match(r.json.done.find((d) => d.startsWith('crew:')), /^crew: 60 tests passed \(floor 50\)/)
+  assert.ok(r.json.left.every((l) => !/test suite/.test(l.what)))
+  assert.match(r.json.done.find((d) => d.startsWith('studio:')), /commit [0-9a-f]{8}, in main/)
+})
+
+test('both suites: a commit that is not in main is labelled a worktree result, never a main pass', () => {
+  const y = yard({ afterCommit: (repo) => {
+    git(repo, 'checkout', '-q', '-b', 'work')
+    writeFileSync(join(repo, 'x.txt'), 'x')
+    git(repo, 'add', '-A')
+    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'y')
+    writeFileSync(join(repo, '.botyard', 'test-evidence.json'), JSON.stringify({ head: git(repo, 'rev-parse', 'HEAD'), dirty: false, branch: 'work', ...ran(studioOut(120), crewOut(60)) }))
+  } })
+  const r = read(y)
+  assert.match(r.json.done.find((d) => d.startsWith('studio:')), /on work, not in main yet: a worktree result, not a main pass/)
+})
+
+test('both suites: a count under the floor is measured and not met; a run with no summary is not measured', () => {
+  const r = read(yard({ evidence: ran(studioOut(90), '') }))
+  assert.match(partOf(r.json, 'studio: 90 tests passed, under the floor').what, /under the floor of 100/)
+  assert.equal(partOf(r.json, 'Crew test suite').number, 'not measured')
+  assert.match(partOf(r.json, 'Crew test suite').what, /no test count found/)
+})
+
+test('both suites: a failing test is never a pass, even when the passed count is above the floor', () => {
+  const r = read(yard({ evidence: ran(studioOut(119, 1), crewOut(70, 1)) }))
+  const studio = partOf(r.json, 'studio: 1 tests failed')
+  const crew = partOf(r.json, 'crew: 1 tests failed')
+  assert.equal(studio.number, 1)
+  assert.equal(crew.number, 1)
+  assert.ok(!r.json.done.some((d) => /^(studio|crew):/.test(d)))
+})
+
+test('both suites: failing tests count against the pass total', () => {
+  const r = read(yard({ evidence: ran(studioOut(120), crewOut(55, 8)) }))
+  const crew = partOf(r.json, 'crew: 47 tests passed')
+  assert.ok(crew)
+  assert.equal(crew.number, 8)
+})
+
+test('both suites: no evidence, evidence for another commit, or one taken with uncommitted changes is not measured', () => {
+  const none = read(yard())
+  assert.match(partOf(none.json, 'Studio test suite').what, /no test evidence is kept/)
+  assert.equal(partOf(none.json, 'Crew test suite').number, 'not measured')
+  const other = read(yard({ evidence: { head: 'a'.repeat(40), ...ran(studioOut(120), crewOut(60)) } }))
+  assert.match(partOf(other.json, 'Studio test suite').what, /evidence is for commit aaaaaaaa/)
+  const dirtyRun = read(yard({ evidence: { dirty: true, ...ran(studioOut(120), crewOut(60)) } }))
+  assert.match(partOf(dirtyRun.json, 'Crew test suite').what, /uncommitted changes/)
+  const edited = read(yard({ evidence: ran(studioOut(120), crewOut(60)), afterCommit: (repo) => writeFileSync(join(repo, 'App.tsx'), 'changed') }))
+  assert.match(partOf(edited.json, 'Studio test suite').what, /uncommitted changes/)
+})
+
+test('both suites: the floors are read as they stand now, so raising one past the saved count unmeets it', () => {
+  const r = read(yard({ floors: { studio: 200, crew: 50 }, evidence: ran(studioOut(120), crewOut(60)) }))
+  assert.match(partOf(r.json, 'studio: 120 tests passed, under the floor of 200').what, /under the floor/)
+})
+
+test('the crew watch no longer stands in for the crew suite: its report is not read for that part', () => {
+  const r = read(yard({ crew: { 'crew-watch.json': watch({ evidence: ['botyard: tests.test_a.A.test_x'] }) } }))
+  assert.match(partOf(r.json, 'Crew test suite').what, /no test evidence/)
 })
 
 test('pages: a dock page with no phone screen of its name is counted as missing', () => {
@@ -101,25 +173,6 @@ test('pages: a repo without the dock list is not measured, never 0 of 0 met', ()
   assert.equal(r.json.percent, null)
 })
 
-test('crew suite: a failure of this repo on main is measured and not met; another repo\'s is not counted', () => {
-  const r = read(yard({ crew: { 'crew-watch.json': watch({ evidence: ['botyard: tests.test_a.A.test_x', 'other-repo: tests.test_b'] }) } }))
-  const crew = partOf(r.json, 'crew tests failing')
-  assert.equal(crew.number, 1)
-})
-
-test('crew suite: no failure listed is not proof of a pass, so it is not measured', () => {
-  const r = read(yard({ crew: { 'crew-watch.json': watch() } }))
-  assert.match(partOf(r.json, 'Crew test suite').what, /cannot be told from a skipped run/)
-  assert.ok(!r.json.done.some((d) => /crew test/i.test(d)))
-})
-
-test('crew suite: a report older than two days, or a night the watch skipped the tests, is not measured', () => {
-  const old = read(yard({ crew: { 'crew-watch.json': watch({ at: NOW_S - 3 * 86400, evidence: ['botyard: t'] }) } }))
-  assert.match(partOf(old.json, 'Crew test suite').what, /h old/)
-  const skipped = read(yard({ crew: { 'crew-watch.json': watch({ detail: 'not run this time (--no-tests)' }) } }))
-  assert.match(partOf(skipped.json, 'Crew test suite').what, /did not run the suites/)
-})
-
 test('crew watch: fix records in the last 7 days and the last night\'s faults are counted, older ones are not', () => {
   const state = { fixes: [
     { date: today(10), topic: 'blocked' },
@@ -135,18 +188,69 @@ test('crew watch: fix records in the last 7 days and the last night\'s faults ar
   assert.match(faults.what, /on 3 of the last 7 nights/)
 })
 
-test('crew watch: no fault on record is not proof of 7 clean nights, so it is not measured', () => {
+test('crew watch: no fault on record and no night history is not proof of 7 clean nights, so it is not measured', () => {
   const r = read(yard({ crew: { 'crew-watch-state.json': { fixes: [{ date: today(9), topic: 'blocked' }] }, 'crew-watch.json': watch() } }))
   const part = partOf(r.json, 'Crew watch 0 critical faults')
   assert.equal(part.number, 'not measured')
-  assert.match(part.what, /keeps no record of a clean night/)
+  assert.match(part.what, /only 0 of the last 7 nights/)
+})
+
+const nights = (days, critical = []) => days.map((d) => ({ date: today(d), critical: [...critical] }))
+const SEVEN = [0, 1, 2, 3, 4, 5, 6]
+const crewOf = (state) => ({ 'crew-watch-state.json': state, 'crew-watch.json': watch() })
+
+test('crew watch: seven dated clean records are measured and met', () => {
+  const r = read(yard({ crew: crewOf({ fixes: [{ date: today(9), topic: 'old' }], nights: nights(SEVEN) }) }))
+  assert.equal(partOf(r.json, 'Crew watch 0 critical faults'), undefined, 'not among the parts still left')
+  assert.ok(r.json.done.some((d) => /7 nights in a row.*0 critical faults/.test(d)), JSON.stringify(r.json.done))
+})
+
+test('crew watch: a missing date is not measured', () => {
+  const r = read(yard({ crew: crewOf({ nights: nights([0, 1, 2, 4, 5, 6]) }) }))
+  const part = partOf(r.json, 'Crew watch 0 critical faults')
+  assert.equal(part.number, 'not measured')
+  assert.match(part.what, new RegExp('only 6 of the last 7.*missing ' + today(3)))
+})
+
+test('crew watch: duplicates of one date do not make seven nights', () => {
+  const r = read(yard({ crew: crewOf({ nights: [...nights([0, 1, 2]), ...nights([0, 1, 2])] }) }))
+  assert.equal(partOf(r.json, 'Crew watch 0 critical faults').number, 'not measured')
+})
+
+test('crew watch: a topic on one date is measured and not met', () => {
+  const list = nights(SEVEN)
+  list[3].critical = ['blocked']
+  const r = read(yard({ crew: crewOf({ nights: list }) }))
+  const part = partOf(r.json, 'crew watch critical faults')
+  assert.equal(part.number, 1)
+  assert.match(part.what, /on 1 of the last 7 nights/)
+})
+
+test('crew watch: history overlapping legacy fixes and tonight is counted once per date and topic', () => {
+  const list = nights(SEVEN)
+  list[0].critical = ['playbook', 'sandbox']
+  list[2].critical = ['blocked']
+  const state = { fixes: [{ date: today(2), topic: 'blocked' }, { date: today(0), topic: 'playbook' }], nights: list }
+  const last = watch({ tonight: { fixes: ['playbook'], skipped: [['sandbox', 'cap']] } })
+  const r = read(yard({ crew: { 'crew-watch-state.json': state, 'crew-watch.json': last } }))
+  const part = partOf(r.json, 'crew watch critical faults')
+  assert.equal(part.number, 3)
+  assert.match(part.what, /on 2 of the last 7 nights/)
+})
+
+test('crew watch: malformed history is not used and is not clean', () => {
+  for (const bad of ['yes', [{ date: 'today', critical: [] }, { date: today(0) }, { date: today(1), critical: 'none' }, null, ...nights([2, 3, 4, 5, 6])]]) {
+    const r = read(yard({ crew: crewOf({ nights: bad }) }))
+    const part = partOf(r.json, 'Crew watch 0 critical faults')
+    assert.equal(part.number, 'not measured')
+    assert.match(part.what, /malformed/)
+  }
 })
 
 test('a broken state file is not measured with the reason, and the read still finishes', () => {
   const r = read(yard({ crew: { 'crew-watch-state.json': '{not json', 'crew-watch.json': '{"date":' } }))
   assert.equal(r.code, 0)
   assert.match(partOf(r.json, 'Crew watch').what, /cannot be read/)
-  assert.match(partOf(r.json, 'Crew test suite').what, /cannot be read/)
 })
 
 test('two reads of the same files print the same figures', () => {

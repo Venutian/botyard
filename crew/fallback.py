@@ -505,6 +505,29 @@ def checker_never(spec, project):
     return tuple(ai for ai in ('codex', 'gemini', 'claude') if ai not in may)
 
 
+def never_for(text, spec, project):
+    """The AIs this check may not go to. A check that carries its own list (`<!-- check-engines: gemini -->`) goes to
+    those alone, free models included: the list was written for this one check (a check only a model that reads
+    pictures can make, say), so it comes before its project's rule. A check without a list keeps the project's rule."""
+    allowed = [ai for ai in (MARK_ENGINES.findall(text or '') or [''])[0].split(',') if ai]
+    if allowed:
+        return tuple(ai for ai in ('free', 'codex', 'gemini', 'claude') if ai not in allowed)
+    return tuple(checker_never(spec, project))
+
+
+def whole_text(call, job):
+    """A check's whole description. The job list cuts a description (descriptionTruncated) and the marks this script
+    reads (check-engines, built-by, built-on) are its last lines, so a cut one is read from the job's own page."""
+    text = job.get('description') or ''
+    if not job.get('descriptionTruncated'):
+        return text
+    try:
+        page = call('GET', f"/issues/{job['id']}")
+    except (urllib.error.URLError, OSError, ValueError):
+        return text
+    return (page.get('description') if isinstance(page, dict) else None) or text
+
+
 def lanes_of(agents, spec_name, lanes):
     """{ai: agent} for the checker's lane agents that exist."""
     import crew_set
@@ -606,13 +629,11 @@ def route_checks(call=call, now=None):
             made = datetime.fromisoformat((job.get('updatedAt') or job['createdAt']).replace('Z', '+00:00')).timestamp()
             # A run that failed on this AI has had its wait: the check moves down the order now, not after CHECK_WAIT more.
             waited = max(now - made, CHECK_WAIT) if failed else now - made
-            text = job.get('description') or ''
+            text = whole_text(call, job)
             built_by = (MARK_BUILT_BY.findall(text) or [None])[0]
             built_on = (re.findall(r'built-on: (\S+) -->', text) or [None])[0]
             family = bots.free_family(built_on) if built_on and built_on != 'None' else None
-            allowed = (MARK_ENGINES.findall(text) or [''])[0].split(',')
-            never = {ai for ai in ('codex', 'gemini', 'claude') if allowed != [''] and ai not in allowed}
-            never = tuple(never | set(checker_never(spec, project_names.get(job.get('projectId')))))
+            never = never_for(text, spec, project_names.get(job.get('projectId')))
             pick = check_engine(bots, files.check_order(slug), family, built_by, waited, never, have=set(found))
             order = files.check_order(slug)
             # Only down the order, so a check never flips back and forth; up again only when its lane is resting.

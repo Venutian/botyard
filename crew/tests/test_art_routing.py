@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Codex is kept for the art bot: an owner's studio is audited, previewed and fixed by setup-bots.py --art-routing, a seed or a
-fallback change cannot give Codex back to an ordinary bot, and the art bot says honestly that it cannot make a 3D mesh."""
+fallback change cannot give Codex back to an ordinary bot, and the art bot says honestly that it cannot generate a 3D mesh."""
 import importlib.util
 import json
 import os
@@ -174,16 +174,18 @@ class ArtBot(Owner):
         self.assertEqual(crew_set.ROLES['artist'], 'engineer')
         self.assertEqual(read_json(os.path.join(art_routing.TEMPLATE, 'art-codex.json')), art_routing.template('json'))
 
-    def test_only_proven_raster_work_is_advertised_and_mesh_is_reported_missing(self):
+    def test_only_proven_work_is_advertised_and_a_generated_mesh_is_reported_missing(self):
         art = art_routing.template('json')
         cap = art_routing.capabilities(art)
-        self.assertEqual(cap['can'], ['raster-image'])
+        self.assertEqual(cap['can'], ['raster-image', 'vector-svg', '3d-code'])
         self.assertIn('mesh-3d', cap['cannot'])
         self.assertIn('no native mesh generation', cap['cannot']['mesh-3d'])
-        self.assertEqual(art_routing.accepts(art, 'raster-image'), (True, ''))
+        for kind in ('raster-image', 'vector-svg', '3d-code'):
+            self.assertEqual(art_routing.accepts(art, kind), (True, ''))
         ok, why = art_routing.accepts(art, 'mesh-3d')
         self.assertFalse(ok)
-        self.assertIn('no 3D mesh', why)
+        self.assertIn('only by code', why)
+        self.assertFalse(art_routing.accepts(art, 'video')[0])
 
     def test_a_claim_of_mesh_capability_is_a_fault(self):
         self.apply()
@@ -194,8 +196,16 @@ class ArtBot(Owner):
 
     def test_the_brief_never_names_the_art_bot_as_a_general_worker(self):
         text = art_routing.template('md')
-        self.assertIn('no 3D mesh pipeline', text)
+        self.assertIn('no mesh generator', text)
         self.assertIn('nothing else', text)
+
+    def test_a_paused_codex_lane_in_the_engine_is_no_fault(self):
+        agents = [{'name': 'Maker on Codex', 'adapterType': 'codex_local', 'status': 'paused'},
+                  {'name': 'Checker on Codex', 'adapterType': 'codex_local', 'status': 'idle'},
+                  {'name': 'Codex Artist', 'adapterType': 'codex_local', 'status': 'idle'},
+                  {'name': 'Boss', 'adapterType': 'claude_local', 'status': 'running'}]
+        self.assertEqual(art_routing.live_findings(agents, {'Codex Artist'}), ['live engine: Checker on Codex runs on Codex'])
+        self.assertEqual(art_routing.live_findings(agents[:1] + agents[2:], {'Codex Artist'}), [])
 
     def test_the_art_bot_off_codex_is_a_fault(self):
         self.apply()
@@ -247,6 +257,18 @@ class Command(Owner):
         self.assertIn('Codex routing: right', out)
         self.assertIn('cannot: mesh-3d', out)
 
+
+
+class LooksWork(unittest.TestCase):
+    def test_the_lead_sends_looks_to_the_art_bot_or_the_strongest_builder_and_never_to_a_free_model(self):
+        # Art made on a free or light model, and judged by a checker that cannot see it, is what a yard must not ship.
+        text = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bots', 'lead.md'), encoding='utf8').read()
+        line = next(l for l in text.splitlines() if l.startswith('- Work that changes how something looks'))
+        self.assertIn('the art bot', line)
+        self.assertIn('{{bot: senior-builder}}', line)
+        self.assertIn('never to a free or light model', line)
+        self.assertIn('{{bot: reviewer}} from a render or screenshot', line)
+        self.assertIn('never by the bot that made it', line)
 
 if __name__ == '__main__':
     unittest.main()

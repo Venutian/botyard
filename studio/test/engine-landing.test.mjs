@@ -88,6 +88,11 @@ test('a failure is main\'s when main fails the same tests by itself, and the wor
   // Neither run names a test: the same last words (folders and numbers aside) are the same failure.
   const broke = (dir, ms) => ({ failed: true, output: `Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'jsdom' imported from ${dir}/scan.mjs\n    at loader:${ms}:17` })
   assert.equal(whoseFailure(broke('/tmp/main-1', 687), broke('/tmp/merged-2', 688), { strip: ['/tmp/main-1', '/tmp/merged-2'] }).whose, 'main')
+  // The same failure printed with a longer folder wraps onto more lines (Node's requireStack): still the same failure.
+  const stack = (dir) => ({ failed: true, output: `Error: Cannot find module 'dep'\n  code: 'MODULE_NOT_FOUND',\n  requireStack: ${(dir + '/[eval]').length > 60 ? `[\n    '${dir}/[eval]'\n  ]` : `[ '${dir}/[eval]' ]`}\n}` })
+  const long = '/tmp/botyard-run-nge-1-abcdef/botyard-land-main-XyZ123'
+  assert.equal(whoseFailure(stack(long), stack('/tmp/l-1'), { strip: [long, '/tmp/l-1'] }).whose, 'main')
+  assert.equal(whoseFailure(stack(long), { output: "Error: Cannot find module 'other'" }, { strip: [long] }).whose, 'work', 'other words stay apart')
   // The two cannot be compared: it stays the work's, as before.
   const apart = whoseFailure({ failed: true, output: 'Segmentation fault' }, merged)
   assert.deepEqual([apart.whose, apart.known], ['work', false])

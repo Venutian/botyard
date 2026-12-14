@@ -1,0 +1,38 @@
+tmp/run3.log: 1,671 lines
+Totals: ℹ tests 1433 | ℹ suites 0 | ℹ pass 1408 | ℹ fail 8 | ℹ cancelled 0 | ℹ skipped 16 | ℹ todo 1 | ℹ duration_ms 573230.494994
+Problems: 16 distinct
+  line 555: ✖ sandboxed: a run's `git config user.name X` in its worktree is refused, its own worktree config is not, and it commits under its environment's name (0.515484ms)  (x2)
+  line 789: ✖ only pages on this computer are opened; the relay adds the pointer to HTML, passes the rest, and drops what forbids a frame (370.465791ms)  (x2)
+  line 855: [own page notes] Error: it broke
+      at handle (file:///tmp/botyard-run-nge-8538-pedTUR/botyard-own-pages-7716/notes-1797278030988-3/server.mjs:5:31)
+      at ownPagesRequest (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/server/lib/own-pages.mjs:252:25)
+  line 883: ✖ the Codex installed here lets a program it starts write a folder the profile names, and refuses the rest (0.518851ms)  (x2)
+  line 1038: fatal: not a git repository (or any parent up to mount point /tmp)  (x2)
+  line 1135: ✖ a sandboxed run writes its worktree and commits, and cannot write the home, the system or another repository, nor read the ssh keys (0.603129ms)  (x2)
+  line 1136: ✖ a run with its network closed cannot reach even this computer; with it open it can (2.971ms)  (x2)
+  line 1137: ✖ without bubblewrap the run starts as before, and its record says it was not sandboxed (0.219721ms)  (x2)
+  line 1138: ✖ a tool that leaves its own sandbox to this one gets its other arguments only in a run this sandbox holds (0.189424ms)  (x2)
+  line 1141: ✖ a bubblewrap that cannot build the layout never fails the run: it runs as before, and the record and health say why (0.282088ms)  (x2)
+  line 1504: ✖ failing tests:
+  line 1508: Error: EACCES: permission denied, mkdtemp '/home/venus/.cache/git-identity-XXXXXX'
+      errno: -13,
+      code: 'EACCES',
+      at repoWithWorktree (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/git-identity.test.mjs:30:34)
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/git-identity.test.mjs:124:13)
+  line 1526: Error: The browser for screenshots did not start:
+  line 1531: [7391:7391:1214/205347.282462:ERROR:third_party/crashpad/crashpad/util/linux/socket.cc:120] recvmsg: Connection reset by peer (104)
+  line 1542: Error: EACCES: permission denied, mkdtemp '/home/venus/.botyard-test-codex-write-XXXXXX'
+      errno: -13,
+      code: 'EACCES',
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/owner-key.test.mjs:314:34)
+  line 1560: Error: EACCES: permission denied, mkdtemp '/home/venus/.cache/botyard-sandbox-test-XXXXXX'  (x5)
+      errno: -13,
+      code: 'EACCES',
+      at world (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/sandbox.test.mjs:175:34)
+      at TestContext.<anonymous> (file:///home/venus/nGen/botyard/.botyard/worktrees/NGE-8538-botyard-studio-test-suite-passes-on-main/studio/test/sandbox.test.mjs:230:13)
+Last lines:
+  	Socket messages received: 0
+  	Signals delivered: 0
+  	Page size (bytes): 4096
+  	Exit status: 1
+  EXIT 1

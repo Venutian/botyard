@@ -52,14 +52,20 @@ export function failingTests(output, { strip = [] } = {}) {
 
 /** A failed run's last words with what changes from run to run taken out: folders, numbers, ids. */
 function shapeOf(output, strip) {
-  return plain(output, strip).split('\n').map((l) => l.trim().replace(/\b[0-9a-f]{7,40}\b/g, 'H').replace(/\d+(?:\.\d+)?/g, 'N')).filter(Boolean).slice(-80).join('\n')
+  // node wraps an object over lines by how long its line would be, and a trial tree's folder name is part of that length: the same error reads as one line in one tree and three in another. Space inside brackets is not part of the shape.
+  const flat = plain(output, strip).replace(/([[{(])\s+/g, '$1').replace(/\s+([\]})])/g, '$1')
+  return flat.split('\n').map((l) => l.trim().replace(/\b[0-9a-f]{7,40}\b/g, 'H').replace(/\d+(?:\.\d+)?/g, 'N')).filter(Boolean).slice(-80).join('\n')
 }
 
 /**
- * The shape with its spaces and line breaks taken out: the same failure printed in two folders wraps differently (node
- * prints a list on one line or on several by how long its paths are, and main's folder name is not the trial tree's).
+ * Two failed runs' last words, compared with their layout taken out: an error printer wraps a line by its length, so
+ * the same failure from a folder with a longer name breaks onto more lines (Node prints `requireStack: [ '...' ]` on
+ * one line or on three). Only the last 6000 characters that are not spaces count.
  */
-const squashed = (output, strip) => shapeOf(output, strip).replace(/\s+/g, '')
+const sameShape = (a, b, strip) => {
+  const flat = (output) => shapeOf(output, strip).replace(/\s+/g, '')
+  return flat(a).slice(-6000) === flat(b).slice(-6000)
+}
 
 /** One word for how a run failed, the same for two runs that failed alike: its failing tests, else its first line that says "error". */
 export function failureKey(output, { strip = [] } = {}) {
@@ -84,7 +90,7 @@ export function whoseFailure(main, merged, { strip = [] } = {}) {
     return { whose: added.length ? 'work' : 'main', added, already: mains, known: true, mainFailed: true }
   }
   // Neither run names a test (it broke before any ran, or the runner is not one read here): the same last words are the same failure.
-  if (!mains.length && !theirs.length && squashed(main.output, strip) === squashed(merged?.output, strip)) return { whose: 'main', added: [], already: [], known: true, mainFailed: true }
+  if (!mains.length && !theirs.length && sameShape(main.output, merged?.output, strip)) return { whose: 'main', added: [], already: [], known: true, mainFailed: true }
   return { whose: 'work', added: theirs, already: mains, known: false, mainFailed: true }
 }
 
