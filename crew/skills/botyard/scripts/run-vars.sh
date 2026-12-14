@@ -5,10 +5,10 @@
 #   run_var_name JOB_ID     its name, for a message
 #   set_run_var API_URL x   changes what the rest of the run is told
 #
-# Names: API_URL API_KEY RUN_ID JOB_ID BOT_ID ID (this studio's id).
+# Names: API_URL API_KEY RUN_ID JOB_ID BOT_ID ID (this studio's id) CHAT ('1' in a chat with the owner).
 run_var_name() {
   case "$1" in
-    API_URL|API_KEY|RUN_ID|JOB_ID|BOT_ID|ID) printf 'BOTYARD_%s' "$1";;
+    API_URL|API_KEY|RUN_ID|JOB_ID|BOT_ID|ID|CHAT) printf 'BOTYARD_%s' "$1";;
     *) echo "run_var: no such name: $1" >&2; return 1;;
   esac
 }
