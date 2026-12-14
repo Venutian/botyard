@@ -9,6 +9,8 @@
  *   keys/                      pasted keys, readable by you alone      keysDir()
  *   config/                    paired phones, limits, the away link    configDir()
  *   projects/                  projects fetched from an address        projectsDir()
+ *   tools/                     tools of your own for the Tools page    toolsDir() (yours to make)
+ *   tool-runs/                 what the Tools page's runs leave        toolRunsDir()
  *
  * Every call makes the folder if it is missing. Nothing here reads what is inside one. A test gets
  * an empty yard by setting `BOTYARD_HOME` to a temp folder.
@@ -52,6 +54,8 @@ export function places(env = process.env) {
     keys: path.join(root, 'keys'),
     config: path.join(root, 'config'),
     projects: path.join(root, 'projects'),
+    tools: path.join(root, 'tools'),
+    toolRuns: path.join(root, 'tool-runs'),
   }
 }
 
@@ -66,3 +70,7 @@ export const keysDir = (env = process.env) => made(places(env).keys, 0o700)
 export const configDir = (env = process.env) => made(places(env).config, 0o700)
 /** Where a project fetched from an address is put, when the person names no folder of their own. */
 export const projectsDir = (env = process.env) => made(places(env).projects)
+/** Tools of the yard's own (docs/tools.md): one folder each, the owner's to make, so it is never made here. */
+export const toolsDir = (env = process.env) => places(env).tools
+/** Every run the Tools page started: its record, its output and what it made. */
+export const toolRunsDir = (env = process.env) => made(places(env).toolRuns)

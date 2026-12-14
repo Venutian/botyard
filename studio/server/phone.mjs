@@ -247,7 +247,7 @@ const phoneCompany = ({ name, about, code, members, invites }) => ({
   invites: invites.map(({ id, role, expires }) => ({ id, role, expires })),
 })
 
-export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = { heldFile: heldFile(process.env.BOTYARD_DATA || dataDir()) }, screen = screenView(), ntfy = null, tailnet = () => readTailnet({ port }), fetcher = fetch }) {
+export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, sessions = liveSessions, previews = previewRoot(), previewPort = PREVIEW_PORT, devices = devicesFile(), guard = guardFolder(), firstRunFile = path.join(process.env.BOTYARD_DATA || dataDir(), 'first-run.json'), shape = {}, away = awayFile(), edge = edgeFile(), port = 5288, crew = crewFolder(), plans = readPlans, timers = readTimers, throttle = { heldFile: heldFile(process.env.BOTYARD_DATA || dataDir()) }, screen = screenView(), ntfy = null, tailnet = () => readTailnet({ port }), fetcher = fetch, tools: toolYard = null }) {
   const failures = new Map()
   const seen = new Map()
   const watched = new Map()
@@ -597,6 +597,13 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         return send(res, status, body)
       }
       if (pathname === '/v1/helpers' && post) return send(res, 200, await helperAct(await readBody(req)))
+      // Tools (lib/tools.mjs, docs/tools.md): the cards, a run, its output and results, as on the page. The owner's
+      // alone: the phone's key is the owner's, a bot's run is refused, and a run is written down as started from the phone.
+      if (pathname === '/v1/tools' || pathname.startsWith('/v1/tools/')) {
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        const { toolsRequest, tools } = await import('./lib/tools.mjs')
+        if (await toolsRequest(req, res, new URL(req.url, 'http://phone'), { base: '/v1/tools', by: 'owner (phone)', send, readBody, yard: toolYard || tools() })) return undefined
+      }
       if (pathname === '/v1/first-run' && get) return send(res, 200, await firstRun(first))
       if (pathname === '/v1/first-run' && post) {
         const body = await readBody(req)

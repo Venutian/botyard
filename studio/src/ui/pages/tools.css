@@ -1,0 +1,57 @@
+/* The Tools page (studio-tools.js, docs/tools.md): cards by kind, one tool's form and run. Only what no other page has. */
+
+.sheet-body .tool-search { flex: 1 1 220px; max-width: 360px; }
+.sheet-body .tool-search input { width: 100%; }
+.sheet-body .tool-problems { margin: var(--s-2) 0 0; padding-left: var(--s-5); color: var(--muted); font-size: var(--t-small); }
+
+.sheet-body .tool-group { margin-top: var(--s-5); }
+.sheet-body .tool-group:first-of-type { margin-top: 0; }
+.sheet-body .tool-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
+.sheet-body .tool-cards > li { display: flex; min-width: 0; }
+.sheet-body .tool-card { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; padding: var(--s-3) var(--s-4); text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.sheet-body .tool-card:hover { border-color: var(--line-strong); }
+.sheet-body .tool-card.off strong { color: var(--muted); }
+.sheet-body .tool-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px var(--s-2); }
+.sheet-body .tool-top strong { font: 600 var(--t-body)/1.3 var(--font-body); }
+.sheet-body .tool-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.sheet-body .tool-does { color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.sheet-body .tool-card small { margin-top: auto; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body .tool-runs small { color: var(--dim); }
+
+.sheet-body .tool .meta { margin-bottom: var(--s-4); }
+.sheet-body .tool-form { max-width: var(--read); }
+.sheet-body .tool-need { color: var(--dim); font-weight: 400; }
+.sheet-body .tool-toggle .label { display: flex; flex-direction: column; gap: 2px; }
+.sheet-body .tool-file-row { display: flex; gap: var(--s-2); }
+.sheet-body .tool-file-row { align-items: center; }
+.sheet-body .tool-picked { flex: 1; min-width: 0; padding: 8px var(--s-3); overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--sunk); color: var(--text); font-size: var(--t-body); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body .tool-picked strong { font-weight: 600; }
+.sheet-body .tool-picked small, .sheet-body .tool-unpicked { color: var(--dim); }
+.sheet-body .tool-picker { margin-top: var(--s-2); padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--sunk); }
+.sheet-body .tool-picker-head { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2); color: var(--muted); font-size: var(--t-small); }
+.sheet-body .tool-picker-head code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body .tool-picker-list { max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.sheet-body .tool-picker-list li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); min-height: 32px; padding: 4px 0; border-top: 1px solid var(--line); }
+.sheet-body .tool-picker-list li:first-child { border-top: 0; }
+.sheet-body .tool-picker-list button { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.sheet-body .tool-picker-list small { flex: none; color: var(--dim); font-size: var(--t-caption); }
+.sheet-body .tool-dir { display: inline-block; width: 1em; color: var(--dim); }
+
+.sheet-body .tool-go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin: var(--s-5) 0 var(--s-3); }
+.sheet-body .tool-state small { color: var(--muted); }
+.sheet-body .tool-error { margin-bottom: var(--s-3); }
+.sheet-body .tool-out { max-height: 340px; margin: 0; padding: var(--s-3); overflow: auto; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--sunk); color: var(--text); font: var(--t-small)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet-body .tool-result-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--s-3); }
+.sheet-body .tool-result { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; }
+.sheet-body .tool-result img, .sheet-body .tool-result video { display: block; width: 100%; max-height: 420px; object-fit: contain; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--sunk); }
+.sheet-body .tool-result audio { width: 100%; }
+.sheet-body .tool-result.vid, .sheet-body .tool-result.snd { grid-column: 1 / -1; max-width: 640px; }
+.sheet-body .tool-result figcaption { display: flex; align-items: baseline; gap: var(--s-2); color: var(--muted); font-size: var(--t-small); }
+.sheet-body .tool-result figcaption span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body .tool-result figcaption small { flex: none; color: var(--dim); }
+
+@container sheet (max-width: 520px) {
+  .sheet-body .tool-cards { grid-template-columns: 1fr; }
+  .sheet-body .tool-file-row { flex-direction: column; align-items: stretch; }
+  .sheet-body .tool-result-list { grid-template-columns: 1fr; }
+}

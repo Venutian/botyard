@@ -1,0 +1,12 @@
+{
+  "name": "Resize a picture",
+  "does": "Makes a copy of a picture at a new width; the height follows.",
+  "kind": "pictures",
+  "command": ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", "{picture}", "-vf", "scale={width}:-2:flags=lanczos", "-frames:v", "1", "-update", "1", "{out}/resized.{format}"],
+  "inputs": [
+    { "name": "picture", "label": "Picture", "type": "file", "accept": ["png", "jpg", "jpeg", "webp"], "required": true },
+    { "name": "width", "label": "New width in pixels", "type": "number", "min": 16, "max": 8192, "whole": true, "default": 1024 },
+    { "name": "format", "label": "Save as", "type": "choice", "options": ["png", "jpg", "webp"], "default": "png" }
+  ],
+  "limit": "2m"
+}

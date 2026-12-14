@@ -87,6 +87,9 @@ export type Route =
   | { name: 'projectEdit'; id: string }
   | { name: 'routine'; id: string }
   | { name: 'tracks' }
+  /** Tools: the yard's tools as cards; `tool` is one tool's form and its runs, `run` opens on that run. */
+  | { name: 'tools' }
+  | { name: 'tool'; id: string; run?: string }
   | { name: 'launch'; product?: string }
   | { name: 'trip'; id: string }
   /** The Trace view: a run's timeline, a trip's steps, or (with neither) where the week went. */
