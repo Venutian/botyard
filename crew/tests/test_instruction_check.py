@@ -168,6 +168,14 @@ class Text(YardCase):
         self.assertTrue(any('a Opus run is 300 turns; the settings of the bots on Opus say 100' in line for line in found), found)
         self.assertTrue(any('a Opus run is 60 minutes; the settings of the bots on Opus say 45' in line for line in found), found)
 
+    def test_what_the_text_says_of_another_model_is_not_held_to_the_bots_own_limits(self):
+        self.templates['boss'] += 'An Opus run is 100 turns or 45 minutes.\n'
+        self.settings['boss']['turns'] = 80
+        self.settings['boss']['model'] = 'claude-sonnet-5-5'
+        self.extra_agents.append(('66666666-6666-4666-8666-666666666666', 'Thinker', 'idle', 'claude_local',
+                                  json.dumps({'adapterConfig': {'model': 'claude-opus-5-5', 'maxTurnsPerRun': 100, 'timeoutSec': 2700}})))
+        self.assertEqual([f for f in self.found() if f.startswith('differs')], [])
+
     def test_a_written_out_file_that_is_no_longer_what_its_files_give(self):
         found = self.found({'maker': self.text_of('maker').replace('Build what', 'Never build what')})
         self.assertEqual(self.kinds(found), ['differs'])

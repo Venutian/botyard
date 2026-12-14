@@ -587,7 +587,9 @@ def differs(t):
         if f['freshHours']:
             checks += [(rf'\bfresh (?:conversation|chat)[^.]{{0,40}}?\b{NUM} hours\b', f['freshHours'], 'hours', 'maxSessionAgeHours')]
         # What the text says of another kind of bot ("an Opus run is 300 turns or three hours"), against the bots on that model.
+        others = []
         for m in re.finditer(rf'\b(opus|sonnet|haiku|fable|codex|gemini)\b[^.;,()]{{0,30}}?\b{NUM}(?: turns?)?(?: or {NUM})? (turns?|minutes?|hours?)\b', low):
+            others.append((m.start(), m.end()))
             family, first, second, unit = m[1], number(m[2]), number(m[3]) if m[3] else None, m[4].rstrip('s')
             same = [facts(b) for b in yard.live if family_of(b) == family]
             pairs = [(first, 'turn')] + [(second, unit)] if second is not None else [(first, unit)]
@@ -598,6 +600,8 @@ def differs(t):
                     yield t.fault('differs', n, f"the text says a {family.capitalize()} run is {value} {'turns' if what == 'turn' else 'minutes'}; the settings of the bots on {family.capitalize()} say {', '.join(map(str, have))}")
         for pattern, want, unit, key in checks:
             for m in re.finditer(pattern, low):
+                if any(a <= m.start() and m.end() <= b for a, b in others):
+                    continue  # said of the bots on another model, and held to their settings above
                 if number(m[1]) is not None and number(m[1]) != want:
                     yield t.fault('differs', n, f'the text says {m[1]} {unit}; its settings say {want} ({key})')
 
