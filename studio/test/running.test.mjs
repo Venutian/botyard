@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, group, readProcess, sample } from '../server/lib/heavy.mjs'
+import { afterRun, describe, group, readProcess, sample } from '../server/lib/heavy.mjs'
 import { chipLevel, chipText, runningHtml } from '../src/ui/running.js'
 
 const GB = 1024 * 1024 * 1024
@@ -80,4 +80,42 @@ test('the chip says what the crew takes of the PC and colours it; the list names
   assert.match(html, /brave/)
   assert.doesNotMatch(html, /studio\.mjs/, 'Botyard itself is not listed as another program')
   assert.match(runningHtml({ readable: false, why: 'Only a Linux computer' }), /Only a Linux computer/)
+})
+
+test('what an ended run still runs is named for what it is: a heavy job, a leftover, or a shared program', () => {
+  // Eleven entries said "Left over ... stopped ten minutes after the run"; all were jobs their runs had left to finish,
+  // one of them a render check that had used two cores for an hour and a half.
+  const ended = { status: 'succeeded', finishedAt: '2026-12-14T19:57:17Z' }
+  const item = (more) => ({ cpu: 0, ageS: 600, detached: 0, top: [{ what: 'node' }], ...more })
+  assert.deepEqual(afterRun(item({}), { status: 'running' }), {})
+  assert.deepEqual(afterRun(item({}), null), {})
+  assert.deepEqual(afterRun(item({}), ended), { leftOver: { status: 'succeeded', endedAt: ended.finishedAt } })
+  assert.deepEqual(afterRun(item({ top: [{ what: 'adb' }] }), ended), { shared: { status: 'succeeded', endedAt: ended.finishedAt } })
+  const working = afterRun(item({ cpu: 124, detached: 6, ageS: 5 * 3600 }), ended, { maxS: 6 * 3600 })
+  assert.deepEqual([working.heavyJob.waiting, working.heavyJob.leftS], [false, 3600])
+  assert.equal(afterRun(item({ cpu: 0, detached: 3 }), ended).heavyJob.waiting, true)
+  assert.equal(afterRun(item({ cpu: 90 }), ended, { scoped: true }).heavyJob.waiting, false, 'a job whose programs dropped their tags is known by its scope')
+})
+
+test('a process of a detached job is counted as such in its run\'s group', () => {
+  const run = { BOTYARD_RUN_ID: 'r1', BOTYARD_JOB_ID: 'j1', BOTYARD_BOT_ID: 'b1' }
+  const out = group([p(10, 1, ['node', '/t/sim.ts'], { cpu: 90, crew: { ...run, BOTYARD_DETACHED: '1' } }), p(11, 10, ['node', '/t/sim.ts'], { crew: run })], { cores: 12, totalMB: 32768 })
+  assert.equal(out.work[0].detached, 1)
+})
+
+test('the list says Heavy job with a Stop button asked twice, Left over only for a leftover', () => {
+  const id = (n) => `${n}1111111-2222-3333-4444-555555555555`
+  const w = (n, more) => ({ kind: 'run', runId: id(n), bot: 'Bob', job: { ref: `TRY-${n}`, title: 'x' }, cpu: 100, memMB: 10, ageS: 60, count: 1, heavy: true, top: [], ...more })
+  const data = { readable: true, at: 0, cores: 12, totalMB: 32768, crew: { cpu: 300, memMB: 30, heavy: 3, count: 3 }, work: [
+    w(1, { heavyJob: { waiting: false, leftS: 7200 } }), w(2, { heavyJob: { waiting: true, leftS: 60 } }), w(3, { leftOver: {} }), w(4, { shared: {} }), w(5, {})] }
+  const html = runningHtml(data)
+  assert.equal((html.match(/>Left over</g) || []).length, 1)
+  assert.match(html, />Heavy job</)
+  assert.match(html, />Heavy job, waiting</)
+  assert.match(html, /stops it in 2 h at the latest/)
+  assert.match(html, />Shared</)
+  assert.equal((html.match(/data-act="running-stop"/g) || []).length, 2, 'only a heavy job of an ended run can be stopped here')
+  assert.match(html, new RegExp(`data-act="running-stop" data-run="${id(1)}">Stop it<`))
+  assert.match(runningHtml(data, 0, { asking: id(1) }), new RegExp(`is-sure" data-act="running-stop" data-run="${id(1)}">Stop it now\\?<`))
+  assert.doesNotMatch(html, /ten minutes/)
 })

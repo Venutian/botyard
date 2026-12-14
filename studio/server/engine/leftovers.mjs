@@ -18,8 +18,12 @@ import { readAll } from '../lib/heavy.mjs'
 import { RUN_VARS } from './names.mjs'
 import { DETACHED_MAX_SEC, DETACHED_PREFIX, DETACHED_VAR } from './detached.mjs'
 
-export const GRACE_MS = 10 * 60_000
-export const EVERY_MS = 5 * 60_000
+// A minute after the run, looked for every minute: a program a run left running holds processors and memory the next
+// run needs, and nothing uses it once its run is over (a job meant to outlive its run is a detached job, never stopped
+// here). It was ten minutes and a look every five: with the minute before the kill, up to sixteen minutes of a
+// headless browser nobody was waiting for.
+export const GRACE_MS = 60_000
+export const EVERY_MS = 60_000
 const SHARED = /(^|\/)adb$/
 
 /** True when the process lives in a detached job's systemd scope (its cgroup path, which only systemd sets). */

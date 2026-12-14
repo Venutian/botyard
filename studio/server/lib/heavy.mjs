@@ -183,6 +183,8 @@ export function group(processes, { names = {}, cores = os.cpus().length, totalMB
       helper: e[HELPER] || '',
       cpu: Math.round(g.cpu), memMB: Math.round(g.rss / 1048576), ageS: g.ageS, count: g.processes.length,
       heavy: g.cpu >= HEAVY.cpu || g.rss >= HEAVY.rssMB * 1048576,
+      // How many of its programs belong to a job the run started to outlive it (engine/detached.mjs).
+      detached: g.processes.filter((p) => p.crew?.[DETACHED_VAR] || p.env?.[DETACHED_VAR]).length,
       top,
     }
   }).sort((a, b) => (b.heavy - a.heavy) || (b.cpu - a.cpu) || (b.memMB - a.memMB))
@@ -194,6 +196,27 @@ export function group(processes, { names = {}, cores = os.cpus().length, totalMB
     work,
     others: others.sort((a, b) => b.cpu - a.cpu).slice(0, 5).map(proc),
   }
+}
+
+/** A program every run shares and none owns (the test phone's adb server): never a run's leftover. */
+const SHARED_WHAT = new Set(['adb'])
+/** Below this share of one core a heavy job is waiting for its turn, not working. */
+const WAITING_CPU = 3
+
+/**
+ * What the programs of a run that has ended are, for the Running list. {} while the run is going or unknown; else one of
+ *   { shared }   only programs every run shares: left running on purpose;
+ *   { heavyJob } a job the run started to outlive it (engine/detached.mjs): `waiting` when it uses no processor (its
+ *                turn in a queue has not come), `leftS` until its time cap ends it. The owner may stop it;
+ *   { leftOver } programs the run left behind: the engine stops them a minute after the run (engine/leftovers.mjs).
+ * `scoped`: its heaviest program lives in a detached job's scope (for a job whose programs dropped their tags).
+ */
+export function afterRun(w, run, { scoped = false, maxS = 6 * 3600 } = {}) {
+  if (!run || ['running', 'queued'].includes(run.status)) return {}
+  const was = { status: run.status, endedAt: run.finishedAt || '' }
+  if (w.top?.length && w.top.every((t) => SHARED_WHAT.has(t.what))) return { shared: was }
+  if (w.detached > 0 || scoped) return { heavyJob: { ...was, waiting: w.cpu < WAITING_CPU, leftS: Math.max(0, maxS - (w.ageS || 0)) } }
+  return { leftOver: was }
 }
 
 /** The whole answer for the page: what runs now, for whom. */
