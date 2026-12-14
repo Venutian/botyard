@@ -362,3 +362,14 @@ test('the Health row gives the median and the worst from first run to main, and 
   assert.match(red.detail, /Main fails its own tests in Harbour: work that adds no failure still lands there\./)
   assert.match(red.fix, /Fix main's own tests: The tests \(npm test\) failed on the merged tree exactly as on main/)
 })
+
+test('the same failure printed with its paths wrapped another way is one failure, not main\'s and the work\'s apart', () => {
+  // Node prints a list on one line or on several by how long its paths are, and main's folder is not the trial tree's.
+  const short = "Error: Cannot find module 'dep'\nrequireStack: [ '/tmp/a/botyard-land-ZSz6bF/[eval]' ]\n"
+  const long = "Error: Cannot find module 'dep'\nrequireStack: [\n  '/tmp/a/botyard-land-main-QQ12ab/[eval]'\n]\n"
+  const cause = whoseFailure({ failed: true, output: long }, { output: short }, { strip: ['/tmp/a/botyard-land-ZSz6bF', '/tmp/a/botyard-land-main-QQ12ab'] })
+  assert.equal(cause.whose, 'main')
+  assert.equal(cause.known, true)
+  const other = whoseFailure({ failed: true, output: long }, { output: "Error: Cannot find module 'other'\n" })
+  assert.equal(other.whose, 'work')
+})

@@ -344,6 +344,10 @@ const post = (url, body, headers = {}) => new Promise((resolve, reject) => {
 async function yard({ edge = null } = {}) {
   const { startEngine } = await import('../server/engine/main.mjs')
   const home = tmp('hooks-yard')
+  // A test yard says plainly that no bot is behind its calls: the crew's own bots run the tests, and a call is traced up its
+  // process family to the run that started it (caller.mjs), which would make the owner's calls here a bot's.
+  const savedRefuse = process.env.BOTYARD_REFUSE_BOTS
+  process.env.BOTYARD_REFUSE_BOTS = 'off'
   const engine = await startEngine({ dataDir: path.join(home, 'data'), port: 0, runs: false, keyMode: 'enforce', log: () => {} })
   // The owner's key is kept in the service's memory, not in a file a run could read (caller.mjs).
   const { ownerKeyHeaders } = await import('../server/engine/caller.mjs')
@@ -372,7 +376,7 @@ async function yard({ edge = null } = {}) {
   const bot = await api('POST', `/companies/${company}/agents`, { name: 'Fixer', role: 'engineer' })
   const routine = await api('POST', `/companies/${company}/routines`, { title: 'Fix CI', description: 'Fix what broke.', assigneeAgentId: bot.id })
   const jobs = () => api('GET', `/companies/${company}/issues`)
-  const close = async () => { handler.stop(); await new Promise((resolve) => { door.close(resolve); door.closeAllConnections?.() }); await engine.stop() }
+  const close = async () => { handler.stop(); await new Promise((resolve) => { door.close(resolve); door.closeAllConnections?.() }); await engine.stop(); if (savedRefuse === undefined) delete process.env.BOTYARD_REFUSE_BOTS; else process.env.BOTYARD_REFUSE_BOTS = savedRefuse }
   return { engine, door, base, api, company, routine, jobs, calls, phone: (url, init = {}) => fetch(`${base}${url}`, { ...init, headers: { Authorization: `Bearer ${'k'.repeat(40)}`, 'Content-Type': 'application/json', ...init.headers } }), close }
 }
 
