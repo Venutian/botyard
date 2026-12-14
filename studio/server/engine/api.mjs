@@ -17,7 +17,7 @@ import { handle } from './http.mjs'
 import { actorOf } from './caller.mjs'
 import { load, whoOf } from '../lib/load.mjs'
 import { more } from './read-more.mjs'
-import { instructionsFile, restoreInstructions, rollbackAgent, saveInstructions, terminateAgent } from './bots.mjs'
+import { forgetSettings, instructionsFile, restoreInstructions, rollbackAgent, saveInstructions, terminateAgent } from './bots.mjs'
 import { addWorkspace, archiveProject, createProject, patchWorkspace, removeWorkspace } from './projects.mjs'
 import { addTrigger, createRoutine, fireHook, patchRoutine, patchTrigger, removeRoutine, removeTrigger, runRoutine } from './routines.mjs'
 import { createCompany, isSetUp, patchCompany } from './studio.mjs'
@@ -75,6 +75,7 @@ const WRITES = [
   // Bots: removed, their settings taken back, their instructions saved and restored.
   route('POST', `/agents/${one}/terminate`, (s, p, b, c) => [200, terminateAgent(s, p[0], c)]),
   route('DELETE', `/agents/${one}`, (s, p, b, c) => [200, terminateAgent(s, p[0], c)]),
+  route('POST', `/agents/${one}/forget`, (s, p, b, c) => [200, forgetSettings(s, p[0], b, c)]),
   route('POST', `/agents/${one}/config-revisions/${one}/rollback`, (s, p, b, c) => [200, rollbackAgent(s, p[0], p[1], b, c)]),
   route('PUT', `/agents/${one}/instructions-bundle/file`, (s, p, b, c) => { instructionsFile(s, p[0], b.path === undefined || b.path === null ? {} : { path: b.path }, c); return [200, saveInstructions(s, p[0], { content: b.content, baseRevisionId: b.baseRevisionId ?? null }, c)] }),
   route('POST', `/agents/${one}/instructions-bundle/restore`, (s, p, b, c) => [200, restoreInstructions(s, p[0], { revisionId: b.revisionId, baseRevisionId: b.baseRevisionId ?? null }, c)]),

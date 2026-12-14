@@ -242,3 +242,26 @@ test('only the owner changes a bot: a bot in a run may read its crew and not rew
   assert.equal((await s.call('POST', `/api/issues/${job.id}/comments`, { body: 'Done.' }, pass)).status, 201, 'its own work it still does')
   await s.engine.stop()
 })
+
+test('keys nothing reads are dropped from a bot\'s record, a removed bot\'s too; what makes a bot is never dropped', async () => {
+  const s = await fresh()
+  const bea = await s.post(`/api/companies/${s.id}/agents`, { ...BUILDER, adapterConfig: { ...BUILDER.adapterConfig, instructionsRootPath: '/gone' }, permissions: { canCreateAgents: true } })
+  // Left by an import from another tool: keys a change cannot take away, since it lays the body over what is there.
+  s.engine.store.put('agents', { ...s.engine.store.object('SELECT raw FROM agents WHERE id = ?', bea.id), lifecycleState: 'x', orgChainHealth: { ok: true } })
+  assert.equal((await s.patch(`/api/agents/${bea.id}`, { title: 'Builds' })).lifecycleState, 'x')
+  const after = await s.post(`/api/agents/${bea.id}/forget`, { keys: ['lifecycleState', 'orgChainHealth', 'permissions.canCreateAgents', 'metadata.nope', 'runtimeConfig.heartbeat.nope'] })
+  assert.equal(after.lifecycleState, undefined)
+  assert.equal(after.orgChainHealth, undefined)
+  assert.equal(after.permissions.canCreateAgents, undefined)
+  assert.equal(after.adapterConfig.model, 'opencode/some-free-model', 'what was not named stays')
+  for (const keys of [['not.there'], ['name'], ['adapterConfig'], ['status'], ['adapterConfig.env'], [], 'name', ['a.b.c.d']]) {
+    assert.equal((await s.call('POST', `/api/agents/${bea.id}/forget`, { keys })).status, 400, JSON.stringify(keys))
+  }
+  await s.del(`/api/agents/${bea.id}`)
+  const gone = await s.post(`/api/agents/${bea.id}/forget`, { keys: ['adapterConfig.instructionsRootPath'] })
+  assert.equal(gone.status, 'terminated')
+  assert.equal(gone.adapterConfig.instructionsRootPath, undefined)
+  const revisions = await s.get(`/api/agents/${bea.id}/config-revisions`)
+  assert.equal(revisions.at(-1).source, 'forget')
+  await s.engine.stop()
+})
