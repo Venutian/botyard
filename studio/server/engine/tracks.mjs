@@ -180,6 +180,12 @@ export function checkTrack(body = {}, { trackKeys = [], selfKey = '' } = {}) {
       if (step.orBot) out.orBot = words(step.orBot, 200).trim()
       if (step.model) out.model = words(step.model, 120)
       if (step.timeoutSec) out.timeoutSec = Math.max(60, Math.min(24 * 3600, Number(step.timeoutSec) || 0))
+      // A step that may end the request with a finding instead of a change (OUTCOME: NO FAULT or NEEDS INFO and a
+      // FINDING line), only when the input it names is set on the request: a report that is not a fault here.
+      if (step.endsWithFinding !== undefined) {
+        if (!NAME.test(String(step.endsWithFinding)) || !known.includes(String(step.endsWithFinding))) throw new Refused(400, `Step "${id}": endsWithFinding names one of the track's inputs`)
+        out.endsWithFinding = String(step.endsWithFinding)
+      }
     }
     if (step.kind === 'script') {
       if (!String(step.command || '').trim()) throw new Refused(400, `Step "${id}" is a script step: give its command`)
@@ -325,20 +331,22 @@ export const BUILD_TRACK = {
   title: 'Build, check, land',
   description: 'A bot builds, the tests run, another bot checks; work the public will see is also scored by the reviewer before it lands; a failed check or score goes back to the builder with its findings; the work is finished when it is in main.',
   inputs: ['builder', 'checker', 'lead'],
-  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark', 'land_review', 'red_main'],
+  optional: ['ruler', 'reviewer', 'public_paths', 'public_projects', 'public_mark', 'land_review', 'red_main', 'finding_end'],
   // The ruling is the ruler's, a bot other than the one that checked, when the studio names one; else the lead's.
   // What counts as public: a project named here, a changed path starting with one of these, or a brief with this mark.
   // A script whose keeper died with no answer (a restart of the PC) is tried again before its fail line is taken.
   retry: { script: { attempts: 3, backoffSec: 30, factor: 2, on: 'error' } },
   // land_review: who looks at the whole change before it lands: '' nobody (the passes are enough), "owner" (a card with the
   // diff, answered by the owner or a standing rule) or "ruler" (the ruler reads the diff and approves, sends back or rejects).
+  // finding_end: set on a request (a GitHub issue, docs/issue-to-pr.md) whose builder may end it with a finding and no
+  // change, when the report is not a fault in this project or says too little to find one.
   // red_main: what the landing does when main fails its own tests and the work adds no failure: '' lands (main needs its own
   // fix), "hold" waits until main passes (docs/landing.md).
   defaults: { ruler: '', reviewer: '', public_paths: 'site/,web/,public/,pages/,marketing/,store/,press/,trailer/,release-notes,CHANGELOG', public_projects: '', public_mark: '', land_review: '', red_main: '' },
   steps: [
     { id: 'brief', kind: 'script', title: 'Brief check', command: 'node "$BOTYARD_TRACK_TOOLS/brief.mjs"', leaves: ['brief'], timeoutSec: 60 },
     { id: 'write-brief', kind: 'bot', bot: '$lead', title: 'Write the brief', needs: ['words'], leaves: ['brief'], words: 'Turn this request into a brief the builder can work from, with every section the brief check named in its findings. Save it as the document `brief`.' },
-    { id: 'build', kind: 'bot', bot: '$builder', title: 'Build', needs: ['brief'], leaves: ['commit', 'report'], words: 'Build what the brief asks, commit it on this job\'s branch, and end your report with COMMIT: <sha> and OUTCOME: MET or NOT MET.' },
+    { id: 'build', kind: 'bot', bot: '$builder', title: 'Build', endsWithFinding: 'finding_end', needs: ['brief'], leaves: ['commit', 'report'], words: 'Build what the brief asks, commit it on this job\'s branch, and end your report with COMMIT: <sha> and OUTCOME: MET or NOT MET.' },
     // The test command on the work, and on main as it stands when it fails there: only what the work broke goes back (docs/landing.md).
     { id: 'tests', kind: 'script', title: 'Tests', needs: ['commit'], command: 'node "$BOTYARD_TRACK_TOOLS/tests.mjs"', timeoutSec: 3900 },
     { id: 'check', kind: 'bot', bot: '$checker', title: 'Check', needs: ['brief', 'commit'], leaves: ['verdict'], words: 'Check the build against the brief: run what proves it, read the change. End with VERDICT: PASS or VERDICT: FAIL and, on a fail, what must change.' },
@@ -586,12 +594,24 @@ export function botJobText(step, inputs) {
   if (inputs.findings) parts.push('## Findings from the last check: fix these', words(inputs.findings, VALUE_CHARS))
   if (inputs.base) parts.push('## The work you continue', `Start from commit ${words(inputs.base, 80)}.`)
   if (inputs.note) parts.push('## The owner\'s note', words(inputs.note, VALUE_CHARS))
+  if (step.endsWithFinding && onlyIfMet(step.endsWithFinding, inputs)) parts.push(FINDING_HEAD, FINDING_WORDS)
   const leave = step.leaves.filter((n) => n !== 'verdict')
   const asks = []
   if (step.ruling || step.leaves.includes('verdict')) asks.push('a document `verdict` that starts with PASS or FAIL and then says why')
   for (const n of leave) asks.push(`a document \`${n}\``)
   parts.push('## When you are done', `${asks.length ? `Save on this job ${asks.join(', ')}. ` : ''}Then mark this job done. This job is one step of a track: the engine reads what you leave and moves the work on.`)
   return parts.join('\n\n')
+}
+
+/** What a step that may end with a finding is told (endsWithFinding). The FINDING line is posted where the request came from. */
+export const FINDING_HEAD = '## When there is nothing to change'
+export const FINDING_WORDS = 'If you find no fault in this project to fix, or the request says too little to find one, change nothing and close the job with OUTCOME: NO FAULT (not a fault in this project) or OUTCOME: NEEDS INFO (more information is needed), and a line FINDING: what you found, in two or three plain sentences. The FINDING line is posted in public: no paths on this computer, no keys, nothing private. The request then ends here, without a change.'
+/** The finding a step left, when it may end with one and did: `{ outcome: 'NO FAULT' | 'NEEDS INFO', finding }`, else null. */
+export function findingOf(step, inputs, left) {
+  if (!step.endsWithFinding || !onlyIfMet(step.endsWithFinding, inputs)) return null
+  const said = String(left('outcome') || '').trim()
+  const kind = /^no[ _-]?fault\b/i.test(said) ? 'NO FAULT' : /^needs?[ _-]?(more[ _-]?)?info/i.test(said) ? 'NEEDS INFO' : ''
+  return kind ? { outcome: kind, finding: words(left('finding') || '', 2000) } : null
 }
 
 /** The commit id in a value that may say more around it, or '' when there is none. */
@@ -1065,7 +1085,7 @@ export function botLeft(docs, lastComment = '') {
 }
 
 /** The outcome of a working step, or null while it is still going. */
-async function pollStep(store, step, row, { io, now }) {
+async function pollStep(store, step, row, { io, now, trip }) {
   if (step.kind === 'bot') {
     const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!job) return { verdict: 'fail', findings: 'The step\'s job is gone' }
@@ -1094,6 +1114,9 @@ async function pollStep(store, step, row, { io, now }) {
     const left = botLeft(docs, last?.body)
     // The verdict: a PASS or FAIL it said, or else its report's OUTCOME (MET or NOT MET), or else a closed job passes
     // unless the step asks for a verdict.
+    // A finding and no change, where the step may end so: the request stops with the finding as its reason.
+    const finding = findingOf(step, trip?.inputs || {}, left)
+    if (finding) return { verdict: 'stop', leaves: { outcome: finding.outcome, finding: finding.finding }, findings: `${finding.outcome}: ${finding.finding || 'no finding was written'}` }
     const said = left('verdict') || left('outcome')
     const read = said ? verdictOf(said) || 'fail' : step.ruling || step.leaves.includes('verdict') ? 'fail' : 'pass'
     // ASK OWNER and STOP are a ruler's answers; from any other step they are a fail.
@@ -1409,7 +1432,7 @@ async function moveTrip(store, tripId, ctx) {
     return true
   }
   if (row.status === 'working') {
-    const result = await pollStep(store, step, row, ctx)
+    const result = await pollStep(store, step, row, { ...ctx, trip })
     if (!result) return false
     const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}), ...(result.wait ? { wait: result.wait } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
@@ -1431,7 +1454,7 @@ async function moveTrip(store, tripId, ctx) {
     if (step.onlyFor === 'public') recordReview(store, request, trip, step, row, now)
   }
   // The step has ended (now, or before a restart came between): take its line.
-  const outcome = row.status === 'passed' ? 'pass' : step.ruling && ['ask', 'stop'].includes(row.snapshot?.verdict) ? row.snapshot.verdict : step.landReview && row.snapshot?.verdict === 'stop' ? 'stop' : 'fail'
+  const outcome = row.status === 'passed' ? 'pass' : step.ruling && ['ask', 'stop'].includes(row.snapshot?.verdict) ? row.snapshot.verdict : (step.landReview || step.endsWithFinding) && row.snapshot?.verdict === 'stop' ? 'stop' : 'fail'
   let next = route(store, trip, version, step, row, outcome, now)
   if (next.ended) { delete next.ended; next = await endTrip(store, next, version, ctx) }
   putTrip(store, next, now)

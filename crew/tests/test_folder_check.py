@@ -399,6 +399,70 @@ class Refusals(Yard):
         out = self.say(self.faults(logs=True))
         self.assertIn('Builder: refused in 3 run(s), most at /data/product (external_directory, 3); 1 of them ended with exit 0 and no report', out)
 
+    def worktrees(self):
+        """Job j2 (the Builder's, where every test run here is) works in one worktree; another job has the one beside it."""
+        self.db.execute("INSERT INTO workspaces VALUES ('w-own', '/work/p/.yard/worktrees/J-2-check')")
+        self.db.execute("INSERT INTO workspaces VALUES ('w-other', '/work/p/.yard/worktrees/J-1-build')")
+        self.db.execute("UPDATE jobs SET execution_workspace_id = 'w-own' WHERE id = 'j2'")
+        self.db.commit()
+
+    def test_a_write_refused_in_another_jobs_folder_by_a_run_that_went_on_is_no_fault(self):
+        # 14 Dec 2026: a checker copied a throwaway script into the build it was checking, was refused (that folder is read-only to it,
+        # as it should be), ran the script from its own folder instead and finished. The health page said its work was lost.
+        self.good_yard()
+        self.worktrees()
+        out = lambda text: ('stdout', json.dumps({'type': 'tool_result', 'content': text}))
+        refused = out("cp: cannot create regular file '/work/p/.yard/worktrees/J-1-build/app/.peek.mjs': Read-only file system")
+        self.add_run('w1', self.log('w1', [refused, out('ran it from its own folder')]), summary='PASS')
+        self.assertEqual(folders.refusals(self.db, self.env), [])
+        self.assertEqual(self.faults(logs=True).faults, [])
+        # Asked for everything, it is still there, named as another job's folder.
+        got = folders.refusals(self.db, self.env, everything=True)
+        self.assertEqual([(r['path'], r['others']) for r in got], [('/work/p/.yard/worktrees/J-1-build/app/.peek.mjs', '/work/p/.yard/worktrees/J-1-build')])
+
+    def test_a_run_that_ended_at_a_write_refused_in_another_jobs_folder_is_told_what_fixes_it(self):
+        self.good_yard()
+        self.worktrees()
+        out = lambda text: ('stdout', json.dumps({'type': 'tool_result', 'content': text}))
+        refused = out("cp: cannot create regular file '/work/p/.yard/worktrees/J-1-build/app/report.md': Read-only file system")
+        self.add_run('w2', self.log('w2', [refused]), summary='', status='failed', code=1)       # it failed there
+        self.add_run('w3', self.log('w3', [out('x'), refused]), summary='')                      # exit 0, no report: silent
+        self.add_run('w4', self.log('w4', [refused, out('x')]), summary='', status='running')    # still working: not known yet
+        got = folders.refusals(self.db, self.env)
+        self.assertEqual(sorted(r['run'] for r in got), ['w2', 'w3'])
+        self.assertTrue(all(r['others'] for r in got))
+        self.assertIn("not the run's own folder: its run ended there", self.say(self.faults(logs=True)))
+        self.assertIn('stays read-only', folders.fixed_by('read-only', 'claude_local', got[0]['others']))
+        self.assertNotIn('writable_roots', folders.fixed_by('read-only', 'codex_local', got[0]['others']))
+
+    def test_a_write_refused_in_the_projects_main_folder_is_judged_like_another_jobs_folder(self):
+        # 14 Dec 2026: a builder ran the suite in its worktree and tried to copy the result into the project's main folder; the lead
+        # touched a file there to see if he could. Main is closed to every run on purpose: work reaches it by landing.
+        self.good_yard()
+        self.worktrees()
+        self.db.execute("INSERT INTO project_workspaces VALUES ('p-live', '/work/p', 1)")
+        self.db.commit()
+        out = lambda text: ('stdout', json.dumps({'type': 'tool_result', 'content': text}))
+        self.add_run('m1', self.log('m1', [out("cp: cannot create regular file '/work/p/.yard/evidence.json': Read-only file system"), out('x')]), summary='NOT DONE: step 4')
+        self.assertEqual(folders.refusals(self.db, self.env), [])
+        self.assertEqual(folders.refusals(self.db, self.env, everything=True)[0]['others'], '/work/p')
+        # The job's own worktree lies inside the project's folder and is still its own.
+        self.assertEqual(folders.others_folder('/work/p/.yard/worktrees/J-2-check/x', '/work/p/.yard/worktrees/J-2-check', folders.job_folders(self.db)), '')
+        # A run whose job has no folder of its own (the lead) is judged the same way.
+        self.db.execute("UPDATE jobs SET execution_workspace_id = NULL WHERE id = 'j2'")
+        self.db.commit()
+        self.add_run('m2', self.log('m2', [out("touch: cannot touch '/work/p/docs/.t': Read-only file system"), out('x')]), summary='decided')
+        self.assertEqual(folders.refusals(self.db, self.env), [])
+
+    def test_a_write_refused_in_the_runs_own_folder_or_outside_any_job_is_a_fault_as_before(self):
+        self.good_yard()
+        self.worktrees()
+        out = lambda text: ('stdout', json.dumps({'type': 'tool_result', 'content': text}))
+        self.add_run('w5', self.log('w5', [out("touch: cannot touch '/work/p/.yard/worktrees/J-2-check/out.txt': Read-only file system"),
+                                           out("bash: /yard/crew/plans/next.md: Read-only file system"), out('went on')]), summary='done')
+        got = {r['path']: r['others'] for r in folders.refusals(self.db, self.env)}
+        self.assertEqual(got, {'/work/p/.yard/worktrees/J-2-check/out.txt': '', '/yard/crew/plans/next.md': ''})
+
     def test_old_runs_are_left_out_and_the_check_fails_on_a_refusal(self):
         self.good_yard()
         old = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(time.time() - 30 * 3600))

@@ -253,6 +253,21 @@ class Lanes(Studio):
         own = next(a for a in self.engine.agents.values() if a['name'] == 'Checker')
         self.assertNotIn('laneOf', own['metadata'])
 
+    def test_seeding_one_bot_writes_its_lanes_too(self):
+        # lessons.py and the instruction check seed one bot at a time: its lanes are made from the same template,
+        # so a lane left out would keep the old text (how the lane copies fell behind their template).
+        self.m.main()
+        with open(f'{self.crew}/bots/checker.md', 'w') as f:
+            f.write('You are {{name}}. Check the work.\n')
+        self.load()
+        self.m.main(only='checker')
+        for lane in ('codex', 'gemini', 'claude'):
+            with open(f'{self.crew}/checker-{lane}.md') as f:
+                self.assertIn('Check the work.', f.read(), lane)
+        self.m.main(only='lead')
+        self.assertEqual(sorted(n for n in (a['name'] for a in self.engine.agents.values()) if n.startswith('Checker on')),
+                         ['Checker on Claude', 'Checker on Codex', 'Checker on Gemini'])
+
     def test_a_dry_seed_writes_nothing_for_lanes(self):
         self.m.main(dry=True)
         self.assertEqual([a for a in self.engine.agents.values() if a['name'].startswith('Checker on')], [])

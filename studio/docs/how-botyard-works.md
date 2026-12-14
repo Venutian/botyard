@@ -171,6 +171,15 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   global ones), with the commands that set it back.
 - **How many at once.** `maxRuns` holds the whole crew to that many runs; a chat with the owner is
   never held by it. 0, the default, leaves only each bot's own limit.
+- **Memory** (`engine/memory.mjs`, `engine/boundary.mjs`). Each run has its own memory and swap limit, and all runs
+  together have one: every run is started in one slice (`botyard-runs.slice`), which is slowed above `all.memoryGb`
+  (60% of the memory), has the run that grows ended above `all.memoryMaxGb` (75%), and may use `all.swapGb` of swap
+  (half of it). The engine also reads the computer's memory every few seconds and starts no new run while it is
+  short: less than 2 GB or 8% available, a swap that is nearly full with less than 15% available, or programs
+  standing still on memory. The waiting runs start by themselves when there is room; a chat with the owner is never
+  held. A swap that is merely full is not "short": the **Swap in use** row names who holds it and what frees it.
+  `"memory": { "hold": false }` switches the hold off. Linux with systemd; elsewhere each run's own limits are all
+  there is.
 - **Budgets** (`engine/watch.mjs`). A wake does not start a run while its work is over budget: the paid
   AIs' tokens (input and output, cached input not counted) for the job, for the track request it is part
   of, and for the bot over the last `botHours`. Runs still going count as far as their logs go, so the
@@ -196,7 +205,8 @@ Settings are in `config/runs.json` in Botyard's home, all optional:
   "hide": ["~/private"], "hideFrom": { "opencode_local": ["~/notes/personal"] },
   "showTo": { "~/private": ["Name Of One Bot"] }, "bounded": true, "quietMinutes": 45,
   "budgets": { "job": 20000000, "track": 60000000, "bot": 50000000, "botHours": 24, "liftAt": ["sprint"] },
-  "breaker": { "runs": 4, "skipRepeats": true } }
+  "breaker": { "runs": 4, "skipRepeats": true },
+  "all": { "memoryGb": 19, "memoryMaxGb": 24, "swapGb": 10 }, "memory": { "hold": true, "minFreeGb": 2 } }
 ```
 
 `showTo` leaves a hidden place open to the bots named for it, by exact name: the one bot whose job

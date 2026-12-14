@@ -739,11 +739,14 @@ def put_lane(bot, existing, boss, dry=False):
     return answer
 
 
-def seed_lanes(existing, boss, dry=False):
+def seed_lanes(existing, boss, dry=False, only=None):
     """Every lane the crew's files list, after the bots themselves: a free bot with "fallbacks" marked "for": "checks"
-    (a checker's) or "for": "builds" (a builder's)."""
+    (a checker's) or "for": "builds" (a builder's). With `only`, that bot's lanes: a lane is written from the same
+    template, so seeding the bot alone (lessons.py, the instruction check) must not leave its lanes behind."""
     files = crew()
     for slug in files.slugs():
+        if only and slug != only:
+            continue
         for ai in files.lanes(slug):
             bot = files.build(slug, ai, free_start, lane=True)
             answer = put_lane(bot, existing, boss, dry)
@@ -806,8 +809,7 @@ def main(only=None, dry=False):
         if slug == lead and agent:
             boss = agent['id']
     if dry:
-        if not only:
-            seed_lanes(existing, boss, dry=True)
+        seed_lanes(existing, boss, dry=True, only=only)
         return
     if lead and set(existing) != before and not only:
         # The lead was seeded before the bots it hands work to existed: now its list of their ids is whole.
@@ -815,8 +817,7 @@ def main(only=None, dry=False):
             put(build(lead), existing, boss)
         except crew_set.CodexReserved:
             pass
-    if not only:
-        seed_lanes(existing, boss)
+    seed_lanes(existing, boss, only=only)
     for name in files.crew.get('retired') or []:
         if name in existing and existing[name].get('status') != 'paused' and not only:
             call('POST', f"/agents/{existing[name]['id']}/pause", {})

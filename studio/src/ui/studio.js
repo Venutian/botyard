@@ -1590,7 +1590,10 @@ setView(view) {
       const github = await call('/api/studio/github-issues', { project: id, [el.dataset.switch]: el.checked })
       const known = this._projectInfo.get(id)
       if (known?.page) this._projectInfo.set(id, { ...known, page: { ...known.page, github } })
-      this.actions.toast(el.checked ? (el.dataset.switch === 'prs' ? 'Its work now ends as pull requests' : `Issues labelled "${github.label}" become jobs`) : 'Switched off')
+      const which = el.dataset.switch
+      this.actions.toast(which === 'every' ? (el.checked ? 'Every project\'s open issues are now read' : 'Only projects switched on by name are read') : el.checked ? (which === 'prs' ? 'Its work now ends as pull requests' : github.needsLabel ? `Issues labelled "${github.label}" become jobs` : 'Its open issues become jobs') : 'Switched off')
+      // The yard switch changes every project's page.
+      if (which === 'every') for (const [pid, info] of this._projectInfo) if (pid !== id && info?.page) this._projectInfo.set(pid, { ...info, at: 0 })
     } catch (err) {
       el.checked = !el.checked
       this.actions.toast(err.message, 'err')
@@ -3560,12 +3563,19 @@ setView(view) {
 }
 
 Object.assign(Studio.prototype, shapeMethods({ call, STAGE }))
-/** A project's GitHub switches, on its page: both off until the owner turns them on. */
+/**
+ * A project's GitHub switches, on its page, all off until the owner turns them on: the yard's "every project" switch,
+ * this project's own (which wins over it either way), and pull requests.
+ */
 function githubHtml(id, g) {
   if (!g) return ''
   const repo = g.repo ? `<code>${esc(g.repo)}</code>` : ''
-  return `<h3>GitHub issues</h3>${g.repo ? '' : '<p class="hint">Its folder has no GitHub remote, so there are no issues to read.</p>'}
-    <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="issues" data-project="${esc(id)}" ${g.issues ? 'checked' : ''} ${g.repo ? '' : 'disabled'}> Open issues labelled <b>${esc(g.label)}</b> on ${repo || 'its repo'} become jobs; progress is posted on the issue</label>
+  const which = g.needsLabel ? `Open issues labelled <b>${esc(g.label)}</b>` : 'Open issues'
+  const own = g.own === null || g.own === undefined ? (g.every ? ' (on through Every project)' : '') : g.every && !g.own ? ' (switched off by name)' : ''
+  return `<h3>GitHub issues</h3>
+    <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="every" data-project="${esc(id)}" ${g.every ? 'checked' : ''}> <b>Every project</b>: read the open issues of every project with a GitHub repo, labelled or not, at most ${esc(String(g.cap || 3))} jobs open per project; issues by outside people are handled as reports</label>
+    ${g.repo ? '' : '<p class="hint">This project\'s folder has no GitHub remote, so there are no issues to read.</p>'}
+    <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="issues" data-project="${esc(id)}" ${g.issues ? 'checked' : ''} ${g.repo ? '' : 'disabled'}> ${which} on ${repo || 'its repo'} become jobs; progress is posted on the issue, and it is closed when the change is on GitHub${own}</label>
     <label class="inline"><input type="checkbox" data-act="github-switch" data-switch="prs" data-project="${esc(id)}" ${g.prs ? 'checked' : ''} ${g.repo ? '' : 'disabled'}> The work ends as a pull request with GitHub's checks, not merged here</label>
     ${g.taken?.length ? `<p class="hint">Taken: ${g.taken.slice(-8).map((t) => esc(`${t.issue.split('/').pop()}${t.job ? ` as ${t.job}` : ''}${t.refused ? ' (not started)' : ''}`)).join(', ')}</p>` : ''}`
 }

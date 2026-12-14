@@ -31,6 +31,7 @@ import { askWords, load } from './load.mjs'
 import { crewLinksSeen } from './crew-links.mjs'
 import { standingHealth } from './standing-still.mjs'
 import { runSettings } from '../engine/boundary.mjs'
+import { heldFile as memoryHeldFile, swapHolders, yardUnit } from '../engine/memory.mjs'
 import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { OWNER_KEY_FILE } from '../engine/caller.mjs'
 import { codexHeld, codexProbeFile, codexWritableRoots, guardedPlaces, keysStanding, memoryOf } from '../engine/key-rules.mjs'
@@ -38,6 +39,7 @@ import { driftedRepos, yardIdentity } from '../engine/git-identity.mjs'
 import { createReach } from '../engine/reach.mjs'
 import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
 import { landingNumbers, spanWords } from '../engine/landing-time.mjs'
+import { issuesHealth } from './github-issues.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -308,8 +310,43 @@ export function readMeminfo(text) {
   return out
 }
 
-/** Memory available and swap in use, on Linux from /proc/meminfo; elsewhere not checked. */
-export const memoryProbe = ({ platform = process.platform, read = () => fs.readFileSync('/proc/meminfo', 'utf8') } = {}) => ({
+/**
+ * The swap by who holds it: the processes read from /proc grouped by the unit they run in (a program's scope, a
+ * service, the desktop session), largest first: `[{ name, more, unit, swap, yard }]`. `name` is the process with the
+ * most of it, `more` how many others share the unit, `yard` whether it is the yard's own (a run, the service).
+ */
+export function swapByUnit(processes = []) {
+  const groups = new Map()
+  for (const p of processes) {
+    const key = p.unit || `pid ${p.pid}`
+    const g = groups.get(key) || { name: p.name, top: 0, more: -1, unit: p.unit || '', swap: 0, yard: yardUnit(p.unit) }
+    g.swap += p.swap
+    g.more += 1
+    if (p.swap > g.top) { g.top = p.swap; g.name = p.name }
+    groups.set(key, g)
+  }
+  return [...groups.values()].map(({ top, ...g }) => g).sort((a, b) => b.swap - a.swap)
+}
+
+/** What frees the swap a unit holds, in the owner's words. */
+const freesIt = (g) => (g.yard ? 'it is the yard\'s own: it ends with the run'
+  : /^session-.*\.scope$/.test(g.unit) ? 'it is part of your desktop session: logging out and in again (or a restart) frees it'
+    : /\.service$/.test(g.unit) && !/^app-/.test(g.unit) ? `restarting ${g.unit} frees it`
+      : 'closing that program frees it')
+
+let holdersKept = { at: 0, list: [] }
+/** The swap's holders, read at most once a minute: every process's status file is a few hundred small reads. */
+const holdersNow = (now = Date.now()) => {
+  if (now - holdersKept.at > 60_000) holdersKept = { at: now, list: swapHolders({ most: 500, least: 8 * 1024 ** 2 }) }
+  return holdersKept.list
+}
+
+/**
+ * Memory available and swap in use, on Linux from /proc/meminfo; elsewhere not checked. A swap that is nearly full
+ * says who holds it and what frees it: "close heavy programs" helps nobody when one desktop program leaked eleven
+ * gigabytes. The memory row also says when the engine is holding new runs because memory is short (engine/memory.mjs).
+ */
+export const memoryProbe = ({ platform = process.platform, read = () => fs.readFileSync('/proc/meminfo', 'utf8'), holders = () => holdersNow(), held = () => { try { return JSON.parse(fs.readFileSync(memoryHeldFile(dataDir()), 'utf8')) } catch { return {} } }, now = () => Date.now() } = {}) => ({
   id: 'memory', title: 'Memory available',
   run: async () => {
     if (platform !== 'linux') return [
@@ -324,10 +361,26 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
     const lowMemory = available < GB && available / total < 0.1
     const heavySwap = swapTotal > 0 && swapUsed >= 512 * 1024 ** 2 && swapUsed / swapTotal >= 0.85
     const slow = 'Close heavy programs, run fewer jobs at once (a bot\'s Jobs at once), or set the Pace lower.'
-    return [
-      row('memory', 'Memory available', lowMemory ? 'needs_setup' : 'ready', `${size(available)} available of ${size(total)}.`, slow),
-      row('swap', 'Swap in use', heavySwap ? 'needs_setup' : 'ready', swapTotal ? `${size(swapUsed)} of ${size(swapTotal)} swap in use.` : 'This computer has no swap.', slow),
-    ]
+    // The engine's own hold: no new run starts while memory is short, and they start again by themselves.
+    const hold = held() || {}
+    const clock = (iso) => new Date(iso).toTimeString().slice(0, 5)
+    const lastHold = hold.last && now() - Date.parse(hold.last.until) < 24 * 3600_000 ? ` New runs were held from ${clock(hold.last.from)} to ${clock(hold.last.until)} while memory was short${hold.last.most ? ` (${hold.last.most} waited)` : ''}; they started again by themselves.` : ''
+    const memoryRow = hold.since
+      ? row('memory', 'Memory available', 'needs_setup', `${size(available)} available of ${size(total)}. New runs are held since ${clock(hold.since)}: ${flat(hold.why, 200)}. ${hold.waiting || 0} wait${hold.waiting === 1 ? 's' : ''} and start by themselves when there is room; your chats still run.`, slow)
+      : row('memory', 'Memory available', lowMemory ? 'needs_setup' : 'ready', `${size(available)} available of ${size(total)}.${lastHold}`, slow)
+    if (!heavySwap) return [memoryRow, row('swap', 'Swap in use', 'ready', swapTotal ? `${size(swapUsed)} of ${size(swapTotal)} swap in use.` : 'This computer has no swap.', slow)]
+    // Nearly full: who holds it, largest first, and what frees the largest. The yard's own share is said apart.
+    let groups = []
+    try { groups = swapByUnit(holders()) } catch { groups = [] }
+    const yards = groups.filter((g) => g.yard).reduce((n, g) => n + g.swap, 0)
+    const top = groups.filter((g) => g.swap >= 256 * 1024 ** 2).slice(0, 3)
+    const named = (g) => `${g.name}${g.more > 0 ? ` and ${g.more} more` : ''} ${size(g.swap)}`
+    const who = top.length ? ` Most of it: ${top.map(named).join(', ')}.${groups.length ? ` The yard's own runs and service hold ${size(yards)}.` : ''}` : ''
+    const lines = top.map((g) => `${named(g)}${g.unit ? ` (${g.unit})` : ''}: ${freesIt(g)}`)
+    const fix = top.length && !top[0].yard
+      ? `${top[0].name} holds the most, and ${freesIt(top[0])}. The yard cannot free another program's swap; it holds new runs by itself while memory is short, and all runs together are kept to a share of the swap.`
+      : slow
+    return [memoryRow, { ...(lines.length ? { lines } : {}), ...row('swap', 'Swap in use', 'needs_setup', `${size(swapUsed)} of ${size(swapTotal)} swap in use.${who}`, fix) }]
   },
 })
 
@@ -398,12 +451,79 @@ export function refusedWrites(folder = runLogs(), now = Date.now(), { most = 400
       seen = { mtime, paths: [...paths] }
       writeScans.set(file, seen)
     }
-    for (const p of seen.paths) found.set(p, (found.get(p) || 0) + 1)
+    // A run's log is named after the run (<run id>.ndjson): the id says whose folder the write was outside of.
+    const id = path.basename(file).replace(/\.(ndjson|log)$/, '')
+    for (const p of seen.paths) found.set(p, [...(found.get(p) || []), id])
   }
-  return [...found].map(([place, runs]) => ({ place, runs })).sort((a, b) => b.runs - a.runs)
+  return [...found].map(([place, ids]) => ({ place, runs: ids.length, ids })).sort((a, b) => b.runs - a.runs)
 }
 
-export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())), writes = () => refusedWrites() } = {}) => ({
+/**
+ * Every job's own folder (its worktree) and, for the runs of the last seven hours, the folder each worked in and how it
+ * ended: 'went-on' (finished and reported), 'running', or 'ended' (failed, stopped, or finished with nothing said).
+ * Read-only from the store; nothing when the store cannot be read.
+ */
+export async function jobFolders(file, now = Date.now()) {
+  const none = { folders: [], runs: new Map() }
+  if (!file || !fs.existsSync(file)) return none
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const folders = db.prepare('SELECT cwd FROM workspaces WHERE cwd IS NOT NULL').all().map((r) => path.normalize(String(r.cwd))).filter(Boolean)
+    // A live project's main folder is closed to every run the same way: finished work reaches it by landing, not by a write.
+    try { folders.push(...db.prepare('SELECT w.cwd FROM project_workspaces w JOIN projects p ON p.id = w.project_id WHERE w.cwd IS NOT NULL AND p.archived_at IS NULL').all().map((r) => path.normalize(String(r.cwd))).filter(Boolean)) } catch { /* an older store: job folders only */ }
+    const since = new Date(now - 7 * 3600_000).toISOString()
+    const runs = new Map()
+    const rows = db.prepare(`SELECT r.id, r.status, r.result_json, w.cwd,
+        (SELECT 1 FROM comments c WHERE c.created_by_run_id = r.id AND c.deleted_at IS NULL LIMIT 1) AS spoke
+      FROM runs r LEFT JOIN jobs j ON j.id = r.job_id LEFT JOIN workspaces w ON w.id = j.execution_workspace_id WHERE r.started_at >= ?`).all(since)
+    for (const r of rows) {
+      let said = ''
+      try { said = String(JSON.parse(r.result_json || '{}')?.summary || '').trim() } catch { /* no result kept */ }
+      const state = ['running', 'queued'].includes(r.status) ? 'running' : r.status === 'succeeded' && (said || r.spoke) ? 'went-on' : 'ended'
+      runs.set(String(r.id), { own: r.cwd ? path.normalize(String(r.cwd)) : '', state })
+    }
+    return { folders: [...new Set(folders)].sort((a, b) => b.length - a.length), runs }
+  } catch { return none } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * The job's or project's folder that holds `place` and is not the run's own, or ''. A run writes its own job's folder
+ * and no other job's, nor a project's main folder, on purpose. `own` is the run's own folder ('' when its job has none);
+ * the project's main folder that holds a job's worktree is not that job's own.
+ */
+export function othersFolder(place, own, folders) {
+  const at = path.normalize(String(place))
+  for (const f of folders) {
+    if (at !== f && !at.startsWith(`${f}${path.sep}`)) continue
+    return own && (f === own || f.startsWith(`${own}${path.sep}`)) ? '' : f
+  }
+  return ''
+}
+
+/**
+ * The refused writes that count. A write refused in another job's folder or a project's main folder by a run that went
+ * on to finish and report lost nothing (a checker that tried to drop a scratch file into the build it checks, then ran
+ * it from its own folder), and one by a run still working is not known yet: both are left out. One whose run ended
+ * there is kept and marked `others`, since no setting should open that folder. Everything else is kept as it is.
+ */
+export function writesThatCount(denied, { folders = [], runs = new Map() } = {}) {
+  return denied.map((d) => {
+    if (!Array.isArray(d.ids) || !d.ids.length || !folders.length) return { ...d, others: false }
+    let kept = 0
+    let ended = 0
+    for (const id of d.ids) {
+      const run = runs.get(id)
+      if (!run || !othersFolder(d.place, run.own, folders)) { kept += 1; continue }
+      if (run.state === 'ended') { kept += 1; ended += 1 }
+    }
+    return { ...d, runs: kept, others: kept > 0 && ended === kept }
+  }).filter((d) => d.runs > 0).sort((a, b) => b.runs - a.runs)
+}
+
+export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())), writes = () => refusedWrites(), known = () => jobFolders(storeFile(dataDir())) } = {}) => ({
   id: 'sandbox', title: 'Run sandbox',
   run: async () => {
     const title = 'Run sandbox'
@@ -421,10 +541,13 @@ export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), 
     const home = os.homedir()
     const opened = [...set.write, ...Object.values(settings()?.sandbox?.tools || {}).flatMap((t) => (Array.isArray(t?.write) ? t.write : []))]
       .map((w) => real(String(w).replace(/^~(?=\/|$)/, home)))
-    const denied = writes().filter((d) => !opened.some((w) => real(d.place) === w || real(d.place).startsWith(`${w}${path.sep}`)))
+    const denied = writesThatCount(writes().filter((d) => !opened.some((w) => real(d.place) === w || real(d.place).startsWith(`${w}${path.sep}`))), await known())
+    const line = (d) => `${homeShort(d.place)} (${d.runs} run${d.runs === 1 ? '' : 's'}${d.others ? ", not the run's own folder" : ''})`
+    // Only writes into another job's folder are left: no setting should open that folder, so the hint is about the job, not the config.
+    if (denied.length && denied.every((d) => d.others)) return { lines: denied.slice(0, 3).map(line), ...row('sandbox', title, 'needs_setup', `Runs in the last six hours ended at a write into another job's folder or a project's main folder, in ${denied.length} place${denied.length === 1 ? '' : 's'}${denied.length > 3 ? ', the three with the most runs below' : ''}. A run writes only its own job's folder, so what it tried to put there is not saved.`, `Nothing to open in config/runs.json: those folders stay read-only, and finished work reaches main by landing. Open the run's job, see what it could not write, and send it back; a bot writes its own files in its own folder or its run's temporary folder. If one bot keeps doing this, its instructions point it at the wrong place.`) }
     // The places are a list under the sentence (`lines`, the three with the most runs), each path from the home
     // folder on: three whole paths in one sentence was a wall of text that ended mid-path.
-    if (denied.length) return { lines: denied.slice(0, 3).map((d) => `${homeShort(d.place)} (${d.runs} run${d.runs === 1 ? '' : 's'})`), ...row('sandbox', title, 'needs_setup', `Runs in the last six hours were refused a write they needed (Read-only file system) in ${denied.length} place${denied.length === 1 ? '' : 's'}${denied.length > 3 ? ', the three with the most runs below' : ''}. What they made there was lost.`, `If the bot should write there, add the folder to "sandbox": { "write": [...] } in config/runs.json (for one kind of tool, under "tools": { "<tool>": { "write": [...] } }); it applies from the next run. If it should not, its instructions point it at the wrong place.`) }
+    if (denied.length) return { lines: denied.slice(0, 3).map(line), ...row('sandbox', title, 'needs_setup', `Runs in the last six hours were refused a write they needed (Read-only file system) in ${denied.length} place${denied.length === 1 ? '' : 's'}${denied.length > 3 ? ', the three with the most runs below' : ''}. What they made there was lost.`, `If the bot should write there, add the folder to "sandbox": { "write": [...] } in config/runs.json (for one kind of tool, under "tools": { "<tool>": { "write": [...] } }); it applies from the next run. If it should not, its instructions point it at the wrong place.`) }
     return row('sandbox', title, 'ready', `Every run is held by bubblewrap: system read-only, home ${set.home === 'read' ? 'read-only' : 'hidden'}, keys hidden, network ${set.network} by default.${got.gvisor ? ` gVisor is installed${set.gvisor ? ' and used for runs with no network' : ' (switch it on with "gvisor": true)'}.` : ''}`)
   },
 })
@@ -853,6 +976,15 @@ export const crewLinksProbe = ({ seen = () => crewLinksSeen() } = {}) => ({
   },
 })
 
+/**
+ * The yard's GitHub issues (docs/issue-to-pr.md): how many are open, how many have a job, and why any has none. Read
+ * from what the timer's last pass saw, so a page load never asks GitHub.
+ */
+export const githubIssuesProbe = ({ read = () => issuesHealth() } = {}) => ({
+  id: 'github-issues', title: 'GitHub issues', ms: 5000,
+  run: async () => read(),
+})
+
 /** Every probe, in the order the checklist shows them. */
 /**
  * The yard as a whole is working: the last hour's runs against the jobs in bots' hands (lib/standing-still.mjs).
@@ -863,7 +995,7 @@ export const movingProbe = ({ seen = () => standingHealth() } = {}) => ({
   run: async () => { const n = seen(); return row('moving', 'The crew is working', n.state, n.detail, n.fix) },
 })
 
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), movingProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), movingProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), githubIssuesProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

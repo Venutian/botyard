@@ -124,14 +124,30 @@ anything.
 | Option | What it does |
 |---|---|
 | `--starter` | Checks the crew in the repository instead of your yard |
-| `--bots DIR` | Checks a folder of bot files, without a yard |
+| `--bots DIR` | Checks a folder of bot files, without a yard; a bot's lanes are read as bots of their own |
 | `--json` | The result as JSON |
 | `--no-save` | Does not write the result for the health page |
-| `--job` | Also gives the findings to the lead as one job, at most once a week and never while the last one is open |
+| `--mend` | First mends what a script can (below), then says only what is left; with `--dry` it says what it would do |
+| `--job` | Also gives what is left to the lead as one job, at most once a week and never while the last one is open |
 
-The timetable runs it daily (`instruction-check`). The health page shows it as the row "Bot
-instructions and settings", with the count and the three worst lines. A project's page shows the
-lines about that project.
+The timetable runs it daily with `--mend --job` (`instruction-check`). The health page shows it as the
+row "Bot instructions and settings", with the count and the three worst lines. A project's page shows
+the lines about that project.
+
+### What it mends by itself
+
+| Found | Mended by |
+|---|---|
+| A bot's written-out file is not what its template and settings give | `setup-bots.py --only <bot>`, which keeps what you changed in Botyard and writes the bot's lanes too |
+| A lane's copy is not what its template gives (a lane its bot's file no longer lists included) | Writing the copy again from the template; nobody edits a lane's copy in Botyard |
+| An instruction file that belongs to no bot | Moving it to `~/.botyard/archive/crew/`; nothing is deleted |
+| Settings keys nothing reads, a removed bot's settings that point at a folder that is gone | Dropping them through the engine (`POST /agents/:id/forget`), kept as a revision |
+
+What is left needs a person: a line in a template or a shared part, a project's record (goal, "done
+when", folder) or rules file, or a limit only you may change. A script that writes text a bot reads (a
+lessons block, a roster) should hold its lines to the check before it writes them:
+`instruction_check.lint(text, old={name: why}, prefixes={...})` returns the faults the check would
+find in that text alone, so the script can leave the line out instead of writing it.
 
 The limits are in `~/.botyard/config/instruction-check.json`; any key left out keeps its default:
 

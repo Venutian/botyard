@@ -770,7 +770,7 @@ export function startOrder({ wake, job }, now = Date.now()) {
 const LOST_AFTER_MS = 20_000
 
 /** `stopped`: the owner's Pace is at Stop (pace.mjs), so no new run starts but the owner's own chats. */
-export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, stopped = false } = {}) {
+export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, stopped = false, memory = '' } = {}) {
   const report = { finished: [], started: [], skipped: [] }
   for (const made of liveRuns(store, "status = 'running'")) {
     const dir = path.join(runsDir(dataDir), made.id)
@@ -821,6 +821,9 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.
     if (most > 0 && !job?.conversationAgentId && liveCount(store, '1 = 1') >= most) { report.waiting = (report.waiting || 0) + 1; continue }
+    // The computer's memory is short (memory.mjs, `memory` is why): a run started now would push it into stalling. The
+    // wake stays queued and starts by itself when there is room again. The owner's chats are never held by it.
+    if (memory && !job?.conversationAgentId) { report.memoryWaiting = (report.memoryWaiting || 0) + 1; continue }
     // A job that will change the same files as one under way waits for that one to be in main (overlap.mjs): a wait, not a run.
     if (await overlapHold(store, wake, job, { settings, io, now, report })) continue
     // After a run failed for want of the network, no run on that kind of tool starts until a name answers again:

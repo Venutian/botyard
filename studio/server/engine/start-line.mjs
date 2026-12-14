@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import { hold, limitOf, startOrder, WAIT_LIFTS_MS } from './runner.mjs'
 import { maxRunsOf, runSettings } from './boundary.mjs'
 import { stoppedFile } from './pace.mjs'
+import { heldFile as memoryHeldFile } from './memory.mjs'
 import { displayOf } from './codes.mjs'
 
 export const PRIORITIES = ['critical', 'high', 'medium', 'low']
@@ -72,6 +73,9 @@ export function startLine(store, { dataDir = '', now = Date.now() } = {}) {
   const most = maxRunsOf(settings)
   let stopped = false
   try { stopped = Boolean(dataDir) && fs.existsSync(stoppedFile(dataDir)) } catch { /* read as not stopped */ }
+  // The engine holds new runs while the computer is short of memory (memory.mjs): its file says so, and why.
+  let noMemory = ''
+  try { const held = dataDir ? JSON.parse(fs.readFileSync(memoryHeldFile(dataDir), 'utf8')) : null; noMemory = held?.since ? String(held.why || 'memory is short') : '' } catch { /* no hold on record */ }
   const running = store.row("SELECT COUNT(*) AS n FROM runs WHERE status IN ('running', 'queued')").n
   const names = new Map(store.rows('SELECT id, name FROM agents').map((a) => [a.id, a.name]))
   const codes = new Map()
@@ -130,6 +134,9 @@ export function startLine(store, { dataDir = '', now = Date.now() } = {}) {
     } else if (most > 0 && !chat && running + starting >= most) {
       entry.state = 'crew'
       entry.why = `The whole crew runs ${most} at a time, and ${running + starting} ${running + starting === 1 ? 'is' : 'are'} going.`
+    } else if (noMemory && !chat) {
+      entry.state = 'held'
+      entry.why = `This computer is short of memory (${noMemory}). It starts by itself when there is room.`
     } else {
       starting += 1
       startingJobs.add(job.id)
