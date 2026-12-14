@@ -45,6 +45,9 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
    On Linux the tool is started inside a boundary of its own (a systemd scope,
    `botyard-run-<run id>.scope`): whatever it starts stays inside however it detaches, and when the
    tool ends everything still there is stopped. See "A run's boundary" below.
+   Each run also gets a temp folder of its own (`<tmp>/botyard-run-<job>-<random>`, its `TMPDIR`). It is removed
+   when the run is booked, however it ended, or once a job the run detached has ended; a sweep every ten minutes
+   removes any one a crash left, and any past two days. `node studio/tools/run-folders.mjs` says how many are there.
 4. The run is told who and where it is through variables:
 
    | Variable | |

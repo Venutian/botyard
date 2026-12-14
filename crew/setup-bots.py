@@ -12,6 +12,9 @@ is kept and written back into the studio's own file.
     setup-bots.py --only SLUG     one bot
     setup-bots.py --list          the crew as JSON, for Botyard's editor (needs no engine)
     setup-bots.py --api URL       the engine to talk to, when not this studio's own
+    setup-bots.py --art-routing audit [--free-only PROJECT]   read only: is Codex kept for the art bot? (exit 1 if not)
+    setup-bots.py --art-routing dry     what apply would change in the studio's own files and the live engine, writing nothing
+    setup-bots.py --art-routing apply   make those changes (the owner's step), then audit
 
 What depends on the moment stays code here and reads the data: which free model a bot starts on
 (FREE below, minus what is set aside), and where a Codex bot thinks while Codex is out of its limit.
@@ -29,6 +32,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import art_routing  # noqa: E402
 import crew_set  # noqa: E402
 import skill_sets  # noqa: E402
 import botyard_home  # noqa: E402
@@ -333,7 +337,8 @@ def __getattr__(name):
 def ai_now(slug):
     """Where the bot runs now: its own AI, or its fallback while a Codex bot's Codex is out."""
     spec = crew().spec(slug)
-    if spec['ai'] != 'codex':
+    if spec['ai'] != 'codex' or (spec.get('artOnly') and crew().codex_reserved()):
+        # The art bot never moves: while Codex is out it waits, it does not take general work elsewhere.
         return spec['ai']
     state = read_json(THINKER, {})
     if not isinstance(state, dict) or state.get('on') != 'gemini':
@@ -502,6 +507,11 @@ def put(bot, existing, boss, dry=False):
     kept = []
     if agent:
         wins = changed_in_studio(base.get('settings'), crew_set.view(agent, by_id), crew_set.view(body, by_id))
+        if files.codex_reserved() and 'ai' in wins and (wins['ai'] == 'codex') != bool(bot['spec'].get('artOnly')):
+            # An engine copy still on Codex (or the art bot moved off it) is not the owner's choice to keep: Codex is the art bot's.
+            print(f"{bot['name']:15} engine copy runs on {wins.pop('ai')}: not kept, Codex is kept for art")
+            # Its model and effort belong to that AI, so they go too.
+            wins.pop('model', None), wins.pop('effort', None)
         # Botyard's editor writes two of the owner's choices into the settings by name; the seeder never
         # does, so finding one there means the owner chose it since the last seed.
         chosen = agent.get('adapterConfig') or {}
@@ -749,8 +759,11 @@ def move_thinkers(to, back=None, on_claude_now=()):
     existing = {a['name']: a for a in call('GET', f'/companies/{botyard_home.studio_id()}/agents')}
     boss = existing.get(_lazy('LEAD') or '', {}).get('id')
     for slug in crew().slugs():
-        if crew().spec(slug)['ai'] == 'codex':
-            put(build(slug), existing, boss)
+        if crew().spec(slug)['ai'] == 'codex' and not (crew().spec(slug).get('artOnly') and crew().codex_reserved()):
+            try:
+                put(build(slug), existing, boss)
+            except crew_set.CodexReserved as err:
+                print(f'{slug:15} {err}')
 
 
 def main(only=None, dry=False):
@@ -781,7 +794,11 @@ def main(only=None, dry=False):
     for slug in files.slugs():
         if only and slug != only:
             continue
-        bot = build(slug)
+        try:
+            bot = build(slug)
+        except crew_set.CodexReserved as err:
+            print(f"{files.spec(slug)['name']:15} not seeded: {err}")
+            continue
         agent = put(bot, existing, boss, dry) or existing.get(bot['name'])
         if agent:
             existing[bot['name']] = {**existing.get(bot['name'], {}), **agent} if not dry else agent
@@ -794,7 +811,10 @@ def main(only=None, dry=False):
         return
     if lead and set(existing) != before and not only:
         # The lead was seeded before the bots it hands work to existed: now its list of their ids is whole.
-        put(build(lead), existing, boss)
+        try:
+            put(build(lead), existing, boss)
+        except crew_set.CodexReserved:
+            pass
     if not only:
         seed_lanes(existing, boss)
     for name in files.crew.get('retired') or []:
@@ -809,6 +829,69 @@ def main(only=None, dry=False):
             f.write(chat['id'])
 
 
+def art_routing_command(mode, free_only=()):
+    """--art-routing audit|dry|apply: Codex kept for art. audit reads and changes nothing; dry shows what apply would change
+    in the studio's own files and in the live engine and writes nothing; apply writes the files, then seeds the bots that
+    changed and pauses any Codex lane. Reads no keys or config."""
+    files = crew()
+    try:
+        agents = call('GET', f'/companies/{botyard_home.studio_id()}/agents')
+    except (urllib.error.URLError, OSError, SystemExit) as err:
+        agents = None
+        print(f'engine not read ({getattr(err, "reason", err)}): the files are checked alone')
+    art_names = {files.spec(s)['name'] for s in files.slugs() if files.spec(s).get('artOnly')}
+    found = art_routing.findings(files, free_only) + (art_routing.live_findings(agents, art_names) if agents is not None else [])
+    for line in found:
+        print('FAULT', line)
+    for slug in files.slugs():
+        spec = files.spec(slug)
+        if spec.get('artOnly'):
+            cap = art_routing.capabilities(spec)
+            print(f"{spec['name']}: can make {', '.join(cap['can']) or 'nothing'}; cannot: {'; '.join(f'{k} ({v})' for k, v in cap['cannot'].items())}")
+    if mode == 'audit':
+        print('Codex routing: ' + ('right' if not found else f'{len(found)} fault(s)'))
+        return 1 if found else 0
+    change = art_routing.plan(files, free_only)
+    for line in change['notes']:
+        print(('would: ' if mode == 'dry' else 'now: ') + line)
+    for name in change['lanes']:
+        live = next((a for a in agents or [] if a['name'] == name), None)
+        print(f"{'would pause' if mode == 'dry' else 'pausing'} Codex lane {name}" + ('' if live else ' (not in the engine)'))
+    if mode == 'dry':
+        # What the engine would be sent, from the files as they would be after: nothing is written.
+        was = files.overlay, files.crew
+        files.crew = {**files.crew, **(change['crew'] or {})}
+        files.overlay = lambda slug, _o=was[0]: change['bots'].get(slug, _o(slug))
+        files.listed_by_studio = bool(files.crew.get('bots'))
+        if art_routing.ART_SLUG in change['bots']:
+            was_slugs, was_template = files.slugs, files.template
+            files.slugs = lambda: list(dict.fromkeys([*was_slugs(), art_routing.ART_SLUG]))
+            files.template = lambda slug: change['texts'].get(slug) or was_template(slug)
+        if agents is not None:
+            for slug in dict.fromkeys([*change['bots'], *[s for s in files.slugs() if s == art_routing.ART_SLUG]]):
+                main(slug, dry=True)
+        print('dry run: nothing written, nothing sent')
+        return 0
+    if change['crew'] is not None:
+        write(os.path.join(files.own, 'crew.json'), json.dumps(change['crew'], indent=2, ensure_ascii=False) + '\n')
+    for slug, over in change['bots'].items():
+        write(own_file(slug, 'json'), json.dumps(over, indent=2, ensure_ascii=False) + '\n')
+    for slug, text in change['texts'].items():
+        write(own_file(slug, 'md'), text)
+    use(crew_set.CrewSet(places=files.places, own=files.own, repo_dir=files.dir))
+    for slug in [*change['bots'], art_routing.ART_SLUG]:
+        if slug in crew().slugs():
+            main(slug)
+    for name in change['lanes']:
+        live = next((a for a in call('GET', f'/companies/{botyard_home.studio_id()}/agents') if a['name'] == name), None)
+        if live and live.get('status') != 'paused':
+            call('POST', f"/agents/{live['id']}/pause", {})
+    after = art_routing.findings(crew(), free_only)
+    for line in after:
+        print('FAULT', line)
+    return 1 if after else 0
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--dry', action='store_true', help='say what would change and write nothing')
@@ -816,6 +899,10 @@ if __name__ == '__main__':
     parser.add_argument('--list', action='store_true', help='print the crew as JSON and change nothing')
     parser.add_argument('--api', help="the engine's address, when it is not this studio's own")
     parser.add_argument('--think-on', choices=('codex', 'gemini'), help='move only the Codex bots, as fallback.py does')
+    parser.add_argument('--art-routing', choices=('audit', 'dry', 'apply'),
+                        help='keep Codex for art: audit reads only, dry shows the changes and writes nothing, apply makes them')
+    parser.add_argument('--free-only', action='append', default=[], metavar='PROJECT',
+                        help='with --art-routing: a project whose checks use free models alone (repeat for more)')
     parser.add_argument('--back', type=int, help='with --think-on gemini: when Codex resets, in epoch seconds')
     parser.add_argument('--on-claude', default='', help='with --think-on gemini: bots on cheap Claude, comma-separated, every Antigravity model being out')
     args = parser.parse_args()
@@ -828,6 +915,8 @@ if __name__ == '__main__':
             needs = row.get('needs')
             row['waits'] = f"Off until {needs.capitalize()} is signed in." if needs and not signed_in(needs) else ''
         print(json.dumps(listing, indent=1, ensure_ascii=False))
+    elif args.art_routing:
+        sys.exit(art_routing_command(args.art_routing, tuple(args.free_only)))
     elif args.think_on:
         move_thinkers(args.think_on, args.back, [n for n in args.on_claude.split(',') if n])
     else:

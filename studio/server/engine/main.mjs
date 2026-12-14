@@ -33,6 +33,7 @@ import { applyDefaults } from './digest.mjs'
 import { openStore } from './store.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
 import { unitSweeper } from './boundary.mjs'
+import { scratchSweeper } from './scratch.mjs'
 import { blockerSweeper } from './write.mjs'
 import { listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
@@ -157,6 +158,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const sweepState = {}
   const sweepLeftovers = leftoverSweeper()
   const sweepUnits = unitSweeper()
+  const sweepScratch = scratchSweeper()
   const sweepBlockers = blockerSweeper()
   // Run traces (trace.mjs), sent on only when the owner names a collector (trace-export.mjs).
   const traceRuns = tracer({ costOf: costOfRow })
@@ -214,6 +216,12 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       const units = runs ? await sweepUnits(store, { dataDir: dir, detached: () => listDetachedUnits() }) : { ended: [], closed: [] }
       if (units.ended.length) log(`[engine] ended the scope of ${units.ended.length} run(s) that were over: ${units.ended.join(', ')}`)
       if (units.closed.length) log(`[engine] closed ${units.closed.length} browser(s) past a run's limit`)
+      // Each run's temp folder goes when the run is over, and a sweep removes any one a crash left (scratch.mjs).
+      if (runs) {
+        const scratch = await sweepScratch(store, { dataDir: dir, ended: finished, detached: () => listDetachedUnits() })
+        if (scratch.removed.length > finished.length) log(`[engine] removed ${scratch.removed.length} run temp folder(s)`)
+        if (scratch.failed.length) log(`[engine] could not remove ${scratch.failed.length} run temp folder(s): ${scratch.failed.slice(0, 3).join(', ')}`)
+      }
       const left = runs ? sweepLeftovers(store) : []
       if (left.length) log(`[engine] stopped ${left.length} program(s) that ended runs left running: ${[...new Set(left.map((l) => l.what))].join(', ')}`)
       const freed = sweepBlockers(store)
