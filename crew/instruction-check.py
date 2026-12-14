@@ -941,12 +941,27 @@ def project_rules(yard, project):
 
 # ── all of it ────────────────────────────────────────────────────────────────────────
 
+def set_aside(yard, bot):
+    """A lane its bot's file no longer lists, paused by hand: no run reads its text, so nothing in it is a fault and
+    the mend leaves its copy alone. Listed in the file again, or started again, it is read like any other."""
+    if not bot.get('lane') or bot['status'] != 'paused' or not yard.crew or not bot['slug']:
+        return False
+    if ((bot.get('raw') or {}).get('pauseReason') or '') != 'manual':
+        return False
+    try:
+        return bot['lane'] not in yard.crew.lanes(bot['slug'])
+    except SystemExit:
+        return False
+
+
 def run(yard):
     """Every check: {'faults': [Fault], 'sizes': [row], 'projects': {id: {...}}}."""
     faults, sizes, projects = [], [], {}
     for bot in yard.bots:
         if bot['status'] == 'terminated':
             faults += list(removed(yard, bot))
+            continue
+        if set_aside(yard, bot):
             continue
         if bot['text'] is None:
             if bot['file']:
@@ -1026,7 +1041,7 @@ def mend(yard, env=None, dry=False, run=None, call=None):
     call = call or _caller(env)
     reseed = []
     for bot in yard.live:
-        if bot['text'] is None or not bot['file'] or not bot['slug']:
+        if bot['text'] is None or not bot['file'] or not bot['slug'] or set_aside(yard, bot):
             continue
         want = wanted(yard, bot)
         if want is None or want == bot['text']:

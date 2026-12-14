@@ -350,6 +350,21 @@ class Mend(YardCase):
         self.assertIn(('POST', f'/agents/{GONE_ID}/forget', {'keys': ['adapterConfig.cwd']}), called)
         self.assertEqual(len(done), 5, done)
 
+    def test_a_lane_taken_out_of_its_bots_file_and_paused_by_hand_is_set_aside(self):
+        # No run reads its text: nothing in it is a fault, and the mend does not write it. Started again, it is read.
+        old = 'You are Maker at Lighthouse Works. You run on free models.\n\nAn old rule.\n'
+        lane = write(os.path.join(self.crew, 'maker-claude.md'), old)
+        record = {'adapterConfig': {'instructionsFilePath': lane, 'model': 'claude-sonnet-5-5'}, 'metadata': {'lane': 'claude', 'laneOf': 'Maker'}, 'pauseReason': 'manual'}
+        self.extra_agents.append(('55555555-5555-4555-8555-555555555555', 'Maker on Claude', 'paused', 'claude_local', json.dumps(record)))
+        words = self.yard().code_words | {'metadata', 'lane', 'laneOf', 'pauseReason'}
+        yard = self.yard(code_words=words)
+        self.assertEqual([str(f) for f in check.run(yard)['faults']], [])
+        self.assertEqual(check.mend(yard, self.env, run=lambda *a, **k: self.fail('ran'), call=lambda *a: self.fail('called')), [])
+        with open(lane, encoding='utf8') as f:
+            self.assertEqual(f.read(), old)
+        self.extra_agents[-1] = ('55555555-5555-4555-8555-555555555555', 'Maker on Claude', 'idle', 'claude_local', json.dumps({**record, 'pauseReason': None}))
+        self.assertIn('differs', {f.kind for f in check.run(self.yard(code_words=words))['faults']})
+
     def test_a_dry_mend_says_what_it_would_do_and_changes_nothing(self):
         orphan = write(os.path.join(self.crew, 'ghost.md'), 'You are Ghost.\n')
         yard = self.yard()

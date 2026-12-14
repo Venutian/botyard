@@ -143,6 +143,10 @@ the lines about that project.
 | An instruction file that belongs to no bot | Moving it to `~/.botyard/archive/crew/`; nothing is deleted |
 | Settings keys nothing reads, a removed bot's settings that point at a folder that is gone | Dropping them through the engine (`POST /agents/:id/forget`), kept as a revision |
 
+A lane that its bot's file no longer lists and that you paused by hand is set aside: no run reads its text, so the
+check says nothing about it and the mend leaves its copy alone. Start it again, or list it in the file, and it is read
+like any other.
+
 What is left needs a person: a line in a template or a shared part, a project's record (goal, "done
 when", folder) or rules file, or a limit only you may change. A script that writes text a bot reads (a
 lessons block, a roster) should hold its lines to the check before it writes them:
