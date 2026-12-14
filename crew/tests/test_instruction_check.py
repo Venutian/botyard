@@ -289,6 +289,71 @@ class Projects(YardCase):
         self.assertEqual(self.found(), [])
 
 
+class Lanes(YardCase):
+    def test_from_the_files_a_lane_is_read_apart_from_its_bot(self):
+        # The lane's copy is written apart from the bot's: what its text says of its own model is held to the lane's AI.
+        self.settings['maker']['fallbacks'] = {'claude': {'model': 'claude-sonnet-5-5', 'for': 'checks'}}
+        self.templates['maker'] = 'You are {{name}} at {{studio}}. You run on free models.\n\nBuild what the job asks for.\n'
+        self.yard()
+        found = check.run(check.Yard(env=self.env, bots_dir=self.bots, now=NOW, skills={'botyard'}, commands=set()))
+        self.assertEqual([r['bot'] for r in found['sizes']], ['Boss', 'Maker', 'Maker on Claude'])
+        self.assertEqual([str(f).split(': ', 2)[2] for f in found['faults'] if f.kind == 'differs'],
+                         ['Maker on Claude: the text says "free models" of this bot; its settings say claude-sonnet-5-5 (claude_local)'])
+
+
+class Lint(unittest.TestCase):
+    def test_a_script_holds_its_own_lines_to_the_checks_rules(self):
+        text = ('LESSONS (counted by script on 2026-11-30)\n'
+                '- DO run the tests that cover apps/web in Shop before you hand over a change there.\n'
+                '- DO run the tests that cover apps/api in Shop before you hand over a change there.\n'
+                '- DO ask Clerk before a new round, as on LW-12.\n'
+                '- DO keep each commit to the files the brief needs.\n')
+        found = check.lint(text, old={'Clerk': 'is retired'}, prefixes={'LW'}, now=NOW, env={'BOTYARD_HOME': '/nowhere'})
+        self.assertEqual([(f.kind, f.line) for f in found], [('stale', 1), ('twice', 3), ('history', 4), ('name', 4)])
+        clean = 'LESSONS (counted weekly by script over the last 30 days)\n- DO keep each commit to the files the brief needs.\n'
+        self.assertEqual(check.lint(clean, old={'Clerk': 'is retired'}, now=NOW, env={'BOTYARD_HOME': '/nowhere'}), [])
+
+
+class Mend(YardCase):
+    def test_what_a_script_can_mend_is_mended_and_only_the_rest_is_said(self):
+        # A bot's copy behind its template, a lane's copy behind it, an orphan file, a key nothing reads, a removed bot's dead path.
+        self.agents['boss.raw'] = {'lifecycleState': 'x'}
+        gone = os.path.join(self.tmp.name, 'gone')
+        lane = write(os.path.join(self.crew, 'maker-claude.md'), 'You are Maker at Lighthouse Works.\n\nAn old rule.\n')
+        self.extra_agents.append(('55555555-5555-4555-8555-555555555555', 'Maker on Claude', 'idle', 'claude_local',
+                                  json.dumps({'adapterConfig': {'instructionsFilePath': lane, 'model': 'claude-sonnet-5-5'}, 'metadata': {'lane': 'claude', 'laneOf': 'Maker'}})))
+        self.extra_agents.append((GONE_ID, 'Clerk (stuck)', 'terminated', 'claude_local', json.dumps({'adapterConfig': {'cwd': gone}})))
+        orphan = write(os.path.join(self.crew, 'ghost.md'), 'You are Ghost.\n')
+        texts = {'maker': 'You are Maker at Lighthouse Works.\n\nAn old rule.\n'}
+        yard = self.yard(texts, code_words=self.yard().code_words | {'metadata', 'lane', 'laneOf'})
+        before = sorted({f.kind for f in check.run(yard)['faults']})
+        self.assertEqual(before, ['differs', 'orphan', 'unread'])
+        ran, called = [], []
+
+        class Done:
+            returncode, stdout, stderr = 0, 'Maker idle', ''
+        done = check.mend(yard, self.env, run=lambda cmd, **kw: (ran.append(cmd), Done())[1], call=lambda *a: called.append(a) or {})
+        self.assertEqual([cmd[-2:] for cmd in ran], [['--only', 'maker']], 'the bot itself is seeded again, through the seeder')
+        with open(lane, encoding='utf8') as f:
+            self.assertEqual(f.read(), 'You are Maker at Lighthouse Works.\n\nBuild what the job asks for.\n', 'the lane is written again from its template')
+        self.assertFalse(os.path.exists(orphan))
+        self.assertTrue(os.path.isfile(os.path.join(self.home, 'archive', 'crew', 'ghost.md')), 'moved to the archive, never deleted')
+        self.assertIn(('POST', f'/agents/{BOSS_ID}/forget', {'keys': ['lifecycleState']}), called)
+        self.assertIn(('POST', f'/agents/{GONE_ID}/forget', {'keys': ['adapterConfig.cwd']}), called)
+        self.assertEqual(len(done), 5, done)
+
+    def test_a_dry_mend_says_what_it_would_do_and_changes_nothing(self):
+        orphan = write(os.path.join(self.crew, 'ghost.md'), 'You are Ghost.\n')
+        yard = self.yard()
+        self.assertEqual(check.mend(yard, self.env, dry=True, run=lambda *a, **k: self.fail('ran'), call=lambda *a: self.fail('called')),
+                         ['would move ~/yard/crew/ghost.md to ~/yard/archive/crew/ghost.md (it belongs to no bot)'])
+        self.assertTrue(os.path.exists(orphan))
+
+    def test_from_the_files_alone_nothing_is_mended(self):
+        self.yard()
+        self.assertEqual(check.mend(check.Yard(env=self.env, bots_dir=self.bots, now=NOW, skills={'botyard'}, commands=set()), self.env), [])
+
+
 class Running(YardCase):
     def run_main(self, *argv):
         out = io.StringIO()

@@ -70,7 +70,8 @@ def _description(text):
 
 def _skill(path, kind, source, plugin=None):
     try:
-        text = open(f'{path}/SKILL.md', encoding='utf8', errors='replace').read()
+        with open(f'{path}/SKILL.md', encoding='utf8', errors='replace') as f:
+            text = f.read()
     except OSError:
         return None
     files = []

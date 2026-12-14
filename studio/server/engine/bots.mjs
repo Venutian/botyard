@@ -242,6 +242,43 @@ export function terminateAgent(store, agentId, { now = Date.now(), actor, dataDi
   return next
 }
 
+// What a bot's record keeps that no settings change may drop: who it is, its state, and the settings as wholes.
+const KEPT = new Set(['id', 'companyId', 'name', 'role', 'title', 'status', 'adapterType', 'adapterConfig', 'runtimeConfig', 'permissions', 'metadata',
+  'reportsTo', 'urlKey', 'capabilities', 'icon', 'appearance', 'avatarUrl', 'pauseReason', 'pausedAt', 'terminatedAt', 'lastHeartbeatAt',
+  'createdAt', 'updatedAt', 'spentMonthlyCents', 'budgetMonthlyCents'])
+const SECTIONS = new Set(['adapterConfig', 'runtimeConfig', 'permissions', 'metadata'])
+
+/**
+ * Drop keys from a bot's record (POST /agents/:id/forget {keys}): what a change cannot do, since a change lays the
+ * body over what is there. For the instruction check's mend: keys nothing in the engine or the crew reads (left by an
+ * import from another tool), and a removed bot's settings that point at a folder that is gone, so a removed bot is
+ * allowed here too. A key is a top-level name, or `section.key` / `section.part.key` inside adapterConfig,
+ * runtimeConfig, permissions or metadata. A key that is not there is no error; the change is kept as a revision.
+ */
+export function forgetSettings(store, agentId, body = {}, { now = Date.now(), actor } = {}) {
+  ownerOnly(actor, 'drops a bot\'s settings')
+  const before = botOr404(store, agentId)
+  const keys = body.keys
+  if (!Array.isArray(keys) || !keys.length || keys.some((k) => typeof k !== 'string' || !k.trim())) throw new Refused(400, 'keys is a list of settings names')
+  const next = structuredClone(before)
+  const dropped = []
+  for (const key of keys) {
+    const parts = key.split('.')
+    if (parts.length === 1 ? KEPT.has(key) : !SECTIONS.has(parts[0]) || parts.length > 3 || key === 'adapterConfig.env') throw new Refused(400, `${key} is not a setting that can be dropped`)
+    let at = next
+    for (const part of parts.slice(0, -1)) at = at && typeof at[part] === 'object' && !Array.isArray(at[part]) ? at[part] : null
+    if (at && Object.hasOwn(at, parts.at(-1))) { delete at[parts.at(-1)]; dropped.push(key) }
+  }
+  if (!dropped.length) return before
+  next.updatedAt = iso(now)
+  store.tx(() => {
+    store.put('agents', next)
+    addRevision(store, before, next, { source: 'forget', now, actor })
+    note(store, 'agent.updated', { type: 'agent', id: agentId }, actor, { dropped }, now)
+  })
+  return agentOf(store, agentId)
+}
+
 // ── instructions ────────────────────────────────────────────────────────────────────
 
 /** The file a bot's instructions are in: its own, or one the engine keeps for it. */

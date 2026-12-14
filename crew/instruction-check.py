@@ -4,7 +4,9 @@
     python3 instruction-check.py              the live yard: every bot's written-out instructions and settings, every project's record
     python3 instruction-check.py --starter    the crew the repository ships (crew/bots), from its files alone
     python3 instruction-check.py --bots DIR   a studio's own crew files in DIR over the repository's, from the files alone
-    python3 instruction-check.py --job        also ask the lead, in ONE job and at most once a week, to fix what was found
+    python3 instruction-check.py --mend       first mend what a script can (see mend()), then say only what is left
+    python3 instruction-check.py --mend --dry say what --mend would do, and do nothing
+    python3 instruction-check.py --job        also ask the lead, in ONE job and at most once a week, to fix what is left
     python3 instruction-check.py --json       the same result as JSON
     python3 instruction-check.py --no-save    do not write the result for the health page
 
@@ -26,7 +28,8 @@ changed in the settings and not in the prose. This reads them the way a careful 
                bots' tools load (CLAUDE.md, AGENTS.md, GEMINI.md), or where those files differ and none imports the other
 
 Limits are settings: `config/instruction-check.json` in Botyard's home, over DEFAULTS below. The result is kept in the
-crew folder (instruction-check.json) for the health page and the project pages. The timetable runs it daily.
+crew folder (instruction-check.json) for the health page and the project pages. The timetable runs it daily with
+--mend, so a copy that fell behind its template, an orphan file or a key nothing reads never waits for a person.
 Exit code 1 when anything was found.
 """
 import bisect
@@ -181,6 +184,16 @@ class Yard:
             self.bots.append(self._bot(slug=slug, name=spec['name'], status='idle' if spec.get('on', True) else 'paused', adapter=crew_set.AIS[spec['ai']],
                                        file=own_md if own_md and os.path.isfile(own_md) else repo_md, text=self.crew.render(slug, crew_ids=roster if '{{crew-ids}}' in self.crew.template(slug) else ''), config=config,
                                        runtime={'heartbeat': self.crew.heartbeat(spec)}, spec=spec, rendered=True))
+            # A lane is a second agent made from the same template on another AI: its text is written out apart, so it is
+            # read apart too (what it says of its own model, its size).
+            for ai in self.crew.lanes(slug):
+                try:
+                    built = self.crew.build(slug, ai, lambda: None, lane=True)
+                except SystemExit:
+                    continue
+                on = self.crew.on(slug, ai)
+                self.bots.append(self._bot(slug=slug, name=built['name'], status='idle', adapter=built['adapter'], file=own_md if own_md and os.path.isfile(own_md) else repo_md,
+                                           text=self.crew.render(slug, ai), config=built['config'], runtime={'heartbeat': built['heartbeat']}, spec=on, lane=ai, rendered=True))
 
     def _from_store(self, db):
         import folders
@@ -589,24 +602,30 @@ def differs(t):
                     yield t.fault('differs', n, f'the text says {m[1]} {unit}; its settings say {want} ({key})')
 
 
-def drifted(t):
-    """A written-out file that is no longer what the bot's template and its settings give: said by the first lines that differ."""
-    bot, yard = t.bot, t.yard
-    if bot.get('rendered') or not t.expected or bot['text'] is None:
-        return
+def wanted(yard, bot):
+    """What the bot's written-out file should hold now: its template and shared parts, filled from its settings as the
+    engine holds them (a limit changed in Botyard wins over the file's). None when it cannot be said."""
+    if not yard.crew or not bot['slug']:
+        return None
     spec = dict(bot['spec'] or {})
     f = facts(bot)
-    # The settings as the engine holds them now win over the file's, so a limit changed in Botyard shows as a difference in the prose.
     for key in ('model', 'minutes', 'turns', 'atOnce'):
         if f.get(key) is not None and key in spec:
             spec[key] = f[key]
     try:
         ids = crew_ids_line(yard) if '{{crew-ids}}' in yard.crew.template(bot['slug']) else ''
-        marks = yard.crew.marks(spec, ids)
-        want = yard.crew._text(bot['slug'], spec, marks)
+        return yard.crew._text(bot['slug'], spec, yard.crew.marks(spec, ids))
     except (SystemExit, KeyError, OSError):
+        return None
+
+
+def drifted(t):
+    """A written-out file that is no longer what the bot's template and its settings give: said by the first lines that differ."""
+    bot, yard = t.bot, t.yard
+    if bot.get('rendered') or not t.expected or bot['text'] is None:
         return
-    if want == bot['text']:
+    want = wanted(yard, bot)
+    if want is None or want == bot['text']:
         return
     got_lines, want_lines = bot['text'].split('\n'), want.split('\n')
     shown = 0
@@ -716,6 +735,41 @@ def repeats(t):
                 yield t.fault('twice', n2, f'gives the rule of {first} again in other words: "{said2[:70]}" and "{said1[:70]}"')
 
 
+class _Alone:
+    """A piece of text with no bot and no yard around it, for lint()."""
+
+    def __init__(self, text, limits_, prefixes, now):
+        self.text, self.lines, self.file = text, text.split('\n'), ''
+        self.yard = type('Yard', (), {'limits': limits_, 'prefixes': set(prefixes or ()), 'now': now, 'home': ''})()
+        self.bot = {'name': ''}
+
+    def at(self, n):
+        return ('', n)
+
+    def fault(self, kind, n, said):
+        return Fault(kind, '', n, said)
+
+
+def lint(text, old=None, prefixes=None, own_limits=None, now=None, env=None):
+    """The faults the check would find in a piece of text alone: [Fault] with the line (from 1) in `line`.
+    For a script that writes lines bots read (lessons, rosters, notes): it holds its own output to the check's rules
+    before it writes, so what it writes never shows up here later. `old` is {name: why} for names that must not be
+    used (retired bots, archived projects); `prefixes` are the job-number prefixes of the yard (none: any CODE-123)."""
+    t = _Alone(text, limits(env, own_limits), prefixes, time.time() if now is None else now)
+    out = []
+    for n, line in enumerate(t.lines, 1):
+        for name, why in sorted((old or {}).items()):
+            if name and re.search(r'(?<![\w-])' + re.escape(name) + r'(?![\w-])', line):
+                out.append(t.fault('name', n, f'names {name}, which {why}'))
+        for m in UNFILLED.finditer(line):
+            out.append(t.fault('unfilled', n, f'{m[0]} was never filled in'))
+    # history() counts a whole text as one line; here each line is said, so a writer can leave out just that line.
+    for n, line in enumerate(t.lines, 1):
+        out += [Fault('history', '', n, f) for f in [s.text for s in history(_Alone(line, t.yard.limits, t.yard.prefixes, t.yard.now))]]
+    out += list(stale(t)) + list(repeats(t))
+    return sorted(out, key=lambda f: (f.line, f.kind))
+
+
 def skills_listed(yard, bot):
     """How many skills the bot is shown on every run, and the ones in its list that are not on this computer."""
     spec = bot['spec'] or {}
@@ -742,8 +796,8 @@ def too_big(yard, bot, row):
         yield Fault('missing', file, 0, f"{bot['name']}: its settings list skills that are not on this computer: {', '.join(row['skillsGone'])}", bot=bot['name'])
 
 
-def unread(yard, bot):
-    """Settings keys nothing reads, in the engine's copy of the bot and in its file."""
+def unread_keys(yard, bot):
+    """The keys of the bot's record in the engine that no word in the engine's or the crew's code names."""
     words = yard.code_words
     keys = []
     record = bot['raw'] or {}
@@ -751,6 +805,19 @@ def unread(yard, bot):
                        ('runtimeConfig.heartbeat.', (bot['runtime'] or {}).get('heartbeat') or {}), ('permissions.', record.get('permissions') or {}),
                        ('metadata.', record.get('metadata') or {})):
         keys += [part + k for k in held if isinstance(k, str) and k not in words]
+    return sorted(keys)
+
+
+def gone_keys(bot):
+    """The settings of a removed bot that point at a folder or a file that is not there: ['adapterConfig.cwd', ...]."""
+    config = bot['config'] or {}
+    return [f'adapterConfig.{key}' for key in ('cwd', 'instructionsFilePath', 'instructionsRootPath') if config.get(key) and not os.path.exists(config[key])]
+
+
+def unread(yard, bot):
+    """Settings keys nothing reads, in the engine's copy of the bot and in its file."""
+    words = yard.code_words
+    keys = unread_keys(yard, bot)
     if keys:
         yield Fault('unread', "the engine's settings", 0, f"settings nothing in the engine or the crew reads: {', '.join(sorted(keys))}", bot=bot['name'])
     if yard.crew and bot['slug'] and not bot['lane']:
@@ -766,14 +833,21 @@ def unread(yard, bot):
 def removed(yard, bot):
     """A removed bot whose settings still point at a folder or a file that is gone."""
     config = bot['config'] or {}
-    gone = [f'{key} {config[key]}' for key in ('cwd', 'instructionsFilePath', 'instructionsRootPath') if config.get(key) and not os.path.exists(config[key])]
+    gone = [f"{key.split('.', 1)[1]} {config[key.split('.', 1)[1]]}" for key in gone_keys(bot)]
     if gone:
         yield Fault('unread', f"the engine's settings of {bot['name']}", 0, f"{bot['name']} was removed, and its settings still point at what is gone: {'; '.join(gone)}", bot=bot['name'])
 
 
 def orphans(yard):
     """Instruction files in the crew folder that belong to no live bot."""
+    for path in orphan_files(yard):
+        yield Fault('orphan', short(path, yard.home), 1, 'an instruction file that belongs to no bot in the yard: --mend moves it to the archive, or it is read as if it still held')
+
+
+def orphan_files(yard):
+    """The instruction files in the bots' folders that no live bot's settings name."""
     mine = {os.path.realpath(b['file']) for b in yard.live if b['file']}
+    out = []
     for folder in sorted(yard.instruction_folders):
         try:
             files = sorted(os.listdir(folder))
@@ -789,7 +863,8 @@ def orphans(yard):
             except OSError:
                 continue
             if re.match(r'You are [A-Z{]', head):
-                yield Fault('orphan', short(path, yard.home), 1, 'an instruction file that belongs to no bot in the yard: delete it, or it is read as if it still held')
+                out.append(path)
+    return out
 
 
 # ── projects ─────────────────────────────────────────────────────────────────────────
@@ -910,6 +985,85 @@ def run(yard):
     return {'faults': kept, 'sizes': sizes, 'projects': projects}
 
 
+# ── mending what a script can ────────────────────────────────────────────────────────
+
+def _caller(env):
+    api, headers = botyard_home.api(env), {'Content-Type': 'application/json', **botyard_home.script_headers(env=env)}
+
+    def call(method, route, body=None):
+        req = urllib.request.Request(api + route, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method)
+        return json.loads(urllib.request.urlopen(req, timeout=30).read() or b'{}')
+    return call
+
+
+def _write(path, text):
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf8') as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def mend(yard, env=None, dry=False, run=None, call=None):
+    """Mends in the live yard what needs no judgement, and says each thing done (or, dry, what it would do): [line].
+
+      a written-out file that is not what its template and settings give: the bot is seeded again (setup-bots.py --only,
+        which keeps what the owner changed in Botyard and writes the bot's lanes too); a lane's copy, which nobody edits
+        in Botyard, is written again from its template here, a lane its bot's file no longer lists among them
+      an orphan instruction file: moved to the archive folder in Botyard's home, never deleted
+      settings keys nothing reads, and a removed bot's settings that point at what is gone: dropped through the engine
+
+    What is left is text a person has to write (a template, a shared part, a project's record or rules file) or a
+    limit only the owner may change."""
+    if yard.files_only:
+        return []
+    import subprocess
+    done = []
+    run = run or subprocess.run
+    call = call or _caller(env)
+    reseed = []
+    for bot in yard.live:
+        if bot['text'] is None or not bot['file'] or not bot['slug']:
+            continue
+        want = wanted(yard, bot)
+        if want is None or want == bot['text']:
+            continue
+        if bot['lane']:
+            if not dry:
+                _write(bot['file'], want)
+            done.append(f"{'would write' if dry else 'wrote'} {short(bot['file'], yard.home)} again from its template ({bot['name']})")
+        elif bot['slug'] not in reseed:
+            reseed.append(bot['slug'])
+    for slug in reseed:
+        command = [sys.executable, os.path.join(HERE, 'setup-bots.py'), '--only', slug] + (['--dry'] if dry else [])
+        try:
+            r = run(command, capture_output=True, text=True, timeout=600, env=env)
+            last = ((r.stdout or '') + (r.stderr or '')).strip().splitlines()[-1:] or ['']
+            done.append(f"{'would seed' if dry else 'seeded'} {slug} again (setup-bots.py --only {slug}): {'ok' if r.returncode == 0 else 'FAILED ' + last[0][:160]}")
+        except Exception as err:  # noqa: BLE001 - one bot that cannot be seeded leaves the others
+            done.append(f'could not seed {slug} again: {err}')
+    for path in orphan_files(yard):
+        to = os.path.join(yard.places['home'], 'archive', 'crew', os.path.basename(path))
+        if os.path.exists(to):
+            to += time.strftime('.%Y%m%d-%H%M%S', time.gmtime(yard.now))
+        if not dry:
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            shutil.move(path, to)
+        done.append(f"{'would move' if dry else 'moved'} {short(path, yard.home)} to {short(to, yard.home)} (it belongs to no bot)")
+    for bot in yard.bots:
+        if not bot.get('id'):
+            continue
+        keys = gone_keys(bot) if bot['status'] == 'terminated' else unread_keys(yard, bot)
+        if not keys:
+            continue
+        try:
+            if not dry:
+                call('POST', f"/agents/{bot['id']}/forget", {'keys': keys})
+            done.append(f"{'would drop' if dry else 'dropped'} {', '.join(keys)} from the settings of {bot['name']}")
+        except Exception as err:  # noqa: BLE001 - an engine that refuses leaves the line for the next run and the page
+            done.append(f"could not drop the settings of {bot['name']} that nothing reads: {err}")
+    return done
+
+
 def faults(env=None, db=None):
     """One line per fault (health.py's shape)."""
     return [str(f) for f in run(Yard(env, db))['faults']]
@@ -937,13 +1091,15 @@ def brief(out):
     lines = '\n'.join(f"- {r['said']}" for r in out['faults'][:150])
     more = f"\n- ... and {out['count'] - 150} more: python3 {botyard_home.scripts()}/instruction-check.py prints them all." if out['count'] > 150 else ''
     return (
-        f"The instruction check found {out['count']} thing(s) in the bots' instructions, their settings and the projects' records. "
+        f"The instruction check found {out['count']} thing(s) in the bots' instructions, their settings and the projects' records "
+        "that its own mend (--mend: seeding again, the archive, dropping keys) could not fix. "
         "Each line names the file and the line. Fix them in ONE pass; do not open a job per line.\n\n"
         f"{lines}{more}\n\n"
         "HOW\n"
-        "- A line about a bot's text: fix it in the bot's own file (its template, or the shared part the line names), never in the written-out copy, then seed the bots again (setup-bots.py).\n"
+        "- A line about a bot's text: fix it in the bot's own file (its template, or the shared part the line names), never in the written-out copy; the next --mend seeds it.\n"
+        "- A line about text a script writes (a generated block): fix the script so it cannot write that line again, not the block.\n"
         "- `differs`: the settings are right unless the owner said otherwise; make the text follow them, best through a variable.\n"
-        "- `unread` and `orphan`: delete the key or the file. Deleting a file is a card to the owner first.\n"
+        "- `unread` or `orphan` still here after --mend: say why the engine refused, from the mend lines.\n"
         "- `project`: write the missing GOAL or DONE WHEN with the owner's words, or ask on a card; a missing rules file is a job for a builder in that project.\n"
         f"PROOF: python3 {botyard_home.scripts()}/instruction-check.py prints `instructions: ok`, or only lines you say why you left."
         + SIGN)
@@ -954,12 +1110,8 @@ def ask_lead(out, env=None, dry=False, now=None):
     now = time.time() if now is None else now
     path = botyard_home.state(JOB_STATE, env)
     state = crew_set.read_json(path) or {}
-    api, studio = botyard_home.api(env), botyard_home.studio_id(env)
-    headers = {'Content-Type': 'application/json', **botyard_home.script_headers(env=env)}
-
-    def call(method, route, body=None):
-        req = urllib.request.Request(api + route, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method)
-        return json.loads(urllib.request.urlopen(req, timeout=30).read() or b'{}')
+    studio = botyard_home.studio_id(env)
+    call = _caller(env)
     if not out['count']:
         return 'nothing to ask the lead for'
     if state.get('job'):
@@ -994,6 +1146,12 @@ def main(argv=None):
     if value('--home'):
         env['BOTYARD_HOME'] = value('--home')
     yard = Yard(env, value('--db'), bots_dir=value('--bots'), starter='--starter' in argv)
+    if '--mend' in argv and not yard.files_only:
+        done = mend(yard, env, dry='--dry' in argv)
+        for line in done:
+            print(f'mend: {line}')
+        if done and '--dry' not in argv:
+            yard = Yard(env, value('--db'))   # read again: only what is left is said
     found = run(yard)
     out = result(found, yard.now)
     if '--json' in argv:
