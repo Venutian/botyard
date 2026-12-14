@@ -229,6 +229,7 @@
 .usage-pop .r-job { font: 600 var(--t-small)/1 var(--font-head); color: var(--muted); letter-spacing: 0.02em; }
 .usage-pop .r-sum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); margin: 2px 0 0; color: var(--muted); font-size: var(--t-caption); }
 .usage-pop .r-sum .chip { min-height: 20px; }
+.usage-pop .r-sum .link.is-sure { color: var(--bad); font-weight: 600; }
 .usage-pop .r-top { margin: var(--s-1) 0 0; padding: 0; list-style: none; }
 .usage-pop .r-top li { display: flex; justify-content: space-between; gap: var(--s-3); padding: 2px 0; font-size: var(--t-caption); }
 .usage-pop .r-top li small { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
