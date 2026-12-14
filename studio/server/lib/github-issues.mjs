@@ -39,6 +39,7 @@ const MOST_CAP = 20
 /** How much of an outside report's body is quoted to the bots. */
 export const REPORT_CHARS = 12_000
 const LABEL = /^[\w .:/-]{1,50}$/
+const TRACK_KEY = /^[\w-]{1,60}$/
 const REPO = /^[\w.-]+\/[\w.-]+$/
 const SIGN = '<!-- botyard -->'
 /** GitHub's word for who wrote an issue: these are the repo's own people, whose issue is asked as written. */
@@ -59,14 +60,14 @@ export function readIssueState(file = issuesFile()) {
   for (const [id, p] of Object.entries(map(data.projects))) {
     projects[id] = { own: typeof p?.issues === 'boolean' ? p.issues : null, prs: p?.prs === true, label: LABEL.test(String(p?.label || '')) ? String(p.label) : DEFAULT_LABEL }
   }
-  return { every: data.every === true, cap: capOf(data.cap), projects, taken: map(data.taken), seen: map(data.seen) }
+  return { every: data.every === true, cap: capOf(data.cap), track: TRACK_KEY.test(String(data.track || '')) ? String(data.track) : '', projects, taken: map(data.taken), seen: map(data.seen) }
 }
 
 function writeIssueState(state, file = issuesFile()) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const projects = {}
   for (const [id, p] of Object.entries(state.projects)) projects[id] = { ...(p.own === null || p.own === undefined ? {} : { issues: p.own }), prs: p.prs, label: p.label }
-  const out = { every: state.every, cap: state.cap, projects, taken: state.taken, ...(Object.keys(state.seen || {}).length ? { seen: state.seen } : {}) }
+  const out = { every: state.every, cap: state.cap, ...(state.track ? { track: state.track } : {}), projects, taken: state.taken, ...(Object.keys(state.seen || {}).length ? { seen: state.seen } : {}) }
   const tmp = `${file}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(out, null, 2))
   fs.renameSync(tmp, file)
@@ -93,14 +94,19 @@ export function setSwitches(projectId, { issues, prs, label } = {}, file = issue
   return switchesOf(projectId, state)
 }
 
-/** The yard-wide switches: `every` (every project's open issues) and `cap` (issue jobs open per project). */
-export function setYard({ every, cap } = {}, file = issuesFile()) {
+/**
+ * The yard-wide switches: `every` (every project's open issues), `cap` (issue jobs open per project) and `track`
+ * (the saved track an issue's request runs on; '' or null lets Botyard pick, see trackFor).
+ */
+export function setYard({ every, cap, track } = {}, file = issuesFile()) {
+  if (track !== undefined && track !== null && track !== '' && !TRACK_KEY.test(String(track))) throw Object.assign(new Error('A track is named by its key'), { status: 400 })
   if (cap !== undefined && !(Number.isInteger(Number(cap)) && Number(cap) >= 1 && Number(cap) <= MOST_CAP)) throw Object.assign(new Error(`The cap is a whole number from 1 to ${MOST_CAP}`), { status: 400 })
   const state = readIssueState(file)
   if (typeof every === 'boolean') state.every = every
   if (cap !== undefined) state.cap = Number(cap)
+  if (track !== undefined) state.track = track ? String(track) : ''
   writeIssueState(state, file)
-  return { every: state.every, cap: state.cap }
+  return { every: state.every, cap: state.cap, track: state.track }
 }
 
 /** owner/name of a github.com remote address, or '' for any other. */
@@ -268,6 +274,28 @@ async function onGitHub({ request, taken, folder, git, fetched }) {
 }
 
 /**
+ * The saved track an issue's request runs on: `{ key }`, or `{ key: '', why }` when none can carry one.
+ * The owner's choice (`track` in the settings) is used as it is. With none, the built-in track when its own defaults
+ * name every bot it needs; a fresh yard's do not, and a yard that works on a saved copy of it (its crew named in the
+ * copy's defaults) has its issues run there: the first other track, by key, that needs the same bots and names them.
+ * An engine that does not list its tracks is asked on the built-in one, as before.
+ */
+export async function trackFor(state, { engine = call, co, options } = {}) {
+  if (state.track) return { key: state.track }
+  let tracks
+  try { tracks = await engine(`/companies/${co}/tracks`, options) } catch { tracks = null }
+  if (!Array.isArray(tracks) || !tracks.length) return { key: TRACK }
+  const missing = (t) => (t.current?.inputs || []).filter((name) => !t.current?.defaults?.[name])
+  const builtIn = tracks.find((t) => t.key === TRACK)
+  if (builtIn && !missing(builtIn).length) return { key: TRACK }
+  const needs = new Set(builtIn?.current?.inputs || ['builder', 'checker', 'lead'])
+  const copy = tracks.filter((t) => t.key !== TRACK && (t.current?.inputs || []).length && (t.current.inputs).every((n) => needs.has(n)) && !missing(t).length && (t.current?.steps || []).some((st) => st.endsWithFinding))
+    .sort((a, b) => String(a.key).localeCompare(String(b.key)))[0]
+  if (copy) return { key: copy.key }
+  return { key: '', why: `the track "${TRACK}" has no ${builtIn ? missing(builtIn).join(', ') : 'bots'} named, and no other saved track names them` }
+}
+
+/**
  * One pass. Each project whose issues are on is read once (one gh call per repo); a new issue becomes a request
  * while the project has fewer than `cap` issue jobs open, oldest first; every issue taken is told where its request
  * stands when that moved, and closed once its change is on GitHub. What the pass saw is kept for the health row.
@@ -284,6 +312,9 @@ export async function syncIssues({ file = issuesFile(), gh = (args) => run('gh',
   const on = (id) => switchesOf(id, state).issues
   const save = () => writeIssueState(state, file)
   const fetched = new Map()
+  // An issue the engine refused is not kept: it is asked again on the next pass (the refusal is the yard's set-up).
+  for (const [key, t] of Object.entries(state.taken)) if (!t.requestId && t.refused) delete state.taken[key]
+  const track = await trackFor(state, { engine, co, options })
 
   // What became of each issue taken: progress, the end, and the close once the change is on GitHub.
   const tell = async (key) => {
@@ -330,7 +361,7 @@ export async function syncIssues({ file = issuesFile(), gh = (args) => run('gh',
   for (const key of Object.keys(state.taken)) await tell(key)
 
   // Intake, and what the health row says.
-  const seen = { at: new Date(now()).toISOString(), every: state.every, cap: state.cap, repos: [], off: [], noOrigin: [], failed: [] }
+  const seen = { at: new Date(now()).toISOString(), every: state.every, cap: state.cap, track: track.key, ...(track.why ? { noTrack: track.why } : {}), repos: [], off: [], noOrigin: [], failed: [], refused: [] }
   for (const project of projects) {
     if (project.archivedAt) continue
     const sw = switchesOf(project.id, state)
@@ -363,6 +394,7 @@ export async function syncIssues({ file = issuesFile(), gh = (args) => run('gh',
         if (had.end === 'stopped') counts.stopped.push(issue.number)
         continue
       }
+      if (!track.key) { counts.refused++; continue }
       if (open >= state.cap) { counts.waiting++; continue }
       const url = `https://github.com/${repo}/issues/${issue.number}`
       const trust = trustOf(issue, sw.label)
@@ -370,19 +402,18 @@ export async function syncIssues({ file = issuesFile(), gh = (args) => run('gh',
       const words = issueWords(issue, { trust, prs: sw.prs, url })
       const inputs = { issue: String(issue.number), issue_url: url, finding_end: 'yes', ...(sw.prs ? { deliver: 'pr', pr_repo: repo } : {}) }
       try {
-        const request = await engine(`/companies/${co}/requests`, { ...options, method: 'POST', body: { track: TRACK, title, words, projectId: project.id, inputs } })
+        const request = await engine(`/companies/${co}/requests`, { ...options, method: 'POST', body: { track: track.key, title, words, projectId: project.id, inputs } })
         state.taken[key] = { requestId: request.id, jobCode: request.jobCode || '', projectId: project.id, title, trust, said: '', status: request.status || 'working', at: new Date(now()).toISOString() }
         save()
         open++
         counts.withJob++
         did.taken.push({ key, job: request.jobCode, trust })
       } catch (err) {
-        // Asked once and refused (a track with no builder named, say): it is said on the issue once, and kept.
+        // Refused (a track with no builder named, say): that is this yard's set-up, never the reporter's business, so
+        // nothing is said on the issue. The health row says why, and the next pass asks again.
         const why = publicWords(err.message || err, 300)
-        state.taken[key] = { requestId: '', jobCode: '', projectId: project.id, title, trust, said: 'refused', refused: why, at: new Date(now()).toISOString() }
-        save()
         counts.refused++
-        await gh(['issue', 'comment', String(issue.number), '--repo', repo, '--body', say('not taken', `Botyard could not start this: ${why}`)])
+        if (seen.refused.length < 5) seen.refused.push({ issue: key, why })
         did.skipped.push({ projectId: project.id, why: `${key}: ${why}` })
       }
     }
@@ -420,7 +451,8 @@ export function issuesHealth({ file = issuesFile(), now = Date.now } = {}) {
   const waiting = sum((r) => r.waiting)
   if (waiting) parts.push(`${waiting} wait for a free place (at most ${seen.cap || state.cap} issue jobs open per project).`)
   const refused = sum((r) => r.refused)
-  if (refused) parts.push(`${refused} the engine refused to start; each issue was told why.`)
+  if (seen.noTrack) parts.push(`${refused} cannot start: ${seen.noTrack}.`)
+  else if (refused) parts.push(`${refused} the engine refused to start${seen.refused?.[0] ? ` (${seen.refused[0].issue}: ${seen.refused[0].why})` : ''}; they are asked again on every pass, and nothing was said on the issues.`)
   const findings = repos.flatMap((r) => r.findings.map((n) => `${r.repo}#${n}`))
   if (findings.length) parts.push(`${findings.length} ended with a finding and stay open for you: ${findings.slice(0, 6).join(', ')}.`)
   const stopped = repos.flatMap((r) => r.stopped.map((n) => `${r.repo}#${n}`))
@@ -430,7 +462,7 @@ export function issuesHealth({ file = issuesFile(), now = Date.now } = {}) {
   if (seen.off?.length) parts.push(`Switched off by name: ${seen.off.slice(0, 6).join(', ')}.`)
   const fix = [
     seen.failed?.length ? 'Run gh auth status on this computer; sign in again with gh auth login if it says so, and check that the repo exists and gh may read it.' : '',
-    refused ? 'Open the project\'s page: the refusal names what the track needs (a builder, say).' : '',
+    seen.noTrack ? `Name the bots in that track's defaults on the Tracks page, or say which saved track issues run on: POST /api/studio/github-issues {"track": "<its key>"}.` : refused ? 'The refusal names what the track needs (a builder, say): name it in the track\'s defaults, or choose another track with POST /api/studio/github-issues {"track": "<its key>"}.' : '',
     findings.length || stopped.length ? 'Read the comment on each and close the issue on GitHub, or reply there and ask for a new request.' : '',
   ].filter(Boolean).join(' ')
   return row(fix ? 'needs_setup' : 'ready', parts.join(' '), fix)
@@ -447,7 +479,7 @@ export async function issuesView(projectId, { file = issuesFile(), folder = '', 
 
 /** A project's GitHub switches with its repo, read through the engine's record of its folder; the yard's alone without one. */
 export async function projectIssues(projectId, options, file = issuesFile()) {
-  if (!projectId) { const s = readIssueState(file); return { every: s.every, cap: s.cap } }
+  if (!projectId) { const s = readIssueState(file); return { every: s.every, cap: s.cap, track: s.track } }
   if (!/^[\w-]{1,80}$/.test(String(projectId || ''))) throw Object.assign(new Error('Say which project'), { status: 400 })
   const project = await call(`/projects/${encodeURIComponent(projectId)}`, options)
   return issuesView(projectId, { file, folder: folderOf(project) })
@@ -458,11 +490,12 @@ export async function projectIssues(projectId, options, file = issuesFile()) {
  * after. `issues: null` hands a project back to the yard switch.
  */
 export async function switchIssues(projectId, body = {}, options, file = issuesFile()) {
-  if (typeof body.every === 'boolean' || body.cap !== undefined) setYard({ ...(typeof body.every === 'boolean' ? { every: body.every } : {}), ...(body.cap !== undefined ? { cap: body.cap } : {}) }, file)
+  const yard = typeof body.every === 'boolean' || body.cap !== undefined || body.track !== undefined
+  if (yard) setYard({ ...(typeof body.every === 'boolean' ? { every: body.every } : {}), ...(body.cap !== undefined ? { cap: body.cap } : {}), ...(body.track !== undefined ? { track: body.track } : {}) }, file)
   const own = typeof body.issues === 'boolean' || body.issues === null ? { issues: body.issues } : {}
   if (projectId && (Object.keys(own).length || typeof body.prs === 'boolean' || body.label !== undefined)) {
     setSwitches(projectId, { ...own, ...(typeof body.prs === 'boolean' ? { prs: body.prs } : {}), ...(body.label !== undefined ? { label: String(body.label) } : {}) }, file)
   }
-  if (!projectId && typeof body.every !== 'boolean' && body.cap === undefined) throw Object.assign(new Error('Say which project, or every'), { status: 400 })
+  if (!projectId && !yard) throw Object.assign(new Error('Say which project, or every'), { status: 400 })
   return projectIssues(projectId, options, file)
 }

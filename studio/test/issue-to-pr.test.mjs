@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DEFAULT_LABEL, REPORT_CHARS, issuesHealth, progressOf, projectIssues, publicWords, quoteReport, readIssueState, repoFromUrl, setSwitches, setYard, switchIssues, switchesOf, syncIssues, trustOf } from '../server/lib/github-issues.mjs'
+import { DEFAULT_LABEL, REPORT_CHARS, TRACK, issuesHealth, progressOf, projectIssues, publicWords, quoteReport, readIssueState, repoFromUrl, setSwitches, setYard, switchIssues, switchesOf, syncIssues, trackFor, trustOf } from '../server/lib/github-issues.mjs'
 import { BUILD_TRACK, TRACK_TOOLS, saveTrack, startRequest, tickTracks, tripView } from '../server/engine/tracks.mjs'
 import { openStore } from '../server/engine/store.mjs'
 
@@ -31,24 +31,25 @@ test('the yard switch reads every project, a project\'s own switch wins over it 
   setSwitches('off', { issues: false }, file)
   setSwitches('on', { issues: true }, file)
   assert.equal(switchesOf('other', readIssueState(file)).issues, false)
-  assert.deepEqual(setYard({ every: true }, file), { every: true, cap: 3 })
+  assert.deepEqual(setYard({ every: true }, file), { every: true, cap: 3, track: '' })
   const s = readIssueState(file)
   assert.deepEqual([switchesOf('other', s).issues, switchesOf('off', s).issues, switchesOf('on', s).issues], [true, false, true])
   assert.equal(switchesOf('other', s).needsLabel, false)
   // Handed back to the yard switch.
   assert.equal(setSwitches('off', { issues: null }, file).issues, true)
-  assert.deepEqual(setYard({ cap: 5 }, file), { every: true, cap: 5 })
+  assert.deepEqual(setYard({ cap: 5 }, file), { every: true, cap: 5, track: '' })
   assert.throws(() => setYard({ cap: 0 }, file), /whole number/)
   assert.throws(() => setYard({ cap: 'lots' }, file), /whole number/)
-  assert.deepEqual(setYard({ every: false }, file), { every: false, cap: 5 })
+  assert.deepEqual(setYard({ every: false }, file), { every: false, cap: 5, track: '' })
   assert.equal(switchesOf('other', readIssueState(file)).issues, false)
 })
 
 test('the yard switch is reachable through the API with no project named', async () => {
   const file = path.join(tmp('gh-api-'), 'github-issues.json')
-  assert.deepEqual(await switchIssues('', { every: true }, undefined, file), { every: true, cap: 3 })
-  assert.deepEqual(await switchIssues('', { cap: 2 }, undefined, file), { every: true, cap: 2 })
-  assert.deepEqual(await projectIssues('', undefined, file), { every: true, cap: 2 })
+  assert.deepEqual(await switchIssues('', { every: true }, undefined, file), { every: true, cap: 3, track: '' })
+  assert.deepEqual(await switchIssues('', { cap: 2 }, undefined, file), { every: true, cap: 2, track: '' })
+  assert.deepEqual(await projectIssues('', undefined, file), { every: true, cap: 2, track: '' })
+  assert.deepEqual(await switchIssues('', { track: 'crew' }, undefined, file), { every: true, cap: 2, track: 'crew' })
   await assert.rejects(() => switchIssues('', { issues: true }, undefined, file), /Say which project, or every/)
 })
 
@@ -67,7 +68,8 @@ const issue = (number, { title = `Issue ${number}`, body = `Body of ${number}.`,
  * The outside world for a sync: projects with GitHub remotes, issues on them, an engine that makes requests, and git
  * that answers whether a commit is in origin's main.
  */
-function world({ issues = [issue(7, { title: 'Amber lamp', body: 'Make the lamp amber.', who: 'OWNER' })], refuse = '', projects = null, listFails = '' } = {}) {
+function world({ issues = [issue(7, { title: 'Amber lamp', body: 'Make the lamp amber.', who: 'OWNER' })], refuse = '', projects = null, listFails = '', tracks = null } = {}) {
+  const set = { refuse, tracks }
   const file = path.join(tmp('gh-sync-'), 'github-issues.json')
   const ran = []
   const gitRan = []
@@ -95,8 +97,9 @@ function world({ issues = [issue(7, { title: 'Amber lamp', body: 'Make the lamp 
   const engine = async (where, opts = {}) => {
     if (where === '/companies') return [{ id: 'co' }]
     if (where.endsWith('/projects')) return list
+    if (where.endsWith('/tracks') && set.tracks) return set.tracks
     if (where.endsWith('/requests') && opts.method === 'POST') {
-      if (refuse) throw new Error(refuse)
+      if (set.refuse) throw new Error(set.refuse)
       const r = { id: `r${requests.size + 1}`, jobCode: `LH-${requests.size + 1}`, title: opts.body.title, body: opts.body, status: 'working', trips: [{ status: 'running', current: 'brief', track: { main: 'main' }, steps: [{ id: 'brief', kind: 'script', title: 'Brief check', tries: [{}], leaves: ['brief'] }] }] }
       requests.set(r.id, r)
       return r
@@ -106,7 +109,7 @@ function world({ issues = [issue(7, { title: 'Amber lamp', body: 'Make the lamp 
     throw new Error(`no fake for ${where}`)
   }
   const options = { fetcher: async () => ({ ok: true, text: async () => JSON.stringify([{ id: 'co' }]) }) }
-  return { file, ran, gitRan, requests, onGitHub, sync: () => syncIssues({ file, gh, git, engine, options }) }
+  return { file, ran, gitRan, requests, onGitHub, set, sync: () => syncIssues({ file, gh, git, engine, options }) }
 }
 const comments = (ran) => ran.filter((a) => a[0] === 'issue' && a[1] === 'comment').map((a) => a[a.indexOf('--body') + 1])
 const closes = (ran) => ran.filter((a) => a[0] === 'issue' && a[1] === 'close')
@@ -317,15 +320,62 @@ test('progress is posted once per milestone: each build round, a wait for a look
   assert.ok(comments(w.ran).every((c) => c.endsWith('<!-- botyard -->')))
 })
 
-test('an issue the engine refuses is told why once, not asked again, and counted', async () => {
+test('an issue the engine refuses gets no comment, is asked again on every pass, and the health row says why', async () => {
   const w = world({ refuse: `This track needs builder from the request (${os.homedir()}/x)` })
   setSwitches('p1', { issues: true }, w.file)
   const did = await w.sync()
   assert.equal(did.taken.length, 0)
-  assert.match(comments(w.ran)[0], /could not start this: This track needs builder from the request \(~\/x\)/)
-  await w.sync()
+  assert.equal(comments(w.ran).length, 0, 'a refusal is the yard\'s set-up: the reporter is not told')
+  const health = issuesHealth({ file: w.file })
+  assert.equal(health.state, 'needs_setup')
+  assert.match(health.detail, /1 the engine refused to start \(lh\/lamp#7: This track needs builder from the request \(~\/x\)\); they are asked again on every pass/)
+  // The set-up is mended: the next pass takes the issue, and only now is anything said on it.
+  w.set.refuse = ''
+  assert.deepEqual((await w.sync()).taken.map((t) => t.key), ['lh/lamp#7'])
   assert.equal(comments(w.ran).length, 1)
-  assert.match(issuesHealth({ file: w.file }).detail, /1 the engine refused to start/)
+  assert.equal(issuesHealth({ file: w.file }).state, 'ready')
+})
+
+test('a refusal an older Botyard kept is asked again', async () => {
+  const w = world()
+  setSwitches('p1', { issues: true }, w.file)
+  const kept = JSON.parse(fs.readFileSync(w.file, 'utf8'))
+  kept.taken = { 'lh/lamp#7': { requestId: '', jobCode: '', projectId: 'p1', said: 'refused', refused: 'This track needs builder from the request' } }
+  fs.writeFileSync(w.file, JSON.stringify(kept))
+  assert.deepEqual((await w.sync()).taken.map((t) => t.key), ['lh/lamp#7'])
+})
+
+test('issues run on the track that names its bots: the owner\'s choice, the built-in one, or the yard\'s saved copy of it', async () => {
+  const track = (key, defaults, extra = {}) => ({ key, current: { inputs: ['builder', 'checker', 'lead'], defaults, steps: [{ id: 'build', endsWithFinding: true }], ...extra } })
+  const named = { builder: 'Builder', checker: 'Checker', lead: 'Lead' }
+  const ask = (tracks, state = {}) => trackFor({ track: '', ...state }, { engine: async () => tracks, co: 'co' })
+  assert.deepEqual(await ask([track(TRACK, named), track('crew', named)]), { key: TRACK })
+  assert.deepEqual(await ask([track(TRACK, { ruler: '' }), track('other', {}), track('crew', named)]), { key: 'crew' }, 'a fresh built-in names no bots: the saved copy that does carries the issues')
+  assert.deepEqual(await ask([track(TRACK, {}), track('release', { builder: 'B' }, { inputs: ['builder', 'store'] })]),
+    { key: '', why: 'the track "build-check-land" has no builder, checker, lead named, and no other saved track names them' })
+  assert.deepEqual(await ask([track(TRACK, {})], { track: 'mine' }), { key: 'mine' }, 'the owner\'s choice is used as it is')
+  assert.deepEqual(await trackFor({ track: '' }, { engine: async () => { throw new Error('old engine') }, co: 'co' }), { key: TRACK })
+
+  // A yard whose built-in track names no bots and has a saved copy: the request is asked on the copy.
+  const w = world({ tracks: [track(TRACK, {}), track('crew', named)] })
+  setSwitches('p1', { issues: true }, w.file)
+  await w.sync()
+  assert.equal(w.requests.get('r1').body.track, 'crew')
+  // No track can carry it: nothing is asked, nothing is said on the issue, and the health row says what to do.
+  const none = world({ tracks: [track(TRACK, {})] })
+  setSwitches('p1', { issues: true }, none.file)
+  assert.equal((await none.sync()).taken.length, 0)
+  assert.equal(none.requests.size, 0)
+  assert.equal(comments(none.ran).length, 0)
+  const row = issuesHealth({ file: none.file })
+  assert.match(row.detail, /1 cannot start: the track "build-check-land" has no builder, checker, lead named/)
+  assert.match(row.fix, /POST \/api\/studio\/github-issues \{"track": "<its key>"\}/)
+  // The owner names the track: kept, and used on the next pass.
+  assert.equal(setYard({ track: 'crew' }, none.file).track, 'crew')
+  await none.sync()
+  assert.equal(none.requests.get('r1').body.track, 'crew')
+  assert.throws(() => setYard({ track: 'no such/track' }, none.file), /named by its key/)
+  assert.equal(setYard({ track: '' }, none.file).track, '')
 })
 
 test('a repo whose issues cannot be listed shows on the health row, not only in a log', async () => {

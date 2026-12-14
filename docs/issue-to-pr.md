@@ -22,6 +22,7 @@ Through the API:
 ```
 POST /api/studio/github-issues {"every": true}                  # the yard switch
 POST /api/studio/github-issues {"cap": 3}                       # issue jobs open per project, 1 to 20
+POST /api/studio/github-issues {"track": "crew"}                # the saved track issues run on; "" lets Botyard pick
 POST /api/studio/github-issues {"project": "<id>", "issues": false}   # one project off by name
 POST /api/studio/github-issues {"project": "<id>", "issues": null}    # back to the yard switch
 POST /api/studio/github-issues {"project": "<id>", "label": "agent"}  # the label, when Every project is off
@@ -48,7 +49,8 @@ at 12,000 characters. The title is put on one line and quoted.
 ## What happens
 
 1. **Intake.** A new open issue becomes a request titled `#<n> <issue title>`. Each issue is taken once. If the
-   engine refuses it (for example, the track has no builder named), the issue gets one comment that says why.
+   engine refuses it (for example, the track has no builder named), nothing is said on the issue: that is the
+   yard's set-up, not the reporter's business. The health row "GitHub issues" says why, and the next pass asks again.
 2. **Acknowledge.** The first comment says which job took it and how it will end.
 3. **Progress.** One comment per milestone: the build starts, the work goes back for another round, it waits for a
    look before landing, the pull request is ready, or it is stopped or stuck. The checks between milestones are not
