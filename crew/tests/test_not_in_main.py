@@ -14,7 +14,7 @@ spec.loader.exec_module(nim)
 
 def git(repo, *args):
     subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
-                   check=True, capture_output=True)
+                   check=True, capture_output=True, env={**os.environ, 'PATH': '/usr/bin:/bin'})
 
 
 class NotInMain(unittest.TestCase):
