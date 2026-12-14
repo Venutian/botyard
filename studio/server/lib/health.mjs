@@ -398,12 +398,79 @@ export function refusedWrites(folder = runLogs(), now = Date.now(), { most = 400
       seen = { mtime, paths: [...paths] }
       writeScans.set(file, seen)
     }
-    for (const p of seen.paths) found.set(p, (found.get(p) || 0) + 1)
+    // A run's log is named after the run (<run id>.ndjson): the id says whose folder the write was outside of.
+    const id = path.basename(file).replace(/\.(ndjson|log)$/, '')
+    for (const p of seen.paths) found.set(p, [...(found.get(p) || []), id])
   }
-  return [...found].map(([place, runs]) => ({ place, runs })).sort((a, b) => b.runs - a.runs)
+  return [...found].map(([place, ids]) => ({ place, runs: ids.length, ids })).sort((a, b) => b.runs - a.runs)
 }
 
-export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())), writes = () => refusedWrites() } = {}) => ({
+/**
+ * Every job's own folder (its worktree) and, for the runs of the last seven hours, the folder each worked in and how it
+ * ended: 'went-on' (finished and reported), 'running', or 'ended' (failed, stopped, or finished with nothing said).
+ * Read-only from the store; nothing when the store cannot be read.
+ */
+export async function jobFolders(file, now = Date.now()) {
+  const none = { folders: [], runs: new Map() }
+  if (!file || !fs.existsSync(file)) return none
+  const { DatabaseSync } = await import('node:sqlite')
+  let db
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 2000')
+    const folders = db.prepare('SELECT cwd FROM workspaces WHERE cwd IS NOT NULL').all().map((r) => path.normalize(String(r.cwd))).filter(Boolean)
+    // A live project's main folder is closed to every run the same way: finished work reaches it by landing, not by a write.
+    try { folders.push(...db.prepare('SELECT w.cwd FROM project_workspaces w JOIN projects p ON p.id = w.project_id WHERE w.cwd IS NOT NULL AND p.archived_at IS NULL').all().map((r) => path.normalize(String(r.cwd))).filter(Boolean)) } catch { /* an older store: job folders only */ }
+    const since = new Date(now - 7 * 3600_000).toISOString()
+    const runs = new Map()
+    const rows = db.prepare(`SELECT r.id, r.status, r.result_json, w.cwd,
+        (SELECT 1 FROM comments c WHERE c.created_by_run_id = r.id AND c.deleted_at IS NULL LIMIT 1) AS spoke
+      FROM runs r LEFT JOIN jobs j ON j.id = r.job_id LEFT JOIN workspaces w ON w.id = j.execution_workspace_id WHERE r.started_at >= ?`).all(since)
+    for (const r of rows) {
+      let said = ''
+      try { said = String(JSON.parse(r.result_json || '{}')?.summary || '').trim() } catch { /* no result kept */ }
+      const state = ['running', 'queued'].includes(r.status) ? 'running' : r.status === 'succeeded' && (said || r.spoke) ? 'went-on' : 'ended'
+      runs.set(String(r.id), { own: r.cwd ? path.normalize(String(r.cwd)) : '', state })
+    }
+    return { folders: [...new Set(folders)].sort((a, b) => b.length - a.length), runs }
+  } catch { return none } finally { try { db?.close() } catch { /* already closed */ } }
+}
+
+/**
+ * The job's or project's folder that holds `place` and is not the run's own, or ''. A run writes its own job's folder
+ * and no other job's, nor a project's main folder, on purpose. `own` is the run's own folder ('' when its job has none);
+ * the project's main folder that holds a job's worktree is not that job's own.
+ */
+export function othersFolder(place, own, folders) {
+  const at = path.normalize(String(place))
+  for (const f of folders) {
+    if (at !== f && !at.startsWith(`${f}${path.sep}`)) continue
+    return own && (f === own || f.startsWith(`${own}${path.sep}`)) ? '' : f
+  }
+  return ''
+}
+
+/**
+ * The refused writes that count. A write refused in another job's folder or a project's main folder by a run that went
+ * on to finish and report lost nothing (a checker that tried to drop a scratch file into the build it checks, then ran
+ * it from its own folder), and one by a run still working is not known yet: both are left out. One whose run ended
+ * there is kept and marked `others`, since no setting should open that folder. Everything else is kept as it is.
+ */
+export function writesThatCount(denied, { folders = [], runs = new Map() } = {}) {
+  return denied.map((d) => {
+    if (!Array.isArray(d.ids) || !d.ids.length || !folders.length) return { ...d, others: false }
+    let kept = 0
+    let ended = 0
+    for (const id of d.ids) {
+      const run = runs.get(id)
+      if (!run || !othersFolder(d.place, run.own, folders)) { kept += 1; continue }
+      if (run.state === 'ended') { kept += 1; ended += 1 }
+    }
+    return { ...d, runs: kept, others: kept > 0 && ended === kept }
+  }).filter((d) => d.runs > 0).sort((a, b) => b.runs - a.runs)
+}
+
+export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), settings = () => runSettings(dataDir()), refused = () => refusedLayouts(probeFile(dataDir())), lost = () => missingToolRuns(storeFile(dataDir())), writes = () => refusedWrites(), known = () => jobFolders(storeFile(dataDir())) } = {}) => ({
   id: 'sandbox', title: 'Run sandbox',
   run: async () => {
     const title = 'Run sandbox'
@@ -421,10 +488,13 @@ export const sandboxProbe = ({ check = () => sandboxHealth({ run: spawnSync }), 
     const home = os.homedir()
     const opened = [...set.write, ...Object.values(settings()?.sandbox?.tools || {}).flatMap((t) => (Array.isArray(t?.write) ? t.write : []))]
       .map((w) => real(String(w).replace(/^~(?=\/|$)/, home)))
-    const denied = writes().filter((d) => !opened.some((w) => real(d.place) === w || real(d.place).startsWith(`${w}${path.sep}`)))
+    const denied = writesThatCount(writes().filter((d) => !opened.some((w) => real(d.place) === w || real(d.place).startsWith(`${w}${path.sep}`))), await known())
+    const line = (d) => `${homeShort(d.place)} (${d.runs} run${d.runs === 1 ? '' : 's'}${d.others ? ", not the run's own folder" : ''})`
+    // Only writes into another job's folder are left: no setting should open that folder, so the hint is about the job, not the config.
+    if (denied.length && denied.every((d) => d.others)) return { lines: denied.slice(0, 3).map(line), ...row('sandbox', title, 'needs_setup', `Runs in the last six hours ended at a write into another job's folder or a project's main folder, in ${denied.length} place${denied.length === 1 ? '' : 's'}${denied.length > 3 ? ', the three with the most runs below' : ''}. A run writes only its own job's folder, so what it tried to put there is not saved.`, `Nothing to open in config/runs.json: those folders stay read-only, and finished work reaches main by landing. Open the run's job, see what it could not write, and send it back; a bot writes its own files in its own folder or its run's temporary folder. If one bot keeps doing this, its instructions point it at the wrong place.`) }
     // The places are a list under the sentence (`lines`, the three with the most runs), each path from the home
     // folder on: three whole paths in one sentence was a wall of text that ended mid-path.
-    if (denied.length) return { lines: denied.slice(0, 3).map((d) => `${homeShort(d.place)} (${d.runs} run${d.runs === 1 ? '' : 's'})`), ...row('sandbox', title, 'needs_setup', `Runs in the last six hours were refused a write they needed (Read-only file system) in ${denied.length} place${denied.length === 1 ? '' : 's'}${denied.length > 3 ? ', the three with the most runs below' : ''}. What they made there was lost.`, `If the bot should write there, add the folder to "sandbox": { "write": [...] } in config/runs.json (for one kind of tool, under "tools": { "<tool>": { "write": [...] } }); it applies from the next run. If it should not, its instructions point it at the wrong place.`) }
+    if (denied.length) return { lines: denied.slice(0, 3).map(line), ...row('sandbox', title, 'needs_setup', `Runs in the last six hours were refused a write they needed (Read-only file system) in ${denied.length} place${denied.length === 1 ? '' : 's'}${denied.length > 3 ? ', the three with the most runs below' : ''}. What they made there was lost.`, `If the bot should write there, add the folder to "sandbox": { "write": [...] } in config/runs.json (for one kind of tool, under "tools": { "<tool>": { "write": [...] } }); it applies from the next run. If it should not, its instructions point it at the wrong place.`) }
     return row('sandbox', title, 'ready', `Every run is held by bubblewrap: system read-only, home ${set.home === 'read' ? 'read-only' : 'hidden'}, keys hidden, network ${set.network} by default.${got.gvisor ? ` gVisor is installed${set.gvisor ? ' and used for runs with no network' : ' (switch it on with "gvisor": true)'}.` : ''}`)
   },
 })

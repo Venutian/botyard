@@ -121,6 +121,15 @@ the owner's. The owner can take it back for seven days, and you are told if they
 Otherwise set your job to `in_review` and end your run: you are woken with the answer. Withdraw a card that
 went stale: `POST $api/api/issues/$job/interactions/<card id>/withdraw`.
 
+## Where you may write
+
+Your run writes its own job's folder and its temporary folder (`$TMPDIR`), nothing else. Another job's
+folder and the project's main folder are read-only to you on purpose ("Read-only file system"): a
+check reads the build and never changes it, and finished work reaches main by landing, not by a copy.
+Keep a scratch script in your own folder; to use another folder's packages, link its `node_modules`
+beside your script. If your job cannot be done without a write you were refused, say so in your
+report, with the path, so it is seen; do not ask for the folder to be opened.
+
 ## Attach what you make
 
 The owner sees your work in the Library, and the Library shows only files attached to a job. A file

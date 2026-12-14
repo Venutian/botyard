@@ -14,7 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, shownTo } from '../server/engine/boundary.mjs'
 import { canHold, gitFolderOf, layoutKey, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
-import { refusedWrites, sandboxProbe } from '../server/lib/health.mjs'
+import { jobFolders, othersFolder, refusedWrites, sandboxProbe, writesThatCount } from '../server/lib/health.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const keeper = path.join(here, '..', 'server', 'engine', 'run-one.mjs')
@@ -389,4 +389,75 @@ test('refused writes are read from the run logs of the last six hours', async ()
   fs.writeFileSync(path.join(dir, 'a', 'b', 'r1.ndjson'), JSON.stringify({ out: "bash: /home/user/.botyard/crew/briefs/plan.md: Read-only file system\ntouch: cannot touch '/home/user/notes/.t': Read-only file system" }) + '\n')
   const got = refusedWrites(dir).map((d) => d.place).sort()
   assert.deepEqual(got, ['/home/user/.botyard/crew/briefs/plan.md', '/home/user/notes/.t'])
+})
+
+test('a write refused in another job\'s folder is a fault only when the run ended there', async () => {
+  // 14 Dec 2026: a checker copied a throwaway script into the build it was checking, was refused (that folder is
+  // read-only to it, as it should be), ran it from its own folder and finished. The page said its work was lost.
+  const build = '/work/p/.yard/worktrees/J-1-build'
+  const check = '/work/p/.yard/worktrees/J-2-check'
+  const folders = [build, check]
+  assert.equal(othersFolder(`${build}/app/.peek.mjs`, check, folders), build)
+  assert.equal(othersFolder(`${check}/out.txt`, check, folders), '', 'its own folder is not another job\'s')
+  assert.equal(othersFolder('/yard/crew/plans/p.md', check, folders), '', 'a place no job owns is judged as before')
+  const runs = new Map([['went', { own: check, state: 'went-on' }], ['ended', { own: check, state: 'ended' }], ['busy', { own: check, state: 'running' }]])
+  const place = `${build}/app/.peek.mjs`
+  assert.deepEqual(writesThatCount([{ place, runs: 1, ids: ['went'] }], { folders, runs }), [], 'refused, went on, reported: nothing lost')
+  assert.deepEqual(writesThatCount([{ place, runs: 1, ids: ['busy'] }], { folders, runs }), [], 'still working: not known yet')
+  assert.deepEqual(writesThatCount([{ place, runs: 3, ids: ['went', 'ended', 'busy'] }], { folders, runs }).map((d) => [d.runs, d.others]), [[1, true]])
+  // A place no job owns counts whatever the run did after it: a plans folder that is closed loses every plan.
+  assert.deepEqual(writesThatCount([{ place: '/yard/crew/plans/p.md', runs: 1, ids: ['went'] }], { folders, runs }).map((d) => [d.runs, d.others]), [[1, false]])
+  // A run the store does not know is kept: better said twice than lost.
+  assert.equal(writesThatCount([{ place, runs: 1, ids: ['gone'] }], { folders, runs }).length, 1)
+
+  const probe = (writes) => sandboxProbe({ check: () => ({ ok: true }), settings: () => ({}), refused: () => [], lost: async () => [], writes: () => writes, known: async () => ({ folders, runs }) }).run()
+  assert.equal((await probe([{ place, runs: 1, ids: ['went'] }])).state, 'ready')
+  const ended = await probe([{ place, runs: 1, ids: ['ended'] }])
+  assert.equal(ended.state, 'needs_setup')
+  assert.match(ended.detail, /ended at a write into another job's folder or a project's main folder, in 1 place\./)
+  assert.match(ended.fix, /Nothing to open in config\/runs\.json/)
+  assert.match(ended.lines[0], /\(1 run, not the run's own folder\)$/)
+  // The project's main folder holds the job's worktree and is still not the job's own: work reaches it by landing.
+  const withMain = ['/work/p/.yard/worktrees/J-1-build', '/work/p/.yard/worktrees/J-2-check', '/work/p']
+  assert.equal(othersFolder('/work/p/.yard/evidence.json', check, withMain), '/work/p')
+  assert.equal(othersFolder(`${check}/out.txt`, check, withMain), '')
+  assert.equal(othersFolder('/work/p/docs/.t', '', withMain), '/work/p', 'a run whose job has no folder of its own (a lead) is judged the same')
+  const mixed = await probe([{ place, runs: 1, ids: ['ended'] }, { place: '/yard/crew/plans/p.md', runs: 2, ids: ['went', 'ended'] }])
+  assert.match(mixed.detail, /refused a write they needed \(Read-only file system\) in 2 places/)
+  assert.match(mixed.fix, /"sandbox": \{ "write"/)
+})
+
+test('the store says which folder each run worked in and how it ended', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-jobfolders-'))
+  const file = path.join(dir, 'studio.db')
+  const db = new DatabaseSync(file)
+  db.exec(`CREATE TABLE workspaces (id TEXT, cwd TEXT); CREATE TABLE jobs (id TEXT, execution_workspace_id TEXT);
+    CREATE TABLE runs (id TEXT, job_id TEXT, status TEXT, started_at TEXT, result_json TEXT); CREATE TABLE comments (id TEXT, created_by_run_id TEXT, deleted_at TEXT);
+    CREATE TABLE projects (id TEXT, archived_at TEXT); CREATE TABLE project_workspaces (project_id TEXT, cwd TEXT);
+    INSERT INTO projects VALUES ('p1', NULL), ('p2', '2026-12-01'); INSERT INTO project_workspaces VALUES ('p1', '/work/p'), ('p2', '/work/old');
+    INSERT INTO workspaces VALUES ('w1', '/work/p/wt/a'), ('w2', '/work/p/wt/b');
+    INSERT INTO jobs VALUES ('j1', 'w1'), ('j2', 'w2');`)
+  const now = Date.now()
+  const at = new Date(now - 3600_000).toISOString()
+  const add = db.prepare('INSERT INTO runs VALUES (?,?,?,?,?)')
+  add.run('r-said', 'j1', 'succeeded', at, JSON.stringify({ summary: 'PASS' }))
+  add.run('r-spoke', 'j1', 'succeeded', at, '{}')
+  add.run('r-quiet', 'j2', 'succeeded', at, '{}')
+  add.run('r-failed', 'j2', 'failed', at, JSON.stringify({ summary: 'stopped' }))
+  add.run('r-busy', 'j2', 'running', at, null)
+  add.run('r-old', 'j2', 'failed', new Date(now - 9 * 3600_000).toISOString(), null)
+  db.prepare('INSERT INTO comments VALUES (?,?,?)').run('c1', 'r-spoke', null)
+  db.close()
+  const got = await jobFolders(file, now)
+  assert.deepEqual([...got.folders].sort(), ['/work/p', '/work/p/wt/a', '/work/p/wt/b'], 'job folders and live projects; an archived project is no one\'s work')
+  assert.deepEqual(Object.fromEntries([...got.runs].map(([id, r]) => [id, `${r.state} ${r.own}`])), {
+    'r-said': 'went-on /work/p/wt/a', 'r-spoke': 'went-on /work/p/wt/a', 'r-quiet': 'ended /work/p/wt/b', 'r-failed': 'ended /work/p/wt/b', 'r-busy': 'running /work/p/wt/b',
+  })
+  assert.deepEqual(await jobFolders(path.join(dir, 'none.db')), { folders: [], runs: new Map() })
+  // The log's file name is the run's id: the scan keeps it with the place.
+  fs.mkdirSync(path.join(dir, 'logs', 'a'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'logs', 'a', 'r-said.ndjson'), JSON.stringify({ out: "cp: cannot create regular file '/work/p/wt/b/x.mjs': Read-only file system" }) + '\n')
+  assert.deepEqual(refusedWrites(path.join(dir, 'logs')), [{ place: '/work/p/wt/b/x.mjs', runs: 1, ids: ['r-said'] }])
+  assert.deepEqual(writesThatCount(refusedWrites(path.join(dir, 'logs')), got), [])
 })

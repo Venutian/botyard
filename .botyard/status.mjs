@@ -12,7 +12,9 @@
  * Botyard's DONE WHEN, part by part, and where each part is read:
  *   1 and 2. The studio and crew test suites pass on main. Their commands run minutes, far past the 20 second limit
  *      of a read, so `node .botyard/status.mjs --record` runs them (detached) through tools/test-floor.mjs, the
- *      runner that holds the commands, the counting and the floors in tools/test-floor.json. It keeps the count
+ *      runner that holds the commands, the counting and the floors in tools/test-floor.json. A read of the
+ *      project's own folder that finds no evidence for main's commit starts that run itself (startRecording), so
+ *      no job and no bot is needed for it. It keeps the count
  *      lines of each run in .botyard/test-evidence.json with the commit and whether the tracked files were
  *      clean. A read counts those lines again with test-floor.mjs and judges them against the floors as they
  *      are. Evidence for another commit, or with uncommitted changes, is not measured. The text says whether the
@@ -27,8 +29,9 @@
  *      local dates present and each critical list empty. A missing date or malformed history is not measured.
  */
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync, existsSync, accessSync, constants } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import os from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -86,6 +89,8 @@ function summaryOf(suite, text) {
  * while they ran. It takes minutes, so it is run apart from a read (detached), never by the Status page.
  */
 async function record() {
+  const started = { head: git('rev-parse', 'HEAD'), pid: process.pid, at: new Date().toISOString() }
+  try { writeFileSync(ATTEMPT, JSON.stringify(started) + '\n') } catch { /* a folder it cannot write: the evidence write below says so */ }
   const lib = await floorLib()
   const floors = lib.readFloors()
   const head = git('rev-parse', 'HEAD')
@@ -95,8 +100,53 @@ async function record() {
   const evidence = { head, dirty: dirty || treeDirty(), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), at: new Date().toISOString(), floors, suites: {} }
   for (const r of results) evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line }
   writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
+  try { writeFileSync(ATTEMPT, JSON.stringify({ ...started, ended: new Date().toISOString() }) + '\n') } catch { /* the evidence is kept either way */ }
   for (const r of results) console.log(r.line)
   process.exit(results.every((r) => r.ok) ? 0 : 1)
+}
+
+/**
+ * A read that finds no evidence for this commit starts the recording itself, once, detached, and says so: nobody has to
+ * be asked. (14 Dec 2026: with nothing starting it, the suites read "not measured", the crew opened a job to record the
+ * run, and the job could not finish: the evidence belongs in the project's main folder, which a bot's run may not
+ * write, and should not, since a bot could then write its own pass.)
+ *
+ * It starts only where the result can count as a main pass and be kept: the project's own checkout (not a job's
+ * worktree) on main, nothing uncommitted, the folder writable (a bot's sandboxed run sees it read-only and starts
+ * nothing). One try per commit an hour, and never while one is running: `.botyard/test-evidence.attempt` holds the
+ * last try. BOTYARD_STATUS_RECORD=off never starts one; =dry decides and says, and starts nothing (the tests).
+ *
+ * @returns {string} what the read says about it
+ */
+const ATTEMPT = join(REPO, '.botyard', 'test-evidence.attempt')
+const RETRY_MS = 3600 * 1000
+function startRecording(head, now = Date.now()) {
+  const mode = (process.env.BOTYARD_STATUS_RECORD || '').trim()
+  const byHand = 'run `node .botyard/status.mjs --record` (minutes; it runs tools/test-floor.mjs) on the commit to measure'
+  if (mode === 'off' || !head) return byHand
+  const clock = (iso) => new Date(iso).toTimeString().slice(0, 5)
+  const last = readJson(ATTEMPT).data
+  if (last && last.head === head && !last.ended) {
+    let alive = false
+    try { process.kill(Number(last.pid), 0); alive = true } catch { alive = false }
+    if (alive && now - Date.parse(last.at) < RETRY_MS) return `the reader is recording it now (started ${clock(last.at)}, it takes minutes): no job is needed`
+  }
+  if (last && last.head === head && now - Date.parse(last.at) < RETRY_MS) return `the recording started at ${clock(last.at)} kept no evidence for this commit; the reader tries again an hour after that, or ${byHand}`
+  if (git('rev-parse', '--git-dir') !== git('rev-parse', '--git-common-dir')) return `this is a job's worktree, and its result is not a main pass: the reader records it by itself when the project's own folder is read`
+  if (git('rev-parse', '--abbrev-ref', 'HEAD') !== 'main') return `this checkout is not on main: ${byHand}`
+  if (treeDirty()) return 'the files stand with uncommitted changes, so a run now would not be tied to the commit'
+  try { accessSync(join(REPO, '.botyard'), constants.W_OK) } catch { return 'this run may not write the project\'s main folder: the reader records it by itself when the yard reads the project, so no job is needed' }
+  if (mode !== 'dry') {
+    try {
+      writeFileSync(ATTEMPT, JSON.stringify({ head, pid: 0, at: new Date(now).toISOString() }) + '\n')
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--record'], { cwd: REPO, detached: true, stdio: 'ignore', env: { ...process.env, BOTYARD_STATUS_RECORD: 'off' } })
+      try { os.setPriority(child.pid, 10) } catch { /* its own priority: fine */ }
+      child.unref()
+    } catch (e) {
+      return `the reader could not start the recording (${e.message}): ${byHand}`
+    }
+  }
+  return `the reader started recording it now (${clock(new Date(now).toISOString())}, it takes minutes): no job is needed`
 }
 
 /** The same run test-floor.mjs makes of one suite, kept here so the raw output can be saved as it is counted. */
@@ -114,16 +164,18 @@ function runSuiteRaw(suite) {
  * the floors as they stand now. The evidence counts only for the commit it ran on, with the tracked files unchanged.
  */
 const floorOf = (result) => /floor (\d+)/.exec(result.line)?.[1] ?? '?'
+/** One decision a read, shared by both suite parts: the recording is one run for both. */
+let recordingSaid = null
+const recording = (head) => (recordingSaid ??= startRecording(head))
 
 async function suitePart(suite) {
   const part = `${SUITE_NAME[suite]} test suite passes on main`
-  const how = 'run `node .botyard/status.mjs --record` (minutes; it runs tools/test-floor.mjs) on the commit to measure'
   const read = readJson(EVIDENCE)
-  if (read.missing) return { part, measured: false, why: `no test evidence is kept for this commit: ${how}` }
+  const head = git('rev-parse', 'HEAD')
+  if (read.missing) return { part, measured: false, why: `no test evidence is kept for this commit: ${recording(head)}` }
   if (read.bad) return { part, measured: false, why: `.botyard/test-evidence.json cannot be read: ${read.bad}` }
   const ev = read.data
-  const head = git('rev-parse', 'HEAD')
-  if (!head || ev.head !== head) return { part, measured: false, why: `the test evidence is for commit ${String(ev.head).slice(0, 8)}, not ${String(head).slice(0, 8)}: ${how}` }
+  if (!head || ev.head !== head) return { part, measured: false, why: `the test evidence is for commit ${String(ev.head).slice(0, 8)}, not ${String(head).slice(0, 8)}: ${recording(head)}` }
   if (ev.dirty || treeDirty()) return { part, measured: false, why: 'the tests ran, or the files now stand, with uncommitted changes, so the evidence is not tied to the commit' }
   let result
   try {

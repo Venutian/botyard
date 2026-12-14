@@ -514,6 +514,9 @@ PROSE_EVENTS = ('assistant', 'agent_message', 'reasoning', 'thinking')
 SKIP_KEYS = ('command', 'input', 'cmd', 'message', 'thinking')
 TOOL_EVENTS = ('tool_result', 'tool_use', 'command_execution', 'tool')
 WORDS = re.compile(r'auto-rejecting|Read-only file system|writable roots|mount|Operation not permitted|Permission denied', re.I)
+# The kinds a refused write shows as (a refused read is another matter: nothing was made).
+WRITES = ('read-only', 'writable-roots', 'not-permitted', 'denied')
+STILL_RUNNING = ('running', 'queued')
 # A path no bot's job has a say in: the package manager's lock, devices.
 NOISE = re.compile(r'^/(?:var/lib/dpkg|var/cache|proc|sys|dev)(?:/|$)')
 # What another program keeps to itself straight under the temporary folder (a `find /tmp` walks into each): no job's folder is one,
@@ -596,14 +599,49 @@ def scan_log(path):
     return found, last
 
 
-def refusals(db, env=None, hours=6, now=None):
-    """Every refusal in the runs of the last `hours`: [{agent, adapter, run, job, kind, path, silent, started}]. A run that ended with exit 0, no report
-    and no comment of its own, whose last tool call was refused, is `silent`: a success that did nothing."""
+def job_folders(db):
+    """Every folder that belongs to a job or a project: each job's own folder (its worktree) and each live project's main folder, longest first.
+    A run writes its own job's folder and no other of these, by design: finished work reaches a project's main folder by landing, not by a write."""
+    found = set()
+    try:
+        found |= {r[0] for r in db.execute('SELECT cwd FROM workspaces WHERE cwd IS NOT NULL')}
+    except sqlite3.Error:
+        pass
+    try:
+        archived = {r[0] for r in db.execute('SELECT id FROM projects WHERE archived_at IS NOT NULL')}
+    except sqlite3.Error:
+        archived = set()   # a store with no such column has no archived project
+    try:
+        found |= {cwd for project, cwd in db.execute('SELECT project_id, cwd FROM project_workspaces WHERE cwd IS NOT NULL') if project not in archived}
+    except sqlite3.Error:
+        pass
+    return sorted({os.path.normpath(f) for f in found if f}, key=len, reverse=True)
+
+
+def others_folder(path, own, all_folders):
+    """The job's or project's folder that holds `path` and is not the run's own, or ''. `own` is the run's own folder ('' when its job has
+    none); a folder inside it is its own too. The project's main folder that holds a job's worktree is not that job's own."""
+    path, own = os.path.normpath(path), os.path.normpath(own) if own else ''
+    for folder in all_folders:
+        if path == folder or path.startswith(folder + os.sep):
+            return '' if own and (folder == own or folder.startswith(own + os.sep)) else folder
+    return ''
+
+
+def refusals(db, env=None, hours=6, now=None, everything=False):
+    """Every refusal in the runs of the last `hours`: [{agent, adapter, run, job, kind, path, silent, started, others}]. A run that ended with exit 0,
+    no report and no comment of its own, whose last tool call was refused, is `silent`: a success that did nothing.
+
+    `others` is the folder of another job, or a project's main folder, that a refused write was in. Such a folder is closed to the run on
+    purpose (a checker reads the build it checks and never changes it; work reaches main by landing), so a run that was refused there and went
+    on to finish with a report lost nothing: it is left out, unless `everything`. A run that ended there (failed, or silent) is still a
+    refusal: its job has to be told."""
     now = now or time.time()
     cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now - hours * 3600))
     logs = botyard_home.places(env)['run_logs']
     names = dict(db.execute('SELECT id, name FROM agents'))
     adapters = dict(db.execute('SELECT id, adapter_type FROM agents'))
+    folders_known = None
     out = []
     for rid, agent, job, status, started, ref, result, code in db.execute(
             'SELECT id, agent_id, job_id, status, started_at, log_ref, result_json, exit_code FROM runs WHERE started_at >= ? AND log_ref IS NOT NULL ORDER BY started_at', (cutoff,)).fetchall():
@@ -613,11 +651,24 @@ def refusals(db, env=None, hours=6, now=None):
         said = (_json(result).get('summary') or '').strip()
         spoke = db.execute('SELECT 1 FROM comments WHERE created_by_run_id = ? AND deleted_at IS NULL LIMIT 1', (rid,)).fetchone()
         silent = status == 'succeeded' and code in (0, None) and not said and not spoke and last
+        went_on = (status == 'succeeded' and not silent) or status in STILL_RUNNING   # a run still working has not ended there yet
+        if folders_known is None:
+            folders_known = job_folders(db)
+        own = None
         for kind, path in sorted(set(found)):
             # "Writable roots" are a sandbox's own words: in the log of a bot that has none, they are a document it read.
             if kind == 'writable-roots' and adapters.get(agent) not in SANDBOXED:
                 continue
-            out.append({'agent': names.get(agent, agent), 'adapter': adapters.get(agent, ''), 'run': rid, 'job': job, 'kind': kind, 'path': path, 'silent': silent, 'started': started})
+            others = ''
+            if kind in WRITES and folders_known:
+                if own is None:
+                    row = db.execute('SELECT w.cwd FROM jobs j JOIN workspaces w ON w.id = j.execution_workspace_id WHERE j.id = ?', (job,)).fetchone() if job else None
+                    own = (row[0] if row and row[0] else '')
+                others = others_folder(path, own, folders_known)
+            if others and went_on and not everything:
+                continue
+            out.append({'agent': names.get(agent, agent), 'adapter': adapters.get(agent, ''), 'run': rid, 'job': job, 'kind': kind, 'path': path, 'silent': silent,
+                        'started': started, 'others': others})
     return out
 
 
@@ -630,7 +681,8 @@ def summary(found):
     for agent, rows in sorted(by.items()):
         counts = {}
         for row in rows:
-            counts[(row['path'], row['kind'])] = counts.get((row['path'], row['kind']), 0) + 1
+            kind = f"{row['kind']}, not the run's own folder: its run ended there" if row.get('others') else row['kind']
+            counts[(row['path'], kind)] = counts.get((row['path'], kind), 0) + 1
         top = ', '.join(f'{p} ({k}, {n})' for (p, k), n in sorted(counts.items(), key=lambda x: -x[1])[:4])
         silent = len({r['run'] for r in rows if r['silent']})
         lines.append(f"{agent}: refused in {len({r['run'] for r in rows})} run(s), most at {top}"
@@ -638,8 +690,12 @@ def summary(found):
     return lines
 
 
-def fixed_by(kind, adapter):
-    """The phrase a job is told: what fixes this kind of refusal."""
+def fixed_by(kind, adapter, others=''):
+    """The phrase a job is told: what fixes this kind of refusal. `others`: the write was in another job's folder or a project's main folder,
+    which no config opens."""
+    if others:
+        return ("the bot writing its own files in its own folder or its run's temporary folder: that folder is another job's or the project's "
+                'main folder and stays read-only (finished work reaches main by landing)')
     if kind == 'external_directory' or adapter == 'opencode_local':
         return 'the "reads" list of its bot file'
     if kind in ('read-only', 'writable-roots', 'mount'):
