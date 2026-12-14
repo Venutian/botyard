@@ -36,8 +36,7 @@ test('the tests of this run are inside that home, and the package scripts load i
   assert.match(scripts.test, /--import \.\/tools\/test-home\.mjs/)
 })
 
-test('the identity of the run that started the tests is not carried into a test file', () => {
-  const env = { ...process.env, NODE_TEST_CONTEXT: 'child-v8', BOTYARD_API_KEY: 'a-bots-key', BOTYARD_JOB_ID: 'x', BOTYARD_TEST_FILE_MINUTES: '3' }
-  const run = spawnSync(process.execPath, ['--import', preload, '-e', 'process.stdout.write([process.env.BOTYARD_API_KEY, process.env.BOTYARD_JOB_ID, process.env.BOTYARD_TEST_FILE_MINUTES].join(","))'], { encoding: 'utf8', env })
-  assert.equal(run.stdout, ',,3')
+test('the real yard\'s company, named by the run that started the tests, is not carried into a test file', () => {
+  const run = spawnSync(process.execPath, ['--import', preload, '-e', 'process.stdout.write(process.env.BOTYARD_ID || "")'], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8', BOTYARD_ID: 'the-real-company' } })
+  assert.equal(run.stdout, '')
 })

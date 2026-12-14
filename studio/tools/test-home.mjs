@@ -1,5 +1,5 @@
 /**
- * A test file never writes in the owner's own Botyard folder, and never takes the identity of the run that started it.
+ * A test file never writes in the owner's own Botyard folder, and never reads its company.
  *
  * Code that is not handed a folder looks for `~/.botyard` (server/lib/home.mjs): the phone's devices, the previews, the
  * guard's settings, the first-run notes. A test that calls it without a folder of its own then made and wrote files in the
@@ -9,18 +9,15 @@
  * In a test file's own process it points BOTYARD_HOME at a folder of that file's own, made on first use under the
  * temp folder and removed when the file ends. A file or run that sets BOTYARD_HOME itself keeps its own.
  *
- * A bot runs `npm test` inside its own run, and the run's environment names it (BOTYARD_API_KEY, BOTYARD_JOB_ID, the keys
- * and config folders of the real yard...). Left in, the engine a test starts takes the test for that bot, answers "this is
- * the owner's, not a bot's" and reads the real yard's folders. Every BOTYARD_* variable but the home and BOTYARD_TEST_* ones is
- * dropped here; a test that wants one sets it itself.
+ * A bot runs `npm test` inside its own run, and the run's environment names the real yard's company in BOTYARD_ID. Left in,
+ * everything that asks "which company" (lib/engine.mjs companyId) answers with that one, not the test's own studio, and a test
+ * reads a yard with no jobs in it. The variable is dropped here; a test that wants one sets it itself.
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-if (process.env.NODE_TEST_CONTEXT) {
-  for (const key of Object.keys(process.env)) if (/^BOTYARD_/.test(key) && key !== 'BOTYARD_HOME' && !/^BOTYARD_TEST_/.test(key)) delete process.env[key]
-}
+if (process.env.NODE_TEST_CONTEXT) delete process.env.BOTYARD_ID
 
 if (process.env.NODE_TEST_CONTEXT && !process.env.BOTYARD_HOME) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-test-home-'))
