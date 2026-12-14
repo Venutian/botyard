@@ -31,6 +31,7 @@ import { askWords, load } from './load.mjs'
 import { crewLinksSeen } from './crew-links.mjs'
 import { standingHealth } from './standing-still.mjs'
 import { runSettings } from '../engine/boundary.mjs'
+import { heldFile as memoryHeldFile, swapHolders, yardUnit } from '../engine/memory.mjs'
 import { probeFile, refusedHides, refusedLayouts, sandboxHealth, sandboxSettings } from '../engine/sandbox.mjs'
 import { OWNER_KEY_FILE } from '../engine/caller.mjs'
 import { codexHeld, codexProbeFile, codexWritableRoots, guardedPlaces, keysStanding, memoryOf } from '../engine/key-rules.mjs'
@@ -308,8 +309,43 @@ export function readMeminfo(text) {
   return out
 }
 
-/** Memory available and swap in use, on Linux from /proc/meminfo; elsewhere not checked. */
-export const memoryProbe = ({ platform = process.platform, read = () => fs.readFileSync('/proc/meminfo', 'utf8') } = {}) => ({
+/**
+ * The swap by who holds it: the processes read from /proc grouped by the unit they run in (a program's scope, a
+ * service, the desktop session), largest first: `[{ name, more, unit, swap, yard }]`. `name` is the process with the
+ * most of it, `more` how many others share the unit, `yard` whether it is the yard's own (a run, the service).
+ */
+export function swapByUnit(processes = []) {
+  const groups = new Map()
+  for (const p of processes) {
+    const key = p.unit || `pid ${p.pid}`
+    const g = groups.get(key) || { name: p.name, top: 0, more: -1, unit: p.unit || '', swap: 0, yard: yardUnit(p.unit) }
+    g.swap += p.swap
+    g.more += 1
+    if (p.swap > g.top) { g.top = p.swap; g.name = p.name }
+    groups.set(key, g)
+  }
+  return [...groups.values()].map(({ top, ...g }) => g).sort((a, b) => b.swap - a.swap)
+}
+
+/** What frees the swap a unit holds, in the owner's words. */
+const freesIt = (g) => (g.yard ? 'it is the yard\'s own: it ends with the run'
+  : /^session-.*\.scope$/.test(g.unit) ? 'it is part of your desktop session: logging out and in again (or a restart) frees it'
+    : /\.service$/.test(g.unit) && !/^app-/.test(g.unit) ? `restarting ${g.unit} frees it`
+      : 'closing that program frees it')
+
+let holdersKept = { at: 0, list: [] }
+/** The swap's holders, read at most once a minute: every process's status file is a few hundred small reads. */
+const holdersNow = (now = Date.now()) => {
+  if (now - holdersKept.at > 60_000) holdersKept = { at: now, list: swapHolders({ most: 500, least: 8 * 1024 ** 2 }) }
+  return holdersKept.list
+}
+
+/**
+ * Memory available and swap in use, on Linux from /proc/meminfo; elsewhere not checked. A swap that is nearly full
+ * says who holds it and what frees it: "close heavy programs" helps nobody when one desktop program leaked eleven
+ * gigabytes. The memory row also says when the engine is holding new runs because memory is short (engine/memory.mjs).
+ */
+export const memoryProbe = ({ platform = process.platform, read = () => fs.readFileSync('/proc/meminfo', 'utf8'), holders = () => holdersNow(), held = () => { try { return JSON.parse(fs.readFileSync(memoryHeldFile(dataDir()), 'utf8')) } catch { return {} } }, now = () => Date.now() } = {}) => ({
   id: 'memory', title: 'Memory available',
   run: async () => {
     if (platform !== 'linux') return [
@@ -324,10 +360,26 @@ export const memoryProbe = ({ platform = process.platform, read = () => fs.readF
     const lowMemory = available < GB && available / total < 0.1
     const heavySwap = swapTotal > 0 && swapUsed >= 512 * 1024 ** 2 && swapUsed / swapTotal >= 0.85
     const slow = 'Close heavy programs, run fewer jobs at once (a bot\'s Jobs at once), or set the Pace lower.'
-    return [
-      row('memory', 'Memory available', lowMemory ? 'needs_setup' : 'ready', `${size(available)} available of ${size(total)}.`, slow),
-      row('swap', 'Swap in use', heavySwap ? 'needs_setup' : 'ready', swapTotal ? `${size(swapUsed)} of ${size(swapTotal)} swap in use.` : 'This computer has no swap.', slow),
-    ]
+    // The engine's own hold: no new run starts while memory is short, and they start again by themselves.
+    const hold = held() || {}
+    const clock = (iso) => new Date(iso).toTimeString().slice(0, 5)
+    const lastHold = hold.last && now() - Date.parse(hold.last.until) < 24 * 3600_000 ? ` New runs were held from ${clock(hold.last.from)} to ${clock(hold.last.until)} while memory was short${hold.last.most ? ` (${hold.last.most} waited)` : ''}; they started again by themselves.` : ''
+    const memoryRow = hold.since
+      ? row('memory', 'Memory available', 'needs_setup', `${size(available)} available of ${size(total)}. New runs are held since ${clock(hold.since)}: ${flat(hold.why, 200)}. ${hold.waiting || 0} wait${hold.waiting === 1 ? 's' : ''} and start by themselves when there is room; your chats still run.`, slow)
+      : row('memory', 'Memory available', lowMemory ? 'needs_setup' : 'ready', `${size(available)} available of ${size(total)}.${lastHold}`, slow)
+    if (!heavySwap) return [memoryRow, row('swap', 'Swap in use', 'ready', swapTotal ? `${size(swapUsed)} of ${size(swapTotal)} swap in use.` : 'This computer has no swap.', slow)]
+    // Nearly full: who holds it, largest first, and what frees the largest. The yard's own share is said apart.
+    let groups = []
+    try { groups = swapByUnit(holders()) } catch { groups = [] }
+    const yards = groups.filter((g) => g.yard).reduce((n, g) => n + g.swap, 0)
+    const top = groups.filter((g) => g.swap >= 256 * 1024 ** 2).slice(0, 3)
+    const named = (g) => `${g.name}${g.more > 0 ? ` and ${g.more} more` : ''} ${size(g.swap)}`
+    const who = top.length ? ` Most of it: ${top.map(named).join(', ')}.${groups.length ? ` The yard's own runs and service hold ${size(yards)}.` : ''}` : ''
+    const lines = top.map((g) => `${named(g)}${g.unit ? ` (${g.unit})` : ''}: ${freesIt(g)}`)
+    const fix = top.length && !top[0].yard
+      ? `${top[0].name} holds the most, and ${freesIt(top[0])}. The yard cannot free another program's swap; it holds new runs by itself while memory is short, and all runs together are kept to a share of the swap.`
+      : slow
+    return [memoryRow, { ...(lines.length ? { lines } : {}), ...row('swap', 'Swap in use', 'needs_setup', `${size(swapUsed)} of ${size(swapTotal)} swap in use.${who}`, fix) }]
   },
 })
 

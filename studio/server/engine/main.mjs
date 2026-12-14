@@ -31,7 +31,8 @@ import { dailyBlockedSweep } from './signals.mjs'
 import { applyDefaults } from './digest.mjs'
 import { openStore } from './store.mjs'
 import { leftoverSweeper } from './leftovers.mjs'
-import { unitSweeper } from './boundary.mjs'
+import { ensureRunsSlice, runSettings, unitSweeper } from './boundary.mjs'
+import { memoryReader, noteMemoryHold } from './memory.mjs'
 import { scratchSweeper } from './scratch.mjs'
 import { blockerSweeper } from './write.mjs'
 import { listDetachedUnits } from './detached.mjs'
@@ -170,6 +171,23 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   let lastModelHeld = 0
   // The pace tool named in this engine's own data folder, so an engine on another folder (a test) is never held by the yard's.
   const paceStopped = paceReader({ read: () => throttleState({ tool: throttleTool({ settingsFile: path.join(dir, 'config', 'pc-load.json'), env: {} }) }) })
+  // The computer's memory, read every few seconds (memory.mjs): while it is short no new run starts. A test's engine
+  // reads nothing, so a loaded test machine never holds a test's runs.
+  const memoryWhy = process.env.NODE_TEST_CONTEXT ? () => '' : memoryReader({ settings: () => runSettings(dir) })
+  let lastMemory = ''
+  // All runs together have a memory and swap limit on their slice (boundary.mjs): set at start and every ten minutes,
+  // so a changed setting or a restarted user session is picked up. Said when it changes, never in a test's engine.
+  let sliceAt = -Infinity
+  let sliceSaid = ''
+  const keepSlice = (now = Date.now()) => {
+    if (process.env.NODE_TEST_CONTEXT || now - sliceAt < 600_000) return
+    sliceAt = now
+    const got = ensureRunsSlice(runSettings(dir))
+    const gb = (n) => (n > 0 ? `${(n / 1024 ** 3).toFixed(1)} GB` : 'no limit')
+    const say = got.ok ? `all runs together: slowed above ${gb(got.limits.memoryHigh)} of memory, the growing run ended above ${gb(got.limits.memoryMax)}, ${gb(got.limits.swapMax)} of swap` : `all runs together have no memory limit here: ${got.why}`
+    if (say !== sliceSaid) log(`[engine] ${say}`)
+    sliceSaid = say
+  }
   /** One turn of the engine's own work: routines whose time has come, runs that ended, wakes that may start. */
   const turn = async ({ bots = true } = {}) => {
     if (ticking || stopped) return
@@ -180,7 +198,13 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       if (bots) {
         for (const run of tickRoutines(store)) log(`[engine] routine ${run.routineId}: ${run.status}`)
         held = markPace(dir, await paceStopped())
-        const report = await tick(store, { dataDir: dir, apiUrl: address, stopped: held })
+        keepSlice()
+        const short = memoryWhy()
+        const report = await tick(store, { dataDir: dir, apiUrl: address, stopped: held, memory: short })
+        // Said once when it starts and once when it ends; the health page reads the file (memory-held.json).
+        if (Boolean(short) !== Boolean(lastMemory)) log(short ? `[engine] memory is short: ${short}. No new run starts (the owner's chats still do); the waiting wakes start by themselves when there is room` : '[engine] memory is back: the waiting wakes start')
+        lastMemory = short
+        noteMemoryHold(dir, { why: short, waiting: report.memoryWaiting || 0 })
         for (const run of report.started) log(`[engine] started ${run.id} for ${run.agentId} on ${run.issueId}`)
         for (const run of report.finished) log(`[engine] ${run.status} ${run.id}${run.error ? `: ${run.error}` : ''}`)
         finished = report.finished.map((run) => run.id)

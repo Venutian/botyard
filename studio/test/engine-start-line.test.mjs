@@ -12,6 +12,7 @@ import { openStore } from '../server/engine/store.mjs'
 import { tick, WAIT_LIFTS_MS } from '../server/engine/runner.mjs'
 import { lineWords, standing, startLine, waitedWords } from '../server/engine/start-line.mjs'
 import { stoppedFile } from '../server/engine/pace.mjs'
+import { heldFile, noteMemoryHold } from '../server/engine/memory.mjs'
 import { createJob, openChat, patchJob, setPaused, wake } from '../server/engine/write.mjs'
 import { startEngine } from '../server/engine/main.mjs'
 
@@ -216,4 +217,28 @@ test('the engine answers the line at its own address', async () => {
     assert.deepEqual(line.waiting.map((w) => [w.jobId, w.title, w.bot, w.priority, w.state]), [[made.id, 'Paint the door', 'Bo The Builder', 'high', 'next']])
     assert.equal(line.waiting[0].ref, made.displayIdentifier, 'the code the owner sees')
   } finally { await engine.stop() }
+})
+
+test('while the computer is short of memory no new run starts but the owner\'s chat, and the line says why', async () => {
+  const now = Date.parse('2026-12-14T12:00:00Z')
+  const y = yard()
+  job(y, 'Waits for memory', { minutes: 5, now })
+  const chat = openChat(y.store, COMPANY, 'bot-checker', { now })
+  wake(y.store, 'bot-checker', { issueId: chat.id, source: 'on_demand', reason: 'issue_commented' }, { now })
+  const why = '1.2 GB of 31.3 GB memory available, under the 2.5 GB a new run needs left over'
+  const report = await tick(y.store, { ...y.opts(now), memory: why })
+  assert.equal(report.memoryWaiting, 1, 'the job waits')
+  assert.equal(report.started.length, 1, 'the chat starts')
+  assert.equal(y.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").length, 1, 'the held wake stays queued: no run row, nothing failed')
+  // The engine notes the hold where the pages read it, and the line gives the reason.
+  noteMemoryHold(y.dataDir, { why, waiting: 1 }, now)
+  const w = byTitle(startLine(y.store, { dataDir: y.dataDir, now }))
+  assert.equal(w['Waits for memory'].state, 'held')
+  assert.equal(w['Waits for memory'].why, `This computer is short of memory (${why}). It starts by itself when there is room.`)
+  // Room again: the note is cleared and the wake starts on the next turn.
+  noteMemoryHold(y.dataDir, { why: '' }, now + 60_000)
+  assert.equal(JSON.parse(fs.readFileSync(heldFile(y.dataDir), 'utf8')).since, '')
+  const next = await tick(y.store, { ...y.opts(now + 60_000), memory: '' })
+  assert.equal(next.started.length, 1)
+  assert.equal(next.memoryWaiting, undefined)
 })

@@ -17,8 +17,15 @@
  * is no bubblewrap (macOS, Windows), each tool's own rules are all there is (key-rules.mjs), and the owner key is not
  * in a file at all (caller.mjs).
  *
+ * All runs together have a limit too. Each scope is started in one slice (`botyard-runs.slice`), and the slice has a
+ * memory line above which the kernel slows the runs and takes their memory back first (MemoryHigh), a hard line above
+ * which the run that grows is ended, never a program of the owner's (MemoryMax), and a share of the swap
+ * (MemorySwapMax). Without it ten runs with 2 GB of swap each could fill a 20 GB swap by themselves, and the desktop
+ * was what stalled. The lines are set on the slice when the engine starts and every ten minutes (ensureRunsSlice).
+ *
  * Settings: `config/runs.json` in Botyard's home ({ memoryGb, swapGb, tasks, browsers, endGraceSec, maxRuns, hide,
- * hideFrom, showTo, bounded }), and `limits` in a bot's own settings for the first five. 0 means no limit.
+ * hideFrom, showTo, bounded, all: { memoryGb, memoryMaxGb, swapGb } }), and `limits` in a bot's own settings for the
+ * first five. 0 means no limit.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -58,6 +65,42 @@ export function limitsOf(settings = {}, own = {}, { totalMem = os.totalmem() } =
     browsers: Math.round(pick('browsers', DEFAULTS.browsers)),
     endGraceSec: pick('endGraceSec', DEFAULTS.endGraceSec),
   }
+}
+
+/** The slice every run's scope is started in: one control group for the whole crew's runs. */
+export const RUNS_SLICE = 'botyard-runs.slice'
+/** What all runs together may take when nothing says otherwise, as shares of the memory and of the swap. */
+export const ALL_SHARES = { memory: 0.6, memoryMax: 0.75, swap: 0.5 }
+
+const swapTotal = () => { try { return Number(/^SwapTotal:\s+(\d+)\s*kB/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))?.[1] || 0) * 1024 } catch { return 0 } }
+
+/**
+ * The limits of all runs together: the owner's (`all` in config/runs.json, in GB, 0 for none), else shares of this
+ * computer's memory and swap. The hard line is never under the soft one.
+ * @returns {{ memoryHigh: number, memoryMax: number, swapMax: number }} bytes; 0 is no limit
+ */
+export function allLimits(settings = {}, { totalMem = os.totalmem(), totalSwap = swapTotal() } = {}) {
+  const own = settings?.all && typeof settings.all === 'object' ? settings.all : {}
+  const high = Math.round(number(own.memoryGb, (ALL_SHARES.memory * totalMem) / GB) * GB)
+  const max = Math.round(number(own.memoryMaxGb, (ALL_SHARES.memoryMax * totalMem) / GB) * GB)
+  return { memoryHigh: high, memoryMax: max > 0 && high > 0 ? Math.max(max, high) : max, swapMax: Math.round(number(own.swapGb, (ALL_SHARES.swap * totalSwap) / GB) * GB) }
+}
+
+/** The words that set those lines on the slice, for `systemctl`: kept until the user's session ends, set again at each start. */
+export const sliceWords = (limits) => ['--user', 'set-property', '--runtime', RUNS_SLICE,
+  `MemoryHigh=${limits.memoryHigh > 0 ? limits.memoryHigh : 'infinity'}`, `MemoryMax=${limits.memoryMax > 0 ? limits.memoryMax : 'infinity'}`, `MemorySwapMax=${limits.swapMax > 0 ? limits.swapMax : 'infinity'}`]
+
+/**
+ * Set the limits of all runs together on their slice. `{ ok, limits, why }`; where there is no systemd nothing is set
+ * and each run's own limits are all there is.
+ */
+export function ensureRunsSlice(settings = {}, { run = spawnSync, env = process.env, can = canBound({ env }), totals } = {}) {
+  const limits = allLimits(settings, totals)
+  if (!can.ok) return { ok: false, limits, why: can.why }
+  try {
+    const got = run('systemctl', sliceWords(limits), { env, stdio: 'ignore', timeout: 8000 })
+    return got.status === 0 ? { ok: true, limits, why: '' } : { ok: false, limits, why: `systemctl could not set the limits of ${RUNS_SLICE}` }
+  } catch (err) { return { ok: false, limits, why: err.message } }
 }
 
 /** The most runs at once across every bot (0: only each bot's own limit applies). */
@@ -173,7 +216,8 @@ export function bounded(command, args, { runId, unit: unitName = '', limits = {}
   // A detached job (detached.mjs) is stopped by systemd after its time cap, whatever it is doing.
   if (limits.runtimeMaxSec > 0) props.push('-p', `RuntimeMaxSec=${limits.runtimeMaxSec}`)
   const description = unitName ? 'A job a Botyard run started to outlive it' : 'A Botyard run and everything it started'
-  return { command: 'systemd-run', args: ['--user', '--scope', '--quiet', '--collect', `--unit=${unit}`, `--description=${description}`, ...props, '--', cmd, ...words], unit, hidden }
+  // Every scope goes in the runs' slice, whose own limits hold for all of them together.
+  return { command: 'systemd-run', args: ['--user', '--scope', '--quiet', '--collect', `--slice=${RUNS_SLICE}`, `--unit=${unit}`, `--description=${description}`, ...props, '--', cmd, ...words], unit, hidden }
 }
 
 const quiet = (cmd, words, { env = process.env, timeout = 15_000 } = {}) => new Promise((resolve) => {

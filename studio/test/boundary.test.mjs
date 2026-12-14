@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openStore } from '../server/engine/store.mjs'
-import { GONE_AFTER_MS, bounded, browsersOver, canBound, hiddenFor, hideWords, isBrowserMain, limitsOf, maxRunsOf, runOfUnit, runSettings, unitOf, unitSweeper } from '../server/engine/boundary.mjs'
+import { ALL_SHARES, GONE_AFTER_MS, RUNS_SLICE, allLimits, bounded, browsersOver, canBound, ensureRunsSlice, sliceWords, hiddenFor, hideWords, isBrowserMain, limitsOf, maxRunsOf, runOfUnit, runSettings, unitOf, unitSweeper } from '../server/engine/boundary.mjs'
 
 const GB = 1024 ** 3
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -62,7 +62,7 @@ test('the start: a scope with the limits and the hiding inside it; with no scope
   assert.equal(runOfUnit(got.unit), 'ab-12')
   assert.equal(unitOf('a/b c'), 'botyard-run-abc.scope', 'only the characters a unit name may hold')
   const at = got.args.indexOf('--')
-  assert.deepEqual(got.args.slice(0, at), ['--user', '--scope', '--quiet', '--collect', '--unit=botyard-run-ab-12.scope', '--description=A Botyard run and everything it started', '-p', `MemoryMax=${16 * GB}`, '-p', `MemorySwapMax=${2 * GB}`, '-p', 'TasksMax=8192'])
+  assert.deepEqual(got.args.slice(0, at), ['--user', '--scope', '--quiet', '--collect', '--slice=botyard-runs.slice', '--unit=botyard-run-ab-12.scope', '--description=A Botyard run and everything it started', '-p', `MemoryMax=${16 * GB}`, '-p', `MemorySwapMax=${2 * GB}`, '-p', 'TasksMax=8192'])
   assert.deepEqual(got.args.slice(at + 1), ['/usr/bin/bwrap', '--dev-bind', '/', '/', '--ro-bind', '/dev/null', '/d/keys/a.key', '--', 'claude', '-p'])
   assert.deepEqual(got.hidden, ['/d/keys/a.key'])
   assert.ok(bounded('x', [], { runId: 'r', limits: { ...limits, swapMax: 0 }, can: { ok: true }, bwrap: '' }).args.includes('MemorySwapMax=infinity'))
@@ -179,4 +179,24 @@ test('inside its scope, a hidden file cannot be read and a hidden folder is empt
   assert.equal(vault, '', 'the hidden folder is empty')
   assert.equal(open, 'fine', 'everything else is as it was')
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('all runs together have a memory and a swap limit: their slice, set from the computer\'s size or the owner\'s file', () => {
+  // 14 Dec 2026: each run had its own limits and nothing held for all of them: ten runs with 2 GB of swap each fill a 20 GB swap.
+  assert.equal(RUNS_SLICE, 'botyard-runs.slice')
+  const totals = { totalMem: 32 * GB, totalSwap: 20 * GB }
+  assert.deepEqual(allLimits({}, totals), { memoryHigh: Math.round(ALL_SHARES.memory * 32 * GB), memoryMax: 24 * GB, swapMax: 10 * GB })
+  assert.deepEqual(allLimits({ all: { memoryGb: 8, memoryMaxGb: 12, swapGb: 4 } }, totals), { memoryHigh: 8 * GB, memoryMax: 12 * GB, swapMax: 4 * GB })
+  assert.deepEqual(allLimits({ all: { memoryGb: 16, memoryMaxGb: 8 } }, totals).memoryMax, 16 * GB, 'the hard line is never under the soft one')
+  assert.deepEqual(allLimits({ all: { memoryGb: 0, memoryMaxGb: 0, swapGb: 0 } }, totals), { memoryHigh: 0, memoryMax: 0, swapMax: 0 })
+  assert.equal(allLimits({}, { totalMem: 8 * GB, totalSwap: 0 }).swapMax, 0, 'a computer with no swap has none to share out')
+  assert.deepEqual(sliceWords({ memoryHigh: 8 * GB, memoryMax: 12 * GB, swapMax: 0 }), ['--user', 'set-property', '--runtime', 'botyard-runs.slice', `MemoryHigh=${8 * GB}`, `MemoryMax=${12 * GB}`, 'MemorySwapMax=infinity'])
+  const calls = []
+  const ok = ensureRunsSlice({}, { can: { ok: true }, totals, run: (cmd, words) => { calls.push([cmd, ...words]); return { status: 0 } } })
+  assert.equal(ok.ok, true)
+  assert.deepEqual(calls, [['systemctl', ...sliceWords(allLimits({}, totals))]])
+  assert.equal(ensureRunsSlice({}, { can: { ok: false, why: 'no systemd here' }, totals, run: () => { throw new Error('not asked') } }).why, 'no systemd here')
+  assert.equal(ensureRunsSlice({}, { can: { ok: true }, totals, run: () => ({ status: 1 }) }).ok, false)
+  // Every scope is started in it.
+  assert.ok(bounded('x', [], { runId: 'r', limits: {}, can: { ok: true }, bwrap: '' }).args.includes('--slice=botyard-runs.slice'))
 })

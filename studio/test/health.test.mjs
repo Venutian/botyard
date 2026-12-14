@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  CORE, aiProbe, awayProbe, createHealth, diskProbe, doorProbe, edgeProbe, engineProbe, freeProbe, instructionsProbe, memoryProbe, readMeminfo, storeProbe, timetableProbe,
+  CORE, aiProbe, awayProbe, createHealth, diskProbe, doorProbe, edgeProbe, engineProbe, freeProbe, instructionsProbe, memoryProbe, readMeminfo, storeProbe, swapByUnit, timetableProbe,
 } from '../server/lib/health.mjs'
 import { setupScreen } from '../src/ui/studio-shape.js'
 
@@ -185,15 +185,56 @@ test('disk space, memory and swap are read from the computer, and only on Linux 
   assert.match(full.detail, /MB left of/)
   const info = (available, swapFree) => `MemTotal:       16000000 kB\nMemFree:  100000 kB\nMemAvailable:   ${available} kB\nSwapTotal:       8000000 kB\nSwapFree:       ${swapFree} kB\n`
   assert.equal(readMeminfo(info(1, 2)).SwapTotal, 8000000 * 1024)
-  const easy = await memoryProbe({ platform: 'linux', read: () => info(8000000, 7900000) }).run()
+  const quiet = { holders: () => [], held: () => ({}) }
+  const easy = await memoryProbe({ platform: 'linux', read: () => info(8000000, 7900000), ...quiet }).run()
   assert.deepEqual(easy.map((r) => [r.id, r.state]), [['memory', 'ready'], ['swap', 'ready']])
   // Swap half used with memory to spare is pages nobody asked back (for example 11.6 of 20 GB used, 11 GB free): not a fault.
-  const parked = await memoryProbe({ platform: 'linux', read: () => info(8000000, 3400000) }).run()
+  const parked = await memoryProbe({ platform: 'linux', read: () => info(8000000, 3400000), ...quiet }).run()
   assert.deepEqual(parked.map((r) => [r.id, r.state]), [['memory', 'ready'], ['swap', 'ready']])
-  const tight = await memoryProbe({ platform: 'linux', read: () => info(300000, 1000000) }).run()
+  const tight = await memoryProbe({ platform: 'linux', read: () => info(300000, 1000000), ...quiet }).run()
   assert.deepEqual(tight.map((r) => [r.id, r.state]), [['memory', 'needs_setup'], ['swap', 'needs_setup']])
   assert.match(tight[1].detail, /6\.7 GB of 7\.6 GB swap in use/)
   assert.deepEqual((await memoryProbe({ platform: 'darwin' }).run()).map((r) => r.state), ['not_checked', 'not_checked'])
+})
+
+test('a full swap says who holds it and what frees it; the memory row says when the engine holds new runs', async () => {
+  // 14 Dec 2026: "20.0 GB of 20.0 GB swap in use. Close heavy programs". 11.1 GB of it was one desktop program's leak.
+  const info = `MemTotal:       32768436 kB\nMemAvailable:    9900832 kB\nSwapTotal:      20970044 kB\nSwapFree:            508 kB\n`
+  const MB = 1024 ** 2
+  const processes = [
+    { pid: 2066, name: 'desktop-session', swap: 11_113 * MB, rss: 2 * MB, unit: 'session-4.scope' },
+    { pid: 10, name: 'browser', swap: 400 * MB, rss: 1, unit: 'app-browser-1.scope' }, { pid: 11, name: 'browser-tab', swap: 950 * MB, rss: 1, unit: 'app-browser-1.scope' },
+    { pid: 20, name: 'search', swap: 988 * MB, rss: 1, unit: 'docker-ab.scope' },
+    { pid: 30, name: 'node', swap: 150 * MB, rss: 1, unit: 'botyard-run-ab.scope' }, { pid: 31, name: 'node', swap: 190 * MB, rss: 1, unit: 'botyard.service' },
+    { pid: 40, name: 'bus', swap: 300 * MB, rss: 1, unit: 'dbus-broker.service' },
+  ]
+  assert.deepEqual(swapByUnit(processes).slice(0, 2).map((g) => [g.name, g.more, g.unit, Math.round(g.swap / MB), g.yard]), [['desktop-session', 0, 'session-4.scope', 11113, false], ['browser-tab', 1, 'app-browser-1.scope', 1350, false]])
+  const [memory, swap] = await memoryProbe({ platform: 'linux', read: () => info, holders: () => processes, held: () => ({}) }).run()
+  assert.equal(memory.state, 'ready')
+  assert.equal(swap.state, 'needs_setup')
+  assert.equal(swap.detail, "20.0 GB of 20.0 GB swap in use. Most of it: desktop-session 10.9 GB, browser-tab and 1 more 1.3 GB, search 988 MB. The yard's own runs and service hold 340 MB.")
+  assert.deepEqual(swap.lines, [
+    'desktop-session 10.9 GB (session-4.scope): it is part of your desktop session: logging out and in again (or a restart) frees it',
+    'browser-tab and 1 more 1.3 GB (app-browser-1.scope): closing that program frees it',
+    'search 988 MB (docker-ab.scope): closing that program frees it',
+  ])
+  assert.match(swap.fix, /^desktop-session holds the most, and it is part of your desktop session: logging out and in again \(or a restart\) frees it\. The yard cannot free another program's swap/)
+  // The yard's own runs on top: the old advice is the right one.
+  const own = await memoryProbe({ platform: 'linux', read: () => info, holders: () => [{ pid: 1, name: 'node', swap: 9000 * MB, rss: 1, unit: 'botyard-run-x.scope' }], held: () => ({}) }).run()
+  assert.match(own[1].fix, /^Close heavy programs, run fewer jobs at once/)
+  // The holders cannot be read: the row still says how full it is.
+  const blind = await memoryProbe({ platform: 'linux', read: () => info, holders: () => { throw new Error('no /proc') }, held: () => ({}) }).run()
+  assert.equal(blind[1].detail, '20.0 GB of 20.0 GB swap in use.')
+  // The engine holds new runs: the memory row says since when, why, and that they start again by themselves.
+  const at = Date.parse('2026-12-14T07:20:00')
+  const holding = await memoryProbe({ platform: 'linux', read: () => info, holders: () => [], held: () => ({ since: new Date(at).toISOString(), why: 'the swap is full and only 4.0 GB is available', waiting: 3 }), now: () => at + 60_000 }).run()
+  assert.equal(holding[0].state, 'needs_setup')
+  assert.match(holding[0].detail, /New runs are held since 07:20: the swap is full and only 4\.0 GB is available\. 3 wait and start by themselves when there is room; your chats still run\./)
+  const after = await memoryProbe({ platform: 'linux', read: () => info, holders: () => [], held: () => ({ since: '', last: { from: new Date(at).toISOString(), until: new Date(at + 600_000).toISOString(), why: 'x', most: 3 } }), now: () => at + 3600_000 }).run()
+  assert.equal(after[0].state, 'ready')
+  assert.match(after[0].detail, /New runs were held from 07:20 to 07:30 while memory was short \(3 waited\); they started again by themselves\./)
+  const longAgo = await memoryProbe({ platform: 'linux', read: () => info, holders: () => [], held: () => ({ since: '', last: { from: new Date(at).toISOString(), until: new Date(at + 600_000).toISOString(), why: 'x', most: 3 } }), now: () => at + 30 * 3600_000 }).run()
+  assert.doesNotMatch(longAgo[0].detail, /were held/)
 })
 
 test('the Setup page leads with what needs a fix, then every part in one list, in three plain states', () => {
