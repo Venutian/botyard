@@ -69,7 +69,7 @@ CODEX_ARGS = ['--skip-git-repo-check']
 HEARTBEAT = {'enabled': False, 'wakeOnDemand': True, 'maxConcurrentRuns': 1, 'cooldownSec': 10}
 SLUG = re.compile(r'^[a-z0-9][a-z0-9-]*$')
 # What a bot is in the crew, and the engine's own word for it.
-ROLES = {'lead': 'ceo', 'builder': 'engineer', 'checker': 'qa', 'reviewer': 'qa', 'ruler': 'qa', 'researcher': 'researcher',
+ROLES = {'lead': 'ceo', 'builder': 'engineer', 'artist': 'engineer', 'checker': 'qa', 'reviewer': 'qa', 'ruler': 'qa', 'researcher': 'researcher',
          'general': 'general'}
 INCLUDE = re.compile(r'\{\{shared: ([a-z0-9-]+)\}\}')
 DEFAULTS = {'role': 'general', 'tier': 'strong', 'look': {}, 'title': '', 'does': '', 'reportsTo': None, 'model': 'auto', 'effort': 'medium', 'minutes': 60,
@@ -138,6 +138,10 @@ class PaidEngine(ValueError):
     """A script tried to put a free-model bot on a paid engine."""
 
 
+class CodexReserved(ValueError):
+    """A script tried to put a bot on Codex that is not the art bot, or the art bot on anything but Codex."""
+
+
 class CrewSet:
     def __init__(self, env=None, places=None, own=None, repo_dir=None):
         self.dir = repo_dir or botyard_home.source('bots')
@@ -185,11 +189,19 @@ class CrewSet:
         spec['fallbacks'] = {ai: {**(base.get('fallbacks') or {}).get(ai, {}), **(over.get('fallbacks') or {}).get(ai, {})}
                              for ai in names}
         spec['slug'] = slug
+        if self.codex_reserved():
+            # Codex is the art bot's alone: no other bot has it as a fallback or a lane, whatever a file or an engine copy
+            # says, and the art bot has no fallback at all (it idles while Codex is out, it never does general work).
+            spec['fallbacks'] = {} if spec.get('artOnly') else {ai: f for ai, f in spec['fallbacks'].items() if ai != 'codex'}
         if not spec.get('name') or spec.get('ai') not in AIS:
             raise SystemExit(f'{slug}.json needs a "name" and an "ai" that is one of: {", ".join(AIS)}.')
         if spec['role'] not in ROLES:
             raise SystemExit(f'{slug}.json: "role" is one of: {", ".join(ROLES)}.')
         return spec
+
+    def codex_reserved(self):
+        """True when this crew keeps Codex for art alone (crew.json: "codexPolicy": "art-only")."""
+        return self.crew.get('codexPolicy') == 'art-only'
 
     def sources(self, slug):
         """Where each of the bot's files came from, for Botyard's editor."""
@@ -480,6 +492,11 @@ class CrewSet:
         if (ai and ai != own['ai'] and own['ai'] == 'free' and not self.paid_by_hand and not lane
                 and ai not in self.backups(slug)):
             raise PaidEngine(f"{own['name']} runs on free models only: it is never moved to {ai} by a script (STANDARDS.md rule 22).")
+        if self.codex_reserved():
+            if own.get('artOnly') and (ai or own['ai']) != 'codex':
+                raise CodexReserved(f"{own['name']} is the art bot: it runs on Codex only and has no fallback for general work.")
+            if not own.get('artOnly') and (ai or own['ai']) == 'codex':
+                raise CodexReserved(f"{own['name']} may not run on Codex: Codex is kept for the art bot. Run setup-bots.py --art-routing dry.")
         spec = self.on(slug, ai)
         if lane:
             spec = {**spec, 'name': lane_name(own['name'], ai), 'on': True}

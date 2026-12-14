@@ -1,0 +1,42 @@
+{
+  "name": "Codex Artist",
+  "role": "artist",
+  "tier": "strong",
+  "title": "Makes raster art on Codex",
+  "does": "Makes raster images (concept art, illustrations, textures, icons, sprites) through Codex's image generation for any project, and nothing else. Has no 3D mesh pipeline and refuses 3D production. Never does general work: when Codex is out it waits.",
+  "reportsTo": "lead",
+  "ai": "codex",
+  "model": "gpt-6.1-sol",
+  "effort": "medium",
+  "minutes": 45,
+  "turns": null,
+  "mayNot": [
+    "push"
+  ],
+  "atOnce": 1,
+  "freshChat": null,
+  "folder": null,
+  "skills": [
+    "botyard"
+  ],
+  "variables": [],
+  "on": false,
+  "needs": "codex",
+  "artOnly": true,
+  "capabilities": [
+    "raster-image"
+  ],
+  "refuses": [
+    "mesh-3d"
+  ],
+  "fallbacks": {},
+  "look": {
+    "colour": "#8a5cf6",
+    "hat": "beret",
+    "build": "curvy",
+    "gear": [
+      "brush"
+    ],
+    "face": "light"
+  }
+}
