@@ -11,9 +11,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  CORE, aiProbe, awayProbe, createHealth, diskProbe, doorProbe, edgeProbe, engineProbe, freeProbe, instructionsProbe, memoryProbe, readMeminfo, storeProbe, swapByUnit, timetableProbe,
+  CORE, aiProbe, awayProbe, createHealth, defaultProbes, diskProbe, githubIssuesProbe, doorProbe, edgeProbe, engineProbe, freeProbe, instructionsProbe, memoryProbe, readMeminfo, storeProbe, swapByUnit, timetableProbe,
 } from '../server/lib/health.mjs'
 import { setupScreen } from '../src/ui/studio-shape.js'
+import { issuesHealth, setYard } from '../server/lib/github-issues.mjs'
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'studio-health-'))
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
@@ -288,4 +289,22 @@ test('the instruction check is a row: its count and its three worst lines, and n
   const page = setupScreen({ available: true, ready: true, summary: 'Ready.', rows: [] }, null, { health: rows })
   assert.match(page, /<ul class="found"><li>missing: a\.md:1: &lt;b&gt;x&lt;\/b&gt;<\/li><li>name: b\.md:2: y<\/li><\/ul>/)
   assert.equal((page.match(/class="found"/g) || []).length, 2, 'in the fix banner at the top and in its own row, where the count is')
+})
+
+test('the GitHub issues row is on the checklist, off says so plainly, and a pass that could not read a repo asks for a fix', async () => {
+  assert.ok(defaultProbes().some((p) => p.id === 'github-issues'))
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'health-gh-')), 'github-issues.json')
+  const probe = githubIssuesProbe({ read: () => issuesHealth({ file }) })
+  const off = await probe.run()
+  assert.deepEqual([off.id, off.title, off.state], ['github-issues', 'GitHub issues', 'not_checked'])
+  assert.match(off.detail, /Off: no project's GitHub issues are read/)
+  setYard({ every: true }, file)
+  assert.equal((await probe.run()).state, 'needs_setup', 'switched on but never read')
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...state, seen: { at: new Date().toISOString(), cap: 3, repos: [{ project: 'Lamp', repo: 'lh/lamp', open: 4, withJob: 3, waiting: 1, refused: 0, findings: [], stopped: [] }], off: [], noOrigin: ['Loose'], failed: [{ project: 'Kiln', repo: 'lh/kiln', why: 'gh auth login required' }] } }))
+  const row = await probe.run()
+  assert.equal(row.state, 'needs_setup')
+  assert.match(row.detail, /^4 open issues on 1 repo, 3 with a job\. 1 wait for a free place/)
+  assert.match(row.detail, /Not read: lh\/kiln \(gh auth login required\)\. No github\.com origin: Loose\./)
+  assert.match(row.fix, /gh auth status/)
 })

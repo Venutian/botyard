@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { addComment } from '../server/engine/write.mjs'
-import { BUILD_TRACK, TRACK_MARK, TRACK_TOOLS, botLeft, getRequest, saveTrack, startRequest, tickTracks, trackIo, tripView } from '../server/engine/tracks.mjs'
+import { BUILD_TRACK, FINDING_HEAD, TRACK_MARK, TRACK_TOOLS, botLeft, checkTrack, getRequest, saveTrack, startRequest, tickTracks, trackIo, tripView } from '../server/engine/tracks.mjs'
 
 // Allow git worktree and merge operations for this test (the Python git wrapper at crew/agy-bin/git refuses them by default).
 process.env.BOTYARD_GIT_ALLOW = 'commit,push,merge,rebase,clean,worktree'
@@ -200,6 +200,43 @@ test('the built-in crew track runs end to end on a real repo: bots by role, a fa
   const shown = getRequest(store, request.id)
   assert.equal(shown.status, 'done')
   assert.equal(store.object('SELECT raw FROM jobs WHERE id = ?', request.jobId).status, 'done')
+})
+
+test('a build may end a request with a finding and no change, only when the request allows it (a GitHub report)', async () => {
+  const dir = repo()
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tracks-finding-'))
+  const store = openStore(':memory:')
+  store.put('company', { id: 'co', name: 'Lighthouse Works', issuePrefix: 'LH', issueCounter: 0 })
+  for (const [id, name] of [['b1', 'Builder'], ['c1', 'Checker'], ['l1', 'Lead']]) store.put('agents', { id, companyId: 'co', name, status: 'idle', adapterType: 'claude_local', adapterConfig: {} })
+  store.put('projects', { id: 'p1', companyId: 'co', name: 'Harbour', status: 'in_progress' }, { position: 0 })
+  store.put('project_workspaces', { id: 'w1', projectId: 'p1', name: 'main', cwd: dir, isPrimary: true })
+  saveTrack(store, 'co', { ...BUILD_TRACK, key: 'crew', defaults: { builder: 'Builder', checker: 'Checker', lead: 'Lead' } }, { actor: OWNER })
+  const io = { ...trackIo, head: async () => '' }
+  const run = async (inputs) => {
+    const request = startRequest(store, 'co', { track: 'crew', title: `#3 Lamp flickers ${Math.random()}`, projectId: 'p1', words: 'The lamp flickers.', inputs }, { now: Date.now(), actor: OWNER })
+    const tripId = store.row('SELECT id FROM trips WHERE request_id = ?', request.id).id
+    const tick = async () => { for (let n = 0; n < 30; n++) { await tickTracks(store, { dataDir, io, now: Date.now() }); const t = tripView(store, tripId); if (t.status !== 'running' || t.steps.some((s) => s.state === 'working' && s.kind === 'bot')) return t; await new Promise((r) => setTimeout(r, 30)) } return tripView(store, tripId) }
+    let trip = await tick()
+    const build = () => trip.steps.find((s) => s.id === 'build').latest
+    const job = store.object('SELECT raw FROM jobs WHERE id = ?', build().jobId)
+    addComment(store, job.id, { body: 'Ran it; the flicker is the monitor.\nOUTCOME: NO FAULT\nFINDING: The flicker comes from the screen, not from this code.' }, { now: Date.now(), actor: { agent: job.assigneeAgentId } })
+    store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', job.id), status: 'done' })
+    trip = await tick()
+    return { request: getRequest(store, request.id), trip, job, build: build() }
+  }
+  const allowed = await run({ finding_end: 'yes' })
+  assert.ok(allowed.job.description.includes(FINDING_HEAD), 'the builder is told how to end with a finding')
+  assert.equal(allowed.trip.status, 'stopped')
+  assert.equal(allowed.trip.reason, 'NO FAULT: The flicker comes from the screen, not from this code.')
+  assert.equal(allowed.request.status, 'stopped')
+  assert.deepEqual(allowed.build.snapshot.leaves, { outcome: 'NO FAULT', finding: 'The flicker comes from the screen, not from this code.' })
+  // Without the request's say-so the same words are a NOT MET: the build goes round again, nothing stops.
+  const plain = await run({})
+  assert.ok(!plain.job.description.includes(FINDING_HEAD))
+  assert.equal(plain.trip.status, 'running')
+  assert.equal(plain.build.try, 2)
+  // A track that names a finding input it does not have is refused.
+  assert.throws(() => checkTrack({ inputs: ['builder'], steps: [{ id: 'b', kind: 'bot', bot: '$builder', endsWithFinding: 'nope' }] }), /endsWithFinding names one of the track's inputs/)
 })
 
 test('a request on the built-in crew track names its bots, or is refused', () => {

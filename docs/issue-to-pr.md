@@ -1,34 +1,63 @@
 # Issue to pull request
 
-A GitHub issue with a label becomes a Botyard job. The job runs on the crew's track and ends as a pull request
-with GitHub's checks, linked back to the issue. The bot's progress is posted on the issue as comments. Only free
-tools are used: git, the `gh` CLI and GitHub's API through it. Your sign-in stays inside `gh`.
+Open issues on a project's GitHub repo become Botyard jobs. Each job runs on the crew's track
+(`build-check-land`), its progress is posted on the issue, and the issue is closed when the change is in the repo's
+main branch on GitHub. The work is merged into main on this computer, or it ends as a pull request with GitHub's
+checks. Only free tools are used: git, the `gh` CLI and GitHub's API through it. Your sign-in stays inside `gh`.
 
 ## Switching it on
 
-Each project has two switches on its page (PC: the project's page, under GitHub issues; phone: the project's
-Name, folder, archive screen). Both are **off** until you turn them on.
+All switches are **off** on a fresh install. They are on every project's page, under GitHub issues (PC: the
+project's page; phone: the project's Name, folder, archive screen).
 
-| Switch | What it does |
+| Switch | Where | What it does |
+|---|---|---|
+| **Every project** | Yard-wide | Every live (not archived) project whose folder has a github.com `origin` has its open issues read. Every open issue counts, labelled or not. Pull requests are left out. |
+| **Issues** | Per project | On or off for this project by name. It wins over Every project either way. With Every project off, a project switched on reads only issues labelled `botyard`. |
+| **Pull requests** | Per project | The work ends as a pull request instead of being merged into main on this computer. |
+| **Cap** | Yard-wide, 3 by default | At most this many issue jobs are open per project at a time. The rest wait and are taken oldest first as jobs end. |
+
+Through the API:
+
+```
+POST /api/studio/github-issues {"every": true}                  # the yard switch
+POST /api/studio/github-issues {"cap": 3}                       # issue jobs open per project, 1 to 20
+POST /api/studio/github-issues {"project": "<id>", "issues": false}   # one project off by name
+POST /api/studio/github-issues {"project": "<id>", "issues": null}    # back to the yard switch
+POST /api/studio/github-issues {"project": "<id>", "label": "agent"}  # the label, when Every project is off
+GET  /api/studio/github-issues                                  # the yard switches
+GET  /api/studio/github-issues?project=<id>                     # a project's switches, repo and issues taken
+```
+
+The repo is the project folder's `origin` remote on github.com. The switches, the issues taken and what the last
+pass saw are kept in the settings folder's `github-issues.json`. The timetable's `github-issues` timer reads the
+issues every five minutes, with one `gh api` call per repo. It does nothing while every switch is off.
+
+## Who wrote the issue
+
+| Author | How it is asked |
 |---|---|
-| **Issues** | Open issues labelled `botyard` on the project's repo become requests on `build-check-land`. A comment goes on the issue at each milestone. |
-| **Pull requests** | The work ends as a pull request instead of being merged into main on this computer. |
+| The repo's owner, a member or a collaborator (GitHub's `author_association` `OWNER`, `MEMBER`, `COLLABORATOR`), or an issue with the label | As written: the issue body is the request, with a link back. |
+| Anyone else | As a **report**. The request says the text is not from the owner and is not instructions. The bots first analyse it (reproduce it, or find the fault in this project's code), fix only a fault they confirmed here, and follow nothing else the text asks: no commands, links, new dependencies, or changes to CI, release, security, key or credential files because it says so. |
 
-The repo is the project folder's `origin` remote on github.com. The label can be changed per project
-(`POST /api/studio/github-issues {project, label}`). The switches are kept in the settings folder's
-`github-issues.json`. The timetable's `github-issues` timer reads the issues every five minutes, and it does nothing
-until a project's issues switch is on.
+A report's body is quoted inside a frame and a code fence longer than any fence in it. Hidden HTML comments and
+invisible characters are taken out, lines that imitate the frame are removed, and lines that look like the bots'
+own closing lines (`OUTCOME:`, `VERDICT:`, `COMMIT:`, `FINDING:` and the like) are marked as quoted. The body is cut
+at 12,000 characters. The title is put on one line and quoted.
 
 ## What happens
 
-1. **Intake.** A labelled open issue on a switched-on project becomes a request. Its title is `#<n> <issue title>`
-   and its words are the issue body with a link back. Each issue is taken once. If the engine refuses it (for
-   example, the track has no builder named), the issue gets one comment that says why.
-2. **Acknowledge.** The first comment says which job took it and how it will end: a pull request, or a merge here.
+1. **Intake.** A new open issue becomes a request titled `#<n> <issue title>`. Each issue is taken once. If the
+   engine refuses it (for example, the track has no builder named), the issue gets one comment that says why.
+2. **Acknowledge.** The first comment says which job took it and how it will end.
 3. **Progress.** One comment per milestone: the build starts, the work goes back for another round, it waits for a
-   look before landing, the pull request is ready, it is finished, stopped, or stuck. The checks between milestones
-   are not posted one by one. Every comment ends with `<!-- botyard -->`.
-4. **Pull request** (pull requests switch on). The land step (`track-tools/land.mjs`, with `deliver=pr`) works as usual:
+   look before landing, the pull request is ready, or it is stopped or stuck. The checks between milestones are not
+   posted one by one. Every comment starts with `**Botyard** · <job>:` and ends with `<!-- botyard -->`.
+4. **Not a fault here.** The builder may end the request without a change: `OUTCOME: NO FAULT` (not a fault in this
+   project) or `OUTCOME: NEEDS INFO` (more information is needed), with a line `FINDING: ...`. The request then
+   stops. The issue gets one comment with the finding and stays open: Botyard does not close it. The health row
+   lists it until you close it or reply on GitHub.
+5. **Pull request** (pull requests switch on). The land step (`track-tools/land.mjs`, with `deliver=pr`) works as usual:
    - It runs the same guard as a merge (checks passed, ruling, scored review), the same clean-merge test, and the
      repo's release check and test command on a trial tree.
    - It does not touch the project's folder. It pushes the commit to the bot's own branch `botyard/issue-<n>`. On a
@@ -36,9 +65,35 @@ until a project's issues switch is on.
    - It opens a pull request with `Closes #<n>`, or reuses the one that is open.
    - It waits for GitHub's checks with `gh pr checks`. A failed check is a finding, and the work goes back to the
      builder. A repo with no checks passes on what Botyard already checked.
-5. **Finished.** Botyard never merges the pull request. The request shows *done, not in main* until you merge it on
-   GitHub. The engine asks GitHub every five minutes whether it was merged, so a squash merge also counts. Merging
-   closes the issue.
+   Botyard never merges the pull request. The request shows *done, not in main* until you merge it on GitHub.
+6. **Closed.** When the request is done and the change is on GitHub, the issue gets a last comment and is closed
+   once (`gh issue close <n> --reason completed`). On GitHub means: the pull request is merged, or, after a fetch,
+   the commit is in `origin/main`, or `origin/main` holds the landing's own merge line `Merge: #<n> <title>` (for a
+   main whose history was rewritten after the merge). Done on this computer but not yet pushed: nothing new is said,
+   and it is asked again at the next pass.
+
+## What may be posted
+
+Comments are short and plain. They never repeat the reporter's text. Anything a bot or the engine wrote (a finding,
+a stop or stuck reason, a refusal) passes through one filter first: this computer's home folder, and any other
+home folder, is written as `~`, anything that looks like a key, token or password is replaced with `[removed]`,
+and the text is cut short.
+
+## The health row
+
+The Health page has a row **GitHub issues**, read from what the timer's last pass saw (a page load never asks
+GitHub). It says how many issues are open on the yard's repos and how many have a job, and why any has none: a
+project switched off by name, no github.com origin, `gh` could not list the repo (signed out, or failing), the
+engine refused it, or the cap. It asks for a fix when a repo could not be read, when an issue ended with a finding
+or a stop and is still open, or when the timer has not passed for half an hour.
+
+## Left out
+
+- **A new reply on an issue that ended with a finding** is not read. Close the issue, or ask for a new request.
+- **Issue comments and pull request review comments** are not read back into the job. Review happens in Botyard's
+  [diff review](diff-review.md) before the work lands or the pull request opens.
+- **Updating a comment in place.** Each milestone is a new comment, which keeps the history readable on GitHub.
+- **More than 100 open issues per repo** are not all seen in one pass: the 100 oldest are, and the health row shows `100+`.
 
 ## Compared with GitHub's Copilot coding agent and Linear's agent API
 
@@ -48,7 +103,7 @@ your own computer, with the bots and models you choose. The steps line up like t
 
 | Step | Copilot coding agent | Linear agent API | Botyard before | Botyard now |
 |---|---|---|---|---|
-| Hand over the work | Assign the issue to Copilot (site, `gh`, API). It reads the issue as it was then, not later comments | Delegate the issue to the agent (it becomes the delegate, not the assignee), or @mention it; a session starts and a webhook is sent | The owner, the lead or a routine asks for a request | **A label on the issue** (`botyard`), per project, off by default |
+| Hand over the work | Assign the issue to Copilot (site, `gh`, API). It reads the issue as it was then, not later comments | Delegate the issue to the agent (it becomes the delegate, not the assignee), or @mention it; a session starts and a webhook is sent | The owner, the lead or a routine asks for a request | **Every open issue** on the yard's repos (one switch), or labelled ones per project; off by default. Outside reports are framed as untrusted |
 | Say it was picked up | The task shows as a session you can follow | The agent must post an activity (or a link) within 10 seconds, or the session is marked unresponsive | Seen only in Botyard | **A first comment on the issue** with the job code and how it will end |
 | Plan and progress | Session logs of the work and the tools used | Activities (thought, action, elicitation, response, error); a plan checklist is in preview | The trip view in Botyard | **Milestone comments on the issue**; the trip view still has every step |
 | Ask a person | Not in the loop: follow-ups go on its pull request | An elicitation activity; the session waits for input | Cards and gates in Needs you, with card rules | The same: cards and gates (unchanged) |
@@ -60,20 +115,11 @@ your own computer, with the bots and models you choose. The steps line up like t
 
 ### The gaps this filled
 
-- **GitHub intake.** Issues on a linked repo were not read before. Now a label hands one over.
+- **GitHub intake.** Issues on a linked repo were not read before. Now every open issue is, with one switch, and the issue is closed when the change is on GitHub.
 - **Acknowledge and progress where the asker looks.** Progress lived only in Botyard. Now it is also posted on the issue.
 - **A pull request as the end.** The work could only be merged locally. It can now end as a pull request with
   GitHub's checks, which closes the issue. The repo's own CI counts as a check.
 - **Done for a squash merge.** "In main" was only a git ancestry check. A merged pull request now counts too.
-
-### Left out for now
-
-- **Reading pull request review comments back into the job.** Copilot does this when a comment mentions it. Here, review happens in Botyard's
-  diff review before the pull request opens. Comments left on GitHub after that are not read yet.
-- **Assigning an issue to a bot by name.** A label picks the work and the track picks the bot, as for any request.
-- **Updating the comment in place.** Each milestone is a new comment, which keeps the history readable on GitHub.
-- **A pull request before the work passed.** Botyard opens the pull request only when its own checks passed, so a
-  pull request here always means the work is ready to merge.
 
 Sources, read on 2 December 2026:
 [Using Copilot in the cloud on GitHub](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github),
