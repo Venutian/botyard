@@ -267,6 +267,13 @@ class Settings(YardCase):
 
 
 class Projects(YardCase):
+    def test_a_frozen_project_is_not_asked_when_it_is_finished(self):
+        shop = os.path.join(self.tmp.name, 'projects', 'shop')
+        self.projects += [{'id': 'p-ice', 'name': 'Ice', 'description': 'GOAL: released and set aside.\nCARE: frozen', 'folders': [shop]},
+                          {'id': 'p-kept', 'name': 'Kept', 'description': 'GOAL: a finished site.\nCARE: keep', 'folders': [shop]}]
+        found = [str(f) for f in check.run(self.yard())['faults']]
+        self.assertEqual([line.split(': ', 2)[1:] for line in found], [['Kept', 'no DONE WHEN in its record, so nobody can say when it is finished']], found)
+
     def test_a_project_with_no_folder_no_goal_no_done_when_or_no_rules_file(self):
         bare = os.path.join(self.tmp.name, 'projects', 'bare')
         os.makedirs(bare)

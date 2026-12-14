@@ -45,6 +45,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import botyard_home  # noqa: E402
+import care  # noqa: E402
 import crew_set  # noqa: E402
 
 DEFAULTS = {
@@ -915,7 +916,8 @@ def project_faults(yard, project):
     text = project['description'] or ''
     if not GOAL.search(text):
         yield Fault('project', here, 0, 'no GOAL in its record, so nobody can say what it is for', project=name)
-    if not DONE_WHEN.search(text):
+    # A frozen project (CARE: frozen) gets no job and no run until the owner changes that: nothing there is to be finished.
+    if not DONE_WHEN.search(text) and care.level_of(text) != 'frozen':
         yield Fault('project', here, 0, 'no DONE WHEN in its record, so nobody can say when it is finished', project=name)
     for folder in project['folders'][:1]:
         if not os.path.isdir(folder):
