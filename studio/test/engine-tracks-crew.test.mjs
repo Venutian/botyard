@@ -215,7 +215,8 @@ test('a build may end a request with a finding and no change, only when the requ
   const run = async (inputs) => {
     const request = startRequest(store, 'co', { track: 'crew', title: `#3 Lamp flickers ${Math.random()}`, projectId: 'p1', words: 'The lamp flickers.', inputs }, { now: Date.now(), actor: OWNER })
     const tripId = store.row('SELECT id FROM trips WHERE request_id = ?', request.id).id
-    const tick = async () => { for (let n = 0; n < 30; n++) { await tickTracks(store, { dataDir, io, now: Date.now() }); const t = tripView(store, tripId); if (t.status !== 'running' || t.steps.some((s) => s.state === 'working' && s.kind === 'bot')) return t; await new Promise((r) => setTimeout(r, 30)) } return tripView(store, tripId) }
+    // Patient on a loaded computer: making the job's folder can take seconds there.
+    const tick = async () => { for (let n = 0; n < 600; n++) { await tickTracks(store, { dataDir, io, now: Date.now() }); const t = tripView(store, tripId); if (t.status !== 'running' || t.steps.some((s) => s.state === 'working' && s.kind === 'bot')) return t; await new Promise((r) => setTimeout(r, 30)) } return tripView(store, tripId) }
     let trip = await tick()
     const build = () => trip.steps.find((s) => s.id === 'build').latest
     const job = store.object('SELECT raw FROM jobs WHERE id = ?', build().jobId)
