@@ -95,8 +95,11 @@ async function record() {
   const evidence = { head, dirty: dirty || treeDirty(), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), at: new Date().toISOString(), floors, suites: {} }
   for (const r of results) evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line }
   writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
-  for (const r of results) console.log(r.line)
-  process.exit(results.every((r) => r.ok) ? 0 : 1)
+  // test-floor.mjs judges the floor on the passed count alone, so a run with a failing test can clear it. The record
+  // must not call that a pass: crew-side test-evidence.py reads this exit code to decide whether to try the run again.
+  const failed = (r) => (r.count?.failed ?? 0) > 0
+  for (const r of results) console.log(failed(r) && r.ok ? `${r.line.replace(/\.$/, '')}, but ${r.count.failed} failed in the run.` : r.line)
+  process.exit(results.every((r) => r.ok && !failed(r)) ? 0 : 1)
 }
 
 /** The same run test-floor.mjs makes of one suite, kept here so the raw output can be saved as it is counted. */
