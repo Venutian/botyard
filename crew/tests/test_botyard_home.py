@@ -93,7 +93,7 @@ class Engine(unittest.TestCase):
         self.assertEqual(botyard_home.run_var('BOT_ID', 'none', env=env), 'none')
         self.assertEqual(botyard_home.run_headers(env), {'Content-Type': 'application/json', 'Authorization': 'Bearer k'})
         self.assertEqual([botyard_home.var_name(w) for w in botyard_home.RUN_VARS],
-                         ['BOTYARD_API_URL', 'BOTYARD_API_KEY', 'BOTYARD_RUN_ID', 'BOTYARD_JOB_ID', 'BOTYARD_BOT_ID', 'BOTYARD_ID'])
+                         ['BOTYARD_API_URL', 'BOTYARD_API_KEY', 'BOTYARD_RUN_ID', 'BOTYARD_JOB_ID', 'BOTYARD_BOT_ID', 'BOTYARD_ID', 'BOTYARD_CHAT'])
 
     def test_the_studios_id_is_what_the_run_was_told_or_the_file(self):
         home = tempfile.mkdtemp()
