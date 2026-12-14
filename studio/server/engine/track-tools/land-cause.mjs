@@ -52,7 +52,9 @@ export function failingTests(output, { strip = [] } = {}) {
 
 /** A failed run's last words with what changes from run to run taken out: folders, numbers, ids. */
 function shapeOf(output, strip) {
-  return plain(output, strip).split('\n').map((l) => l.trim().replace(/\b[0-9a-f]{7,40}\b/g, 'H').replace(/\d+(?:\.\d+)?/g, 'N')).filter(Boolean).slice(-80).join('\n')
+  // node wraps an object over lines by how long its line would be, and a trial tree's folder name is part of that length: the same error reads as one line in one tree and three in another. Space inside brackets is not part of the shape.
+  const flat = plain(output, strip).replace(/([[{(])\s+/g, '$1').replace(/\s+([\]})])/g, '$1')
+  return flat.split('\n').map((l) => l.trim().replace(/\b[0-9a-f]{7,40}\b/g, 'H').replace(/\d+(?:\.\d+)?/g, 'N')).filter(Boolean).slice(-80).join('\n')
 }
 
 /**

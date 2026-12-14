@@ -93,13 +93,19 @@ test('the leftover sweep, reading real processes from /proc, spares a detached j
   const store = openStore(':memory:')
   const runId = `ended-${process.pid}-${NOW}`
   store.put('runs', { id: runId, companyId: 'co', agentId: 'b', issueId: 'j9', status: 'succeeded', createdAt: new Date(NOW - 7_200_000).toISOString(), updatedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW - GRACE_MS - 60_000).toISOString() })
-  const start = (extra) => spawn('sleep', ['30'], { env: { ...process.env, BOTYARD_RUN_ID: runId, ...extra }, stdio: 'ignore' })
+  // The plain leftover carries no detached mark, even when this suite itself runs inside a detached job (whose environment has one).
+  const plainEnv = { ...process.env }
+  delete plainEnv.BOTYARD_DETACHED
+  const start = (extra) => spawn('sleep', ['30'], { env: { ...plainEnv, BOTYARD_RUN_ID: runId, ...extra }, stdio: 'ignore' })
   const plain = start({})
   const detached = start({ BOTYARD_DETACHED: '1' })
   try {
     await new Promise((r) => setTimeout(r, 150))
     const sent = []
-    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: process.pid })
+    // A suite run inside a detached job's own scope (botyard-detach) has that scope on its children too: leave it out of the reading.
+    const ownScopes = new Set(fs.readFileSync('/proc/self/cgroup', 'utf8').split('\n').flatMap((l) => l.split('/')).filter((part) => part.endsWith('.scope')))
+    const detachedScope = (pid) => inDetachedScope(pid, { read: (file) => fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.split('/').some((part) => ownScopes.has(part))).join('\n') })
+    stopLeftovers(store, { processes: readAll(), now: NOW, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: process.pid, detachedScope })
     const mine = sent.filter(([pid]) => pid === plain.pid || pid === detached.pid)
     assert.deepEqual(mine, [[plain.pid, 'SIGTERM']], 'only the plain leftover is stopped; the detached job keeps its time')
   } finally {
@@ -150,9 +156,9 @@ test('a detached job is not a leftover until its time cap, and its scope ends on
     [2, { pid: 2, cmd: ['/usr/bin/python3', '-m', 'pytest'], env: { BOTYARD_RUN_ID: 'old', BOTYARD_DETACHED: '1' } }],
   ])
   const sent = []
-  stopLeftovers(store, { processes, now: NOW, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: 99 })
+  stopLeftovers(store, { processes, now: NOW, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: 99, detachedScope: () => false })
   assert.deepEqual(sent, [[1, 'SIGTERM']], 'the run\'s own leftover is stopped, its detached job is not')
-  stopLeftovers(store, { processes, now: NOW + DETACHED_MAX_SEC * 1000, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: 99 })
+  stopLeftovers(store, { processes, now: NOW + DETACHED_MAX_SEC * 1000, told: new Map(), kill: (pid, sig) => sent.push([pid, sig]), self: 99, detachedScope: () => false })
   assert.deepEqual(sent.at(-1), [2, 'SIGTERM'], 'past its cap it is stopped too')
 
   store.put('jobs', { id: 'j1', companyId: 'co', identifier: 'T-1', title: 't', status: 'in_progress', createdAt: '2026-12-09T10:00:00Z', updatedAt: '2026-12-09T10:00:00Z' })
