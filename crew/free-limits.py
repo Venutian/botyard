@@ -15,12 +15,14 @@ can change or end any day, and a model seen fewer than MIN_SEEN times says so in
 fallback.py and free-runner.py report what they see (stopped, answered, a finished run's usage);
 health.py and Botyard read the forecast. Run it by hand for the table.
 """
+import datetime
 import fcntl
 import json
 import os
 import statistics
 import sys
 import time
+import zoneinfo
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
@@ -41,6 +43,7 @@ PUBLISHED = (('opencode/longcat', '100 requests a day, which one long build can 
              ('opencode/', 'no limit published; free for a limited time with no end date given'),
              ('zai/', 'no limit published; said to allow one request at a time'),
              ('cloudflare-workers-ai/', '10,000 neurons a day shared by all its models (about 1.2M tokens on GLM 4.7 Flash), new day at 01:00'),
+             ('google/', 'a small count of free requests a day for each model (20 for gemini-3.8-flash, seen 14 Dec 2026), new day at midnight Pacific time'),
              ('nvidia/', 'about 40 requests a minute shared by every NVIDIA model on the key, no daily cap published'),
              ('openrouter/', '20 requests a minute and 1,000 a day shared by all its free models, new day at 01:00'))
 
@@ -48,12 +51,28 @@ PUBLISHED = (('opencode/longcat', '100 requests a day, which one long build can 
 # Providers whose free allowance is one count for the whole key, and which turns over at 00:00 UTC (01:00 in
 # Central Europe, the "new day at 01:00" above). STANDARDS.md rule 22: a daily cap names the provider, not the model.
 DAILY = ('openrouter/', 'cloudflare-workers-ai/')
+# Providers whose free day turns over at midnight Pacific time instead (Google AI Studio's docs: "Requests per day
+# (RPD) quotas reset at midnight Pacific time"; read 14 Dec 2026). Their daily count is one model's, not the key's.
+PACIFIC_DAY = ('google/',)
+
+
+def pacific_midnight(now):
+    """The next midnight in Pacific time, a few minutes past, as epoch seconds; None when the time zone is unknown here."""
+    try:
+        zone = zoneinfo.ZoneInfo('America/Los_Angeles')
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+    local = datetime.datetime.fromtimestamp(now, zone)
+    tomorrow = (local + datetime.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(tomorrow.timestamp()) + 300
 
 
 def reset_at(model, now=None):
     """When the model's provider turns its free day over (epoch seconds, a few minutes past), or None when it
     publishes no daily reset: the caller then uses the next day's start."""
     now = time.time() if now is None else now
+    if any(model.startswith(p) for p in PACIFIC_DAY):
+        return pacific_midnight(now)
     if not any(model.startswith(p) for p in DAILY):
         return None
     return int(now // 86400 + 1) * 86400 + 300
