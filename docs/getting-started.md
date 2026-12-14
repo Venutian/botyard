@@ -143,7 +143,7 @@ skipped and done later from **Setup**.
 | A tool you installed is "not installed" in the app | Close the app and open it again: it reads where programs are when it starts. |
 | "Botyard still needs: Git" | Install Git, then **Check again**. Every job ends in a commit, so Botyard cannot work without it. |
 | "Botyard needs Node.js 22.13 or newer" | Install a newer Node.js from nodejs.org, then start again. |
-| A bot says "No free model answers now" | The free allowance is used up for today. Add a free key on **Setup** (see "More free models" above), sign in to Claude, Codex or Gemini, or wait until tomorrow. |
+| A bot says "No free model answers now" | The free allowance is used up for today. The job is not failing: it shows **Waiting for a free model** and when Botyard asks again by itself (about ten minutes after the last try). After six tries in a row it stops asking and waits for you. Press **Retry now** on the job (map or phone) to ask at once. To have more models, add a free key on **Setup** (see "More free models" above), sign in to Claude, Codex or Gemini, or wait until tomorrow. |
 | A bot does not answer after five minutes | In **Setup**, check its AI says Ready. In **Crew**, check the bot is on, then open its last run: the log says what its AI said, and a sign-in or limit error shows there. |
 | A job is not taken | The lead takes new jobs. Check the lead is on and its AI is ready. A job waiting on you is in **Needs you**. |
 | Another device gets "Sign in to Botyard" | That is the sign-in for the map on your network: type the pass phrase from the first start, or make a new one with `npm run map-pass` in the `studio` folder. See "Opening the map from another device" above. |

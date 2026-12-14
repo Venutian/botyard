@@ -49,7 +49,7 @@ import { crewFolder, readModels } from './lib/models.mjs'
 import { readPlans } from './lib/plans.mjs'
 import {
   EngineError, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, cancelJob, chatList, chatThread, decideApproval,
-  jobDetail, jobWorkspace, pauseBot, pauseRoutine, proofImage, rejectQuestion, removeRoutine, reopenJob, resumeBot, resumeRoutine,
+  jobDetail, jobWorkspace, pauseBot, pauseRoutine, proofImage, rejectQuestion, removeRoutine, reopenJob, retryJob, resumeBot, resumeRoutine,
   routineList, runRoutine, sendChat, settleConnectCard, stopJob, studioSummary, companyId, crewOf,
   MAX_ATTACH_BYTES, PROOF_TYPES, uploadChatPicture,
 } from './lib/engine.mjs'
@@ -85,7 +85,7 @@ const MAX_LONG_BODY = 512 * 1024
 const MAX_FAILURES = 10
 const FAILURE_WINDOW_MS = 5 * 60 * 1000
 const SHOWN_SESSIONS = 12
-const JOB_ACTIONS = { stop: stopJob, cancel: cancelJob, reopen: reopenJob }
+const JOB_ACTIONS = { stop: stopJob, cancel: cancelJob, reopen: reopenJob, retry: retryJob }
 const BOT_ACTIONS = { pause: pauseBot, resume: resumeBot }
 const ROUTINE_ACTIONS = { run: runRoutine, pause: pauseRoutine, resume: resumeRoutine, remove: removeRoutine }
 const SEEN_EVERY_MS = 60 * 1000
@@ -516,7 +516,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
     const changes = /^\/v1\/jobs\/([^/]+)\/changes$/.exec(pathname)
     const proof = /^\/v1\/proof\/([^/]+)$/.exec(pathname)
     const face = /^\/v1\/faces\/([\w.-]+)$/.exec(pathname)
-    const jobAction = /^\/v1\/jobs\/([^/]+)\/(stop|cancel|reopen)$/.exec(pathname)
+    const jobAction = /^\/v1\/jobs\/([^/]+)\/(stop|cancel|reopen|retry)$/.exec(pathname)
     const jobPriority = /^\/v1\/jobs\/([^/]+)\/priority$/.exec(pathname)
     const question = /^\/v1\/jobs\/([^/]+)\/questions\/([^/]+)\/(respond|accept|reject)$/.exec(pathname)
     const routineAction = /^\/v1\/routines\/([^/]+)\/(run|pause|resume|remove)$/.exec(pathname)

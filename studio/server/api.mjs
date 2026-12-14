@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { clearWork } from './lib/manager.mjs'
 import { readFace, staleStudioView, studioView } from './lib/studio.mjs'
 import { guardFolder, readGuard, writeGuard } from './lib/guard.mjs'
-import { MAX_ATTACH_BYTES, EngineError, call, companyId, crewOf, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, attachmentFile, cancelJob, chatList, decideApproval, jobWorkspace, pauseRoutine, removeRoutine, reopenJob, resumeRoutine, routineList, runRoutine, chatThread, pauseBot, rejectQuestion, resumeBot, sendChat, settleConnectCard, stopJob, studioSummary, uploadAttachment, uploadChatPicture } from './lib/engine.mjs'
+import { MAX_ATTACH_BYTES, EngineError, call, companyId, crewOf, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, attachmentFile, cancelJob, chatList, decideApproval, jobWorkspace, pauseRoutine, removeRoutine, reopenJob, retryJob, resumeRoutine, routineList, runRoutine, chatThread, pauseBot, rejectQuestion, resumeBot, sendChat, settleConnectCard, stopJob, studioSummary, uploadAttachment, uploadChatPicture } from './lib/engine.mjs'
 import { workList } from './lib/work-list.mjs'
 import { artifactList, documentRevisions, editJob, jobIdOf, jobList, jobPage, projectPage, saveGoal, restoreDocument, routinePage, saveDocument, saveSkillFile, setRoutineSchedule, skillFile, skillList } from './lib/work.mjs'
 import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
@@ -399,7 +399,7 @@ async function studioRoute(req, res, url) {
     if (url.pathname === '/api/studio/bot' && req.method === 'POST' && body.action === 'rollback') return send(res, 200, await rollbackBot(String(body.bot || ''), String(body.revision || '')))
     if (url.pathname === '/api/studio/instructions' && req.method === 'POST' && body.action === 'save') return send(res, 200, await saveInstructions(String(body.bot || ''), { content: body.content, baseRevisionId: body.base ?? null }))
     if (url.pathname === '/api/studio/instructions' && req.method === 'POST' && body.action === 'restore') return send(res, 200, await restoreInstructions(String(body.bot || ''), { revisionId: String(body.revision || ''), baseRevisionId: body.base ?? null }))
-    const jobAct = { stop: stopJob, cancel: cancelJob, reopen: reopenJob }[body.action]
+    const jobAct = { stop: stopJob, cancel: cancelJob, reopen: reopenJob, retry: retryJob }[body.action]
     if (url.pathname === '/api/studio/job' && req.method === 'POST' && jobAct) return send(res, 200, await jobAct(String(body.id || '')))
     if (url.pathname === '/api/studio/job' && req.method === 'POST' && body.action === 'comment') return send(res, 201, await addComment(String(body.id || ''), body.text))
     // The owner sorts the cards: read or archived, shared with the phone.

@@ -151,16 +151,26 @@ export const overlapWait = (w) => `${w.onId ? `<button class="link" data-act="op
  * "Where does this job stand, and what did it make?" `line` is the map's own view of the job when it
  * is open; `crew` and `projects` fill the edit form.
  */
+/** The line under a job's state when it waits for a free model: when Botyard asks again, or that the owner must. */
+export function modelWaitLine(waits) {
+  if (waits.retry === 'manual') return 'Botyard asked several times and no free model answered, so it stopped asking. Press Retry now to ask again.'
+  if (waits.retryAt) return `Botyard asks again by itself from ${new Date(waits.retryAt).toISOString().slice(11, 16)} UTC. Press Retry now to ask at once.`
+  return `Waits for a free model: ${waits.why}`
+}
+
 export function jobScreen(job, { line, steps, cards = '', bot, editing = false, crew = [], projects = [] }) {
   // A request on a track is moved by its trip, not by a bot of its own: its state and who has it come from the trip.
   const trip = line?.track && !['done', 'cancelled'].includes(job.status) ? line : null
   const held = job.status === 'in_progress' && !job.run?.live && job.start?.state === 'none'
+  // Its last run found no free model: it waits, and says when Botyard asks again (server/engine/model-wait.mjs).
+  const waitsModel = !job.run?.live && job.waits?.for === 'model' && !['done', 'cancelled'].includes(job.status)
+  const mayRetry = waitsModel && Boolean(job.waits.retryAt || job.waits.retry === 'manual')
   const facts = trip ? [
     ['State', `<span class="state ${trip.pill === 'waits' ? 'yours' : trip.stage === 'blocked' ? 'bad' : 'go'}">${trip.pill === 'waits' ? 'Waits for you' : trip.stage === 'blocked' ? 'Stuck' : 'On its track'}</span><small>${esc(trip.note)}</small>`],
     ['Who', esc(trip.bot || (trip.pill === 'waits' ? 'You' : 'Nobody on its step yet')) + `<small>${trip.track.tripId ? `<button class="link" data-act="open-trip" data-id="${esc(trip.track.tripId)}">Open its trip: every step, what each said, what it cost</button>` : ''}</small>`],
   ] : [
     // A job marked in progress with no run going or asked for is not being worked on: it says so, in no colour.
-    ['State', `<span class="state ${held ? '' : STATE_CLASS[job.status] || ''}">${esc({ in_progress: held ? 'In progress, no run going' : 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.waits ? `<small>Waits for ${job.waits.for === 'model' ? 'a free model' : 'the free pace'}, no run is spent: ${esc(job.waits.why)}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
+    ['State', `<span class="state ${held ? '' : STATE_CLASS[job.status] || ''}">${esc({ in_progress: held ? 'In progress, no run going' : waitsModel ? 'Waiting for a free model' : 'Working', in_review: 'To review', blocked: 'Blocked', todo: 'Waiting', backlog: 'Backlog', done: 'Done', cancelled: 'Cancelled' }[job.status] || job.status)}</span>${job.run?.live ? `<small>Running now${job.run.bot ? `, ${esc(job.run.bot)}` : ''}</small>` : job.waits ? `<small>${job.waits.retryAt || job.waits.retry ? esc(modelWaitLine(job.waits)) : `Waits for ${job.waits.for === 'model' ? 'a free model' : 'the free pace'}, no run is spent: ${esc(job.waits.why)}`}</small>` : job.run?.why ? `<small class="bad">${esc(job.run.why)}</small>` : ''}`],
     ['Who', `<span class="who">${botFace(job.bot)}<span><b>${esc(job.bot || 'Nobody yet')}</b><small>${esc(PRIORITY[job.priority] || job.priority)} priority${job.project ? `, ${esc(job.project)}` : ''}</small></span></span>`],
   ]
   facts.push(
@@ -182,6 +192,7 @@ export function jobScreen(job, { line, steps, cards = '', bot, editing = false, 
     <button class="btn" data-act="job-edit" aria-pressed="${editing}">Edit</button>
     <button class="btn" data-act="job-attach">Attach a file</button>
     ${job.run?.live ? '<button class="btn" data-act="job" data-do="stop">Stop the run</button>' : ''}
+    ${mayRetry ? '<button class="btn" data-act="job" data-do="retry" title="Ask for a free model now, without waiting for the next try">Retry now</button>' : ''}
     ${open ? '<button class="btn ghost danger" data-act="job" data-do="cancel">Cancel the job…</button>' : '<button class="btn" data-act="job" data-do="reopen">Reopen…</button>'}
     <input type="file" data-part="attach" hidden>
   </div>`

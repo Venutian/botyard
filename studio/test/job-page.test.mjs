@@ -49,6 +49,25 @@ test('a job whose start the free pace holds says so, as a wait and not as a fail
   assert.match(resting, /<small>Waits for a free model, no run is spent: no free model answered at 14:05 UTC; free runs of this kind wait until 14:15 UTC<\/small>/)
 })
 
+test('a job that found no free model says it is waiting, when Botyard asks again, and offers Retry now only then', () => {
+  const run = { live: false, why: '' }
+  const waiting = jobScreen(job({ run, waits: { for: 'model', why: 'No free model answered the last run', retryAt: '2026-12-11T14:15:00.000Z' } }), { line: null, steps: [] })
+  assert.match(waiting, /class="state [^"]*">Waiting for a free model<\/span>/)
+  assert.doesNotMatch(waiting, />Working</)
+  assert.match(waiting, /Botyard asks again by itself from 14:15 UTC/)
+  assert.match(waiting, /data-do="retry"[^>]*>Retry now</)
+  // The cap is reached: it says so and still offers the button.
+  const manual = jobScreen(job({ run, waits: { for: 'model', why: 'No free model answered the last run', retry: 'manual' } }), { line: null, steps: [] })
+  assert.match(manual, /so it stopped asking\. Press Retry now/)
+  assert.match(manual, /data-do="retry"/)
+  // A run is live, or the job is done, or it only waits for the pace: no button.
+  const live = jobScreen(job({ run: { live: true, why: '', bot: 'Builder' }, waits: { for: 'model', why: 'x', retryAt: '2026-12-11T14:15:00.000Z' } }), { line: null, steps: [] })
+  assert.doesNotMatch(live, /data-do="retry"/)
+  assert.match(live, />Working</)
+  assert.doesNotMatch(jobScreen(job({ status: 'done', run, waits: { for: 'model', why: 'x', retryAt: '2026-12-11T14:15:00.000Z' } }), { line: null, steps: [] }), /data-do="retry"/)
+  assert.doesNotMatch(jobScreen(job({ run, waits: { for: 'pace', since: '2026-12-11T10:00:00Z', why: 'pacing' } }), { line: null, steps: [] }), /data-do="retry"/)
+})
+
 test('a tool call is said the way a person would say it, whichever AI ran it', () => {
   assert.deepEqual(toolWords({ name: 'Bash', summary: 'npm test' }), ['Ran', 'npm test'])
   assert.deepEqual(toolWords({ name: 'run_shell_command', summary: 'git status' }), ['Ran', 'git status'])

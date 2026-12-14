@@ -622,7 +622,7 @@ export async function jobDetail(jobId, options) {
     description: issue.description || '',
     run: runView(runs.filter((r) => r.issueId === jobId), live, names),
     // Its start waits for the free pace (engine/free-pace.mjs): no run is made until the pace opens.
-    ...(issue.paceHold && !live.length ? { waits: { for: issue.paceHold.for || 'pace', since: issue.paceHold.since, why: issue.paceHold.why } } : {}),
+    ...(issue.modelWait && !live.length ? { waits: issue.modelWait } : issue.paceHold && !live.length ? { waits: { for: issue.paceHold.for || 'pace', since: issue.paceHold.since, why: issue.paceHold.why } } : {}),
     questions: interactions.filter((i) => i.status === 'pending').map(questionView).filter(Boolean),
     proof: attachments.filter((a) => PROOF_TYPES.has(a.contentType)).map((a) => ({ id: a.id, name: a.originalFilename || 'Screenshot' })),
     // Held by the overlap rule (engine/overlap.mjs): the job it waits for and the file both would change, or null.
@@ -996,6 +996,13 @@ export async function stopJob(jobId, options) {
   const live = await call(`/issues/${jobId}/live-runs`, options)
   await Promise.all(live.map((run) => call(`/heartbeat-runs/${run.id}/cancel`, { ...options, method: 'POST', body: {} })))
   return { stopped: live.length }
+}
+
+/** Starts a job again now, when its last run found no free model: ahead of the rest the free models take. */
+export async function retryJob(jobId, options) {
+  if (!ID.test(jobId)) throw new EngineError(400, 'That is not a job id')
+  await call(`/issues/${jobId}/retry`, { ...options, method: 'POST', body: {} })
+  return { ok: true }
 }
 
 async function setJobStatus(jobId, status, options) {

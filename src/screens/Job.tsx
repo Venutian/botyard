@@ -443,6 +443,10 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
   const stop = () => confirm('Stop this run?', 'The job stays open. Comment on it to start it again.', 'Stop', () => jobAction(connection, id, 'stop'));
 
   const closed = job?.status === 'done' || job?.status === 'cancelled';
+  // A job whose last run found no free model is not working: it waits, Botyard asks again, and Retry now asks at once.
+  const waitsModel = !closed && !job?.run?.live && job?.waits?.for === 'model';
+  const mayRetry = waitsModel && Boolean(job?.waits?.retryAt || job?.waits?.retry === 'manual');
+  const statusWord = job ? (waitsModel ? 'Waiting for a free model' : STATUS_WORDS[job.status] ?? job.status) : '';
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 24 }]}>
@@ -456,7 +460,7 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
             {/* What it is: its code and title, where it stands in a word, and whose it is. */}
             <PageHead title={job.title} onBack={nav.back}>
               <View style={styles.head}>
-                <Tag text={STATUS_WORDS[job.status] ?? job.status} color={statusColor(job.status, t)} />
+                <Tag text={statusWord} color={waitsModel ? t.ink3 : statusColor(job.status, t)} />
                 <Txt size={13} color={t.ink2} style={styles.shrink} numberOfLines={1}>{[job.ref, job.project].filter(Boolean).join(', ')}</Txt>
               </View>
               {jobBot ? (
@@ -473,7 +477,7 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
               <StartOrder start={more.start} priority={more.priority} busy={acting} nav={nav}
                 onPriority={(next) => { if (next !== more.priority) act(() => setJobPriority(connection, id, next)); }} />
             ) : null}
-            <Words words={[STATUS_WORDS[job.status] ?? job.status]} />
+            <Words words={[statusWord]} />
 
             {more?.blockedBy.length ? (
               <>
@@ -490,6 +494,12 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
                 </View>
                 <Button label="Stop" kind="danger" hint={DESCRIBE.act['Stop the run']} busy={acting} onPress={stop} />
               </View>
+            ) : null}
+            {mayRetry && job?.waits ? (
+              <Banner tone="plain">
+                <Txt size={14}>{job.waits.retry === 'manual' ? 'No free model answered after several tries, so Botyard stopped asking. Press Retry now to ask again.' : `Botyard asks again by itself from ${job.waits.retryAt?.slice(11, 16)} UTC. Press Retry now to ask at once.`}</Txt>
+                <Button label="Retry now" kind="quiet" icon="reset" busy={acting} onPress={() => act(() => jobAction(connection, id, 'retry'))} />
+              </Banner>
             ) : null}
             {job.run?.why ? (
               <Banner tone="bad">
