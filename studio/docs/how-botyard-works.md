@@ -81,6 +81,8 @@ One folder, `$BOTYARD_HOME`, by default `~/.botyard`. Its name comes from one pl
 | `projects/` | Projects added by a GitHub address |
 | `agents/` | Status files other tools write to be listed in the phone app while they work (see [custom-agents.md](custom-agents.md)) |
 | `pages/` | Pages of your own on the map, one folder each (see below). Not there until you make it |
+| `tools/` | The yard's own tools for the Tools page, one folder each with a `tool.json` (see below). Not there until you make it |
+| `tool-runs/` | What the Tools page ran: one folder a run, with its record, what it printed and what it made. The last 100 are kept |
 | `launcher/` | The desktop launchers' own lock, pid and logs |
 
 One store has one engine running bots: the service holds `engine.lock` in the home folder, and a
@@ -309,6 +311,22 @@ inside the folder; the server file and `page.json` are never sent to the browser
 not a valid page is listed with the reason in `GET /api/studio/own` under `problems`. Put only your
 own code there, as you would in a shell profile. Code: `server/lib/own-pages.mjs`,
 `src/ui/own-pages.js`, tests in `test/own-pages.test.mjs`.
+
+## Tools
+
+The Tools page on the rail lists the yard's tools, one card each, and runs one for the owner with a small
+form: the program, its inputs and how they become arguments are in a `tool.json` beside it. A few ship in
+`crew/tools/`; a yard's own are in `$BOTYARD_HOME/tools/<id>/`, or in folders listed in
+`config/tools.json`. A run is an argument list built from checked inputs (never a shell line), keeps to
+the yard's folders for files, has a time limit and a Stop, goes through the yard's heavy-job wrapper when
+the tool is heavy, and is recorded in `tool-runs/`. A tool that sends, publishes, deletes or spends is
+listed and not started from the page.
+
+Its paths (`/api/studio/tools...`) are held like the service's own settings: the map's page on this
+computer, never a bot, never a call from another site. The phone app has the same page through its door
+(`/v1/tools...`, a paired phone's key). The manifest's words, the rules and the paths are in
+[`docs/tools.md`](../../docs/tools.md). Code: `server/lib/tool-manifest.mjs`, `server/lib/tools.mjs`,
+`src/ui/studio-tools.js`, tests in `test/tools.test.mjs`.
 
 ## Sign-ins
 

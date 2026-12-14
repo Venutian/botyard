@@ -1,0 +1,18 @@
+{
+  "name": "Cut a clip",
+  "does": "Cuts a few seconds out of a video and saves them as an MP4 that plays everywhere.",
+  "kind": "video",
+  "command": ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", "{start}", "-t", "{seconds}", "-i", "{video}",
+    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart",
+    { "unless": "sound", "args": ["-an"] },
+    { "when": "sound", "args": ["-c:a", "aac", "-b:a", "128k"] },
+    "{out}/clip.mp4"],
+  "inputs": [
+    { "name": "video", "label": "Video", "type": "file", "accept": ["mp4", "mov", "webm", "mkv", "m4v", "avi"], "required": true },
+    { "name": "start", "label": "Start at second", "type": "number", "min": 0, "max": 36000, "default": 0 },
+    { "name": "seconds", "label": "Length in seconds", "type": "number", "min": 0.5, "max": 600, "default": 10 },
+    { "name": "sound", "label": "Keep the sound", "type": "toggle", "default": true }
+  ],
+  "heavy": true,
+  "limit": "20m"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Folder sizes",
+  "does": "Lists what takes the most room in a folder, biggest first.",
+  "kind": "checks",
+  "command": ["{node}", "{tool}/sizes.mjs", "{folder}", "{most}"],
+  "inputs": [
+    { "name": "folder", "label": "Folder", "type": "file", "folder": true, "required": true },
+    { "name": "most", "label": "How many to list", "type": "number", "min": 5, "max": 100, "whole": true, "default": 20 }
+  ],
+  "reads": true,
+  "answer": true,
+  "limit": "2m"
+}

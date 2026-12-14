@@ -41,6 +41,7 @@ import { ntfyFile, ntfyView, publish, readNtfy, testPush, writeNtfy } from './li
 import { tailnetAddress, tailnetName } from './lib/tailnet.mjs'
 import { setupAct, setupState } from './lib/setup.mjs'
 import { throttleAct, throttleState } from './lib/throttle.mjs'
+import { fromOwnPage } from './lib/page-guard.mjs'
 import { heldFile } from './engine/hold-runs.mjs'
 import { startTimetable, stopTimetable, timetableAct, timetableRetryFailed, timetableState } from './lib/timetable.mjs'
 import { keepCrewLinks } from './lib/crew-links.mjs'
@@ -59,6 +60,8 @@ export const GATEWAY_PATH = /^\/api\/mcp\/[a-z0-9-]+\/[\w-]+$/
 /** How often the crew's script links are looked at (lib/crew-links.mjs): a few dozen readlink calls each time. */
 const CREW_LINKS_MS = 10_000
 const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test'])
+/** The Tools page's calls (lib/tools.mjs): they start programs, so they are the owner's alone, like the timetable. */
+const TOOLS_PATH = '/api/studio/tools'
 const MAX_BODY = 64 * 1024
 
 
@@ -67,7 +70,7 @@ export { fromThisComputer }
 
 /** Whose path is it: 'mine', 'map' or 'engine'. */
 export function whose(pathname) {
-  if (MINE.has(pathname)) return 'mine'
+  if (MINE.has(pathname) || pathname === TOOLS_PATH || pathname.startsWith(`${TOOLS_PATH}/`)) return 'mine'
   if (GATEWAY_PATH.test(pathname) || HEALTH_PATHS.has(pathname)) return 'map'
   if (pathname === '/api/studio' || pathname.startsWith('/api/studio/')) return 'map'
   return MAP_PATHS.has(pathname.split('/')[2] || '') && pathname.split('/').length === 3 ? 'map' : 'engine'
@@ -132,6 +135,14 @@ const reads = (req) => ['GET', 'HEAD', 'OPTIONS'].includes(String(req.method).to
 async function mine(req, res, url, door) {
   if (!fromThisComputer(req)) return send(res, 403, { error: 'Setup and the timetable are for the person at this computer' })
   if (req.headers.authorization || req.headers['x-botyard-script'] || refuseBots() && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+  if (url.pathname === TOOLS_PATH || url.pathname.startsWith(`${TOOLS_PATH}/`)) {
+    // A run is started only by the page this service served: a call that changes something says where it came from
+    // (`Origin`), and that must be this computer, as for every other order the page gives (lib/page-guard.mjs).
+    if (!fromOwnPage(req)) return send(res, 403, { error: 'Botyard only answers its own page on this machine' })
+    const { toolsRequest } = await import('./lib/tools.mjs')
+    if (await toolsRequest(req, res, url, { base: TOOLS_PATH, by: 'owner (page)', send, readBody })) return undefined
+    return send(res, 404, { error: 'Unknown endpoint' })
+  }
   if (url.pathname === '/api/studio/throttle') {
     try {
       if (req.method === 'GET') return send(res, 200, await throttleState({ heldFile: heldFile(dataDir()) }))
@@ -298,6 +309,8 @@ export async function createStudio({ env = process.env, demo = false, engine = t
   }
 
   const { apiMiddleware } = await import('./api.mjs')
+  // A tool the owner started from the Tools page is stopped with the service (lib/tools.mjs).
+  closers.push(async () => (await import('./lib/tools.mjs')).closeTools())
 
   let door = null
   let doorServer = null

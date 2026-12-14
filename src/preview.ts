@@ -818,6 +818,33 @@ const tracksSample = {
   ],
 };
 
+/** Two tools and one finished run, so the Tools screens have something to draw in a plain browser. */
+function toolsSample(route: string, method: string, asked: URLSearchParams) {
+  const done = { id: '20260101T101500-a1b2c3', tool: 'resize-picture', name: 'Resize a picture', by: 'owner (phone)', at: Date.now() - 12 * 60_000, endedAt: Date.now() - 12 * 60_000 + 2000, state: 'done', says: '', results: 1 };
+  if (method === 'POST') return { run: done.id, ok: true };
+  if (route === '/tools/run') return { run: { ...done, inputs: { width: 800, format: 'png' }, heavy: false, answer: false, limit: '2 minutes', exit: 0, folderShown: `tool-runs/${asked.get('id') ?? done.id}/out`, results: [{ n: 0, name: 'resized.png', size: 48_200, show: 'picture', path: '' }] }, text: Number(asked.get('from')) ? '' : 'Input: poster.png, 1600 x 900\nOutput: resized.png, 800 x 450\n', next: 58, more: false };
+  if (route === '/tools/files') {
+    return asked.get('dir')
+      ? { at: '/yard/shop/art', name: 'art', up: '', entries: [{ name: 'poster.png', path: '/yard/shop/art/poster.png', folder: false, size: 412_000 }, { name: 'logo.png', path: '/yard/shop/art/logo.png', folder: false, size: 18_400 }] }
+      : { at: '', up: null, entries: [{ name: 'Results of earlier runs', path: '/yard/tool-runs', folder: true }, { name: 'Shop', path: '/yard/shop/art', folder: true }] };
+  }
+  const card = { note: '', own: false, queued: false, outside: '', answer: false, many: false, runnable: true, why: '', blocked: '', running: [], last: null };
+  return {
+    kinds: [{ id: 'pictures', name: 'Pictures' }, { id: 'checks', name: 'Checks' }],
+    tools: [
+      { ...card, id: 'resize-picture', name: 'Resize a picture', does: 'Makes a copy of a picture at another width.', kind: 'pictures', reads: false, heavy: false, limit: '2 minutes', last: done, inputs: [
+        { name: 'picture', type: 'file', label: 'Picture', hint: '', required: true, accept: ['png', 'jpg', 'webp'] },
+        { name: 'width', type: 'number', label: 'Width', hint: 'In pixels', required: true, default: 800, min: 16, max: 8000, whole: true },
+        { name: 'format', type: 'choice', label: 'Save as', hint: '', required: true, default: 'png', options: [{ value: 'png', label: 'PNG' }, { value: 'jpg', label: 'JPEG' }, { value: 'webp', label: 'WebP' }] },
+      ] },
+      { ...card, id: 'folder-sizes', name: 'Folder sizes', does: 'Says what takes the room in a folder.', kind: 'checks', reads: true, heavy: false, answer: true, limit: '2 minutes', inputs: [
+        { name: 'folder', type: 'file', label: 'Folder', hint: '', required: true, folder: true },
+      ] },
+    ],
+    problems: [], runs: [done], heavy: false, home: '',
+  };
+}
+
 export function sample(path: string, method: string, _body?: unknown) {
   const [route] = path.split('?');
   const shaped = shaping(route, method, (_body ?? {}) as Record<string, any>);
@@ -830,6 +857,7 @@ export function sample(path: string, method: string, _body?: unknown) {
   }
   if (route === '/launch') return launchSample;
   if (route === '/tracks') return tracksSample;
+  if (route === '/tools' || route.startsWith('/tools/')) return toolsSample(route, method, new URLSearchParams(path.split('?')[1] ?? ''));
   if (route === '/work') {
     // Add ?old to the web address to see the app against a door from before the Work list: it answers 404.
     if (asOlderDoor()) throw refuse('The studio answered 404', { status: 404 });

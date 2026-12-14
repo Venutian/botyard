@@ -583,6 +583,58 @@ export async function proofSource(c: Connection, id: string) {
   const uri = door ? await door.image(`/proof/${id}`) : require('./preview').sampleImage;
   return uri ? { uri } : null;
 }
+/**
+ * The Tools page (studio server/lib/tools.mjs): the yard's tools, each started with a form. The PC holds every
+ * rule (which tools, which inputs, which folders); the app shows the cards, sends the form and reads the run.
+ */
+export type ToolInput = {
+  name: string; type: 'text' | 'number' | 'choice' | 'file' | 'toggle'; label: string; hint: string; required: boolean;
+  default?: string | number | boolean; max?: number; min?: number; step?: number; whole?: boolean; lines?: boolean;
+  options?: { value: string; label: string }[]; accept?: string[]; folder?: boolean;
+};
+export type ToolRunLine = { id: string; tool: string; name: string; by: string; at: number; endedAt: number | null; state: string; says: string; results: number };
+export type ToolCard = {
+  id: string; name: string; does: string; kind: string; note: string; own: boolean; inputs: ToolInput[]; reads: boolean; heavy: boolean; queued: boolean;
+  outside: string; limit: string; answer: boolean; many: boolean; runnable: boolean; why: string; blocked: string; running: string[]; last: ToolRunLine | null;
+};
+export type ToolList = { kinds: { id: string; name: string }[]; tools: ToolCard[]; problems: { id: string; why: string }[]; runs: ToolRunLine[]; heavy: boolean; home: string };
+export type ToolResult = { n: number; name: string; size: number; show: 'picture' | 'video' | 'sound' | 'text' | 'file'; path: string };
+export type ToolRun = { run: Omit<ToolRunLine, 'results'> & { inputs: Record<string, unknown>; heavy: boolean; answer: boolean; limit: string; exit: number | null; folderShown: string; results: ToolResult[] }; text: string; next: number; more: boolean };
+export type ToolFiles = { at: string; name?: string; up: string | null; entries: { name: string; path: string; folder: boolean; size?: number }[]; cut?: boolean };
+export const getTools = async (c: Connection) => withLists<ToolList>(await call(c, '/tools'), ['kinds', 'tools', 'problems', 'runs']);
+export const runTool = (c: Connection, tool: string, inputs: Record<string, string | number | boolean>) => call<{ run: string }>(c, '/tools', 'POST', { action: 'run', tool, inputs });
+export const stopTool = (c: Connection, run: string) => call<{ ok: boolean }>(c, '/tools', 'POST', { action: 'stop', run });
+export const getToolRun = (c: Connection, run: string, from = 0) => call<ToolRun>(c, `/tools/run?id=${encodeURIComponent(run)}&from=${from}`);
+export const getToolFiles = (c: Connection, p: { dir?: string; accept?: string[]; folder?: boolean }) =>
+  call<ToolFiles>(c, `/tools/files${query({ dir: p.dir || undefined, accept: p.accept?.length ? p.accept.join(',') : undefined, folder: p.folder ? 1 : undefined })}`);
+const toolFilePath = (run: string, n: number) => `/tools/file?run=${encodeURIComponent(run)}&n=${n}`;
+/** Where to load a picture a run made from; null where it cannot be shown. */
+export async function toolPicture(c: Connection, run: string, n: number) {
+  if (Platform.OS !== 'web') return pictureSource(c, toolFilePath(run, n));
+  const door = bridge();
+  const uri = door ? await door.image(toolFilePath(run, n)) : require('./preview').sampleImage;
+  return uri ? { uri } : null;
+}
+/** A file a run made, fetched from the PC into this phone's cache under its own name, to open or share from there. */
+export async function fetchToolFile(c: Connection, run: string, n: number, name: string): Promise<string> {
+  const path = toolFilePath(run, n);
+  if (Platform.OS === 'web') {
+    const uri = await bridge()?.image(path);
+    if (!uri) throw new Error('This file opens on the PC, in the run\'s folder');
+    return uri;
+  }
+  const way = await route(c);
+  const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+  const safe = name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'file';
+  const folder = `${FileSystem.cacheDirectory}tool-${run}-${n}/`;
+  await FileSystem.makeDirectoryAsync(folder, { intermediates: true }).catch(() => undefined);
+  const got = await FileSystem.downloadAsync(`${way.base}${doorPath(path)}`, `${folder}${safe}`, { headers: doorHeaders(way, c, { method: 'GET', path }) });
+  if (got.status !== 200) {
+    FileSystem.deleteAsync(got.uri, { idempotent: true }).catch(() => undefined);
+    throw new Error(got.status === 404 ? 'That file is not kept any more' : `The PC answered ${got.status}`);
+  }
+  return got.uri;
+}
 export type NewJob = { title: string; description: string; projectId?: string; botId?: string; priority: string };
 export const addJob = (c: Connection, job: NewJob) => call<{ id: string; ref: string }>(c, '/jobs', 'POST', job);
 export const jobAction = (c: Connection, id: string, action: 'stop' | 'cancel' | 'reopen') => call(c, `/jobs/${id}/${action}`, 'POST', {});

@@ -1,0 +1,13 @@
+{
+  "name": "Uncommitted changes",
+  "does": "Lists the files in a project folder that were changed and not committed, and the branch it is on.",
+  "kind": "checks",
+  "command": ["git", "-C", "{folder}", "status", "--short", "--branch"],
+  "inputs": [
+    { "name": "folder", "label": "Project folder", "type": "file", "folder": true, "required": true }
+  ],
+  "env": { "GIT_OPTIONAL_LOCKS": "0" },
+  "reads": true,
+  "answer": true,
+  "limit": "30s"
+}

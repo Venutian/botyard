@@ -193,6 +193,7 @@ const MORE: Section[] = [
   { title: 'Status', short: '', detail: 'What the crew is doing, where every project stands, and whether everything works', icon: 'check', route: { name: 'status' } },
   { title: 'Models', short: '', detail: 'Who runs on what, free models, and the week by bot', icon: 'chip', route: { name: 'models' } },
   { title: 'Tracks', short: '', detail: 'How each request moves step by step, what waits for you, and what it cost', icon: 'route', route: { name: 'tracks' } },
+  { title: 'Tools', short: '', detail: 'The yard\'s tools, each run with a form: pictures, video, sound, checks', icon: 'tools', route: { name: 'tools' } },
   { title: 'Launch', short: '', detail: 'Every product on every store and channel: where it stands, and what it waits on', icon: 'rocket', route: { name: 'launch' } },
   { title: 'Routines', short: '', detail: 'Work that starts by itself, and the scripts that keep the crew moving', icon: 'repeat', route: { name: 'routines' } },
   { title: 'Improve', short: '', detail: 'What the audits found worth improving, its status, and the job that carries it', icon: 'sparkle', route: { name: 'improvements' } },

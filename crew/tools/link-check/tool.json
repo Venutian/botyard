@@ -1,0 +1,12 @@
+{
+  "name": "Link check",
+  "does": "Checks a built website's folder for links and pictures that point at a file that is not there.",
+  "kind": "web",
+  "command": ["{node}", "{tool}/links.mjs", "{site}"],
+  "inputs": [
+    { "name": "site", "label": "The site's folder", "type": "file", "folder": true, "required": true, "hint": "The folder with index.html, as it would be served" }
+  ],
+  "reads": true,
+  "answer": true,
+  "limit": "2m"
+}
