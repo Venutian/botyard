@@ -13,6 +13,10 @@ import { ToolError, buildArgs, checkInputs, readManifest, spanOf } from '../serv
 import { createTools, findProgram, showAs, toolsRequest } from '../server/lib/tools.mjs'
 import { formValues, inputHtml, pickedHtml, resultsHtml, toolScreen, toolsScreen } from '../src/ui/studio-tools.js'
 
+// A file that is there on every system and in none of the yard's folders: the program running these tests.
+// (`/etc/passwd` is not there on Windows, where the refusal then read "that file is not there".)
+const SOME_FILE_OUTSIDE = process.execPath
+
 const temp = (name = 'botyard-tools-') => fs.mkdtempSync(path.join(os.tmpdir(), name))
 const until = async (check, ms = 10000) => {
   const end = Date.now() + ms
@@ -226,7 +230,7 @@ test('a file input stays inside the yard\'s folders', async () => {
   y.tool('echo', echoTool(), { 'echo.mjs': ECHO })
   const tools = y.make()
   const refused = (file, why) => assert.rejects(tools.run('echo', { file }), (err) => err instanceof ToolError && err.status === 400 && why.test(err.message), file)
-  await refused('/etc/passwd', /outside the yard's folders/)
+  await refused(SOME_FILE_OUTSIDE, /outside the yard's folders/)
   await refused(path.join(y.root, 'outside.txt'), /outside the yard's folders/)
   await refused(path.join(y.project, '..', 'outside.txt'), /outside the yard's folders/)
   // A link inside a project that points out of it is followed first, then refused.
@@ -391,7 +395,7 @@ test('the page\'s routes: its own page on this computer runs a tool; anyone else
     const undeclared = await ask('/api/studio/tools', { method: 'POST', headers: own, body: { ...start, inputs: { ...start.inputs, extra: '--rm' } } })
     assert.equal(undeclared.status, 400)
     assert.match(undeclared.body.error, /"extra" is not an input/)
-    const outside = await ask('/api/studio/tools', { method: 'POST', headers: own, body: { action: 'run', tool: 'echo', inputs: { file: '/etc/passwd' } } })
+    const outside = await ask('/api/studio/tools', { method: 'POST', headers: own, body: { action: 'run', tool: 'echo', inputs: { file: SOME_FILE_OUTSIDE } } })
     assert.equal(outside.status, 400)
     assert.match(outside.body.error, /outside the yard's folders/)
     assert.equal((await ask('/api/studio/tools', { method: 'POST', headers: own, body: { action: 'run', tool: 'nope' } })).status, 404)
@@ -445,7 +449,7 @@ test('the phone\'s door: a paired phone runs a tool, and no key gets nothing', a
     const list = await ask('/v1/tools')
     assert.equal(list.status, 200)
     assert.deepEqual(list.body.tools.map((t) => t.id), ['echo'])
-    const bad = await ask('/v1/tools', { method: 'POST', body: { ...start, inputs: { file: '/etc/passwd' } } })
+    const bad = await ask('/v1/tools', { method: 'POST', body: { ...start, inputs: { file: SOME_FILE_OUTSIDE } } })
     assert.equal(bad.status, 400)
     const started = await ask('/v1/tools', { method: 'POST', body: start })
     assert.equal(started.status, 200)
