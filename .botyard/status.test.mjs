@@ -263,3 +263,26 @@ test('no --project is a usage error, not a read', () => {
   const r = read(yard(), ['--done-when', 'x'])
   assert.notEqual(r.code, 0)
 })
+
+/** `--record` on a repo whose two suites are stubs that print the given summary lines. */
+function record({ studio, crewPasses }) {
+  const y = yard({ floors: { studio: 1, crew: 1 } })
+  writeFileSync(join(y.repo, 'studio', 'say.mjs'), `console.log(${JSON.stringify(studio)})\n`)
+  writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' } }))
+  mkdirSync(join(y.repo, 'crew', 'tests'), { recursive: true })
+  writeFileSync(join(y.repo, 'crew', 'tests', 'test_a.py'), `import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertTrue(${crewPasses ? 'True' : 'False'})\n    def test_b(self): pass\n`)
+  const out = spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: { ...process.env, BOTYARD_HOME: y.home } })
+  rmSync(y.root, { recursive: true, force: true })
+  return out
+}
+
+test('--record: a failing test makes the run exit 1 even above the floor, so the evidence helper tries again; a clean run exits 0', () => {
+  const clean = record({ studio: studioOut(5), crewPasses: true })
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr)
+  const red = record({ studio: studioOut(5), crewPasses: false })
+  assert.equal(red.status, 1, red.stdout + red.stderr)
+  assert.match(red.stdout, /crew: .*but 1 failed in the run/)
+  const redStudio = record({ studio: studioOut(5, 1), crewPasses: true })
+  assert.equal(redStudio.status, 1, redStudio.stdout + redStudio.stderr)
+  assert.match(redStudio.stdout, /studio: .*but 1 failed in the run/)
+})
