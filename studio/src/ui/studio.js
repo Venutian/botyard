@@ -815,6 +815,7 @@ export class Studio {
       if (el.dataset.verb) return this._answerJobCard(el.closest('[data-card]').dataset.card, el.dataset.verb)
       if (el.dataset.act === 'device') return this._revoke(el.dataset.id, el.dataset.name)
       if (el.dataset.act === 'map-pass-new') return this._newMapPass()
+      if (el.dataset.act === 'models-check') return this._checkModels()
       if (el.dataset.act === 'invite-add') return this._invite()
       if (el.dataset.act === 'invite-revoke') return this._takeBackInvite(el.dataset.id)
       if (el.dataset.act === 'goal-edit') return this._goalEdit(true)
@@ -2705,14 +2706,39 @@ setView(view) {
     try {
       const m = await call('/api/studio/models')
       if (!el()) return
-      const STATE = { answering: 'Answering', out: 'Set aside', unchecked: 'Not checked yet', failing: 'Failing' }
+      const words = new Map(m.states)
+      const open = (name) => (el().querySelector(`details[data-open="${name}"]`)?.open ? ' open' : '')
+      const was = { free: open('free'), tries: open('tries') }
+      const day = (at) => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+      const stamp = (sec) => (new Date(sec * 1000).toDateString() === new Date().toDateString() ? clock(sec * 1000) : `${day(sec * 1000)} ${clock(sec * 1000)}`)
+      const back = (f) => (!f.retryAt ? '' : f.retryAt * 1000 <= Date.now() ? 'Any time' : stamp(f.retryAt))
+      const answering = m.free.filter((f) => f.state === 'available').length
+      const rows = m.free.map((f) => `<tr class="state-${esc(f.state)}"><td data-label="Model">${esc(f.label)} ${claudeChip(f.claude)}<br><small class="id">${esc(f.id)}</small></td><td data-label="State"><b>${esc(words.get(f.state) || f.state)}</b></td><td data-label="Last asked">${f.checkedAt ? `${esc(since(f.checkedAt * 1000))} ago` : 'Never'}</td><td data-label="Why">${esc(f.why || '')}</td><td data-label="Back at">${esc(back(f))}</td><td data-label="Coding test">${f.pass != null ? `${f.pass} passed, ${f.fail} failed` : ''}</td></tr>`).join('')
+      const tries = m.attempts.map((a) => `<div class="attempt"><p><time>${esc(stamp(a.at))}</time> ${esc(a.bot)}: ${esc(a.result)}</p>
+          <ol>${a.asked.map((x) => `<li><code>${esc(x.model)}</code>: <b>${esc(words.get(x.state) || x.state)}</b>${x.why ? `, ${esc(x.why)}` : ''}</li>`).join('')}</ol>
+          ${a.skipped.length ? `<p class="hint">Not asked: ${a.skipped.map((x) => `<code>${esc(x.model)}</code> (${esc(x.why)})`).join('; ')}</p>` : ''}</div>`).join('')
       el().innerHTML = `<p class="hint">${esc(m.health.text)}</p>
-        <div class="said"><details><summary>Free models (${m.free.filter((f) => f.state === 'answering').length} of ${m.free.length} answering)</summary><div class="table"><table><thead><tr><th>Model</th><th>Now</th><th>Coding test</th></tr></thead><tbody>${m.free.map((f) => `<tr><td>${esc(f.label)} ${claudeChip(f.claude)}</td><td>${esc(STATE[f.state] || f.state)}</td><td>${f.pass != null ? `${f.pass} passed, ${f.fail} failed` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <div class="acts"><button class="btn" type="button" data-act="models-check"${m.checking ? ' disabled' : ''}>${m.checking ? 'Checking…' : 'Check now'}</button> <span class="hint" data-part="models-check-said">${m.checking ? 'Asking every free model one word. The list fills in as each answers.' : 'Asks every free model one word, three at a time, and fills in the whole list.'}</span></div>
+        <div class="said"><details data-open="free"${was.free}><summary>Free models (${answering} of ${m.free.length} answering)</summary><div class="table"><table class="models-table"><thead><tr><th>Model</th><th>State</th><th>Last asked</th><th>Why</th><th>Back at</th><th>Coding test</th></tr></thead><tbody>${rows}</tbody></table></div>
         ${m.limits.map((l) => `<p class="hint"><b>${esc(l.provider)}:</b> ${esc(l.note)}</p>`).join('')}</details>
+        <details data-open="tries"${was.tries}><summary>Latest attempts (${m.attempts.length})</summary>${tries || '<p class="none">No run has had to look for a free model yet.</p>'}</details>
         ${m.switches.length ? `<details><summary>Latest switches</summary>${m.switches.slice(0, 8).map((x) => `<p class="event"><time>${clock(x.at * 1000)}</time>${esc(x.text)}</p>`).join('')}</details>` : ''}</div>`
+      // A running check fills the list in as it goes: look again until it ends.
+      clearTimeout(this._modelsTimer)
+      if (m.checking) this._modelsTimer = setTimeout(() => this._loadModels(), 4000)
     } catch (err) {
       if (el()) el().innerHTML = `<p class="none">${esc(err.message)}</p>`
     }
+  }
+
+  async _checkModels() {
+    try {
+      const said = await call('/api/studio/models/check', {})
+      this.actions.toast(said.text)
+    } catch (err) {
+      this.actions.toast(err.message || 'The check did not start', 'err')
+    }
+    this._loadModels()
   }
 
   async _loadDevices() {
