@@ -1130,7 +1130,8 @@ test('a run that found no free model leaves one retry wake on an open job, none 
   const wait = read.job(s.store, open.id).modelWait
   assert.equal(wait.for, 'model')
   const endedAt = s.store.row('SELECT finished_at AS at FROM runs WHERE job_id = ?', open.id).at
-  assert.equal(wait.retryAt, new Date(Date.parse(endedAt) + MODEL_REST_MS).toISOString())
+  // The ending is booked a moment after the run row's own stamp: the try is allowed ten minutes on, give or take that moment.
+  assert.ok(Math.abs(Date.parse(wait.retryAt) - (Date.parse(endedAt) + MODEL_REST_MS)) < 5000, wait.retryAt)
   assert.equal(queued(closed.id).length, 0, 'a finished job is not woken')
   assert.equal(read.job(s.store, closed.id).modelWait, undefined)
   // After the cap no wake is left, and the job says a Retry is up to the owner.
