@@ -49,6 +49,27 @@ test('a job whose start the free pace holds says so, as a wait and not as a fail
   assert.match(resting, /<small>Waits for a free model, no run is spent: no free model answered at 14:05 UTC; free runs of this kind wait until 14:15 UTC<\/small>/)
 })
 
+test('a job that found no free model says it is waiting, when Botyard asks again, and offers Retry now only then', () => {
+  const run = { live: false, why: '' }
+  const waiting = jobScreen(job({ run, waits: { for: 'model', why: 'No free model answered the last run', retryAt: '2026-12-11T14:15:00.000Z' } }), { line: null, steps: [] })
+  assert.match(waiting, /class="state [^"]*">Waiting for a free model<\/span>/)
+  assert.doesNotMatch(waiting, />Working</)
+  assert.match(waiting, /Botyard asks again by itself from 14:15 UTC/)
+  assert.match(waiting, /data-do="retry"[^>]*>Retry now</)
+  // The cap is reached: it says so and still offers the button.
+  const manual = jobScreen(job({ run, start: { state: 'none' }, waits: { for: 'model', why: 'No free model answered the last run', retry: 'manual' } }), { line: null, steps: [] })
+  assert.match(manual, /class="state [^"]*">Waiting for a free model<\/span>/, 'with no wake left the job has no start, and still says waiting')
+  assert.doesNotMatch(manual, /no run going/)
+  assert.match(manual, /so it stopped asking\. Press Retry now/)
+  assert.match(manual, /data-do="retry"/)
+  // A run is live, or the job is done, or it only waits for the pace: no button.
+  const live = jobScreen(job({ run: { live: true, why: '', bot: 'Builder' }, waits: { for: 'model', why: 'x', retryAt: '2026-12-11T14:15:00.000Z' } }), { line: null, steps: [] })
+  assert.doesNotMatch(live, /data-do="retry"/)
+  assert.match(live, />Working</)
+  assert.doesNotMatch(jobScreen(job({ status: 'done', run, waits: { for: 'model', why: 'x', retryAt: '2026-12-11T14:15:00.000Z' } }), { line: null, steps: [] }), /data-do="retry"/)
+  assert.doesNotMatch(jobScreen(job({ run, waits: { for: 'pace', since: '2026-12-11T10:00:00Z', why: 'pacing' } }), { line: null, steps: [] }), /data-do="retry"/)
+})
+
 test('a job whose run found no free model shows one line for each model asked, as text and not as markup', () => {
   const detail = ['acme/free-1 (provider Acme): rate limit, HTTP 429, "too many <b>requests</b>"; retry after 40 s; set aside; next tried: acme/free-2', 'acme/free-2 (provider Acme): no reply in 30 s; set aside; no more left to ask']
   const page = jobScreen(job({ run: { live: false, why: '', detail }, waits: { for: 'model', since: '2026-12-11T10:00:00Z', why: 'no free model answered at 14:05 UTC' } }), { line: null, steps: [] })

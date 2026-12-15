@@ -11,6 +11,7 @@ import { JOB_PAGE_ONLY, unpack } from './store.mjs'
 import { cardAsRead } from './write.mjs'
 import { displayInText } from './codes.mjs'
 import { LIST_COLUMNS, listByRun, sumList } from './prices.mjs'
+import { modelWaitOf } from './model-wait.mjs'
 
 export class Refused extends Error {
   constructor(status, message) {
@@ -154,7 +155,13 @@ function current(store, page) {
 }
 
 /** GET /issues/:id, by id or by code. */
-export const job = (store, ref) => withPaceHold(store, current(store, unpack(jobOr404(store, ref).raw)))
+export const job = (store, ref) => withModelWait(store, withPaceHold(store, current(store, unpack(jobOr404(store, ref).raw))))
+
+/** A job whose last run found no free model says what it waits for: `modelWait: { for, why, retryAt | retry }` (model-wait.mjs). */
+function withModelWait(store, found) {
+  const wait = modelWaitOf(store, found)
+  return wait ? { ...found, modelWait: wait } : found
+}
 
 /** A job whose wake the free pace holds (runner.mjs) says so: `paceHold: { since, why }`, read from the waiting wake itself. */
 function withPaceHold(store, found) {
