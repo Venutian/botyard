@@ -305,8 +305,8 @@ def cut_words(text, most):
     return cut.rstrip(' ,;:.') + '…'
 
 
-# The status readers are free_checks.py's (one reader for the panel and the run); the bare code is this kind classifier's own last resort.
-_STATUS = free_checks.STATUS_PATTERNS + (re.compile(r'\b(400|401|402|403|404|408|413|429|500|502|503|504|529)\b'),)
+# The status reader is free_checks.py's (one reader for the panel and the run): a status comes from its place in the words, never from any number in them.
+_STATUS = free_checks.STATUS_PATTERNS
 _RETRY = (re.compile(r'(?i)retry-after["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)'), re.compile(r'(?i)retry(?:ing)? (?:in|after) (\d+(?:\.\d+)?)\s*s\b'),
           re.compile(r'(?i)retrydelay["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)s'), re.compile(r'(?i)try again in (\d+(?:\.\d+)?)\s*s\b'))
 _CODE = (re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]{2,60})"'), re.compile(r'"type"\s*:\s*"([A-Za-z0-9_.-]{2,60})"'))
