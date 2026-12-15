@@ -80,6 +80,52 @@ function summaryOf(suite, text) {
   return at === undefined ? '' : lines.slice(at).join('\n')
 }
 
+/** Parse failing test names from node:test (studio) output. Returns up to 20 names, each truncated to 200 chars. */
+export function parseStudioFailures(text) {
+  const names = []
+  const lines = String(text).split('\n')
+  // First, collect from the "failing tests:" section
+  let inFailing = false
+  for (const line of lines) {
+    if (/^✖ failing tests:/.test(line)) {
+      inFailing = true
+      continue
+    }
+    if (inFailing) {
+      const m = line.match(/^test at\s+(.+?):\d+:\d+$/)
+      if (m) {
+        const name = m[1].trim()
+        if (name) names.push(name.slice(0, 200))
+      }
+    }
+  }
+  // If that yielded nothing, fall back to the inline failure markers (✖ test name)
+  if (!names.length) {
+    for (const line of lines) {
+      const m = line.match(/^✖\s+(.+?)\s+\([\d.]+(?:ms|s)\)$/)
+      if (m) {
+        const name = m[1].trim()
+        if (name && !name.startsWith('test at')) names.push(name.slice(0, 200))
+      }
+    }
+  }
+  return names.slice(0, 20)
+}
+
+/** Parse failing test names from unittest (crew) output. Returns up to 20 names, each truncated to 200 chars. */
+export function parseCrewFailures(text) {
+  const names = []
+  const lines = String(text).split('\n')
+  for (const line of lines) {
+    const m = line.match(/^(FAIL|ERROR):\s+(\S+)\s+\((\S+)\)/)
+    if (m) {
+      const name = `${m[2]} (${m[3]})`
+      names.push(name.slice(0, 200))
+    }
+  }
+  return names.slice(0, 20)
+}
+
 /**
  * `node .botyard/status.mjs --record` runs both suites through tools/test-floor.mjs (its commands, its counting) and
  * keeps their count lines in .botyard/test-evidence.json, tied to the commit and to the tracked files being unchanged
@@ -93,7 +139,10 @@ async function record() {
   const raw = {}
   const { results } = lib.checkFloors({ floors, read: (suite) => (raw[suite] = runSuiteRaw(suite)) })
   const evidence = { head, dirty: dirty || treeDirty(), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), at: new Date().toISOString(), floors, suites: {} }
-  for (const r of results) evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line }
+  for (const r of results) {
+    const failures = r.suite === 'studio' ? parseStudioFailures(raw[r.suite]) : parseCrewFailures(raw[r.suite])
+    evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line, failures }
+  }
   writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
   // test-floor.mjs judges the floor on the passed count alone, so a run with a failing test can clear it. The record
   // must not call that a pass: crew-side test-evidence.py reads this exit code to decide whether to try the run again.
@@ -139,7 +188,11 @@ async function suitePart(suite) {
   if (!result.ok) return { part, measured: true, met: false, text: result.line, number: Math.max(1, result.count.tests - result.count.passed) }
   // test-floor.mjs judges the floor on the passed count alone, so a run with failing tests can still clear it.
   // A pass here also needs zero failures in the real run output.
-  if (result.count.failed > 0) return { part, measured: true, met: false, text: `${suite}: ${result.count.failed} tests failed in the run (${result.count.passed} passed, floor ${floorOf(result)})`, number: result.count.failed }
+  if (result.count.failed > 0) {
+    const failures = ev.suites?.[suite]?.failures || []
+    const prefix = failures.length ? ' (' + failures.slice(0, 3).join('; ') + (failures.length > 3 ? '; ...' : '') + ')' : ''
+    return { part, measured: true, met: false, text: `${suite}: ${result.count.failed} tests failed in the run (${result.count.passed} passed, floor ${floorOf(result)})${prefix}`, number: result.count.failed }
+  }
   const onMain = ['main', 'origin/main'].some((ref) => git('merge-base', '--is-ancestor', head, ref) !== null)
   const where = onMain ? `commit ${head.slice(0, 8)}, in main` : `commit ${head.slice(0, 8)} on ${ev.branch}, not in main yet: a worktree result, not a main pass`
   return { part, measured: true, met: true, text: `${result.line.replace(/\.$/, '')}, counted from the run output at ${where}` }
@@ -235,4 +288,4 @@ async function main() {
   console.log(JSON.stringify(out))
 }
 
-main()
+if (import.meta.url === `file://${process.argv[1]}`) main()
