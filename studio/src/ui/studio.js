@@ -1916,14 +1916,14 @@ setView(view) {
     const run = async () => {
       try {
         await call('/api/studio/job', { action, id: this._job.id })
-        this.actions.toast({ stop: 'Run stopped', cancel: 'Job cancelled', reopen: 'Job reopened' }[action])
+        this.actions.toast({ stop: 'Run stopped', cancel: 'Job cancelled', reopen: 'Job reopened', retry: 'Asking for a free model now' }[action])
         this.actions.refresh()
         this.openJob(this._job.id)
       } catch (err) {
         this.actions.toast(err.message || 'That did not work', 'err')
       }
     }
-    if (action === 'stop') return run()
+    if (action === 'stop' || action === 'retry') return run()
     // Both wake or stop a bot: each asks first.
     if (action === 'reopen') return this._confirmAsk(`<b>Reopen ${esc(this._job.ref)}?</b> ${esc(this._job.bot || 'The bot on it')} is woken and starts on it again. Add a comment first if it should do something new.`, 'Reopen', run)
     this._confirmAsk(`<b>Cancel ${esc(this._job.ref)}?</b> The crew stops work on it. It can be reopened from its page later.`, 'Cancel the job', run)

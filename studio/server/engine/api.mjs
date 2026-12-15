@@ -22,6 +22,7 @@ import { addWorkspace, archiveProject, createProject, patchWorkspace, removeWork
 import { addTrigger, createRoutine, fireHook, patchRoutine, patchTrigger, removeRoutine, removeTrigger, runRoutine } from './routines.mjs'
 import { createCompany, isSetUp, patchCompany } from './studio.mjs'
 import { cancelRun, whoHolds } from './runner.mjs'
+import { retryJob } from './model-wait.mjs'
 import { startLine } from './start-line.mjs'
 import { noteRefusedCall, refusals } from './refusals.mjs'
 import { TRACK_WRITES, readTracks } from './tracks.mjs'
@@ -52,6 +53,7 @@ const notABot = (what, act) => (s, p, b, c) => {
 /** Each path that changes something: (store, parts, body, ctx) → [status, answer]. */
 const WRITES = [
   route('POST', `/companies/${one}/issues`, (s, p, b, c) => [201, createJob(s, p[0], b, c)]),
+  route('POST', `/issues/${one}/retry`, (s, p, b, c) => [200, retryJob(s, p[0], c)]),
   route('PATCH', `/issues/${one}`, (s, p, b, c) => [200, patchJob(s, p[0], b, c)]),
   // `wake: false` posts without waking the job's bot: a script's result while more of the same job's work is still running.
   route('POST', `/issues/${one}/comments`, (s, p, b, c) => [201, addComment(s, p[0], b, { ...c, quiet: b.wake === false })]),
