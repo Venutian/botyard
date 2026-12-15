@@ -107,6 +107,20 @@ Any script step can do the same: leave `"wait": { "why": "folder", "files": [...
 
 A conflict with main, a missing pass and a failing test the work added go back as they did.
 
+**Tests the work takes away.** A suite with a test file gone still passes, so no check that runs it can see the
+loss. (One yard, 15 Dec 2026: a build deleted a test file of 43 tests while its message spoke of something else; it
+landed, and only CI after the push turned red.) Before the checks, the landing step lists the test files the work
+deletes (`track-tools/land-tests.mjs`: `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py`, `*_test.go`, `test_*.gd`; a
+rename is no delete). Each must be named, by its path or its file name, in the work's own commit messages; else the
+work goes back with the list and nothing is merged. A yard's own landing scripts call the same tool:
+`node land-tests.mjs --repo DIR --base main --commit SHA` ends with status 1 when a removed test is not named.
+
+**The repository's own test floor.** When the merged tree has `tools/test-floor.mjs`, the landing runs it after the
+release check, whatever the request names as its test command, so a request made from a GitHub issue (which names
+none) still runs every suite. Botyard's own floor runs both suites and fails when any test fails or fewer pass than
+`tools/test-floor.json` says; in a fresh trial tree it installs the studio's packages first. A failing floor follows
+the table above.
+
 ## The number to watch
 
 Health has the row **First run to main**: for the requests that reached main in the last seven days, the median and

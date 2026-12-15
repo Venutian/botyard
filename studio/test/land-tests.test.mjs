@@ -1,0 +1,106 @@
+/**
+ * A landing never takes away tests unseen (track-tools/land-tests.mjs, land.mjs): work that deletes a test file goes
+ * back unless its commit messages name the file, and a repository's own test floor runs on the merged tree even when
+ * the request names no test command (as one made from a GitHub issue does).
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { TRACK_TOOLS } from '../server/engine/tracks.mjs'
+import { isTestFile, removedTests, unnamedOf } from '../server/engine/track-tools/land-tests.mjs'
+
+process.env.BOTYARD_GIT_ALLOW = 'commit,push,merge,rebase,clean,worktree'
+process.env.BOTYARD_GIT_MAIN_ONLY = '1'
+for (const [key, value] of Object.entries({ GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' })) process.env[key] ??= value
+
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+function repo(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'land-tests-'))
+  git(dir, 'init', '-q', '-b', 'main')
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), text)
+  }
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'first')
+  return dir
+}
+/** A branch that writes `files`, deletes `gone` and moves `moved` ([from, to]), committed with `message`. */
+function work(dir, name, { files = {}, gone = [], moved = [], message = `work on ${name}` }) {
+  git(dir, 'checkout', '-q', '-b', name)
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text)
+  for (const file of gone) git(dir, 'rm', '-q', file)
+  for (const [from, to] of moved) git(dir, 'mv', from, to)
+  git(dir, 'add', '-A')
+  git(dir, 'commit', '-qm', message)
+  const sha = git(dir, 'rev-parse', 'HEAD')
+  git(dir, 'checkout', '-q', 'main')
+  return sha
+}
+function land(dir, commit, more = {}) {
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'land-tests-out-')), 'out.json')
+  const r = spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land.mjs')], { env: { ...process.env, BOTYARD_PROJECT_FOLDER: dir, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'Harbour lamp', BOTYARD_IN_COMMIT: commit, BOTYARD_LAND_INSTALL: '0', ...more, BOTYARD_STEP_OUT: out }, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(fs.readFileSync(out, 'utf8'))
+}
+const inMain = (dir, commit) => spawnSync('git', ['-C', dir, 'merge-base', '--is-ancestor', commit, 'main']).status === 0
+
+test('a test file is known by the names the common runners look for', () => {
+  for (const file of ['studio/test/lamp.test.mjs', 'src/lamp.spec.ts', 'tests/test_lamp.py', 'lamp_test.go', 'crew/tests/test_lamp.py', 'test/test_lamp.gd', 'a\\b\\lamp.test.js']) assert.ok(isTestFile(file), file)
+  for (const file of ['src/lamp.mjs', 'test/fixtures/lamp.json', 'tests/helpers.py', 'contest.py', 'latest_news.md', 'test-home.mjs']) assert.ok(!isTestFile(file), file)
+})
+
+test('a removed test file is named by its path or its file name in a message', () => {
+  const removed = ['studio/test/lamp.test.mjs', 'crew/tests/test_wick.py']
+  assert.deepEqual(unnamedOf(removed, 'Lamp tests go: studio/test/lamp.test.mjs covered a page that is gone'), ['crew/tests/test_wick.py'])
+  assert.deepEqual(unnamedOf(removed, 'lamp.test.mjs and test_wick.py are folded into beam.test.mjs'), [])
+  assert.deepEqual(unnamedOf(removed, 'The lamp shows its errors'), removed)
+})
+
+test('work that deletes a test file and does not say so goes back, and nothing is merged', () => {
+  const dir = repo({ 'lamp.mjs': 'export const on = 1\n', 'lamp.test.mjs': 'test\n', 'wick.test.mjs': 'test\n' })
+  const sha = work(dir, 'quiet', { files: { 'lamp.mjs': 'export const on = 2\n' }, gone: ['lamp.test.mjs'], message: 'The lamp shows its errors' })
+  assert.deepEqual(removedTests({ repo: dir, commit: sha }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  const out = land(dir, sha)
+  assert.equal(out.verdict, 'fail')
+  assert.match(out.findings, /deletes test files and its commit messages do not say so: lamp\.test\.mjs/)
+  assert.match(out.findings, /bring the files back from main/)
+  assert.equal(out.wait, undefined, 'it is the work\'s to fix, not a wait')
+  assert.ok(!inMain(dir, sha))
+})
+
+test('a deletion the messages name lands, and so does a renamed test file', () => {
+  const dir = repo({ 'lamp.mjs': 'export const on = 1\n', 'lamp.test.mjs': 'test\n', 'wick.test.mjs': 'test\n' })
+  const named = work(dir, 'named', { gone: ['lamp.test.mjs'], files: { 'lamp.mjs': 'export const on = 2\n' }, message: 'lamp.test.mjs goes: its page is gone' })
+  assert.equal(land(dir, named).verdict, 'pass')
+  assert.ok(inMain(dir, named))
+  const moved = work(dir, 'moved', { moved: [['wick.test.mjs', 'beam.test.mjs']], message: 'The wick is a beam now' })
+  assert.deepEqual(removedTests({ repo: dir, commit: moved }), { removed: [], unnamed: [] })
+  assert.equal(land(dir, moved).verdict, 'pass')
+})
+
+test('a repository\'s own test floor runs on the merged tree with no test command, and a failing floor sends the work back', () => {
+  // The floor here reads a file the work may change; the real one (tools/test-floor.mjs) runs every suite.
+  const floor = "const fs = require('fs'); const n = Number(fs.readFileSync('count.txt', 'utf8')); console.log('ℹ pass ' + n); if (n < 3) { console.error('✖ studio: ' + n + ' tests passed, under the floor of 3'); process.exit(1) }\n"
+  const dir = repo({ 'tools/test-floor.mjs': floor.replace(/require\('fs'\)/, "(await import('node:fs')).default"), 'count.txt': '5\n' })
+  const fine = work(dir, 'fine', { files: { 'count.txt': '4\n' } })
+  const ok = land(dir, fine)
+  assert.equal(ok.verdict, 'pass', ok.findings)
+  const short = work(dir, 'short', { files: { 'count.txt': '2\n' } })
+  const out = land(dir, short)
+  assert.equal(out.verdict, 'fail')
+  assert.match(out.findings, /The test floor \(tools\/test-floor\.mjs\) failed on the merged tree/)
+  assert.ok(!inMain(dir, short))
+})
+
+test('from the command line it says what was removed and ends with status 1 when one is not named', () => {
+  const dir = repo({ 'lamp.test.mjs': 'test\n', 'lamp.mjs': '1\n' })
+  const sha = work(dir, 'quiet', { gone: ['lamp.test.mjs'], message: 'tidy' })
+  const r = spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--base', 'main', '--commit', sha], { encoding: 'utf8' })
+  assert.equal(r.status, 1)
+  assert.deepEqual(JSON.parse(r.stdout), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  assert.equal(spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--commit', 'nope'], { encoding: 'utf8' }).status, 2)
+})

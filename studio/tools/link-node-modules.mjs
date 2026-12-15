@@ -92,6 +92,9 @@ const studioLink = path.join(studio, 'node_modules')
 if (!main) {
   if (!hasDeps(studioLink)) stop(`no git here to find the main checkout with: run \`npm install\` in ${studio}`)
   say('no git here, so only what is already in this folder is used')
+} else if (hasDeps(studioLink)) {
+  // Its own packages, installed here (a landing's trial tree does that): the main checkout's are not needed.
+  say(`ok node_modules already in ${studioLink}`)
 } else {
   const studioTarget = path.join(main, 'studio', 'node_modules')
   if (!hasDeps(studioTarget)) stop(`the main checkout has no node_modules yet: run \`npm install\` in ${path.join(main, 'studio')}, then run this again`)
