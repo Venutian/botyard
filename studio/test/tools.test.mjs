@@ -10,7 +10,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { ToolError, buildArgs, checkInputs, readManifest, spanOf } from '../server/lib/tool-manifest.mjs'
-import { createTools, findProgram, showAs, toolsRequest } from '../server/lib/tools.mjs'
+import { createTools, findProgram, KILLED_WORDS, showAs, toolsRequest } from '../server/lib/tools.mjs'
 import { formValues, inputHtml, pickedHtml, resultsHtml, toolScreen, toolsScreen } from '../src/ui/studio-tools.js'
 
 // A file that is there on every system and in none of the yard's folders: the program running these tests.
@@ -151,12 +151,14 @@ const args = process.argv.slice(2)
 console.log(JSON.stringify({ args, cwd: process.cwd(), key: process.env.SOME_API_KEY || null, plain: process.env.PLAIN || null, by: process.env.BOTYARD_SET_BY, fixed: process.env.FIXED || null }))
 if (args.includes('--write')) fs.writeFileSync(process.env.BOTYARD_TOOL_OUT + '/made.txt', 'made')
 if (args.includes('--fail')) process.exit(3)
+if (args.includes('--killed')) process.exit(137)
+if (args.includes('--oom')) process.kill(process.pid, 'SIGKILL')
 if (args.includes('--wait')) setTimeout(() => {}, 60000)
 `
 const echoTool = (more = {}) => ({
   name: 'Echo', does: 'Prints what it was given.', kind: 'checks',
   command: ['{node}', '{tool}/echo.mjs', { when: 'flag', args: ['--{flag}'] }, { when: 'file', args: ['{file}'] }, { when: 'words', args: ['{words}'] }],
-  inputs: [{ name: 'flag', type: 'choice', options: ['write', 'fail', 'wait'] }, { name: 'file', type: 'file' }, { name: 'words', type: 'text' }],
+  inputs: [{ name: 'flag', type: 'choice', options: ['write', 'fail', 'wait', 'killed', 'oom'] }, { name: 'file', type: 'file' }, { name: 'words', type: 'text' }],
   env: { FIXED: '{tool}' }, ...more,
 })
 const ended = (tools, id) => until(() => { const view = tools.runView(id); return view.run.state !== 'running' ? view : null })
@@ -223,6 +225,13 @@ test('a run: the argument list, its own folder, no keys in its environment, and 
   const failed = await ended(tools, (await tools.run('echo', { flag: 'fail' })).run)
   assert.equal(failed.run.state, 'failed')
   assert.match(failed.run.says, /code 3/)
+
+  // A tool the system killed (the kernel freeing memory) says so, not "code 137" or "ended by SIGKILL".
+  for (const flag of ['killed', 'oom']) {
+    const killed = await ended(tools, (await tools.run('echo', { flag })).run)
+    assert.equal(killed.run.state, 'failed', flag)
+    assert.equal(killed.run.says, KILLED_WORDS, flag)
+  }
 })
 
 test('a file input stays inside the yard\'s folders', async () => {
