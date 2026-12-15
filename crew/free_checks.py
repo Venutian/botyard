@@ -69,6 +69,19 @@ def reason_of(text):
 
 # ── the classifier (one place; the studio reads the same word lists) ──────────────────
 
+# Where a status code stands in the provider's words: "status: 429", "HTTP 404", "Error: 401", {"code":429},
+# {"statusCode":404}, or a code that opens the text ("429: ..."). Never any number in the text: "retry after 404
+# seconds" has no status. free-runner.py reads its kinds through the same patterns.
+STATUS_PATTERNS = (re.compile(r'(?i)status(?:\s?code)?["\']?\s*[:=]\s*["\']?(\d{3})\b'), re.compile(r'(?i)\bhttp[/ \d.]*\s(\d{3})\b'),
+                   re.compile(r'(?i)\b(?:error|code|status):?\s+(\d{3})\b'), re.compile(r'(?i)["\']code["\']\s*:\s*["\']?(\d{3})\b'),
+                   re.compile(r'^\s*(\d{3})\s*[:\-]'))
+
+
+def status_of(text):
+    """The HTTP status the provider's words carry, from its position in them, or ''."""
+    return next((m.group(1) for r in STATUS_PATTERNS for m in [r.search(text or '')] if m), '')
+
+
 def has(text, words):
     return any(w in text for w in words)
 
@@ -105,7 +118,11 @@ def classify(text, how=None, now=None, reset=None):
     busy_at = int(now + RULES['busySeconds'])
     if how == 'nostart':
         return {'state': 'check_failed', 'retryAt': busy_at}
-    state = rule_state(low)
+    status = status_of(text)
+    state = ('unavailable' if status in ('401', '403', '404') else 'rate_limited' if status in ('402', '429')
+             else 'busy' if status in ('500', '502', '503', '504', '529') else None) or rule_state(low)
+    if state == 'busy':
+        return {'state': 'busy', 'retryAt': busy_at}
     if state == 'unavailable':
         return {'state': 'unavailable', 'retryAt': None}
     if state == 'rate_limited':

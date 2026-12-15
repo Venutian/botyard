@@ -55,6 +55,14 @@ class Classifier(unittest.TestCase):
         self.assertEqual(fc.classify('HTTP 404 not here', None, NOW)['state'], 'unavailable')
         self.assertEqual(fc.classify('status: 403 forbidden', None, NOW)['state'], 'unavailable')
 
+    def test_one_status_reader_serves_the_panel_and_the_run(self):
+        cases = [('{"error":{"message":"Provider returned error","code":429}}', 'rate_limited', 'rate limit'), ('{"statusCode":404}', 'unavailable', 'model not found'),
+                 ('Error: 401', 'unavailable', 'auth'), ('429: limit 403 requests per minute, try again', 'rate_limited', 'rate limit'),
+                 ('ProviderModelNotFoundError', 'unavailable', 'model not found'), ('rate limit, 401 left today', 'rate_limited', 'rate limit')]
+        for text, state, kind in cases:
+            self.assertEqual(fc.classify(text, None, NOW)['state'], state, text)
+            self.assertEqual(fred.classify(text), kind, text)
+
     def test_a_reset_header_gives_the_retry_time(self):
         now = 1765800000
         self.assertEqual(fc.classify('Rate limit exceeded. X-RateLimit-Reset: 1765800060000', None, now), {'state': 'rate_limited', 'retryAt': 1765800060})

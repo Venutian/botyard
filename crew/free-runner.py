@@ -183,7 +183,7 @@ def load(name, file):
 # only set aside for an hour; each switch sent the whole session, hundreds of thousands of tokens, to a model that could
 # only refuse it.
 GONE = ('not available in your region', 'model is unavailable', 'model not found', 'unknown model',
-        'no endpoints found', 'not a valid model', 'model does not exist')
+        'no endpoints found', 'not a valid model', 'model does not exist', 'modelnotfound', 'model_not_found')
 GONE_FOR = 30 * 86400
 # A provider's own daily cap on free use: every model of that provider is out until its day resets.
 PER_DAY = ('free-models-per-day', 'per day', 'daily limit', 'daily')
@@ -305,8 +305,8 @@ def cut_words(text, most):
     return cut.rstrip(' ,;:.') + '…'
 
 
-_STATUS = (re.compile(r'(?i)status(?:\s?code)?["\']?\s*[:=]\s*["\']?(\d{3})\b'), re.compile(r'(?i)\bhttp[/ \d.]*\s(\d{3})\b'),
-           re.compile(r'(?i)\b(?:error|code|status)\s+(\d{3})\b'), re.compile(r'\b(400|401|402|403|404|408|413|429|500|502|503|504|529)\b'))
+# The status readers are free_checks.py's (one reader for the panel and the run); the bare code is this kind classifier's own last resort.
+_STATUS = free_checks.STATUS_PATTERNS + (re.compile(r'\b(400|401|402|403|404|408|413|429|500|502|503|504|529)\b'),)
 _RETRY = (re.compile(r'(?i)retry-after["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)'), re.compile(r'(?i)retry(?:ing)? (?:in|after) (\d+(?:\.\d+)?)\s*s\b'),
           re.compile(r'(?i)retrydelay["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)s'), re.compile(r'(?i)try again in (\d+(?:\.\d+)?)\s*s\b'))
 _CODE = (re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]{2,60})"'), re.compile(r'"type"\s*:\s*"([A-Za-z0-9_.-]{2,60})"'))
