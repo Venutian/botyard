@@ -223,5 +223,32 @@ class AskLoop(Fixture):
         self.assertEqual((len(got), got[0]['bot'], got[-1]['bot']), (20, 'Bot5', 'Bot24'))
 
 
+class TheReportsCase(Fixture):
+    """The yard in the report: 12 models, 9 set aside, 3 never asked. Before, the panel said "3 Not checked yet" and a
+    run said "(1 asked)"; now Check now gives every model a state and a reason, and a run lists every model it asked."""
+    MODELS = [f'provider-a/model-{n}' for n in range(12)]
+
+    def test_check_now_fills_in_all_twelve_with_a_state_and_a_reason(self):
+        aside = {m: {'until': time.time() + 3600, 'error': 'did not answer'} for m in self.MODELS[:9]}
+        # Set aside for ordinary reasons (not a daily cap): they are asked again, so the check learns what each really is.
+        fc.check_all(self.MODELS, lambda m: ('out', 'HTTP 429 Too Many Requests', None) if int(m.split('-')[-1]) % 2 else ('ok', '', None), aside=aside)
+        got = fc.read(self.file)['models']
+        self.assertEqual(len(got), 12)
+        for model in self.MODELS:
+            self.assertIn(got[model]['state'], ('available', 'rate_limited'))
+            self.assertTrue(got[model]['checkedAt'])
+        self.assertTrue(all(got[m]['error'] for m in self.MODELS if got[m]['state'] != 'available'))
+
+    def test_a_run_with_every_model_failing_names_every_model_it_asked(self):
+        models = self.MODELS[:5]
+        asked = models
+        states = {m: 'Busy now' for m in models}
+        text = fred.no_free_model(asked, states, [(m, 'set aside until 14:00: x') for m in self.MODELS[5:]])
+        for model in models:
+            self.assertIn(f'{model} busy now', text)
+        self.assertIn('(5 asked)', text)
+        self.assertIn('and 1 more', text)
+
+
 if __name__ == '__main__':
     unittest.main()
