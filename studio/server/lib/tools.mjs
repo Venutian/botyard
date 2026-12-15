@@ -34,6 +34,11 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { homeShort, places, repoRoot, toolRunsDir, toolsDir } from './home.mjs'
 import { BUILT_IN, KINDS, OUTSIDE, ToolError, TOOL_ID, buildArgs, checkInputs, inputView, readManifest, spanWords } from './tool-manifest.mjs'
 
+// Killed from outside, not stopped here: SIGKILL, or code 137 from a wrapper that passed the kill on (128 + 9). On a
+// PC this is nearly always the kernel freeing memory: a model tool that needs more than is free is killed mid-run.
+export const KILLED_WORDS = 'The system killed it, almost always because the computer ran out of memory. Try again when less is running.'
+export const killedBySystem = (code, sig) => sig === 'SIGKILL' || code === 137
+
 export { ToolError }
 
 const RUN_ID = /^\d{8}T\d{6}-[a-f0-9]{6}$/
@@ -406,7 +411,8 @@ export function createTools({ env = process.env, shipped = path.join(repoRoot(),
         const says = error ? `It could not be started: ${String(error.message || error).slice(0, 200)}`
           : entry.over ? `Stopped after ${spanWords(tool.limitMs)}: over its time limit`
             : entry.stopping ? 'Stopped'
-              : code === 0 ? '' : sig ? `It was ended by ${sig}` : `It ended with code ${code}`
+              : code === 0 ? '' : killedBySystem(code, sig) ? KILLED_WORDS
+                : sig ? `It was ended by ${sig}` : `It ended with code ${code}`
         let results = []
         try { results = resultsOf(record, list) } catch (err) { log(`[tools] ${runId}: the results could not be listed: ${err.message}`) }
         try { saveRun({ ...record, state, says, exit: code, signal: sig || null, endedAt: now(), results }) } catch (err) { log(`[tools] ${runId}: the record could not be written: ${err.message}`) }
