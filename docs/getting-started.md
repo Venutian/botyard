@@ -112,6 +112,12 @@ word, three at a time, and fills the whole list in; the same check also runs eve
 asked is "Not checked", never "unavailable". When a run on Auto finds no free model, "Latest attempts" lists which
 models it asked, in order, what each said, and which it did not ask and why. The facts are in
 `free-checks.json` in the crew folder, written only by the crew's helpers (`free_checks.py`, `free-runner.py`).
+When no free model answers, the run says why for each model it asked, on the job page and on the phone: the
+provider, the model id, the HTTP status, what the provider said, a retry time only when the provider gave one,
+and what was done next (set aside, next model tried, or none left). That tells a limit from an overload, a bad
+key or model id, a network failure and a tool that did not start or reply. Keys and authorization headers are
+hidden. A provider that gave no reason is shown as "reason not given by the provider"; nothing says a daily
+allowance is used up unless the provider's own words did, and those words are shown.
 
 | Provider | What is free | Card needed |
 |---|---|---|
