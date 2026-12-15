@@ -999,10 +999,10 @@ test('after a run found no free model, free runs of that kind rest and then one 
   assert.match(held.paceHold.why, /^no free model answered at \d\d:\d\d UTC; free runs of this kind wait until \d\d:\d\d UTC$/)
   assert.deepEqual(read.job(s.store, jobs[0].id).paceHold, { since: new Date(F + 60_000).toISOString(), why: held.paceHold.why, for: 'model' })
   const seen = await paceWaits(path.join(s.dir, 'studio.db'), F + 5 * 60_000)
-  assert.deepEqual({ waiting: seen.waiting, resting: seen.resting, restingLongest: seen.restingLongest, noModel: seen.noModel }, { waiting: 0, resting: report.modelHeld.length, restingLongest: 4, noModel: 1 })
+  assert.deepEqual({ waiting: seen.waiting, resting: seen.resting, restingLongest: seen.restingLongest, noModel: seen.noModel }, { waiting: 0, resting: report.modelHeld.length, restingLongest: 5, noModel: 1 })
   const row = await paceProbe({ waits: async () => seen }).run()
   assert.equal(row.state, 'ready')
-  assert.match(row.detail, /wakes wait for a free model after such an ending, the longest for 4 min; no run is spent asking again\./)
+  assert.match(row.detail, /wakes wait for a free model after such an ending, the longest for 5 min; no run is spent asking again\./)
   // The rest is over: one run goes first, and the others wait for it instead of all asking at once.
   await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
   fs.rmSync(out)
@@ -1101,4 +1101,76 @@ test('a job\'s folder gets minutes to be checked out, and a checkout cut short l
   const ws = await workspaceFor(s.store, read())
   assert.ok(fs.existsSync(path.join(ws.cwd, 'README.md')), `the folder is whole: ${fs.readdirSync(ws.cwd)}`)
   assert.equal(execFileSync('git', ['-C', ws.cwd, 'status', '--porcelain'], { encoding: 'utf8' }).trim(), '')
+})
+
+test('a run that found no free model leaves one retry wake on an open job, none on a finished one, and none past the cap, which the job says needs a manual Retry', async () => {
+  const read = await import('../server/engine/read.mjs')
+  const { MOST_NO_MODEL_RETRIES } = await import('../server/engine/model-wait.mjs')
+  const { MODEL_REST_MS } = await import('../server/engine/free-pace.mjs')
+  const hold = path.join(os.tmpdir(), `no-model-hold-${process.pid}-${Date.now()}`)
+  fs.writeFileSync(hold, '')
+  const s = studio({ limit: 4, script: `while [ -e ${hold} ]; do sleep 0.1; done\necho "No free model answers now: each one asked was busy or did not reply (1 asked)." >&2; exit 1` })
+  const make = (title) => createJob(s.store, COMPANY, { title, projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  const [open, closed, capped] = ['Check the story', 'Closed check', 'Hopeless check'].map(make)
+  // The third job has had its tries already: its newest endings in a row are all this one.
+  for (let n = 0; n < MOST_NO_MODEL_RETRIES; n += 1) {
+    const at = new Date(NOW - 3_600_000 + n * 1000).toISOString()
+    s.store.put('runs', { id: `old-${n}`, companyId: COMPANY, agentId: 'bot-free', issueId: capped.id, status: 'failed', errorCode: 'no_free_model', createdAt: at, startedAt: at, finishedAt: at, updatedAt: at })
+  }
+  const queued = (id) => s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").filter((w) => w.payload.issueId === id)
+  assert.equal((await tick(s.store, s.opts())).started.length, 3)
+  // One job is finished while its run is still going.
+  s.store.put('jobs', { ...s.store.object('SELECT raw FROM jobs WHERE id = ?', closed.id), status: 'done' })
+  fs.rmSync(hold)
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  const ended = s.store.objects('SELECT raw FROM runs WHERE job_id = ?', open.id)[0]
+  assert.equal(ended.errorCode, 'no_free_model')
+  assert.deepEqual(queued(open.id).map((w) => w.reason), ['retry_after_no_free_model'])
+  // The job says what it waits for, and when the next try is allowed.
+  const wait = read.job(s.store, open.id).modelWait
+  assert.equal(wait.for, 'model')
+  const endedAt = s.store.row('SELECT finished_at AS at FROM runs WHERE job_id = ?', open.id).at
+  // The ending is booked a moment after the run row's own stamp: the try is allowed ten minutes on, give or take that moment.
+  assert.ok(Math.abs(Date.parse(wait.retryAt) - (Date.parse(endedAt) + MODEL_REST_MS)) < 5000, wait.retryAt)
+  assert.equal(queued(closed.id).length, 0, 'a finished job is not woken')
+  assert.equal(read.job(s.store, closed.id).modelWait, undefined)
+  // After the cap no wake is left, and the job says a Retry is up to the owner.
+  assert.equal(queued(capped.id).length, 0, 'the seventh ending in a row asks no more by itself')
+  const manual = read.job(s.store, capped.id).modelWait
+  assert.equal(manual.retry, 'manual')
+  assert.equal(manual.retryAt, undefined)
+})
+
+test('Retry now queues one wake that goes ahead of the free-model rest, a second press adds none, and a live or finished job is refused plainly', async () => {
+  const { retryJob } = await import('../server/engine/model-wait.mjs')
+  const { MODEL_REST_MS } = await import('../server/engine/free-pace.mjs')
+  const s = studio({ limit: 3, script: 'echo "No free model answers now: each one asked was busy or did not reply (1 asked)." >&2; exit 1' })
+  const job = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  await tick(s.store, s.opts())
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  const F = Date.parse(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)[0].finishedAt)
+  const wakes = () => s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").filter((w) => w.payload.issueId === job.id)
+  // Inside the rest the automatic retry waits.
+  assert.equal((await tick(s.store, s.opts(F + 60_000))).started.length, 0)
+  assert.equal(wakes().length, 1)
+  // Retry now: the same one wake, without the hold, and it starts at once.
+  assert.deepEqual(retryJob(s.store, job.id, { now: F + 61_000 }), { ok: true })
+  assert.deepEqual(retryJob(s.store, job.id, { now: F + 62_000 }), { ok: true }, 'a second press')
+  assert.equal(wakes().length, 1)
+  assert.equal(wakes()[0].payload.ownerAsked, true)
+  assert.equal(wakes()[0].paceHold, undefined)
+  assert.equal((await tick(s.store, s.opts(F + 63_000))).started.length, 1)
+  assert.ok(F + 63_000 < F + MODEL_REST_MS)
+  // While its run is live it is refused, and so is a finished job.
+  assert.throws(() => retryJob(s.store, job.id), (err) => err instanceof Refused && err.status === 409 && /run is going/.test(err.message))
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  patchJob(s.store, job.id, { status: 'done' })
+  assert.throws(() => retryJob(s.store, job.id), (err) => err instanceof Refused && err.status === 409 && /finished/.test(err.message))
+  // With no wake waiting (the cap was reached) it queues a fresh on_demand one.
+  const again = createJob(s.store, COMPANY, { title: 'Another check', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  for (const w of s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'")) s.store.put('wakes', { ...w, status: 'cancelled' })
+  retryJob(s.store, again.id)
+  const [made] = s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").filter((w) => w.payload.issueId === again.id)
+  assert.equal(made.reason, 'on_demand')
+  assert.equal(made.payload.forceFreshSession, false)
 })

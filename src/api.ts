@@ -47,7 +47,10 @@ export type ChangeCounts = { files: number; added: number; removed: number };
 export type ChangeFile = { path: string; added: number; removed: number; binary: boolean; patch: string };
 export type Changes = { branch: string; base: string; commits: { sha: string; subject: string }[]; files: ChangeFile[]; cut: boolean };
 export type Run = { id: string; live: boolean; status: string; bot: string; why: string; /** When no free model answered: one line for each model asked (provider, model, status, what it said, what was done). */ detail?: string[]; at: string };
+/** What an open job waits for: a free model (`retryAt` is the UTC time Botyard asks again, `retry: 'manual'` once it stopped asking) or the free pace. */
+export type JobWaits = { for: string; why: string; since?: string; retryAt?: string; retry?: 'manual' };
 export type JobDetail = Job & {
+  waits?: JobWaits;
   description: string;
   comments: Comment[];
   run: Run | null;
@@ -637,7 +640,7 @@ export async function fetchToolFile(c: Connection, run: string, n: number, name:
 }
 export type NewJob = { title: string; description: string; projectId?: string; botId?: string; priority: string };
 export const addJob = (c: Connection, job: NewJob) => call<{ id: string; ref: string }>(c, '/jobs', 'POST', job);
-export const jobAction = (c: Connection, id: string, action: 'stop' | 'cancel' | 'reopen') => call(c, `/jobs/${id}/${action}`, 'POST', {});
+export const jobAction = (c: Connection, id: string, action: 'stop' | 'cancel' | 'reopen' | 'retry') => call(c, `/jobs/${id}/${action}`, 'POST', {});
 /** A job's priority, which decides which waiting run starts first. */
 export const setJobPriority = (c: Connection, id: string, priority: string) => call(c, `/jobs/${id}/priority`, 'POST', { priority });
 export const botAction = (c: Connection, id: string, action: 'pause' | 'resume') => call(c, `/bots/${id}/${action}`, 'POST', {});

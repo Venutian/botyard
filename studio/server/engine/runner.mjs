@@ -37,6 +37,7 @@ import { careHold, guardRun } from './guard.mjs'
 import { breakerHold, measureRun, noteBreaker } from './breaker.mjs'
 import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
+import { MOST_NO_MODEL_RETRIES, noModelInARow } from './model-wait.mjs'
 import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
@@ -649,6 +650,17 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     })
     return done
   }
+  // A run that found no free model leaves one wake, which the rest in the tick holds (free-pace.mjs modelRest) and then
+  // lets one go first. After MOST_NO_MODEL_RETRIES in a row it leaves none: the job says it needs the owner's Retry.
+  if (noFree && job && !job.conversationAgentId && !['done', 'cancelled', 'blocked'].includes(job.status) && noModelInARow(store, made.issueId) <= MOST_NO_MODEL_RETRIES
+    && !store.objects("SELECT raw FROM wakes WHERE agent_id = ? AND status = 'queued'", made.agentId).some((w) => w.payload?.issueId === made.issueId)) {
+    store.put('wakes', {
+      id: randomUUID(), companyId: made.companyId, agentId: made.agentId, source: 'automation', reason: 'retry_after_no_free_model', status: 'queued', coalescedCount: 0,
+      payload: { issueId: made.issueId, failedRunId: made.id }, requestedByActorType: 'system', requestedByActorId: 'engine',
+      runId: null, requestedAt: iso(now), claimedAt: null, finishedAt: null, error: null, createdAt: iso(now), updatedAt: iso(now),
+    })
+    return done
+  }
   // A run that failed because the session it was to carry on is gone is tried once more from a fresh one.
   if (status === 'failed' && made.sessionIdBefore && !read.session && sessionIsGone(`${why}\n${log.stderr}\n${log.stdout}`) && job && !['done', 'cancelled'].includes(job.status)) {
     store.tx(() => {
@@ -852,7 +864,8 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     // costs nothing (free-pace.mjs). The owner's chats are not held by it, like every other limit above.
     // After a run ended because no free model answered, free runs of that kind rest, and then one goes first
     // (free-pace.mjs modelRest). Before the pace, so that a start that waits is not counted by it.
-    if (agent?.adapterType === 'opencode_local' && !job?.conversationAgentId) {
+    // A wake the owner asked for with Retry now (retryJob) goes ahead of the rest.
+    if (agent?.adapterType === 'opencode_local' && !job?.conversationAgentId && !wake.payload?.ownerAsked) {
       const kind = (freeRuns ??= freeRunsByKind(store, { dataDir, env, now })).get(agent.id)
       const why = modelRest(freeRuns.get(kind) || [], now)
       if (why) { notePaceHold(store, wake, kind, why, now, 'model'); (report.modelHeld ||= []).push({ id: wake.id, why }); continue }
