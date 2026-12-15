@@ -35,7 +35,10 @@ const until = async (check, ms = 30000) => {
  * addresses, so the service sees that address and not loopback. A computer with no network card
  * (some build machines) sends from 127.0.0.2 instead, which the service does not count as loopback either.
  */
-const card = Object.values(os.networkInterfaces()).flat().find((c) => c && !c.internal && c.family === 'IPv4')?.address || ''
+// On Linux all of 127.0.0.0/8 is this computer's, so 127.0.0.2 is always there; a network card is not (a wifi
+// dongle that loses its beacon drops its address in the middle of the run, the service asks afresh which names
+// are its own, and the request is refused with 403). Elsewhere only a card will do.
+const card = process.platform === 'linux' ? '' : Object.values(os.networkInterfaces()).flat().find((c) => c && !c.internal && c.family === 'IPv4')?.address || ''
 const away = card ? { host: card } : { host: '127.0.0.1', localAddress: '127.0.0.2' }
 
 /** One request, by hand, so the address it leaves from and every header are the test's own. */
