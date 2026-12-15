@@ -961,9 +961,10 @@ def pick(bots, avoid_family=None):
     return None
 
 
-def no_tools(code, tools, prompt):
-    """True when a run ended as if done (code 0) with no tool call at all on a real task: it did none of the work."""
-    return code == 0 and tools == 0 and len(prompt or '') >= 200
+def no_tools(code, tools, prompt, chat=False):
+    """True when a run ended as if done (code 0) with no tool call at all on a real task: it did none of the work.
+    A chat with the owner is only talk: answering in words is its whole job."""
+    return not chat and code == 0 and tools == 0 and len(prompt or '') >= 200
 
 
 def without_session(args):
@@ -1409,7 +1410,7 @@ def main():
             continue
         if code and failed and (wide or any(w in failed.lower() for w in GONE + BUSY_WORDS) or context_error(failed)):
             ran_out = True
-        if no_tools(code, ran_tools, first_prompt):
+        if no_tools(code, ran_tools, first_prompt, chat=bool(botyard_home.run_var('CHAT'))):
             task = botyard_home.run_var('JOB_ID', '?')[:8]
             fallback.set_free_aside(bots, model, 'made no tool calls on a real task', until=int(time.time() + NO_TOOLS_FOR))
             nxt, bots = next_working(fallback, bots, avoid_family=bots.free_family(model))

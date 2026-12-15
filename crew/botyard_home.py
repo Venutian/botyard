@@ -546,7 +546,7 @@ class JobsById(JobsByCode):
 # ── what a run is told ───────────────────────────────────────────────────────────────
 
 # The variables a run is told, by what each one is.
-RUN_VARS = ('API_URL', 'API_KEY', 'RUN_ID', 'JOB_ID', 'BOT_ID', 'ID')
+RUN_VARS = ('API_URL', 'API_KEY', 'RUN_ID', 'JOB_ID', 'BOT_ID', 'ID', 'CHAT')
 
 
 def var_name(what):

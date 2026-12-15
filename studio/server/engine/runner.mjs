@@ -512,7 +512,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     ...botEnv(envForRun(dataDir, agent), env),
     TMPDIR: scratch, TMP: scratch, TEMP: scratch,
     // The names the crew's rules and scripts already use, pointing at this engine.
-    ...runVars({ apiUrl, apiKey: token, runId, jobId: job.id, botId: agent.id, studioId: company.id, wakeReason: wake.reason, wakeCommentId: wake.payload?.commentId, cwd, branch: workspace?.branchName, scratch, command }),
+    ...runVars({ apiUrl, apiKey: token, runId, jobId: job.id, botId: agent.id, chat: job.conversationAgentId ? '1' : '', studioId: company.id, wakeReason: wake.reason, wakeCommentId: wake.payload?.commentId, cwd, branch: workspace?.branchName, scratch, command }),
     BOTYARD_PACE_STOPPED_FILE: path.join(dataDir, 'pace-stopped'),
     ...(paceAsked ? { [PACE_ASKED_VAR]: '1' } : {}),
     ...(agent.adapterType === 'opencode_local' ? { OPENCODE_DISABLE_PROJECT_CONFIG: 'true' } : {}),
