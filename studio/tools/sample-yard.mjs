@@ -436,6 +436,25 @@ export async function fillSampleYard({ store }, { dataDir, now = Date.now(), cre
   const stampOf = (minsAgo) => { const d = new Date(now - minsAgo * MIN); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}` }
   fs.writeFileSync(path.join(crewDir, 'merges.log'), `${stampOf(25 * 60)} ${jobs.history.identifier} 4f2a9c1 into main harbour-shop: merged\n`)
 
+  // ── what the Models panel knows about each free model: one of every state, made-up names ──
+  fs.writeFileSync(path.join(crewDir, 'setup-bots.py'), `FREE = [('provider-a/model-one', 'one', 'strong'), ('provider-a/model-two', 'two', 'strong'),
+        ('provider-b/model-three:free', 'three', 'strong'), ('provider-b/model-four:free', 'four', 'strong'),
+        ('provider-c/model-five', 'five', 'light'), ('provider-c/model-six', 'six', 'light')]\n`)
+  const stamp = (minsAgo) => Math.round((now - minsAgo * MIN) / 1000)
+  fs.writeFileSync(path.join(crewDir, 'free-checks.json'), JSON.stringify({
+    models: {
+      'provider-a/model-one': { state: 'available', checkedAt: stamp(4), error: '', retryAt: null, source: 'check' },
+      'provider-a/model-two': { state: 'busy', checkedAt: stamp(9), error: 'No reply within 30 seconds', retryAt: stamp(-1), source: 'check' },
+      'provider-b/model-three:free': { state: 'rate_limited', checkedAt: stamp(12), error: 'Rate limit exceeded: free-models-per-day', retryAt: stamp(-600), source: 'run' },
+      'provider-b/model-four:free': { state: 'unavailable', checkedAt: stamp(30), error: 'Model not found', retryAt: null, source: 'check' },
+      'provider-c/model-five': { state: 'check_failed', checkedAt: stamp(3), error: 'The check helper could not start the model tool', retryAt: stamp(-7), source: 'check' },
+      'provider-c/model-six': { state: 'not_checked', checkedAt: stamp(3), error: 'not asked: asked less than 10 minutes ago', retryAt: null, source: 'check' },
+    },
+    attempts: [{ at: stamp(55), bot: 'Wren', result: 'no free model answered', asked: [
+      { model: 'provider-a/model-two', state: 'busy', error: 'No reply within 30 seconds' }, { model: 'provider-b/model-three:free', state: 'rate_limited', error: 'Rate limit exceeded: free-models-per-day' },
+      { model: 'provider-b/model-four:free', state: 'unavailable', error: 'Model not found' }], skipped: [{ model: 'provider-c/model-five', why: 'its provider is resting for ten minutes' }] }],
+  }, null, 2))
+
   // ── what the audits found worth improving: the Improvements page, made up ──────────────
   const secs = (minsAgo) => Math.round((now - minsAgo * MIN) / 1000)
   fs.writeFileSync(path.join(crewDir, 'improvements.json'), JSON.stringify([
