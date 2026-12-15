@@ -287,140 +287,177 @@ test('--record: a failing test makes the run exit 1 even above the floor, so the
   assert.match(redStudio.stdout, /studio: .*but 1 failed in the run/)
 })
 
-const studioFailOutput = `✔ test that passes (1.14882ms)
-✖ test that fails (1.098576ms)
-✖ another failing test (0.137447ms)
-ℹ tests 3
+/** Real-shaped node --test output: a nested suite, a cancelled test and a top-level failure, as the spec reporter prints it. */
+const studioFailOutput = `✔ green one (0.828951ms)
+✖ cancelled one (0.155742ms)
+✔ nested suite
+  ✖ inner failing (1.200948ms)
+✖ nested suite (1.605365ms)
+✖ top level failing (0.333874ms)
+ℹ tests 5
 ℹ suites 0
 ℹ pass 1
-ℹ fail 2
+ℹ fail 4
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 119.460937
+ℹ duration_ms 102.497769
 
 ✖ failing tests:
 
-test at test_fail.mjs:8:1
-✖ test that fails (1.098576ms)
-  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
-  
-  1 !== 2
-  
-      at TestContext.<anonymous> (file:///tmp/test_fail.mjs:9:10)
+test at studio/test/lighthouse.test.mjs:11:1
+✖ cancelled one (0.155742ms)
+  AbortError: This operation was aborted
 
-test at test_fail.mjs:12:1
-✖ another failing test (0.137447ms)
-  Error: oops
-      at TestContext.<anonymous> (file:///tmp/test_fail.mjs:13:9)
+test at studio/test/lighthouse.test.mjs:9:45
+✖ inner failing (1.200948ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+test at studio/test/lighthouse.test.mjs:13:1
+✖ top level failing (0.333874ms)
+  Error: boom
 `
 
-const crewFailOutput = `EF.
+/** The same run painted by CI (FORCE_COLOR=1): every mark and duration is wrapped in escape codes. */
+const studioFailPainted = studioFailOutput
+  .replace(/✖|✔/g, (m) => `\u001b[31m${m}`)
+  .replace(/ \(([\d.]+ms)\)/g, (m, d) => ` \u001b[90m(${d})\u001b[39m\u001b[39m`)
+
+/** The TAP reporter's shape of the same run: not ok entries, with a YAML block on each. */
+const studioTapFail = `TAP version 13
+ok 1 - green one
+not ok 2 - cancelled one
+  ---
+  failureType: 'testCodeFailure'
+  error: 'AbortError: This operation was aborted'
+  ...
+not ok 3 - nested suite
+  ---
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  ...
+    not ok 1 - inner failing
+      ---
+      failureType: 'testCodeFailure'
+      ...
+not ok 4 - top level failing
+  ---
+  failureType: 'testCodeFailure'
+  ...
+# tests 5
+# fail 4
+`
+
+/** Real-shaped unittest output: one FAIL and one ERROR, each printed on its own header line. */
+const crewFailOutput = `FFE
 ======================================================================
-ERROR: test_error (test_fail.TestFail.test_error)
+ERROR: test_error (tests.test_a.TestFail.test_error)
 ----------------------------------------------------------------------
-Traceback (most recent call last):
-  File "/tmp/test_fail.py", line 11, in test_error
-    raise ValueError("oops")
 ValueError: oops
-
 ======================================================================
-FAIL: test_fail (test_fail.TestFail.test_fail)
+FAIL: test_fail (tests.test_a.TestFail.test_fail)
 ----------------------------------------------------------------------
-Traceback (most recent call last):
-  File "/tmp/test_fail.py", line 8, in test_fail
-    self.assertEqual(1, 2)
 AssertionError: 1 != 2
-
 ----------------------------------------------------------------------
 Ran 3 tests in 0.001s
 
 FAILED (failures=1, errors=1)
 `
 
-test('parseStudioFailures extracts names from node:test failing tests section', async () => {
+test('the studio parser names the failing tests with file and name, nested one included', async () => {
   const { parseStudioFailures } = await import(READER)
   const names = parseStudioFailures(studioFailOutput)
-  assert.equal(names.length, 2)
-  assert.ok(names[0].includes('test_fail.mjs'))
-  assert.ok(names[1].includes('test_fail.mjs'))
+  assert.equal(names.length, 3)
+  assert.equal(names[1], 'studio/test/lighthouse.test.mjs:9:45 inner failing')
+  assert.equal(names[2], 'studio/test/lighthouse.test.mjs:13:1 top level failing')
+  assert.ok(names[0].endsWith('cancelled one'), 'a cancelled test is counted as failed by node --test, so its name is kept')
+  assert.ok(!names.some((n) => n.includes('green one')), 'a passing test is never named')
+  assert.ok(!names.some((n) => n === 'nested suite'), 'the suite line is not named, only the failing test under it')
 })
 
-test('parseCrewFailures extracts names from unittest FAIL/ERROR lines', async () => {
+test('the studio parser reads a painted run and a TAP run the same way', async () => {
+  const { parseStudioFailures } = await import(READER)
+  assert.deepEqual(parseStudioFailures(studioFailPainted), parseStudioFailures(studioFailOutput))
+  const tap = parseStudioFailures(studioTapFail)
+  assert.equal(tap.length, 3, 'inner failing, cancelled one and top level failing')
+  assert.ok(tap.some((n) => n === 'inner failing'))
+  assert.ok(!tap.some((n) => n === 'nested suite'), 'a suite whose subtest failed is not named as itself')
+})
+
+test('the crew parser names the FAIL and ERROR tests', async () => {
   const { parseCrewFailures } = await import(READER)
   const names = parseCrewFailures(crewFailOutput)
   assert.equal(names.length, 2)
-  assert.ok(names[0].includes('test_error'))
-  assert.ok(names[1].includes('test_fail'))
+  assert.equal(names[0], 'test_error (tests.test_a.TestFail.test_error)')
+  assert.equal(names[1], 'test_fail (tests.test_a.TestFail.test_fail)')
 })
 
-test('evidence file stores failures for studio and crew suites', () => {
+test('the failure names are kept to 20, each 200 characters at most', async () => {
+  const { parseStudioFailures } = await import(READER)
+  const many = Array.from({ length: 25 }, (_, i) => `test at studio/test/a.mjs:${i}:1\n✖ ${'y'.repeat(250)} ${i} (1.000000ms)`)
+  const names = parseStudioFailures(`✖ failing tests:\n\n${many.join('\n\n')}`)
+  assert.equal(names.length, 20, 'only the first 20 are kept')
+  for (const n of names) assert.equal(n.length, 200, n)
+  assert.ok(names[0].startsWith('studio/test/a.mjs:0:1 '), 'the file comes first, the name is what is cut')
+  assert.equal(names[0].slice('studio/test/a.mjs:0:1 '.length), 'y'.repeat(200 - 'studio/test/a.mjs:0:1 '.length))
+  assert.equal(new Set(names).size, 20, 'one name per failing test, no repeats')
+})
+
+test('--record: the evidence file keeps the failing test names beside the counts, for both suites', () => {
   const y = yard({ floors: { studio: 1, crew: 1 } })
   writeFileSync(join(y.repo, 'studio', 'say.mjs'), `console.log(${JSON.stringify(studioFailOutput)})\n`)
   writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' } }))
   mkdirSync(join(y.repo, 'crew', 'tests'), { recursive: true })
-  writeFileSync(join(y.repo, 'crew', 'tests', 'test_a.py'), `import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertTrue(False)\n    def test_b(self): self.assertTrue(False)\n    def test_c(self): pass\n`)
+  writeFileSync(join(y.repo, 'crew', 'tests', 'test_a.py'), `import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertTrue(False)\n    def test_b(self): raise ValueError('boom')\n    def test_c(self): pass\n`)
   const out = spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: { ...process.env, BOTYARD_HOME: y.home } })
   const ev = JSON.parse(readFileSync(join(y.repo, '.botyard', 'test-evidence.json'), 'utf8'))
   rmSync(y.root, { recursive: true, force: true })
-  assert.ok(ev.suites.studio.failures)
-  assert.ok(ev.suites.studio.failures.length >= 1)
-  assert.ok(ev.suites.crew.failures)
-  assert.ok(ev.suites.crew.failures.length >= 1)
+  assert.equal(ev.suites.studio.failures.length, 3, out.stdout + out.stderr)
+  assert.ok(ev.suites.studio.failures.some((n) => n.endsWith('inner failing')))
+  assert.equal(ev.suites.crew.failures.length, 2)
+  assert.ok(ev.suites.crew.failures.some((n) => n === 'test_a (test_a.T.test_a)'), JSON.stringify(ev.suites.crew.failures))
+  assert.ok(ev.suites.crew.failures.some((n) => n === 'test_b (test_a.T.test_b)'), JSON.stringify(ev.suites.crew.failures))
 })
 
-test('reader includes failure names in studio line when tests failed', () => {
+test('the reader line names the first few failing tests, and says no more than three', () => {
   const y = yard({
     floors: { studio: 1, crew: 1 },
     evidence: {
       suites: {
-        studio: { summary: 'ℹ tests 3\nℹ pass 1\nℹ fail 2', line: 'studio: 1 tests passed (floor 1).', failures: ['test_fail.mjs:8:1 test that fails', 'test_fail.mjs:12:1 another failing test'] },
-        crew: { summary: 'Ran 3 tests in 0.001s\nFAILED (failures=1, errors=1)', line: 'crew: 1 tests passed (floor 1).', failures: ['test_fail (test_fail.TestFail.test_fail)', 'test_error (test_fail.TestFail.test_error)'] }
-      }
-    }
+        studio: { summary: 'ℹ tests 5\nℹ pass 1\nℹ fail 4', line: 'studio: 1 tests passed (floor 1).', failures: ['a.mjs:9:45 inner failing', 'a.mjs:11:1 cancelled one', 'a.mjs:13:1 top level failing', 'a.mjs:20:2 one more'] },
+        crew: { summary: 'Ran 3 tests in 0.001s\nFAILED (failures=1, errors=1)', line: 'crew: 1 tests passed (floor 1).', failures: ['test_error (tests.test_a.TestFail.test_error)', 'test_fail (tests.test_a.TestFail.test_fail)'] },
+      },
+    },
   })
   const r = read(y)
   assert.equal(r.code, 0)
-  const studioPart = partOf(r.json, 'studio: 2 tests failed')
-  assert.ok(studioPart)
-  assert.match(studioPart.what, /test_fail\.mjs:8:1 test that fails/)
-  assert.match(studioPart.what, /another failing test/)
-  const crewPart = partOf(r.json, 'crew: 2 tests failed')
-  assert.ok(crewPart)
-  assert.match(crewPart.what, /test_fail/)
-  assert.match(crewPart.what, /test_error/)
+  assert.match(partOf(r.json, 'studio: 4 tests failed').what, /^studio: 4 tests failed in the run \(1 passed, floor 1\): a\.mjs:9:45 inner failing; a\.mjs:11:1 cancelled one; a\.mjs:13:1 top level failing; \.\.\.$/)
+  assert.equal(partOf(r.json, 'studio: 4 tests failed').number, 4)
+  assert.match(partOf(r.json, 'crew: 2 tests failed').what, /^crew: 2 tests failed in the run \(1 passed, floor 1\): test_error \(tests\.test_a\.TestFail\.test_error\); test_fail \(tests\.test_a\.TestFail\.test_fail\)$/)
 })
 
-test('old evidence format without failures still reads', () => {
+test('a clean run keeps an empty failures list and the line reads as before', () => {
   const y = yard({
     floors: { studio: 100, crew: 50 },
-    evidence: { suites: { studio: { summary: 'ℹ tests 120\nℹ pass 120\nℹ fail 0', line: 'studio: 120 tests passed (floor 100).' }, crew: { summary: 'Ran 60 tests in 3.2s\nOK', line: 'crew: 60 tests passed (floor 50).' } } }
+    evidence: {
+      suites: {
+        studio: { summary: 'ℹ tests 120\nℹ pass 120\nℹ fail 0', line: 'studio: 120 tests passed (floor 100).', failures: [] },
+        crew: { summary: 'Ran 60 tests in 3.2s\nOK', line: 'crew: 60 tests passed (floor 50).', failures: [] },
+      },
+    },
   })
   const r = read(y)
   assert.equal(r.code, 0)
-  assert.ok(r.json.done.some((d) => d.startsWith('studio:')))
+  assert.match(r.json.done.find((d) => d.startsWith('studio:')), /^studio: 120 tests passed \(floor 100\), counted from the run output at commit [0-9a-f]{8}, in main$/)
+})
+
+test('an evidence file in the old format, with no failures list, still reads', () => {
+  const y = yard({
+    floors: { studio: 100, crew: 50 },
+    evidence: { suites: { studio: { summary: 'ℹ tests 120\nℹ pass 119\nℹ fail 1', line: 'studio: 119 tests passed (floor 100).' }, crew: { summary: 'Ran 60 tests in 3.2s\nOK', line: 'crew: 60 tests passed (floor 50).' } } },
+  })
+  const r = read(y)
+  assert.equal(r.code, 0)
+  assert.match(partOf(r.json, 'studio: 1 tests failed').what, /^studio: 1 tests failed in the run \(119 passed, floor 100\)$/)
   assert.ok(r.json.done.some((d) => d.startsWith('crew:')))
-})
-
-test('failure names truncated to 200 chars and limited to 20 per suite', async () => {
-  const { parseStudioFailures } = await import(READER)
-  const longName = 'a'.repeat(250)
-  const manyNames = Array.from({ length: 25 }, (_, i) => `test_${i}`)
-  const names = parseStudioFailures(`✖ failing tests:\n${manyNames.map((n, i) => `test at ${longName}:${i}:1`).join('\n')}`)
-  assert.equal(names.length, 20)
-  assert.equal(names[0].length, 200)
-})
-
-test('studio failure parsing falls back to inline ✖ markers when failing tests section absent', async () => {
-  const { parseStudioFailures } = await import(READER)
-  const inlineOnly = `✖ test that fails (1.098576ms)
-✖ another failing test (0.137447ms)
-ℹ tests 3
-ℹ pass 1
-ℹ fail 2
-`
-  const names = parseStudioFailures(inlineOnly)
-  assert.equal(names.length, 2)
-  assert.equal(names[0], 'test that fails')
-  assert.equal(names[1], 'another failing test')
 })
