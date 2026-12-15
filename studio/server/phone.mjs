@@ -832,7 +832,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1', quick: q('quick') === '1' }))
       if (pathname === '/v1/models' && req.method === 'GET') {
         // Which model every bot runs on, the free models' health and the subscriptions: files and the engine only.
-        return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
+        return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans(), phone: true }))
       }
       // The map's sections, read the same way the map reads them and cut down for a phone.
       // The Work list, the same one the map shows: pieces of work by tab, with project, bot and search (lib/work-list.mjs).

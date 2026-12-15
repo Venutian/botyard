@@ -416,9 +416,11 @@ def set_aside(fallback, bots, model, why):
         # (the reason is kept either way, so free-limits learns it as a quota and not as "did not answer").
         fallback.set_free_aside(bots, model, f"this model's quota is used up: {why}"[:200], until=model_reset(fallback, model))
     else:
-        # A timeout, an empty reply or any other words that name no daily or model quota rest ten minutes and are never
-        # learned as a quota: a day-long set-aside needs the provider's own words (the branches above).
-        fallback.set_free_aside(bots, model, (why or 'did not answer')[:200], until=int(time.time() + free_checks.RULES['busySeconds']))
+        # A timeout, an empty reply or words that name no limit rest ten minutes and are never learned as a quota: a
+        # day-long set-aside needs the provider's own words (the branches above). A rate keeps its learned pause.
+        ambiguous = free_checks.rule_state(text) != 'rate_limited'
+        fallback.set_free_aside(bots, model, (why or 'did not answer')[:200],
+                                until=int(time.time() + free_checks.RULES['busySeconds']) if ambiguous else None)
     return fallback.setup()
 
 
@@ -1069,7 +1071,7 @@ def main():
     if not answered or len(told) > 1:
         # A run that had to ask more than one model, or none answered: its list is kept (the last twenty).
         try:
-            free_checks.record_attempt(os.environ.get('BOTYARD_BOT_NAME') or os.environ.get('BOTYARD_BOT_ID') or 'a free bot', told,
+            free_checks.record_attempt(botyard_home.run_var('BOT_ID', 'a free bot'), told,
                                        skipped, 'answered' if answered else 'no free model answered')
         except (OSError, ValueError):
             pass

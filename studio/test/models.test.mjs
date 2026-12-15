@@ -85,17 +85,18 @@ test('a model set aside stays aside only until its time, then counts by its last
   const { free, health } = await read(folder)
   const deepseek = free.find((m) => m.family === 'deepseek')
   const glm = free.find((m) => m.family === 'glm')
-  assert.equal(deepseek.state, 'answering')
+  assert.equal(deepseek.state, 'available')
   assert.equal(deepseek.checkedAt, NOW - 600)
   assert.equal(deepseek.until, undefined)
-  assert.equal(free.find((m) => m.state === 'unchecked').checkedAt, undefined)
-  assert.equal(glm.state, 'aside')
-  assert.equal(glm.until, NOW + HOUR)
+  assert.equal(free.find((m) => m.state === 'not_checked').checkedAt, undefined)
+  // Its words name no limit, so by the shared rules an older yard's set-aside reads as busy, back at its time.
+  assert.equal(glm.state, 'busy')
+  assert.equal(glm.retryAt, NOW + HOUR)
   assert.equal(glm.why, 'did not answer: its free limit, or the offer ended')
-  // Answering first, then never checked, then set aside.
-  assert.deepEqual(free.map((m) => m.state), ['answering', 'unchecked', 'unchecked', 'unchecked', 'unchecked', 'aside'])
-  assert.equal(health.tone, 'warn')
-  assert.match(health.text, /^Mostly fine: 1 of 6 free models answer \(4 not checked yet\), 1 set aside\.$/)
+  // Answering first, then busy, then never checked.
+  assert.deepEqual(free.map((m) => m.state), ['available', 'busy', 'not_checked', 'not_checked', 'not_checked', 'not_checked'])
+  assert.equal(health.tone, 'good')
+  assert.match(health.text, /^All good: 1 of 6 free models answer \(1 busy, 4 not checked yet\)\.$/)
 })
 
 test('a crew folder with no free list of its own reads the one Botyard carries', async () => {
@@ -184,11 +185,12 @@ test('the subscriptions say where the thinking bots are and what is used up', as
 test('every free model set aside, or a bot in trouble, reads as stuck', async () => {
   const folder = crew({
     'setup-bots.py': "FREE = [('opencode/a-free', 'a', 'strong'), ('opencode/b-free', 'b', 'strong')]\n",
-    'free-out.json': { 'opencode/a-free': { until: NOW + 2 * HOUR, error: 'x' }, 'opencode/b-free': { until: NOW + HOUR, error: 'y' } },
+    'free-out.json': { 'opencode/a-free': { until: NOW + 2 * HOUR, error: 'Rate limit exceeded: free-models-per-day' }, 'opencode/b-free': { until: NOW + HOUR, error: '429 too many requests' } },
   })
   const stuck = await read(folder)
+  // Both were set aside with words that name a limit: every model is out, and the page says when the first is back.
   assert.equal(stuck.health.tone, 'bad')
-  assert.match(stuck.health.text, /^Something is stuck: 0 of 2 free models answer, every free model is set aside, the first is back at \w{3},? \d\d:\d\d\.$/)
+  assert.match(stuck.health.text, /^Something is stuck: 0 of 2 free models answer \(2 rate limited\), every free model is out, the first is back at \w{3},? \d\d:\d\d\.$/)
   const trouble = await read(crew({ 'setup-bots.py': SETUP_BOTS }), { agents: async () => [{ ...AGENTS[0], status: 'error' }] })
   assert.equal(trouble.health.tone, 'bad')
   assert.match(trouble.health.text, /^Something is stuck: Lead in trouble, 0 of 6 free models answer \(6 not checked yet\)\.$/)
@@ -208,7 +210,7 @@ test('the answer stays under 20 KB with a long free list, a full crew and full l
     'thinker.json': { on: 'gemini', back: NOW + HOUR, moved: NOW, claude: ['Lead', 'Planner', 'Critic', 'Scout', 'Clerk'] },
   })
   const agents = async () => Array.from({ length: 12 }, (_, i) => ({ id: `bot-${i}`, name: `Bot number ${i}`, status: 'running', model: `openrouter/maker-${i}/some-long-model-name-${i}-preview:free`, adapter: 'opencode_local' }))
-  const answer = await read(folder, { agents, plans: { claude: { week: 0.5, resets: NOW }, codex: { week: 0.5, fiveHours: 0.5, resets: NOW, fiveHoursResets: NOW }, backup: null } })
+  const answer = await read(folder, { phone: true, agents, plans: { claude: { week: 0.5, resets: NOW }, codex: { week: 0.5, fiveHours: 0.5, resets: NOW, fiveHoursResets: NOW }, backup: null } })
   assert.equal(answer.free.length, 40)
   assert.equal(answer.switches.length, 15)
   assert.equal(answer.scout.length, 10)
