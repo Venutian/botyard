@@ -226,8 +226,9 @@ test('a run: the argument list, its own folder, no keys in its environment, and 
   assert.equal(failed.run.state, 'failed')
   assert.match(failed.run.says, /code 3/)
 
-  // A tool the system killed (the kernel freeing memory) says so, not "code 137" or "ended by SIGKILL".
-  for (const flag of ['killed', 'oom']) {
+  // A tool the system killed (the kernel freeing memory) says so, not "code 137" or "ended by SIGKILL". Windows has no
+  // signals: a process that kills itself there just ends with code 1, so only code 137 is tried on it.
+  for (const flag of process.platform === 'win32' ? ['killed'] : ['killed', 'oom']) {
     const killed = await ended(tools, (await tools.run('echo', { flag })).run)
     assert.equal(killed.run.state, 'failed', flag)
     assert.equal(killed.run.says, KILLED_WORDS, flag)
