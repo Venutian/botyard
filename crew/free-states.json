@@ -1,0 +1,25 @@
+{
+  "_about": "What a free model's check can say, and the words that tell the states apart. Read by free_checks.py (the crew side, which writes free-checks.json) and by studio/server/lib/models.mjs (which reads an older yard's free-ok.json and free-out.json through the same rules). The rules are tried in order on the provider's own words, lower case; a text that fits none of them is Busy when it came from a set-aside model. `day` words mean the provider's day or one model's quota is used up, so the retry time is the provider's reset, not ten minutes on.",
+  "states": [
+    ["available", "Available"],
+    ["busy", "Busy now"],
+    ["rate_limited", "Rate limited"],
+    ["unavailable", "Unavailable"],
+    ["check_failed", "Check failed"],
+    ["not_checked", "Not checked"]
+  ],
+  "rules": [
+    {"state": "unavailable", "words": ["not available in your region", "model is unavailable", "model not found", "unknown model", "no endpoints found", "not a valid model", "model does not exist", "no access", "does not have access", "do not have access", "not authorized", "has been removed", "model removed", "no longer", "401", "403", "404", "unauthorized", "forbidden", "invalid api key", "no key", "never serves this pc"]},
+    {"state": "rate_limited", "words": ["429", "rate limit", "rate-limit", "too many requests", "quota", "daily", "per day", "free-models-per-day", "free usage limit", "usage limit reached", "insufficient balance", "used up"]}
+  ],
+  "day": ["daily", "per day", "free-models-per-day", "free usage limit", "quota exceeded", "exceeded your current quota", "quota used up", "quota is used up", "daily free cap", "used up"],
+  "busy": ["timeout", "timed out", "overloaded", "busy", "503", "502", "capacity", "try again later"],
+  "busySeconds": 600,
+  "askedAgoSeconds": 600,
+  "errorMost": 200,
+  "sharedPools": ["nvidia/"],
+  "atOnce": 3,
+  "perModelSeconds": 30,
+  "totalSeconds": 480,
+  "attemptsKept": 20
+}

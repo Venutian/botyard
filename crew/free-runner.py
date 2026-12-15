@@ -50,6 +50,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import free_checks  # noqa: E402
 import git_identity  # noqa: E402  (imported directly: tests stub load())
 import guards  # noqa: E402
 import waits  # noqa: E402
@@ -252,6 +253,8 @@ def model_quota(text):
 # What each asked model last said, so a one-word ask refused for a provider's daily cap is understood as
 # one and sets the whole provider aside, instead of every model of it being asked in turn.
 SAID = {}
+# How an ask failed when the ask itself says: 'timeout' (no reply in time) or 'nostart' (OpenCode would not start).
+HOW = {}
 
 
 def said(model, got):
@@ -273,11 +276,13 @@ def probe(opencode, model, timeout=30):
     can never serve us, else 'out' (its limit, or busy). OpenCode's own log is read as it comes, so a refusal
     for the provider's allowance ends the ask at once instead of at the timeout."""
     SAID.pop(model, None)
+    HOW.pop(model, None)
     try:
         child = subprocess.Popen([opencode, 'run', '--print-logs', '-m', model, 'Reply with exactly: pong'],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL,
                                  cwd='/tmp', env={**os.environ, 'PWD': '/tmp'}, start_new_session=True)
     except OSError:
+        HOW[model] = 'nostart'
         return 'out'
     out, err, refused = [], [], []
 
@@ -299,6 +304,7 @@ def probe(opencode, model, timeout=30):
     try:
         child.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        HOW[model] = 'timeout'
         try:
             os.killpg(child.pid, signal.SIGKILL)
         except OSError:
@@ -314,15 +320,55 @@ def probe(opencode, model, timeout=30):
     return 'gone' if any(w in said_text.lower() for w in GONE) else 'out'
 
 
-def no_free_model(asked):
-    """What the owner reads when no free model answers: why, and the two ways on."""
+def no_free_model(asked, states=None, skipped=None):
+    """What the owner reads when no free model answers: which models were asked and what each said, which were
+    not and why, and the two ways on. states maps an asked model to its state's words; skipped is (model, why) rows."""
     why = ' '.join(SAID.get(m, '') for m in asked).lower()
     used_up = any(w in why for w in REFUSED_NOW)
     head = ("No free model answers now: today's free allowance is used up" if used_up
             else 'No free model answers now: each one asked was busy or did not reply')
-    return (f"{head} ({len(asked)} asked). Free models come back by themselves, at the latest when the provider's day "
+    told = ''
+    if states:
+        told = ' Asked, in order: ' + ', '.join(f"{m} {states.get(m, 'did not answer').lower()}" for m in asked) + '.'
+    if skipped:
+        shown = '; '.join(f'{m} ({w})' for m, w in skipped[:6])
+        told += f" Not asked: {shown}{f' and {len(skipped) - 6} more' if len(skipped) > 6 else ''}."
+    return (f"{head} ({len(asked)} asked).{told} Free models come back by themselves, at the latest when the provider's day "
             "turns over. To go on sooner, paste a free key on the Setup page (OpenRouter, NVIDIA, Google Gemini and "
             "others need no card), or sign in to Claude, Codex or Gemini there.\n")
+
+
+def skipped_models(bots, asked, avoid_family=None, now=None):
+    """The free models a run did not ask, each with why: set aside (until when), its provider resting, the build's
+    own family for a checker, or simply not reached before the run stopped."""
+    now = now or time.time()
+    aside, rested = bots.free_aside(), resting(now)
+    out = []
+    for model, family, _ in bots.free_list():
+        if model in asked:
+            continue
+        if model in aside:
+            until = time.strftime('%H:%M', time.localtime(aside[model].get('until', now)))
+            out.append((model, f"set aside until {until}: {free_checks.clean(aside[model].get('error', ''), 80)}"))
+        elif provider_of(model) in rested:
+            out.append((model, f"its provider is resting until {time.strftime('%H:%M', time.localtime(rested[provider_of(model)]))}"))
+        elif family in NEVER or family == avoid_family:
+            out.append((model, "same family as the build, so a check does not use it"))
+        else:
+            out.append((model, 'not reached before the run stopped asking'))
+    return out
+
+
+def note_ask(model, got, source='run'):
+    """Writes what one ask found to free-checks.json; a file that cannot be written never stops a run. Returns the
+    state's words for the attempt list and the message."""
+    try:
+        if got == 'ok':
+            return 'available', free_checks.record(model, 'available', '', None, source)['error']
+        entry = free_checks.record_failure(model, SAID.get(model, ''), HOW.get(model), source)
+        return entry['state'], entry['error']
+    except (OSError, ValueError):
+        return free_checks.classify(SAID.get(model, ''), HOW.get(model))['state'], ''
 
 
 def answers(opencode, model):
@@ -370,7 +416,9 @@ def set_aside(fallback, bots, model, why):
         # (the reason is kept either way, so free-limits learns it as a quota and not as "did not answer").
         fallback.set_free_aside(bots, model, f"this model's quota is used up: {why}"[:200], until=model_reset(fallback, model))
     else:
-        fallback.set_free_aside(bots, model, (why or 'did not answer: its free limit, or the offer ended')[:200])
+        # A timeout, an empty reply or any other words that name no daily or model quota rest ten minutes and are never
+        # learned as a quota: a day-long set-aside needs the provider's own words (the branches above).
+        fallback.set_free_aside(bots, model, (why or 'did not answer')[:200], until=int(time.time() + free_checks.RULES['busySeconds']))
     return fallback.setup()
 
 
@@ -395,6 +443,31 @@ def next_working(fallback, bots, avoid_family=None, tries=4):
             return nxt, bots
         bots = set_aside(fallback, bots, nxt, said(nxt, got))
     return None, bots
+
+
+def find_model(bots, fallback, model, ask=None):
+    """Asks free models one word each, best first, until one answers or MOST_SWITCHES are used. Every ask is written
+    to free-checks.json. Returns (answered, chosen, asked, told, bots): told is (model, state, safe words) in order."""
+    ask = ask or probe
+    answered, chosen, asked, told = False, None, [], []
+    for _ in range(MOST_SWITCHES):
+        chosen = pick(bots) or engine_model(bots, model, asked)
+        claim(chosen)  # before asking it, so a run starting at the same moment picks another
+        if not chosen:
+            break
+        asked.append(chosen)
+        got = ask(bots.OPENCODE, chosen)
+        state, said_text = note_ask(chosen, got)
+        told.append((chosen, state, said_text))
+        if got == 'ok':
+            fallback.limits().answered(chosen)
+            answered = True
+            break
+        if got == 'out' and fallback.outage(bots, chosen):
+            answered = True  # the line is down, not the offer: the run goes on and waits it out as before
+            break
+        bots = set_aside(fallback, bots, chosen, said(chosen, got))
+    return answered, chosen, asked, told, bots
 
 
 def error_of(event):
@@ -991,24 +1064,17 @@ def main():
         NEVER.discard(None)
         NEVER.add(build_family(bots))
         NEVER.discard(None)
-    answered, asked = False, []
-    for _ in range(MOST_SWITCHES):
-        chosen = pick(bots) or engine_model(bots, model, asked)
-        claim(chosen)  # before asking it, so a run starting at the same moment picks another
-        if not chosen:
-            break
-        asked.append(chosen)
-        got = probe(bots.OPENCODE, chosen)
-        if got == 'ok':
-            fallback.limits().answered(chosen)
-            answered = True
-            break
-        if got == 'out' and fallback.outage(bots, chosen):
-            answered = True  # the line is down, not the offer: the run goes on and waits it out as before
-            break
-        bots = set_aside(fallback, bots, chosen, said(chosen, got))
+    answered, chosen, asked, told, bots = find_model(bots, fallback, model)
+    skipped = skipped_models(bots, asked, build_family(bots) if os.environ.get('BOTYARD_CHECKER') else None)
+    if not answered or len(told) > 1:
+        # A run that had to ask more than one model, or none answered: its list is kept (the last twenty).
+        try:
+            free_checks.record_attempt(os.environ.get('BOTYARD_BOT_NAME') or os.environ.get('BOTYARD_BOT_ID') or 'a free bot', told,
+                                       skipped, 'answered' if answered else 'no free model answered')
+        except (OSError, ValueError):
+            pass
     if not answered:
-        sys.stderr.write(no_free_model(asked))
+        sys.stderr.write(no_free_model(asked, {m: free_checks.LABELS[s] for m, s, _ in told}, skipped))
         return 1
     if chosen and chosen != model:
         args, model = with_model(args, chosen, None), chosen
