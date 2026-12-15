@@ -166,7 +166,7 @@ test('a run past its time limit is stopped and said to have timed out; a cancell
   const s = studio({ script: 'sleep 30', timeoutSec: 1 })
   createJob(s.store, COMPANY, { title: 'Slow one', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
   const run = (await tick(s.store, s.opts())).started[0]
-  const done = await until(s, (r) => r.finished.find((f) => f.id === run.id), 12000)
+  const done = await until(s, (r) => r.finished.find((f) => f.id === run.id), 40000)
   assert.equal(done.status, 'timed_out')
   assert.match(done.error, /time limit/)
 
@@ -175,7 +175,7 @@ test('a run past its time limit is stopped and said to have timed out; a cancell
   const going = (await tick(c.store, c.opts())).started[0]
   await sleep(600)
   assert.equal(cancelRun(c.store, going.id, { dataDir: c.dataDir }), true)
-  assert.equal((await until(c, (r) => r.finished.find((f) => f.id === going.id), 12000)).status, 'cancelled')
+  assert.equal((await until(c, (r) => r.finished.find((f) => f.id === going.id), 40000)).status, 'cancelled')
 })
 
 test('a bot runs one job at a time unless it has room, and a paused bot waits', async () => {

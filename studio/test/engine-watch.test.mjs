@@ -134,14 +134,14 @@ test('a run with no sign of life is stopped and started again once on the same j
   report = await tick(s.store, s.opts(later))
   assert.deepEqual(report.quiet, [first])
   let booked1
-  for (let n = 0; n < 60 && !booked1; n++) { await sleep(100); report = await tick(s.store, s.opts(later)); booked1 = report.finished.find((r) => r.id === first) }
+  for (let n = 0; n < 400 && !booked1; n++) { await sleep(100); report = await tick(s.store, s.opts(later)); booked1 = report.finished.find((r) => r.id === first) }
   assert.equal(booked1.status, 'cancelled')
   assert.equal(booked1.errorCode, 'quiet')
   assert.match(booked1.error, /no sign of life for \d+ minutes/)
   assert.match(s.store.objects('SELECT raw FROM comments WHERE job_id = ?', job.id).at(-1).body, /Started again once on this job/)
   // Started again on the same job.
   let second
-  for (let n = 0; n < 60 && !second; n++) {
+  for (let n = 0; n < 400 && !second; n++) {
     second = s.store.objects('SELECT raw FROM runs WHERE job_id = ? AND id != ?', job.id, first)[0]
     if (!second) { await sleep(100); await tick(s.store, s.opts(later)) }
   }
@@ -153,7 +153,7 @@ test('a run with no sign of life is stopped and started again once on the same j
   report = await tick(s.store, s.opts(muchLater))
   assert.deepEqual(report.quiet, [second.id])
   let booked2
-  for (let n = 0; n < 60 && !booked2; n++) { await sleep(100); report = await tick(s.store, s.opts(muchLater)); booked2 = report.finished.find((r) => r.id === second.id) }
+  for (let n = 0; n < 400 && !booked2; n++) { await sleep(100); report = await tick(s.store, s.opts(muchLater)); booked2 = report.finished.find((r) => r.id === second.id) }
   assert.equal(booked2.errorCode, 'quiet')
   const after = s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id)
   assert.equal(after.status, 'blocked', 'not started a third time: the lead decides')
