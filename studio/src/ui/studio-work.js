@@ -161,9 +161,10 @@ export function modelWaitLine(waits) {
 export function jobScreen(job, { line, steps, cards = '', bot, editing = false, crew = [], projects = [] }) {
   // A request on a track is moved by its trip, not by a bot of its own: its state and who has it come from the trip.
   const trip = line?.track && !['done', 'cancelled'].includes(job.status) ? line : null
-  const held = job.status === 'in_progress' && !job.run?.live && job.start?.state === 'none'
   // Its last run found no free model: it waits, and says when Botyard asks again (server/engine/model-wait.mjs).
   const waitsModel = !job.run?.live && job.waits?.for === 'model' && !['done', 'cancelled'].includes(job.status)
+  // Waiting for a model wins over "no run going": a job with no wake left (the tries are used) has no start either.
+  const held = job.status === 'in_progress' && !job.run?.live && job.start?.state === 'none' && !waitsModel
   const mayRetry = waitsModel && Boolean(job.waits.retryAt || job.waits.retry === 'manual')
   const facts = trip ? [
     ['State', `<span class="state ${trip.pill === 'waits' ? 'yours' : trip.stage === 'blocked' ? 'bad' : 'go'}">${trip.pill === 'waits' ? 'Waits for you' : trip.stage === 'blocked' ? 'Stuck' : 'On its track'}</span><small>${esc(trip.note)}</small>`],

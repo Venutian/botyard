@@ -57,7 +57,9 @@ test('a job that found no free model says it is waiting, when Botyard asks again
   assert.match(waiting, /Botyard asks again by itself from 14:15 UTC/)
   assert.match(waiting, /data-do="retry"[^>]*>Retry now</)
   // The cap is reached: it says so and still offers the button.
-  const manual = jobScreen(job({ run, waits: { for: 'model', why: 'No free model answered the last run', retry: 'manual' } }), { line: null, steps: [] })
+  const manual = jobScreen(job({ run, start: { state: 'none' }, waits: { for: 'model', why: 'No free model answered the last run', retry: 'manual' } }), { line: null, steps: [] })
+  assert.match(manual, /class="state [^"]*">Waiting for a free model<\/span>/, 'with no wake left the job has no start, and still says waiting')
+  assert.doesNotMatch(manual, /no run going/)
   assert.match(manual, /so it stopped asking\. Press Retry now/)
   assert.match(manual, /data-do="retry"/)
   // A run is live, or the job is done, or it only waits for the pace: no button.

@@ -501,7 +501,7 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
                 <Button label="Retry now" kind="quiet" icon="reset" busy={acting} onPress={() => act(() => jobAction(connection, id, 'retry'))} />
               </Banner>
             ) : null}
-            {job.run?.why ? (
+            {job.run?.why && !waitsModel ? (
               <Banner tone="bad">
                 <Txt size={13} weight={700} color={t.bad}>The last run failed</Txt>
                 <Txt size={14} selectable>{job.run.why}</Txt>
