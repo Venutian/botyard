@@ -46,7 +46,7 @@ export type Preview = { name: string; ok: boolean; commit: string; builtAt: stri
 export type ChangeCounts = { files: number; added: number; removed: number };
 export type ChangeFile = { path: string; added: number; removed: number; binary: boolean; patch: string };
 export type Changes = { branch: string; base: string; commits: { sha: string; subject: string }[]; files: ChangeFile[]; cut: boolean };
-export type Run = { id: string; live: boolean; status: string; bot: string; why: string; at: string };
+export type Run = { id: string; live: boolean; status: string; bot: string; why: string; /** When no free model answered: one line for each model asked (provider, model, status, what it said, what was done). */ detail?: string[]; at: string };
 /** What an open job waits for: a free model (`retryAt` is the UTC time Botyard asks again, `retry: 'manual'` once it stopped asking) or the free pace. */
 export type JobWaits = { for: string; why: string; since?: string; retryAt?: string; retry?: 'manual' };
 export type JobDetail = Job & {

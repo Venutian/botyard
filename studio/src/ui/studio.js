@@ -479,7 +479,9 @@ export class Studio {
     document.addEventListener('pointerdown', (e) => { if (this.runningOpen && !e.target.closest('.running-pop, .run-btn')) this.closeRunning() })
     this.root.querySelector('.running-pop').addEventListener('click', (e) => {
       const run = e.target.closest('[data-act="running-run"]')?.dataset.run
-      if (run) { this.closeRunning(); this._go(() => this.openRun(run)) }
+      if (run) { this.closeRunning(); return this._go(() => this.openRun(run)) }
+      const stop = e.target.closest('[data-act="running-stop"]')?.dataset.run
+      if (stop) this._stopHeavy(stop)
     })
     window.addEventListener('resize', () => this.runningOpen && this._placeRunning())
     this._readRunning()
@@ -1360,10 +1362,37 @@ setView(view) {
       const data = await call('/api/studio/running')
       const chip = this.top.querySelector('[data-part="run-chip"]')
       if (chip) { chip.textContent = chipText(data) || 'PC'; chip.dataset.level = chipLevel(data) }
-      if (this.runningOpen) { const html = runningHtml(data); if (html !== this._runningHtml) this._runningPop.firstElementChild.innerHTML = this._runningHtml = html }
+      this._runningData = data
+      this._drawRunning()
     } catch (err) {
       if (this.runningOpen && !this._runningHtml) this._runningPop.firstElementChild.innerHTML = `<p class="u-empty">${esc(err.message || 'What runs could not be read')}</p>`
     } finally { this._runningBusy = false }
+  }
+
+  /** The open list from the last answer, with the Stop button that waits for its second click. */
+  _drawRunning() {
+    if (!this.runningOpen || !this._runningData) return
+    const html = runningHtml(this._runningData, Date.now(), { asking: this._stopAsk || '' })
+    if (html !== this._runningHtml) this._runningPop.firstElementChild.innerHTML = this._runningHtml = html
+  }
+
+  /** Stop a heavy job whose run has ended: the first click asks, the second within six seconds does it. */
+  async _stopHeavy(runId) {
+    clearTimeout(this._stopTimer)
+    if (this._stopAsk !== runId) {
+      this._stopAsk = runId
+      this._stopTimer = setTimeout(() => { this._stopAsk = ''; this._drawRunning() }, 6000)
+      return this._drawRunning()
+    }
+    this._stopAsk = ''
+    try {
+      await call('/api/studio/running/stop', { runId })
+    } catch (err) {
+      this._runningPop.firstElementChild.insertAdjacentHTML('afterbegin', `<p class="u-empty">${esc(err.message || 'It could not be stopped')}</p>`)
+      this._runningHtml = ''
+      return undefined
+    }
+    return this._readRunning()
   }
 
   openRunning() {

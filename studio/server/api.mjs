@@ -16,7 +16,9 @@ import { readTimers } from './lib/library.mjs'
 import { OWN_PATH, ownPagesRequest } from './lib/own-pages.mjs'
 import { acceptSmallFixes, decideImprovement, leadOf } from './lib/improvement-actions.mjs'
 import { crewFolder, readModels } from './lib/models.mjs'
-import { runningNow } from './lib/heavy.mjs'
+import { afterRun, runningNow } from './lib/heavy.mjs'
+import { inDetachedScope } from './engine/leftovers.mjs'
+import { DETACHED_MAX_SEC } from './engine/detached.mjs'
 import { jobNames } from './lib/crew.mjs'
 import { activityPage, askBotEvals, botList, botPage, improvementsView, instructionsDiff, moneyView, resetBotSession, restoreInstructions, rollbackBot, runDetail, runList, saveInstructions, tokenWindows } from './lib/crew.mjs'
 import { openrouterLeft, usageRows } from './lib/usage.mjs'
@@ -175,10 +177,11 @@ async function studioRoute(req, res, url) {
       const [agents, names] = id ? await Promise.all([crewOf(id).catch(() => []), jobNames(id).catch(() => ({ jobs: new Map() }))]) : [[], { jobs: new Map() }]
       const bots = new Map(agents.map((a) => [a.id, a.name]))
       const now = await runningNow({ names: { bot: (b) => bots.get(b), job: (j) => { const x = names.jobs.get(j); return x && { identifier: x.ref, title: x.title } } } })
-      // A run that has ended but left programs running is said so: the engine stops them ten minutes after the run.
+      // What an ended run still has running is said for what it is (lib/heavy.mjs afterRun): a job it left to finish
+      // (a heavy job, which the owner can stop), or programs it left behind (the engine stops those a minute after).
       await Promise.all((now.work || []).filter((w) => /^[0-9a-f-]{36}$/.test(w.runId)).map(async (w) => {
         const run = await call(`/heartbeat-runs/${w.runId}`).catch(() => null)
-        if (run && !['running', 'queued'].includes(run.status)) w.leftOver = { status: run.status, endedAt: run.finishedAt || '' }
+        Object.assign(w, afterRun(w, run, { scoped: Boolean(run && w.top?.[0] && inDetachedScope(w.top[0].pid)), maxS: DETACHED_MAX_SEC }))
       }))
       return send(res, 200, now)
     }

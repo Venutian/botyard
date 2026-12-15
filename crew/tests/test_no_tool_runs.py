@@ -23,6 +23,10 @@ class NoTools(unittest.TestCase):
     def test_a_finished_run_with_no_tool_call_on_a_task_did_nothing(self):
         self.assertTrue(fred.no_tools(0, 0, TASK))
 
+    def test_a_chat_that_answers_in_words_did_not_skip_any_work(self):
+        self.assertFalse(fred.no_tools(0, 0, TASK, chat=True))
+        self.assertTrue(fred.no_tools(0, 0, TASK, chat=False))
+
     def test_tool_calls_a_failed_exit_or_a_short_prompt_are_not_that(self):
         self.assertFalse(fred.no_tools(0, 1, TASK))
         self.assertFalse(fred.no_tools(1, 0, TASK))
@@ -52,7 +56,7 @@ class NoTools(unittest.TestCase):
 class TheRun(unittest.TestCase):
     """free-runner's main() against a fake OpenCode whose starts make the given number of tool calls."""
 
-    def run_main(self, tools):
+    def run_main(self, tools, chat=False):
         with tempfile.TemporaryDirectory() as d:
             fake, counter = os.path.join(d, 'opencode'), os.path.join(d, 'count')
             with open(fake, 'w') as f:
@@ -101,7 +105,10 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
             fred.next_working = lambda fallback, bots, avoid_family=None, tries=4: ('y/m', bots)
             sys.argv = ['free-runner.py', 'run', '--session', 'ses_old', '-m', 'x/m']
             sys.stdin = open(task)
-            env = {k: os.environ.pop(k, None) for k in ('BOTYARD_FREE_PACE', 'BOTYARD_FREE_TIER', 'BOTYARD_CHECKER')}
+            keys = ('BOTYARD_FREE_PACE', 'BOTYARD_FREE_TIER', 'BOTYARD_CHECKER', 'BOTYARD_CHAT')
+            env = {k: os.environ.pop(k, None) for k in keys}
+            if chat:
+                os.environ['BOTYARD_CHAT'] = '1'
             try:
                 with open(os.path.join(d, 'stdout'), 'w+') as sink, open(os.devnull, 'w') as quiet:
                     out, err, sys.stdout, sys.stderr = sys.stdout, sys.stderr, sink, quiet
@@ -114,6 +121,7 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
             finally:
                 sys.stdin.close()
                 fred.load, fred.pause, fred.probe, fred.BUSY, fred.note, fred.next_working, fred.pick, sys.argv, sys.stdin = saved
+                os.environ.pop('BOTYARD_CHAT', None)
                 for k, v in env.items():
                     if v is not None:
                         os.environ[k] = v
@@ -133,6 +141,12 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
         self.assertTrue(prompts[1].startswith(TASK))
         self.assertEqual([a[0] for a in aside], ['x/m'])
         self.assertIn('no tool calls', aside[0][1])
+
+    def test_a_chat_answered_in_words_ends_done_with_one_start_and_no_model_set_aside(self):
+        code, calls, prompts, aside = self.run_main([0, 3], chat=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(aside, [])
 
     def test_each_start_names_its_model_on_the_run_output_first(self):
         self.run_main([0, 3])

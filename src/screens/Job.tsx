@@ -507,6 +507,12 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
                 <Txt size={14} selectable>{job.run.why}</Txt>
               </Banner>
             ) : null}
+            {job.run?.detail?.length ? (
+              <Banner tone="warn">
+                <Txt size={13} weight={700}>Why no free model answered</Txt>
+                {job.run.detail.map((line, i) => <Txt key={i} size={13} selectable>{line}</Txt>)}
+              </Banner>
+            ) : null}
             {job.run && !job.run.live && job.run.status === 'cancelled' && !closed ? <Txt size={14} color={t.ink2}>Stopped. Comment below to start it again.</Txt> : null}
 
             {job.questions.map((question) => (

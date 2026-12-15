@@ -68,6 +68,13 @@ test('a job that found no free model says it is waiting, when Botyard asks again
   assert.doesNotMatch(jobScreen(job({ run, waits: { for: 'pace', since: '2026-12-11T10:00:00Z', why: 'pacing' } }), { line: null, steps: [] }), /data-do="retry"/)
 })
 
+test('a job whose run found no free model shows one line for each model asked, as text and not as markup', () => {
+  const detail = ['acme/free-1 (provider Acme): rate limit, HTTP 429, "too many <b>requests</b>"; retry after 40 s; set aside; next tried: acme/free-2', 'acme/free-2 (provider Acme): no reply in 30 s; set aside; no more left to ask']
+  const page = jobScreen(job({ run: { live: false, why: '', detail }, waits: { for: 'model', since: '2026-12-11T10:00:00Z', why: 'no free model answered at 14:05 UTC' } }), { line: null, steps: [] })
+  assert.match(page, /<ul class="run-detail"><li>acme\/free-1 \(provider Acme\): rate limit, HTTP 429, &quot;too many &lt;b&gt;requests&lt;\/b&gt;&quot;; retry after 40 s; set aside; next tried: acme\/free-2<\/li><li>acme\/free-2 \(provider Acme\): no reply in 30 s/)
+  assert.doesNotMatch(jobScreen(job({ run: { live: false, why: '' } }), { line: null, steps: [] }), /run-detail/)
+})
+
 test('a tool call is said the way a person would say it, whichever AI ran it', () => {
   assert.deepEqual(toolWords({ name: 'Bash', summary: 'npm test' }), ['Ran', 'npm test'])
   assert.deepEqual(toolWords({ name: 'run_shell_command', summary: 'git status' }), ['Ran', 'git status'])

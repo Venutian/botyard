@@ -19,6 +19,7 @@ import { promisify } from 'node:util'
 import { AdapterError, canRun, commandFor, inlinesInstructions, providerOf, readOutput, sessionIsGone } from './adapters.mjs'
 import { envForRun } from './bots.mjs'
 import { FREE_REFUSED, FREE_REFUSED_WHY, autoFreeModel, pathOf, stopTree, windowsEnv } from './start-tool.mjs'
+import { scrub } from '../lib/run-feed.mjs'
 import { lastPrinted, ownShare } from './run-usage.mjs'
 import { addComment, patchJob } from './write.mjs'
 import { rootOfJob } from './projects.mjs'
@@ -512,7 +513,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     ...botEnv(envForRun(dataDir, agent), env),
     TMPDIR: scratch, TMP: scratch, TEMP: scratch,
     // The names the crew's rules and scripts already use, pointing at this engine.
-    ...runVars({ apiUrl, apiKey: token, runId, jobId: job.id, botId: agent.id, studioId: company.id, wakeReason: wake.reason, wakeCommentId: wake.payload?.commentId, cwd, branch: workspace?.branchName, scratch, command }),
+    ...runVars({ apiUrl, apiKey: token, runId, jobId: job.id, botId: agent.id, chat: job.conversationAgentId ? '1' : '', studioId: company.id, wakeReason: wake.reason, wakeCommentId: wake.payload?.commentId, cwd, branch: workspace?.branchName, scratch, command }),
     BOTYARD_PACE_STOPPED_FILE: path.join(dataDir, 'pace-stopped'),
     ...(paceAsked ? { [PACE_ASKED_VAR]: '1' } : {}),
     ...(agent.adapterType === 'opencode_local' ? { OPENCODE_DISABLE_PROJECT_CONFIG: 'true' } : {}),
@@ -600,6 +601,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const noFree = status === 'failed' && !held && NO_FREE_SIGN.test(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}`)
   const offline = status === 'failed' && !held && noNetworkSign(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}\n${log.stdout.slice(-2000)}`)
   const why = status === 'succeeded' ? null
+    : noFree && noFreeBlock(log.stderr) ? noFreeBlock(log.stderr)
     : made.quietStop ? `Stopped: no sign of life for ${made.quietStop.minutes} minutes (no output, no work on the processor)`
     : result.cancelled ? 'Cancelled'
       : result.timedOut ? 'It was stopped at its time limit'
@@ -612,7 +614,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     ...made, status, finishedAt: result.finishedAt || iso(now), exitCode: result.exitCode ?? null, signal: result.signal || null,
     error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : noFree ? NO_FREE_MODEL : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
-    logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: log.stderr, updatedAt: iso(now),
+    logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: noFree ? scrub(log.stderr) : log.stderr, updatedAt: iso(now),
     // How the run was held (run-one.mjs): one line the map shows.
     ...(result.sandbox ? { sandbox: result.sandbox } : {}),
   }
@@ -677,6 +679,23 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
 export const OFFLINE = 'offline'
 /** What a free run says when it ends because no free model answered: the runner's two lines, and the engine's own for OpenCode alone. */
 const NO_FREE_SIGN = /No free model answers now|Every free model is out now/i
+const NO_FREE_MOST = 2600
+
+/** What a run that found no free model said, from its first sentence to the end: the sentence and then one line for each
+ * model asked (crew/free-runner.py). Keys are hidden (run-feed.mjs); whole lines only, so nothing is cut mid-word. */
+export function noFreeBlock(stderr) {
+  const found = NO_FREE_SIGN.exec(String(stderr || ''))
+  if (!found) return ''
+  const text = String(stderr).slice(String(stderr).lastIndexOf('\n', found.index) + 1)
+  const out = []
+  let size = 0
+  for (const line of scrub(text).split('\n').map((l) => l.trimEnd()).filter(Boolean)) {
+    if (size + line.length + 1 > NO_FREE_MOST && out.length) break
+    out.push(line)
+    size += line.length + 1
+  }
+  return out.join('\n')
+}
 
 /**
  * The free pace holds this wake (free-pace.mjs): it stays queued, with why and since when on it, so the map and

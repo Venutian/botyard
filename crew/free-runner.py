@@ -268,21 +268,185 @@ def said(model, got):
 REFUSED_NOW = ('free usage limit', 'usage limit reached', 'insufficient balance', 'quota exceeded', 'rate limit exceeded')
 
 
-def probe(opencode, model, timeout=30):
+# What each asked model did when it did not answer, kept as fields (not only as words) so the owner can be told which
+# provider and model said what: SAID above keeps the raw tail for the set-aside decision, FAILED the shaped record,
+# NEXT what was done about it.
+FAILED = {}
+NEXT = {}
+ASK_SECONDS = 30
+
+_SECRET = re.compile(
+    r'(?i)\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b'
+    r'|(\bBearer\s+)[A-Za-z0-9._~+/-]{8,}=*'
+    r'|(\b(?:authorization|x-api-key|api-key|proxy-authorization)["\']?\s*[:=]\s*["\']?)[^\r\n"\',}]*'
+    r'|(\b(?:api[_-]?key|key|token|access_token)=)[^&\s"\']+')
+
+
+def redact(text):
+    """The words with every key, bearer token and authorization header value hidden (the same shapes the map hides in
+    a run's log, plus header lines and key= values): this text is written to the run's log."""
+    def hide(m):
+        lead = m.group(1) or m.group(2) or m.group(3)
+        return f'{lead}[hidden]' if lead else '[hidden]'
+    return _SECRET.sub(hide, text or '')
+
+
+def cut_words(text, most):
+    """The text on one line, at most `most` characters, ended at a whole word."""
+    text = ' '.join((text or '').split())
+    if len(text) <= most:
+        return text
+    cut = text[:most - 1]
+    if text[most - 1] != ' ' and ' ' in cut:
+        cut = cut[:cut.rfind(' ')]
+    return cut.rstrip(' ,;:.') + '…'
+
+
+_STATUS = (re.compile(r'(?i)status(?:\s?code)?["\']?\s*[:=]\s*["\']?(\d{3})\b'), re.compile(r'(?i)\bhttp[/ \d.]*\s(\d{3})\b'),
+           re.compile(r'(?i)\b(?:error|code|status)\s+(\d{3})\b'), re.compile(r'\b(400|401|402|403|404|408|413|429|500|502|503|504|529)\b'))
+_RETRY = (re.compile(r'(?i)retry-after["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)'), re.compile(r'(?i)retry(?:ing)? (?:in|after) (\d+(?:\.\d+)?)\s*s\b'),
+          re.compile(r'(?i)retrydelay["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)s'), re.compile(r'(?i)try again in (\d+(?:\.\d+)?)\s*s\b'))
+_CODE = (re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]{2,60})"'), re.compile(r'"type"\s*:\s*"([A-Za-z0-9_.-]{2,60})"'))
+_MESSAGE = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.){2,300})"')
+_PREFIX = re.compile(r'^\s*(?:(?:level=)?(?:ERROR|WARN|INFO)\s+)?(?:\d{4}-\d\d-\d\dT[\d:.+-]+Z?\s+)?(?:\+\d+ms\s+)?')
+
+
+def classify(text, how='', model=''):
+    """The kind of a refusal, from what the provider said: quota, rate limit, overload, auth, model not found,
+    network, timeout, could not start, or unknown. Only the words and the status decide; nothing is guessed."""
+    low = (text or '').lower()
+    status = next((m.group(1) for r in _STATUS for m in [r.search(text or '')] if m), '')
+    if how in ('timeout', 'no_start'):
+        return 'timeout' if how == 'timeout' else 'could not start'
+    if any(w in low for w in GONE) or status == '404':
+        return 'model not found'
+    if status in ('401', '403') or any(w in low for w in ('unauthorized', 'invalid api key', 'invalid_api_key', 'incorrect api key', 'authentication', 'forbidden')):
+        return 'auth'
+    if 'free usage limit' in low or 'insufficient balance' in low or 'insufficient_quota' in low or model_quota(low) or status == '402':
+        return 'quota'
+    if status == '429' or any(w in low for w in ('rate limit', 'rate_limit', 'too many requests')):
+        return 'rate limit'
+    if status in ('500', '502', '503', '504', '529') or any(w in low for w in ('overloaded', 'unavailable', 'at capacity', 'high demand')):
+        return 'overload'
+    if any(w in low for w in ('econnrefused', 'enotfound', 'etimedout', 'econnreset', 'fetch failed', 'getaddrinfo', 'network is unreachable', 'socket hang up')):
+        return 'network'
+    return 'unknown'
+
+
+def shape(model, err_lines, out_text='', how='', code=None, seconds=ASK_SECONDS):
+    """What a model that did not answer said, as fields: provider, the model id asked, the HTTP status, a short safe
+    code or message, a retry time in seconds when the provider gave one, the kind, and what happened to the ask (how:
+    'timeout' when it did not reply in time, 'no_start' when the tool could not start, 'silent' when it ended and printed
+    nothing, 'refused' or '' otherwise). Secrets are hidden before anything is kept."""
+    lines = [redact(l.rstrip('\n')) for l in err_lines]
+    text = '\n'.join(lines)
+    errors = [l for l in lines if 'level=ERROR' in l or 'error' in l.lower() or any(w in l.lower() for w in REFUSED_NOW)]
+    pool = '\n'.join(errors) or text
+    got = {'model': model, 'provider': provider_name(model, pool), 'how': how, 'status': '', 'said': '', 'retry': None, 'phrase': '', 'seconds': seconds, 'exit': code}
+    if how in ('timeout', 'no_start'):
+        got['kind'] = classify(pool, how, model)
+        return got
+    if not pool.strip() and not (out_text or '').strip():
+        got['how'] = 'silent'
+        got['kind'] = 'unknown'
+        return got
+    pool = pool or redact(out_text)
+    got['status'] = next((m.group(1) for r in _STATUS for m in [r.search(pool)] if m), '')
+    got['retry'] = next((float(m.group(1)) for r in _RETRY for m in [r.search(pool)] if m), None)
+    got['phrase'] = next((w for w in REFUSED_NOW if w in pool.lower()), '')
+    found = next((m.group(1) for r in _CODE for m in [r.search(pool)] if m), '')
+    message = _MESSAGE.search(pool)
+    if message:
+        said = message.group(1).replace('\\"', '"').replace('\\n', ' ')
+    else:
+        last = errors[-1] if errors else pool.strip().split('\n')[-1]
+        said = _PREFIX.sub('', last)
+    got['said'] = f'{found}: {said}' if found and found.lower() not in said.lower() else said
+    got['kind'] = classify(pool, '', model)
+    return got
+
+
+def provider_name(model, text=''):
+    """The provider a model belongs to: the id OpenCode logged for it, else the start of the model id."""
+    m = re.search(r'providerID=([A-Za-z0-9_.-]+)', text or '')
+    name = m.group(1) if m else (model.split('/')[0] if '/' in (model or '') else (model or 'unknown'))
+    return name[:1].upper() + name[1:]
+
+
+def utc_clock(epoch):
+    return time.strftime('%H:%M UTC', time.gmtime(epoch))
+
+
+def describe(got, note, following):
+    """One line for a model that was asked and did not answer: provider, model id, kind, status, what the provider
+    said, when it may be asked again (only when the provider gave a time), what was done, and what came next."""
+    parts = []
+    how, kind = got.get('how'), got.get('kind', 'unknown')
+    if how == 'timeout':
+        parts.append(f"no reply in {got.get('seconds', ASK_SECONDS)} s")
+    elif how == 'no_start':
+        parts.append('tool could not start')
+    elif how == 'silent':
+        parts.append('ended with no output' + (f" (exit code {got['exit']})" if got.get('exit') not in (None, 0) else '') + ', reason not given by the provider')
+    else:
+        label = {'quota': 'quota', 'rate limit': 'rate limit', 'overload': 'overload', 'auth': 'bad key or no access',
+                 'model not found': 'model not found', 'network': 'network failure', 'unknown': 'reason not recognised'}[kind]
+        head = f"{label}, HTTP {got['status']}" if got.get('status') else f'{label}, no HTTP status in the log'
+        parts.append(head + (f", \"{cut_words(got['said'], 110)}\"" if got.get('said') else ', reason not given by the provider'))
+        if got.get('phrase') and kind == 'quota':
+            parts.append(f"matched \"{got['phrase']}\"")
+    retry = got.get('retry')
+    reset = (note or {}).get('reset')
+    if retry is not None:
+        parts.append(f"retry after {int(retry) if retry == int(retry) else retry} s")
+    elif reset:
+        parts.append(f'provider resets at {utc_clock(reset)}')
+    elif kind in ('quota', 'rate limit', 'overload') and how not in ('timeout', 'no_start', 'silent'):
+        parts.append('no retry time given')
+    if note and note.get('action'):
+        parts.append(note['action'])
+    parts.append(f'next tried: {following}' if following else 'no more left to ask')
+    line = f"{got['model']} (provider {got['provider']}): " + '; '.join(parts)
+    return cut_words(line, 300)
+
+
+def details(asked, most=2000):
+    """One line per asked model in the order tried, the whole block no longer than `most` characters."""
+    out, size = [], 0
+    for i, model in enumerate(asked):
+        got = FAILED.get(model)
+        if not got:
+            line = f'{model} (provider {provider_name(model)}): no reason was kept for this ask'
+        else:
+            line = describe(got, NEXT.get(model), asked[i + 1] if i + 1 < len(asked) else None)
+        if size + len(line) + 1 > most - 60 and out:
+            out.append(f'and {len(asked) - i} more asked, not listed here')
+            break
+        out.append(line)
+        size += len(line) + 1
+    return '\n'.join(out)
+
+
+def probe(opencode, model, timeout=ASK_SECONDS):
     """One word from the model, never from a cache: 'ok' when it answers, 'gone' when the provider says it
     can never serve us, else 'out' (its limit, or busy). OpenCode's own log is read as it comes, so a refusal
-    for the provider's allowance ends the ask at once instead of at the timeout."""
+    for the provider's allowance ends the ask at once instead of at the timeout. What the model said is kept
+    in FAILED, shaped, with secrets hidden."""
     SAID.pop(model, None)
+    FAILED.pop(model, None)
     try:
         child = subprocess.Popen([opencode, 'run', '--print-logs', '-m', model, 'Reply with exactly: pong'],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL,
                                  cwd='/tmp', env={**os.environ, 'PWD': '/tmp'}, start_new_session=True)
     except OSError:
+        FAILED[model] = shape(model, [], how='no_start')
         return 'out'
-    out, err, refused = [], [], []
+    out, err, every, refused = [], [], [], []
 
     def read_err():
         for line in child.stderr:
+            if len(every) < 200:
+                every.append(line[-600:])
             if 'level=ERROR' in line or 'error' in line.lower():
                 err.append(line[-400:])
             if any(w in line.lower() for w in REFUSED_NOW):
@@ -296,9 +460,11 @@ def probe(opencode, model, timeout=30):
                threading.Thread(target=lambda: out.extend(child.stdout), daemon=True)]
     for reader in readers:
         reader.start()
+    timed_out = False
     try:
         child.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        timed_out = True
         try:
             os.killpg(child.pid, signal.SIGKILL)
         except OSError:
@@ -309,20 +475,27 @@ def probe(opencode, model, timeout=30):
     text = ''.join(out)
     if 'pong' in text.lower() and not refused:
         return 'ok'
-    said_text = (text + ' ' + ''.join(refused or err[-2:]))
+    said_text = redact(text + ' ' + ''.join(refused or err[-2:]))
     SAID[model] = said_text[-600:]
+    FAILED[model] = shape(model, every, text, how='timeout' if timed_out and not refused else 'refused' if refused else '',
+                          code=child.returncode, seconds=timeout)
     return 'gone' if any(w in said_text.lower() for w in GONE) else 'out'
 
 
 def no_free_model(asked):
-    """What the owner reads when no free model answers: why, and the two ways on."""
-    why = ' '.join(SAID.get(m, '') for m in asked).lower()
-    used_up = any(w in why for w in REFUSED_NOW)
+    """What the owner reads when no free model answers: why, and the two ways on, then one line for each model asked
+    (provider, model id, status, what the provider said, what was done)."""
+    for m in asked:
+        if m not in FAILED and SAID.get(m):
+            FAILED[m] = shape(m, SAID[m].split('\n'))
+    used_up = any(FAILED.get(m, {}).get('kind') == 'quota' and FAILED[m].get('phrase') for m in asked)
     head = ("No free model answers now: today's free allowance is used up" if used_up
             else 'No free model answers now: each one asked was busy or did not reply')
-    return (f"{head} ({len(asked)} asked). Free models come back by themselves, at the latest when the provider's day "
-            "turns over. To go on sooner, paste a free key on the Setup page (OpenRouter, NVIDIA, Google Gemini and "
-            "others need no card), or sign in to Claude, Codex or Gemini there.\n")
+    out = (f"{head} ({len(asked)} asked). Free models come back by themselves, at the latest when the provider's day "
+           "turns over. To go on sooner, paste a free key on the Setup page (OpenRouter, NVIDIA, Google Gemini and "
+           "others need no card), or sign in to Claude, Codex or Gemini there.\n")
+    lines = details(asked)
+    return out + (lines + '\n' if lines else '')
 
 
 def answers(opencode, model):
@@ -788,9 +961,10 @@ def pick(bots, avoid_family=None):
     return None
 
 
-def no_tools(code, tools, prompt):
-    """True when a run ended as if done (code 0) with no tool call at all on a real task: it did none of the work."""
-    return code == 0 and tools == 0 and len(prompt or '') >= 200
+def no_tools(code, tools, prompt, chat=False):
+    """True when a run ended as if done (code 0) with no tool call at all on a real task: it did none of the work.
+    A chat with the owner is only talk: answering in words is its whole job."""
+    return not chat and code == 0 and tools == 0 and len(prompt or '') >= 200
 
 
 def without_session(args):
@@ -1003,8 +1177,10 @@ def main():
             answered = True
             break
         if got == 'out' and fallback.outage(bots, chosen):
+            NEXT[chosen] = {'action': 'provider line is down, not set aside'}
             answered = True  # the line is down, not the offer: the run goes on and waits it out as before
             break
+        NEXT[chosen] = {'action': 'set aside for a month' if got == 'gone' else 'set aside', 'reset': model_reset(fallback, chosen)}
         bots = set_aside(fallback, bots, chosen, said(chosen, got))
     if not answered:
         sys.stderr.write(no_free_model(asked))
@@ -1234,7 +1410,7 @@ def main():
             continue
         if code and failed and (wide or any(w in failed.lower() for w in GONE + BUSY_WORDS) or context_error(failed)):
             ran_out = True
-        if no_tools(code, ran_tools, first_prompt):
+        if no_tools(code, ran_tools, first_prompt, chat=bool(botyard_home.run_var('CHAT'))):
             task = botyard_home.run_var('JOB_ID', '?')[:8]
             fallback.set_free_aside(bots, model, 'made no tool calls on a real task', until=int(time.time() + NO_TOOLS_FOR))
             nxt, bots = next_working(fallback, bots, avoid_family=bots.free_family(model))

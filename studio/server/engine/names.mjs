@@ -17,6 +17,8 @@ export const RUN_VARS = {
   runId: `${RUN_PREFIX}RUN_ID`,
   jobId: `${RUN_PREFIX}JOB_ID`,
   botId: `${RUN_PREFIX}BOT_ID`,
+  /** '1' when the run is the owner's chat with a bot (no work to finish), empty for a job. */
+  chat: `${RUN_PREFIX}CHAT`,
   studioId: `${RUN_PREFIX}ID`,
   wakeReason: `${RUN_PREFIX}WAKE_REASON`,
   wakeCommentId: `${RUN_PREFIX}WAKE_COMMENT_ID`,

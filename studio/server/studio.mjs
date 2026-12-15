@@ -59,7 +59,7 @@ const HEALTH_PATHS = new Set(['/api/health/checks', '/api/health/check'])
 export const GATEWAY_PATH = /^\/api\/mcp\/[a-z0-9-]+\/[\w-]+$/
 /** How often the crew's script links are looked at (lib/crew-links.mjs): a few dozen readlink calls each time. */
 const CREW_LINKS_MS = 10_000
-const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test'])
+const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test', '/api/studio/running/stop'])
 /** The Tools page's calls (lib/tools.mjs): they start programs, so they are the owner's alone, like the timetable. */
 const TOOLS_PATH = '/api/studio/tools'
 const MAX_BODY = 64 * 1024
@@ -142,6 +142,17 @@ async function mine(req, res, url, door) {
     const { toolsRequest } = await import('./lib/tools.mjs')
     if (await toolsRequest(req, res, url, { base: TOOLS_PATH, by: 'owner (page)', send, readBody })) return undefined
     return send(res, 404, { error: 'Unknown endpoint' })
+  }
+  if (url.pathname === '/api/studio/running/stop') {
+    // The Running list's Stop button: ends a heavy job whose run is over (lib/heavy-stop.mjs). It stops programs, so
+    // it is asked only by the page this service served, like a tool's run.
+    if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' })
+    if (!fromOwnPage(req)) return send(res, 403, { error: 'Botyard only answers its own page on this machine' })
+    try {
+      const [{ stopHeavyJob }, { call: engine }] = await Promise.all([import('./lib/heavy-stop.mjs'), import('./lib/engine.mjs')])
+      const [status, body] = await stopHeavyJob((await readBody(req))?.runId, { runOf: (id) => engine(`/heartbeat-runs/${id}`), log: (line) => console.log(line) })
+      return send(res, status, body)
+    } catch (err) { return send(res, 400, { error: String(err?.message || err).slice(0, 200) }) }
   }
   if (url.pathname === '/api/studio/throttle') {
     try {

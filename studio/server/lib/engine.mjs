@@ -40,7 +40,8 @@ import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
 import { standingNeeds } from './standing-still.mjs'
-import { KEPT_CODES } from '../engine/names.mjs'
+import { KEPT_CODES, NO_FREE_MODEL } from '../engine/names.mjs'
+import { scrub } from './run-feed.mjs'
 import { waitShown } from '../engine/overlap.mjs'
 import { keptJobs } from './jobs-kept.mjs'
 
@@ -583,7 +584,7 @@ function cardView(interaction, chat) {
 }
 
 /** The latest run on this job: whether it is live, and why it failed if it did. */
-function runView(runs, live, names) {
+export function runView(runs, live, names) {
   const latest = live[0] || runs.find((r) => r.issueId)
   if (!latest) return null
   const failed = !live.length && FAILED_RUNS.has(latest.status) && !KEPT_CODES.includes(latest.errorCode)
@@ -593,6 +594,8 @@ function runView(runs, live, names) {
     status: latest.status,
     bot: names.get(latest.agentId) || '',
     why: failed ? latest.error || latest.errorCode || 'The run stopped without saying why' : '',
+    // A run that found no free model: one line for each model asked, after the first sentence (crew/free-runner.py).
+    ...(latest.errorCode === NO_FREE_MODEL && !live.length ? { detail: scrub(latest.error || '').split('\n').slice(1).map((l) => l.trim()).filter(Boolean) } : {}),
     at: latest.finishedAt || latest.startedAt || latest.createdAt || '',
   }
 }

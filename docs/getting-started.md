@@ -104,6 +104,13 @@ OpenCode's free models have a daily allowance. When it is used up, a bot says so
 at once, add free keys on **Setup**. Nothing to install: press **Get a free key** beside a provider,
 make the key on its site, then press **Paste a key** and paste it.
 
+When no free model answers, the run says why for each model it asked, on the job page and on the phone: the
+provider, the model id, the HTTP status, what the provider said, a retry time only when the provider gave one,
+and what was done next (set aside, next model tried, or none left). That tells a limit from an overload, a bad
+key or model id, a network failure and a tool that did not start or reply. Keys and authorization headers are
+hidden. A provider that gave no reason is shown as "reason not given by the provider"; nothing says a daily
+allowance is used up unless the provider's own words did, and those words are shown.
+
 | Provider | What is free | Card needed |
 |---|---|---|
 | OpenRouter | Models whose name ends in `:free`, about 50 requests a day | No |
