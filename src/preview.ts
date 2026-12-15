@@ -157,7 +157,7 @@ const changes = {
 const now = Math.floor(Date.now() / 1000);
 const hours = (n: number) => now + Math.round(n * 3600);
 const models = {
-  health: { tone: 'warn', text: `Mostly fine: 7 of 12 free models answer (1 not checked yet), 4 set aside, Codex is out until ${new Date(hours(7) * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}, Antigravity is used up, Lead on Sonnet 5.5.`, at: now },
+  health: { tone: 'warn', text: `Mostly fine: 2 of 7 free models answer (1 busy, 1 rate limited, 1 unavailable, 1 check failed, 1 not checked yet), Codex is out until ${new Date(hours(7) * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}, Antigravity is used up, Lead on Sonnet 5.5.`, at: now },
   bots: [
     { id: 'lead', name: 'Lead', status: 'idle', label: 'Sonnet 5.5', where: 'Claude', free: false, ...looks.lead },
     { id: 'builder', name: 'Builder', status: 'running', label: 'DeepSeek V4.1 Flash, free', where: 'free', free: true, ...looks.builder },
@@ -172,19 +172,16 @@ const models = {
     antigravityUsedUp: ['Gemini 3.8 Flash High', 'Opus 4.6 Thinking', 'Sonnet 4.6', 'Gemini 3.8 Flash Medium', 'Gemini 3.8 Flash Low', 'GPT OSS 120B Medium'].map((label) => ({ label, until: hours(100) })),
   },
   free: [
-    { label: 'DeepSeek V4.1 Flash, free', family: 'deepseek', tier: 'strong', state: 'answering', checkedAt: hours(-0.05), pass: 4, fail: 1 },
-    { label: 'Nemotron 3.5 Super VL, free', family: 'nemotron', tier: 'strong', state: 'answering', checkedAt: hours(-6.7), pass: 2, fail: 0 },
-    { label: 'Nemotron 3 Ultra 550B A55B via NVIDIA', family: 'nemotron', tier: 'strong', state: 'answering', checkedAt: hours(-2) },
-    { label: 'North Mini Code, free via OpenRouter', family: 'cohere', tier: 'strong', state: 'answering', checkedAt: hours(-9) },
-    { label: 'MiniMax M3.1 Flash, free', family: 'minimax', tier: 'strong', found: true, state: 'answering', checkedAt: hours(-3) },
-    { label: 'Flint 40B, free', family: 'flint', tier: 'light', state: 'answering', checkedAt: hours(-1) },
-    { label: 'Beam, free', family: 'beam', tier: 'light', demoted: true, state: 'answering', checkedAt: hours(-4), pass: 1, fail: 3 },
-    { label: 'Iceman, free', family: 'iceman', tier: 'light', state: 'unchecked' },
-    { label: 'GLM 5.3 Flash, free', family: 'glm', tier: 'strong', state: 'aside', until: hours(0.6), why: 'did not answer' },
-    { label: 'LongCat 2.5, free', family: 'longcat', tier: 'strong', state: 'aside', until: hours(0.7), why: 'did not answer' },
-    { label: 'MiMo V2.6 Flash, free', family: 'mimo', tier: 'strong', state: 'aside', until: hours(0.8), why: 'did not answer: its free limit, or the offer ended' },
-    { label: 'Nemotron 3.5 Lightning, free', family: 'nemotron', tier: 'light', state: 'aside', until: hours(0.9), why: 'did not answer' },
+    { id: 'provider-a/model-one', label: 'Model One, free', state: 'available', checkedAt: hours(-0.05), pass: 4, fail: 1 },
+    { id: 'provider-a/model-two', label: 'Model Two, free', state: 'available', checkedAt: hours(-0.4), pass: 2, fail: 0 },
+    { id: 'provider-b/model-three:free', label: 'Model Three, free via Provider B', state: 'busy', checkedAt: hours(-0.2), why: 'No reply within 30 seconds', retryAt: hours(0.1) },
+    { id: 'provider-b/model-four:free', label: 'Model Four, free via Provider B', tier: 'light', state: 'not_checked' },
+    { id: 'provider-c/model-five', label: 'Model Five via Provider C', state: 'rate_limited', checkedAt: hours(-0.3), why: 'Rate limit exceeded: free-models-per-day', retryAt: hours(6) },
+    { id: 'provider-c/model-six', label: 'Model Six via Provider C', tier: 'light', demoted: true, state: 'unavailable', checkedAt: hours(-0.3), why: 'Model not found', pass: 1, fail: 3 },
+    { id: 'provider-d/model-seven', label: 'Model Seven via Provider D', state: 'check_failed', checkedAt: hours(-0.1), why: 'The check could not start the model tool', retryAt: hours(0.15) },
   ],
+  states: [['available', 'Available'], ['busy', 'Busy now'], ['rate_limited', 'Rate limited'], ['unavailable', 'Unavailable'], ['check_failed', 'Check failed'], ['not_checked', 'Not checked']],
+  attempts: [{ at: hours(-1), bot: 'Builder', result: 'no free model answered', asked: [{ model: 'provider-b/model-three:free', state: 'busy', why: 'No reply within 30 seconds' }, { model: 'provider-c/model-five', state: 'rate_limited', why: 'Rate limit exceeded: free-models-per-day' }], skipped: [{ model: 'provider-b/model-four:free', why: 'not reached before the run stopped asking' }] }],
   freeListError: null,
   switches: [
     { at: hours(-5.8), text: 'Builder moved from Nemotron 3.5 Super VL, free to DeepSeek V4.1 Flash, free' },

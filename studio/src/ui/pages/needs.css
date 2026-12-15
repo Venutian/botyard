@@ -93,7 +93,7 @@
 
 /* The Models panel's free-model table and its attempts: on a narrow screen each model is a small card, so no column is cut off. */
 .sheet-body .models-table small.id { color: var(--dim); overflow-wrap: anywhere; }
-.sheet-body .models-table tr.state-rate_limited b, .sheet-body .models-table tr.state-unavailable b, .sheet-body .models-table tr.state-check_failed b { color: var(--warn, #b45309); }
+.sheet-body .models-table tr.state-rate_limited b, .sheet-body .models-table tr.state-unavailable b, .sheet-body .models-table tr.state-check_failed b { color: var(--red); }
 .sheet-body .models-table td { overflow-wrap: anywhere; vertical-align: top; }
 .sheet-body .attempt { padding: var(--s-2, 8px) 0; border-top: 1px solid var(--line); }
 .sheet-body .attempt:first-of-type { border-top: 0; }
