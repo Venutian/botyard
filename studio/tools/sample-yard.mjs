@@ -448,7 +448,7 @@ export async function fillSampleYard({ store }, { dataDir, now = Date.now(), cre
       'provider-b/model-three:free': { state: 'rate_limited', checkedAt: stamp(12), error: 'Rate limit exceeded: free-models-per-day', retryAt: stamp(-600), source: 'run' },
       'provider-b/model-four:free': { state: 'unavailable', checkedAt: stamp(30), error: 'Model not found', retryAt: null, source: 'check' },
       'provider-c/model-five': { state: 'check_failed', checkedAt: stamp(3), error: 'The check helper could not start the model tool', retryAt: stamp(-7), source: 'check' },
-      'provider-c/model-six': { state: 'not_checked', checkedAt: stamp(3), error: 'not asked: asked less than 10 minutes ago', retryAt: null, source: 'check' },
+      'provider-c/model-six': { state: 'not_checked', checkedAt: null, error: 'not asked: no key for its provider', retryAt: null, source: 'check' },
     },
     attempts: [{ at: stamp(55), bot: 'Wren', result: 'no free model answered', asked: [
       { model: 'provider-a/model-two', state: 'busy', error: 'No reply within 30 seconds' }, { model: 'provider-b/model-three:free', state: 'rate_limited', error: 'Rate limit exceeded: free-models-per-day' },

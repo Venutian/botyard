@@ -79,15 +79,22 @@ def rule_state(text):
     return next((r['state'] for r in RULES['rules'] if has(text, r['words'])), None)
 
 
-def retry_seconds(text):
-    """A time the provider gave in its words (Retry-After, 'retry in 33s', 'try again in 2 minutes'), or None."""
+def retry_at(text, now):
+    """When the provider says to ask again, as epoch seconds, or None: a Retry-After in seconds, 'retry in 33s',
+    'try again in 2 minutes', or a reset header (X-RateLimit-Reset) in epoch seconds or milliseconds, or seconds from now."""
     low = (text or '').lower()
+    header = re.search(r'(?:x-)?ratelimit-reset[\w-]*[:= ]+(\d+(?:\.\d+)?)', low)
+    if header:
+        n = float(header.group(1))
+        if n > 1e11:
+            return int(n / 1000)
+        return int(n) if n > 1e9 else int(now + n)
     found = re.search(r'retry[- ]after[:= ]*(\d+(?:\.\d+)?)', low) or re.search(r'(?:retry|try again) in (\d+(?:\.\d+)?)\s*(s|sec|second|seconds|m|min|minute|minutes)?\b', low)
     if not found:
         return None
     n = float(found.group(1))
     unit = (found.groups()[1] if len(found.groups()) > 1 else None) or 's'
-    return int(n * 60) if unit.startswith('m') else int(n)
+    return int(now + (n * 60 if unit.startswith('m') else n))
 
 
 def classify(text, how=None, now=None, reset=None):
@@ -102,9 +109,9 @@ def classify(text, how=None, now=None, reset=None):
     if state == 'unavailable':
         return {'state': 'unavailable', 'retryAt': None}
     if state == 'rate_limited':
-        given = retry_seconds(low)
+        given = retry_at(low, now)
         if given is not None:
-            return {'state': 'rate_limited', 'retryAt': int(now + given)}
+            return {'state': 'rate_limited', 'retryAt': given}
         if has(low, RULES['day']):
             return {'state': 'rate_limited', 'retryAt': int(reset or next_utc_day(now))}
         return {'state': 'rate_limited', 'retryAt': int(reset) if reset else None}
@@ -145,7 +152,7 @@ def record(model, state, error='', retry_at=None, source='check', now=None, path
     if state not in STATES:
         raise ValueError(f'unknown state {state}')
     now = now_s() if now is None else now
-    entry = {'state': state, 'checkedAt': int(now), 'error': clean(error), 'retryAt': int(retry_at) if retry_at else None, 'source': source}
+    entry = {'state': state, 'checkedAt': None if state == 'not_checked' else int(now), 'error': clean(error), 'retryAt': int(retry_at) if retry_at else None, 'source': source}
     change(lambda data: data['models'].__setitem__(model, entry), path)
     return entry
 

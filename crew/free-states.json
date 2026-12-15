@@ -9,8 +9,8 @@
     ["not_checked", "Not checked"]
   ],
   "rules": [
-    {"state": "unavailable", "words": ["not available in your region", "model is unavailable", "model not found", "unknown model", "no endpoints found", "not a valid model", "model does not exist", "no access", "does not have access", "do not have access", "not authorized", "has been removed", "model removed", "no longer", "401", "403", "404", "unauthorized", "forbidden", "invalid api key", "no key", "never serves this pc"]},
-    {"state": "rate_limited", "words": ["429", "rate limit", "rate-limit", "too many requests", "quota", "daily", "per day", "free-models-per-day", "free usage limit", "usage limit reached", "insufficient balance", "used up"]}
+    {"state": "unavailable", "words": ["not available in your region", "model is unavailable", "model not found", "unknown model", "no endpoints found", "not a valid model", "model does not exist", "no access", "does not have access", "do not have access", "not authorized", "has been removed", "model removed", "no longer", "http 401", "status 401", "status: 401", "code 401", "code: 401", "error 401", "http 403", "status 403", "status: 403", "code 403", "code: 403", "error 403", "http 404", "status 404", "status: 404", "code 404", "code: 404", "error 404", "unauthorized", "forbidden", "invalid api key", "no key", "never serves this pc"]},
+    {"state": "rate_limited", "words": ["http 429", "status 429", "status: 429", "code 429", "code: 429", "error 429", "429 too many", "rate limit", "rate-limit", "too many requests", "quota", "daily", "per day", "free-models-per-day", "free usage limit", "usage limit reached", "insufficient balance", "used up"]}
   ],
   "day": ["daily", "per day", "free-models-per-day", "free usage limit", "quota exceeded", "exceeded your current quota", "quota used up", "quota is used up", "daily free cap", "used up"],
   "busy": ["timeout", "timed out", "overloaded", "busy", "503", "502", "capacity", "try again later"],

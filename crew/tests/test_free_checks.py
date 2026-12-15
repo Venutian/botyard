@@ -48,6 +48,28 @@ class Classifier(unittest.TestCase):
         for text in ('Model not found: provider-a/model-one', 'HTTP 404', 'You do not have access to this model', 'no key for provider-b'):
             self.assertEqual(fc.classify(text, None, NOW)['state'], 'unavailable', text)
 
+    def test_a_rate_limit_is_never_read_as_unavailable_for_digits_in_its_text(self):
+        for text in ('Rate limit exceeded: free-models-per-min. X-RateLimit-Reset: 1765814037000', '429 Too Many Requests: rate limit, retry after 404 seconds',
+                     'rate limit hit, request id req_14034abc'):
+            self.assertEqual(fc.classify(text, None, 1765800000)['state'], 'rate_limited', text)
+        self.assertEqual(fc.classify('HTTP 404 not here', None, NOW)['state'], 'unavailable')
+        self.assertEqual(fc.classify('status: 403 forbidden', None, NOW)['state'], 'unavailable')
+
+    def test_a_reset_header_gives_the_retry_time(self):
+        now = 1765800000
+        self.assertEqual(fc.classify('Rate limit exceeded. X-RateLimit-Reset: 1765800060000', None, now), {'state': 'rate_limited', 'retryAt': 1765800060})
+        self.assertEqual(fc.classify('rate limit. x-ratelimit-reset: 1765800060', None, now)['retryAt'], 1765800060)
+        self.assertEqual(fc.classify('rate limit. x-ratelimit-reset: 45', None, now)['retryAt'], now + 45)
+
+    def test_a_model_not_asked_has_no_last_asked_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'free-checks.json')
+            fc.check_all(['provider-a/model-one', 'provider-b/model-two:free'], lambda m: ('ok', '', None), has_key=lambda m: m.startswith('provider-a'), path=path)
+            got = fc.read(path)['models']
+            self.assertIsNone(got['provider-b/model-two:free']['checkedAt'])
+            self.assertEqual(got['provider-b/model-two:free']['state'], 'not_checked')
+            self.assertTrue(got['provider-a/model-one']['checkedAt'])
+
     def test_a_probe_that_could_not_start_is_check_failed(self):
         self.assertEqual(fc.classify('', 'nostart', NOW), {'state': 'check_failed', 'retryAt': NOW + 600})
         self.assertEqual(fc.classify('something odd happened', None, NOW)['state'], 'check_failed')

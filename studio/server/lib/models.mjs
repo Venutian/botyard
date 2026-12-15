@@ -322,12 +322,12 @@ function freeModels({ folder, now, listed, detail = false, rules, phone = false 
 /** The last runs' lists of what was asked in order and what was skipped, newest first, cut down for a phone. */
 function attemptsView(folder, rules, phone) {
   const list = readJson(path.join(folder, 'free-checks.json'), {}).attempts
-  const most = phone ? 5 : rules.attemptsKept
+  const most = phone ? 3 : rules.attemptsKept
   return (Array.isArray(list) ? list : []).filter((a) => a && typeof a === 'object').slice(-rules.attemptsKept).reverse().slice(0, most).map((a) => ({
     at: Math.floor(Number(a.at)) || 0,
     bot: cut(a.bot, 40),
     result: cut(a.result, 40),
-    asked: (Array.isArray(a.asked) ? a.asked : []).slice(0, 8).map((m) => ({ model: cut(m.model, 80), state: rules.states.has(m.state) ? m.state : 'check_failed', ...(m.error && !phone ? { why: cut(m.error, rules.most) } : {}) })),
+    asked: (Array.isArray(a.asked) ? a.asked : []).slice(0, 8).map((m) => ({ model: cut(m.model, 80), state: rules.states.has(m.state) ? m.state : 'check_failed', ...(m.error ? { why: cut(m.error, phone ? 40 : rules.most) } : {}) })),
     skipped: (Array.isArray(a.skipped) ? a.skipped : []).slice(0, phone ? 3 : 8).map((m) => ({ model: cut(m.model, 80), why: cut(m.why, phone ? 50 : 120) })),
   }))
 }
