@@ -70,11 +70,12 @@ function engine({ calls = [], attentionDelay = 0, chatDelay = 0, summaryDelay = 
         { id: 'c3', kind: 'request_confirmation', status: 'answered', payload: {} },
       ])
     }
-    if (path === `/issues/${JOB}/live-runs`) return json([{ id: 'run1', agentId: 'bot', status: 'running' }])
+    if (path === `/issues/${JOB}/live-runs`) return json(state.modelWait ? [] : [{ id: 'run1', agentId: 'bot', status: 'running' }])
     if (path === `/issues/${JOB}/attachments`) return json([{ id: QUESTION, contentType: 'image/png', originalFilename: 'hud.png' }, { id: 'x', contentType: 'application/zip' }])
     if (path === `/attachments/${QUESTION}/content`) return new Response(Buffer.from('png'), { headers: { 'Content-Type': 'image/png' } })
     if (path === `/attachments/${REQUEST}/content`) return new Response('<script>', { headers: { 'Content-Type': 'text/html' } })
     if (path === '/heartbeat-runs/run1/cancel') return json({})
+    if (path === `/issues/${JOB}/retry`) return json({ ok: true })
     if (path.startsWith('/companies/co/heartbeat-runs')) return json([{ id: 'old', issueId: JOB, agentId: 'bot', status: 'failed', error: 'Tests failed' }])
     if (path.startsWith(`/issues/${JOB}/interactions/${QUESTION}/`)) return json({})
     if (path === `/issues/${JOB}` && init.method === 'PATCH') return json({})
@@ -88,7 +89,7 @@ function engine({ calls = [], attentionDelay = 0, chatDelay = 0, summaryDelay = 
     if (path.startsWith(`/routines/${ROUTINE}`)) return json({}, init.method === 'POST' ? 201 : 200)
     if (path === `/agents/${BOT}/pause` || path === `/agents/${BOT}/resume`) return json({})
     if (path === '/companies/co/live-runs') return json([{ agentId: 'bot' }])
-    if (path === `/issues/${JOB}`) return json({ ...issues[0], description: 'Details' })
+    if (path === `/issues/${JOB}`) return json({ ...issues[0], description: 'Details', ...(state.modelWait ? { modelWait: state.modelWait } : {}) })
     if (path === `/issues/${JOB}/comments` && init.method === 'POST') return json({ id: 'c2' }, 201)
     if (path.startsWith(`/issues/${JOB}/comments`)) return json([{ id: 'c1', authorAgentId: 'bot', body: 'Working on it' }, { id: 'c0', body: 'Please do this' }])
     if (path === `/approvals/${APPROVAL}/approve`) return json({})
@@ -637,6 +638,25 @@ test('a job can be cancelled and reopened', async () => {
     assert.equal((await ask(`/v1/jobs/${JOB}/reopen`, { method: 'POST', body: {} })).status, 200)
     const sent = calls.filter((c) => c.path === `/issues/${JOB}` && c.method === 'PATCH').map((c) => c.body.status)
     assert.deepEqual(sent, ['cancelled', 'todo'])
+  }, { calls })
+})
+
+test('a job whose last run found no free model carries what it waits for to the phone', async () => {
+  const modelWait = { for: 'model', why: 'No free model answered the last run', retryAt: '2026-12-11T14:15:00.000Z' }
+  await withDoor(async (ask) => {
+    const { body } = await ask(`/v1/jobs/${JOB}`)
+    assert.deepEqual(body.waits, modelWait)
+  }, { state: { modelWait } })
+  // A live run says nothing of waiting.
+  await withDoor(async (ask) => assert.equal((await ask(`/v1/jobs/${JOB}`)).body.waits, undefined))
+})
+
+test('a job can be started again now, and the door asks the engine for that and nothing else', async () => {
+  const calls = []
+  await withDoor(async (ask) => {
+    assert.equal((await ask(`/v1/jobs/${JOB}/retry`, { method: 'POST', body: {} })).status, 200)
+    assert.ok(calls.some((c) => c.path === `/issues/${JOB}/retry` && c.method === 'POST'))
+    assert.equal(calls.some((c) => c.path === `/issues/${JOB}` && c.method === 'PATCH'), false)
   }, { calls })
 })
 
