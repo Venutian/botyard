@@ -163,10 +163,10 @@ function withModelWait(store, found) {
   return wait ? { ...found, modelWait: wait } : found
 }
 
-/** A job whose wake the free pace holds (runner.mjs) says so: `paceHold: { since, why }`, read from the waiting wake itself. */
+/** A job whose wake the free pace holds, or its bot's limit (runner.mjs), says so: `paceHold: { since, why, for, until }`, read from the waiting wake itself. */
 function withPaceHold(store, found) {
   const held = store.objects("SELECT raw FROM wakes WHERE status = 'queued'").find((wake) => wake.payload?.issueId === found.id && wake.paceHold && !wake.paceHold.until)
-  return held ? { ...found, paceHold: { since: held.paceHold.since, why: held.paceHold.why, ...(held.paceHold.for ? { for: held.paceHold.for } : {}) } } : found
+  return held ? { ...found, paceHold: { since: held.paceHold.since, why: held.paceHold.why, ...(held.paceHold.for ? { for: held.paceHold.for } : {}), ...(held.paceHold.retryAt ? { until: held.paceHold.retryAt } : {}) } } : found
 }
 
 // What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).

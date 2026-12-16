@@ -82,6 +82,8 @@ FREE_LISTED = f'{DIR}/free-listed.json'
 LISTED_FOR = 3 * 86400
 # Where the thinking bots run now: fallback.py moves them to Gemini while Codex is out of its limit.
 THINKER = f'{DIR}/thinker.json'
+# Each bot fallback.py moved to a backup before its own AI's limit ran out (limit_ahead.py): {name: {on, from, until, why}}.
+MOVES = f'{DIR}/limit-moves.json'
 ANTIGRAVITY = crew_set.ANTIGRAVITY
 # What a script calls an engine, and the AI it is in a bot's file.
 ENGINES = {'free': 'free', 'gemini': 'gemini', 'codex': 'codex', 'sonnet': 'claude'}
@@ -335,8 +337,14 @@ def __getattr__(name):
 
 
 def ai_now(slug):
-    """Where the bot runs now: its own AI, or its fallback while a Codex bot's Codex is out."""
+    """Where the bot runs now: its own AI, the backup it was moved to before its limit ran out, or its fallback
+    while a Codex bot's Codex is out."""
     spec = crew().spec(slug)
+    # A bot moved ahead of its limit (fallback.py, limit_ahead.py) runs on that backup, if its chain still has it.
+    moved = read_json(MOVES, {})
+    moved = moved.get(spec['name']) if isinstance(moved, dict) else None
+    if isinstance(moved, dict) and moved.get('on') in crew().chain(slug)[1:]:
+        return moved['on']
     if spec['ai'] != 'codex' or (spec.get('artOnly') and crew().codex_reserved()):
         # The art bot never moves: while Codex is out it waits, it does not take general work elsewhere.
         return spec['ai']
