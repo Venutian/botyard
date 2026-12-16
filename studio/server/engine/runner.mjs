@@ -38,6 +38,7 @@ import { breakerHold, measureRun, noteBreaker } from './breaker.mjs'
 import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MOST_NO_MODEL_RETRIES, noModelInARow } from './model-wait.mjs'
+import { limitWaitOf } from './limit-wait.mjs'
 import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
@@ -398,6 +399,9 @@ export function hold(store, wake, agent, job, ctx = {}) {
   if (agent.status === 'paused') return { wait: 'The bot is paused' }
   if ((job.blockedBy || []).length) return { wait: 'The job waits on another job' }
   if (liveCount(store, 'job_id = ?', job.id)) return { wait: 'A run is already going on this job' }
+  // Its paid AI is out of its limit with no backup that has room, or resets soon (limit-wait.mjs): a run now would be refused.
+  const limited = job.conversationAgentId ? null : limitWaitOf(agent, ctx.now ?? Date.now())
+  if (limited) return { wait: limited.why, limit: limited }
   // The owner's chat with a bot is not held by the bot's own work, and does not take its room: a word to the lead
   // waited behind its long plan. One chat run at a time is the rule above (one run a job).
   if (!job.conversationAgentId && liveCount(store, `agent_id = ? AND ${NOT_A_CHAT}`, agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
@@ -701,9 +705,9 @@ export function noFreeBlock(stderr) {
  * The free pace holds this wake (free-pace.mjs): it stays queued, with why and since when on it, so the map and
  * the health check can say so. Written only when the reason changes, not on every turn.
  */
-function notePaceHold(store, wake, kind, why, now, waitsFor = 'pace') {
-  if (wake.paceHold?.why === why && !wake.paceHold.until) return
-  store.put('wakes', { ...wake, paceHold: { since: wake.paceHold?.since || iso(now), kind, why, ...(waitsFor === 'pace' ? {} : { for: waitsFor }) }, updatedAt: iso(now) })
+function notePaceHold(store, wake, kind, why, now, waitsFor = 'pace', retryAt = null) {
+  if (wake.paceHold?.why === why && !wake.paceHold.until && (wake.paceHold.retryAt || null) === retryAt) return
+  store.put('wakes', { ...wake, paceHold: { since: wake.paceHold?.since || iso(now), kind, why, ...(waitsFor === 'pace' ? {} : { for: waitsFor }), ...(retryAt ? { retryAt } : {}) }, updatedAt: iso(now) })
 }
 
 /**
@@ -833,7 +837,7 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
   const queued = store.objects("SELECT raw FROM wakes WHERE status = 'queued' ORDER BY requested_at")
     .map((wake) => ({ wake, job: store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '') }))
     .sort((a, b) => Number(Boolean(b.job?.conversationAgentId)) - Number(Boolean(a.job?.conversationAgentId)) || startOrder(a, now) - startOrder(b, now))
-  for (const { wake, job } of queued) {
+  for (let { wake, job } of queued) {
     const agent = store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId)
     const held = hold(store, wake, agent, job, { dataDir, settings, now })
     if (held.breaker) noteBreaker(store, wake, job, held.breaker, now)
@@ -848,6 +852,9 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     }
     if (held.budget) { noteBudget(store, job, held.budget, now); (report.held ||= []).push({ id: wake.id, why: held.budget.why }) }
     if (held.care) (report.held ||= []).push({ id: wake.id, why: held.wait })
+    // A bot out of its limit: the wake says so and why, as a free bot's says it waits for a model; gone once it is over.
+    if (held.limit) { notePaceHold(store, wake, 'limit', held.limit.why, now, 'limit', held.limit.until); (report.limitHeld ||= []).push({ id: wake.id, why: held.limit.why }) }
+    else if (wake.paceHold?.for === 'limit' && !wake.paceHold.until) { const { paceHold, ...rest } = wake; store.put('wakes', { ...rest, updatedAt: iso(now) }); wake = rest }
     if (held.wait) continue
     if (stopped && !job?.conversationAgentId) { report.paced = (report.paced || 0) + 1; continue }
     // The whole crew's limit (config/runs.json, maxRuns): a wake past it waits its turn. The owner's chats are never held by it.

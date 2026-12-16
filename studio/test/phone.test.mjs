@@ -28,7 +28,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 
 function engine({ calls = [], attentionDelay = 0, chatDelay = 0, summaryDelay = 0, state = {} } = {}) {
   const agents = [
-    { id: 'lead', name: 'Lead', title: 'Studio director', role: 'ceo', status: 'idle', spentMonthlyCents: 120, adapterType: 'claude_local', adapterConfig: { model: 'claude-sonnet-5-5', cwd: '/secret', env: { KEY: 'hidden' } } },
+    { id: 'lead', name: 'Lead', title: 'Studio director', role: 'ceo', status: 'idle', spentMonthlyCents: 120, adapterType: 'claude_local', adapterConfig: { model: 'claude-sonnet-5-5', cwd: '/secret', env: { KEY: 'hidden' } }, ...(state.leadWait ? { metadata: { limitWait: state.leadWait } } : {}) },
     { id: 'bot', name: 'Scout', role: 'qa', status: 'idle', adapterType: 'codex_local', adapterConfig: { model: 'gpt-6-luna' } },
     { id: BOT, name: 'Critic', title: 'Reviewer', role: 'qa', status: 'idle', adapterType: 'codex_local', adapterConfig: { model: 'gpt-6.1-sol', cwd: '/secret' } },
   ]
@@ -927,6 +927,18 @@ test('the bots list says each state, engine and why, flags waste, and leaves set
     assert.equal(JSON.stringify(body).includes('/secret'), false)
     assert.equal(JSON.stringify(body).includes('hidden'), false)
   }, { crew: { 'waste.json': { at: Math.floor(Date.now() / 1000), bots: { Critic: { runs: 10, wasted: 4, causes: { 'Rate limit exceeded': 4 } } } }, 'rested.json': { [BOT]: { until, why: 'Codex ran out' } } } })
+})
+
+test('a bot out of its limit with no backup says so on the phone, with when it runs again', async () => {
+  const until = new Date(Date.now() + 2 * 3600_000)
+  const hhmm = until.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  const leadWait = { until: until.toISOString(), kind: 'out', ai: 'claude', why: 'Claude is out of its limit and no backup has room, so its runs wait' }
+  await withDoor(async (ask) => {
+    const lead = (await ask('/v1/bots')).body.bots.find((b) => b.name === 'Lead')
+    assert.equal(lead.state, `Out of its limit. Runs again at ${hhmm}.`)
+    assert.equal(lead.limit, true)
+    assert.equal(lead.resting, true)
+  }, { state: { leadWait } })
 })
 
 test('a bot\'s page has its runs in plain words and only the name of its instructions', async () => {

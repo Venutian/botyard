@@ -55,7 +55,7 @@ function BotLine({ bot, last, onOpen }: { bot: CrewBot; last: boolean; onOpen: (
       detail={[bot.resting ? bot.state : '', busy, what, why, copySentence(bot)].filter(Boolean).join('. ')}
       note={[bot.tokensToday ? `${tokens(bot.tokensToday)} today` : '', bot.tokensWeek ? `${tokens(bot.tokensWeek)} this week` : ''].filter(Boolean).join(', ')}
       alert={flagged ? wasteWords(bot.waste!.share) : undefined}
-      right={<Tag text={bot.resting ? 'Resting' : bot.state} color={stateTone(bot.status, t)} />}
+      right={<Tag text={bot.limit ? 'Out of its limit' : bot.resting ? 'Resting' : bot.state} color={stateTone(bot.status, t)} />}
       last={last}
       onPress={onOpen}
     />
