@@ -16,6 +16,7 @@ export type AlwaysPick = { label: string; verb: RuleAsk['verb']; answers?: Answe
 export function alwaysPicks(question: Question): AlwaysPick[] {
   if (!question.rule) return [];
   if (question.kind === 'confirm') return [{ label: question.accept, verb: 'accept' }, { label: question.reject, verb: 'reject' }];
+  if (question.kind !== 'choice') return [];
   const [item, ...more] = question.items;
   if (!item || more.length || item.multiple) return [];
   return item.options.map((option) => ({ label: option.label, verb: 'respond' as const, answers: [{ questionId: item.id, optionIds: [option.id] }] }));

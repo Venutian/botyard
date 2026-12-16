@@ -116,9 +116,16 @@ const thread = {
     { id: 'm8', from: 'Crew check', mine: false, text: 'The crew check found 1 thing to fix. Act on each in this turn.\n\n1. LH-42 has 61 comments, and every wake on it reads them again.', at: minutes(2) },
   ],
   // A question the lead asked a while back, still waiting: the chat pins it at the top.
+  chatId: 'chat-lead',
   cards: [{
     id: 'c1', at: minutes(9), state: 'pending', kind: 'choice', title: 'Which map size should ship?',
-    question: { id: 'c1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }] },
+    question: { id: 'c1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }],
+      facts: { what: ['Builder cuts the map to the size you pick'], cost: 'Nothing' } },
+  }, {
+    id: 'c2', at: minutes(8), state: 'pending', kind: 'other', title: 'Lead needs a key for the store',
+    question: { id: 'c2', kind: 'secret', title: 'Lead needs a key for the store', prompt: 'The store asks for an API key to upload the Lighthouse build.', name: 'store-upload', url: 'https://example.org/keys', must: true, facts: {} },
+  }, {
+    id: 'c3', at: minutes(20), state: 'done', kind: 'other', title: 'Lead needed a key for the tile service', detail: 'Key saved to keys/tiles.key',
   }],
 };
 
@@ -130,8 +137,13 @@ const detail = {
   previews: [{ name: 'Lighthouse', ok: true, commit: 'bbab327', builtAt: minutes(6), errors: 0, note: '', url: 'http://localhost:8099/' }, { name: 'Harbour', ok: false, commit: 'bbab327', builtAt: minutes(5), errors: 0, note: 'npm ERR! Missing script: dist', url: '' }],
   changes: { files: 3, added: 42, removed: 9 },
   questions: [
-    { id: 'q1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }] },
-    { id: 'q2', kind: 'confirm', title: 'Ship it?', prompt: 'Merge the fix once the tests pass?', accept: 'Yes, merge', reject: 'Hold it' },
+    { id: 'q1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }],
+      facts: { what: ['Builder cuts the map to the size you pick', 'Checker runs the load test on a phone'], undo: 'Pick the other size later; the map is rebuilt in about an hour.' } },
+    { id: 'q2', kind: 'confirm', title: 'Ship it?', prompt: 'Merge the fix once the tests pass?', accept: 'Yes, merge', reject: 'Hold it',
+      facts: { what: ['Merge the branch into main', 'Build the Lighthouse release', 'Send it to the store for review'], cost: 'Nothing', risk: 'Players on the old save format lose their last level' }, must: true },
+    { id: 'q3', kind: 'secret', title: 'Builder needs a key for the map tiles', prompt: 'The tile service asks for an API key to fetch the large map tiles.', name: 'tiles', url: 'https://example.org/keys',
+      facts: { what: ['Botyard saves the key on the PC', 'Builder fetches the tiles with it'], cost: 'Free up to 10,000 tiles a day' } },
+    { id: 'q4', kind: 'confirm', title: 'Add a second checker?', prompt: 'Checker has 6 jobs waiting.', accept: 'Yes, add one', reject: 'No', snoozedUntil: new Date(Date.now() + 5 * 3600_000).toISOString() },
   ],
   comments: [
     { id: 'c1', from: 'Lead', text: 'Brief sent to Builder.', at: minutes(30) },
@@ -864,10 +876,23 @@ export function sample(path: string, method: string, _body?: unknown) {
     return workSample(new URLSearchParams(path.split('?')[1] ?? ''));
   }
   if (route === '/marks/sources') return reviewSample;
-  if (route === '/digest') return { cards: [], applied: [], waiting: 0, must: 0, folded: 0, more: 0, notes: '', at: new Date().toISOString() };
+  if (route === '/digest') {
+    return {
+      cards: [
+        { id: 'q2', jobId: 'j1', job: 'LH-31', chat: false, botId: 'builder', bot: 'Builder', title: 'Ship it?', question: 'Merge the fix once the tests pass?', kind: 'must', why: 'A store release', default: '', appliesAt: null, count: 1, line: 'Only you can answer: a store release.', answers: 'confirm',
+          facts: { what: ['Merge the branch into main', 'Send the Lighthouse build to the store'], risk: 'Players on the old save format lose their last level' } },
+      ],
+      applied: [],
+      snoozed: [{ id: 'q4', jobId: 'j1', job: 'LH-31', chat: false, title: 'Add a second checker?', until: new Date(Date.now() + 5 * 3600_000).toISOString(), line: 'Comes back in 5 h.' }],
+      waiting: 1, must: 1, folded: 0, more: 0, notes: '', at: new Date().toISOString(),
+    };
+  }
+  if (/^\/jobs\/[^/]+\/questions\/[^/]+\/snooze$/.test(route)) return { ok: true, until: (_body as { choice?: string })?.choice === 'back' ? null : new Date(Date.now() + 3600_000).toISOString() };
+  if (/^\/jobs\/[^/]+\/questions\/[^/]+\/key$/.test(route)) return { ok: true, file: 'keys/tiles.key', replaced: false };
   if (route === '/tray' && method === 'GET') return { items: [] };
   if (route === '/tray' && method === 'POST') return { items: [], sent: 0, failed: 0 };
-  if (route === '/tray/questions') return { jobId: 'j1', job: 'HAR-15 Checkout: one page instead of three', questions: [{ id: 'q1', kind: 'choice', title: 'How should a buyer pay on the one page?', items: [{ id: 'pay', prompt: 'Which payment form goes on the checkout page?', multiple: false, required: true, options: [{ id: 'in', label: 'The provider\'s form, in the page', hint: 'Fewer steps.' }, { id: 'out', label: 'Send the buyer to the provider\'s page', hint: 'One more step.' }] }] }] };
+  if (route === '/tray/questions') return { jobId: 'j1', job: 'HAR-15 Checkout: one page instead of three', questions: [{ id: 'q1', kind: 'choice', title: 'How should a buyer pay on the one page?', items: [{ id: 'pay', prompt: 'Which payment form goes on the checkout page?', multiple: false, required: true, options: [{ id: 'in', label: 'The provider\'s form, in the page', hint: 'Fewer steps.' }, { id: 'out', label: 'Send the buyer to the provider\'s page', hint: 'One more step.' }] }], facts: { what: ['Builder puts the payment form on the checkout page'], cost: 'Nothing', risk: 'A buyer with an old browser may not see the form' } },
+    { id: 'q5', kind: 'secret', title: 'Builder needs a key for the payment provider', prompt: 'A test key from the provider, to try the checkout.', name: 'payments-test', url: 'https://example.org/keys', must: true, facts: { cost: 'Nothing: a test key moves no money' } }] };
   if (route === '/marks' && method === 'POST') return { id: 'r1', text: '', verdict: 'back', marks: ((_body as { marks?: unknown[] })?.marks ?? []).map((_, i) => ({ n: i + 1 })), createdAt: new Date().toISOString(), piece: { kind: 'work', title: '' }, jobRef: 'HAR-15', note: '', gate: null };
   if (route === '/marks' && method === 'GET') return { reviews: [] };
   if (route === '/bots') return crewBots;

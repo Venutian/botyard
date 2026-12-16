@@ -31,7 +31,7 @@ import { SIGNAL_WRITES, readSignals } from './signals.mjs'
 import { DIGEST_WRITES, readDigest } from './digest.mjs'
 import { MARK_WRITES, readMarks } from './marks.mjs'
 import { RULE_WRITES, readRules } from './card-rules.mjs'
-import { Refused, addComment, createCard, createJob, openChat, patchJob, patchProject, putAgent, resetSessions, putDocument, restoreDocument, setPaused, settleCard, wake } from './write.mjs'
+import { Refused, addComment, createCard, createJob, openChat, patchJob, patchProject, putAgent, resetSessions, putDocument, restoreDocument, setPaused, settleCard, snoozeCard, wake } from './write.mjs'
 import { runLogsDir } from './names.mjs'
 import { runLogPiece, runLogSize } from './run-log.mjs'
 import { addLine } from './record.mjs'
@@ -58,7 +58,8 @@ const WRITES = [
   // `wake: false` posts without waking the job's bot: a script's result while more of the same job's work is still running.
   route('POST', `/issues/${one}/comments`, (s, p, b, c) => [201, addComment(s, p[0], b, { ...c, quiet: b.wake === false })]),
   route('POST', `/issues/${one}/interactions`, (s, p, b, c) => [201, createCard(s, p[0], b, c)]),
-  route('POST', `/issues/${one}/interactions/${one}/(respond|accept|reject|withdraw|cancel)`, (s, p, b, c) => [200, settleCard(s, p[0], p[1], p[2], b, c)]),
+  route('POST', `/issues/${one}/interactions/${one}/(respond|accept|reject|stored|withdraw|cancel)`, (s, p, b, c) => [200, settleCard(s, p[0], p[1], p[2], b, c)]),
+  route('POST', `/issues/${one}/interactions/${one}/snooze`, (s, p, b, c) => [200, snoozeCard(s, p[0], p[1], b, c)]),
   route('PUT', `/issues/${one}/documents/${one}`, (s, p, b, c) => [200, putDocument(s, p[0], p[1], b, c)]),
   route('POST', `/companies/${one}/agents`, (s, p, b, c) => [201, putAgent(s, p[0], null, b, c)]),
   route('PATCH', `/agents/${one}`, (s, p, b, c) => [200, putAgent(s, null, p[0], b, c)]),

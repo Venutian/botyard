@@ -107,3 +107,25 @@
 @media (max-width: 760px) {
   .studio-chat { top: var(--top-h); right: 0; bottom: var(--tabs-h); left: 0; width: auto; border-radius: 0; border: 0; z-index: 8; }
 }
+
+/* ── what a card says the owner agrees to, "Later", and a key card (card-extras.js) ── */
+.card-facts { display: grid; gap: var(--s-1); margin: 0; padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--sunk); font-size: var(--t-small); }
+.card-facts .fact { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: var(--s-2); align-items: baseline; }
+.card-facts dt { color: var(--muted); font-size: var(--t-caption); font-weight: 600; }
+.card-facts dd { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.card-facts ol { margin: 0; padding-left: 1.2em; }
+.card-facts ol li + li { margin-top: 2px; }
+.card-facts .fact.warn dd { color: var(--amber); font-weight: 600; }
+/* Its own columns, over the sheet's general dl grid: side by side when there is room, one under the other on a phone. */
+dl.card-facts.card-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s-4); }
+@media (max-width: 720px) { dl.card-facts.card-facts { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { .card-facts .fact { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.card-later { position: relative; display: inline-flex; align-items: center; gap: var(--s-2); margin: 0; }
+.card-later > summary { list-style: none; }
+.card-later > summary::-webkit-details-marker { display: none; }
+.card-later .later-pick { position: absolute; z-index: 3; top: calc(100% + 4px); left: 0; display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 11em; padding: var(--s-1); border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--raise); box-shadow: var(--shadow-1); }
+.card-later .later-pick .btn { justify-content: flex-start; }
+.card-later.is-aside { color: var(--muted); font-size: var(--t-caption); }
+.key-card .key-field { display: flex; flex-direction: column; gap: 4px; font-weight: 500; }
+.key-card .key-field input { font-family: var(--font-mono, monospace); }
+.key-card .hint { color: var(--muted); font-size: var(--t-caption); }

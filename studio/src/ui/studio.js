@@ -23,6 +23,7 @@ import { chatList } from './chat-list.js'
 import { botDoing } from './bot-words.js'
 import { isDecision, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
+import { factsHtml, keyHtml, laterHtml } from './card-extras.js'
 import { mapPassHtml } from './map-pass-view.js'
 import { alwaysHtml, rulesHtml, scopeFrom, tryHtml } from './card-rules-view.js'
 import { botFace, botStyle, learnColours } from './crew-colours.js'
@@ -700,6 +701,7 @@ export class Studio {
         return card && this._markCards([card], { read: flag(el.dataset.read), archived: flag(el.dataset.archived) })
       }
       if (el.dataset.act === 'digest-take-back') return this._takeBack(el.dataset.job, el.dataset.cardId)
+      if (el.dataset.act === 'digest-bring-back') return this._bringBack(el.dataset.job, el.dataset.cardId)
       if (el.dataset.act === 'rule-remove') return this._removeRule(el.dataset.rule)
       if (el.dataset.act === 'cards-read') return this._markCards((this._cards || []).filter((c) => !c.read && !c.archived), { read: true })
       // Opening a card reads it.
@@ -743,6 +745,8 @@ export class Studio {
       if (act === 'bot-page' && this.chatBot) { const id = this.chatBot; this._beside(() => this.openBot(id)) }
       if (act === 'open-job') { const id = e.target.closest('[data-id]').dataset.id; this._beside(() => this.openJob(id)) }
       if (act === 'to-card') { this._focusCard = e.target.closest('[data-id]').dataset.id; return this._showFocusCard() }
+      const later = e.target.closest('[data-later]')
+      if (later) return this._later(later)
       const verb = e.target.closest('[data-verb]')
       if (verb) this._answerCard(verb.closest('[data-card]').dataset.card, verb.dataset.verb)
     })
@@ -751,6 +755,7 @@ export class Studio {
       const form = e.target.closest('form[data-card]')
       const card = this._chatCards?.get(form?.dataset.card)
       if (!card) return
+      if (form.dataset.keyCard) return this._saveCardKey(form)
       const answers = answersFrom(form, card.question.items)
       if (!answers) return this.actions.toast('Pick an answer or write one first', 'err')
       this._answerCard(card.id, 'respond', answers)
@@ -800,6 +805,8 @@ export class Studio {
     {
       const clear = e.target.closest('[data-clear]')
       if (clear) return this._askClear(clear.dataset.clear, clear.dataset.answer)
+      const later = e.target.closest('[data-later]')
+      if (later) return this._later(later)
       const el = e.target.closest('[data-act],[data-bot],[data-verb],[data-line],[data-routine]')
       if (!el) return void recordClick(e.target)
       if (el.dataset.routine && !el.dataset.act) return this._go(() => this.openRoutine(el.dataset.routine))
@@ -841,6 +848,7 @@ export class Studio {
       if (part === 'connector-find') return this.openConnectors({ q: e.target.elements.q.value })
       if (part === 'connector-add') return this._connectorAdd({ from: e.target.dataset.from || '', ...Object.fromEntries(new FormData(e.target)) })
       const asked = e.target.closest('form[data-card]')
+      if (this.screen === 'job' && asked?.dataset.keyCard) return this._saveCardKey(asked)
       if (this.screen === 'job' && asked) return this._answerJobCard(asked.dataset.card, 'respond', asked)
       if (this.screen === 'newjob') this._addJob()
       else if (this.screen === 'job') this._comment()
@@ -1159,6 +1167,18 @@ export class Studio {
       this._loadNeeds()
     } catch (err) {
       this.actions.toast(err.message || 'That could not be taken back', 'err')
+    }
+  }
+
+  /** A card set aside, brought back now: it is in Needs you again. */
+  async _bringBack(jobId, cardId) {
+    try {
+      await call('/api/studio/card', { chat: jobId, card: cardId, verb: 'snooze', choice: 'back' })
+      this.actions.toast('Brought back')
+      this._loadNeeds()
+      this.actions.refresh()
+    } catch (err) {
+      this.actions.toast(err.message || 'That could not be brought back', 'err')
     }
   }
 
@@ -3171,19 +3191,24 @@ setView(view) {
     if (card.kind === 'choice') {
       const items = card.question.items
       // Every question also takes an answer of the owner's own, typed in Other.
-      return `<form class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${items.map((item) => `
+      return `<form class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${factsHtml(card.question)}${items.map((item) => `
         <fieldset>${item.prompt && item.prompt !== card.title ? `<legend>${esc(item.prompt)}</legend>` : ''}
           ${item.options.map((o) => `<label><input type="${item.multiple ? 'checkbox' : 'radio'}" name="${esc(item.id)}" value="${esc(o.id)}"><span><b>${esc(o.label)}</b>${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</span></label>`).join('')}
           <label class="other"><span><b>${item.options.length ? 'Other' : 'Your answer'}</b></span><textarea name="${esc(item.id)}::other" rows="2" placeholder="${item.options.length ? 'None of these? Write your own answer' : 'Write your answer'}"></textarea></label>
         </fieldset>`).join('')}
-        <button class="btn primary" type="submit">Send answer</button>
+        <div class="row"><button class="btn primary" type="submit">Send answer</button>${laterHtml(card.question)}</div>
         ${alwaysHtml(card)}
       </form>`
     }
     if (card.kind === 'confirm') {
-      return `<div class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${card.question.prompt ? `<p class="prompt">${esc(card.question.prompt)}</p>` : ''}
+      return `<div class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${card.question.prompt ? `<p class="prompt">${esc(card.question.prompt)}</p>` : ''}${factsHtml(card.question)}
         ${card.question.reviewTrip ? `<p><button class="btn" data-act="open-review" data-id="${esc(card.question.reviewTrip)}">Look at the change first</button></p>` : ''}
-        <div class="row"><button class="btn primary" data-verb="accept">${esc(card.question.accept)}</button><button class="btn ghost" data-verb="reject">${esc(card.question.reject)}</button></div>${alwaysHtml(card)}</div>`
+        <div class="row"><button class="btn primary" data-verb="accept">${esc(card.question.accept)}</button><button class="btn ghost" data-verb="reject">${esc(card.question.reject)}</button>${laterHtml(card.question)}</div>${alwaysHtml(card)}</div>`
+    }
+    // A bot asked for a key: pasted here, it goes to a file only the owner can read (lib/card-acts.mjs).
+    if (card.kind === 'secret') {
+      return `<form class="card key-card" data-card="${esc(card.id)}" data-key-card="1" autocomplete="off">${head}<p><b>${esc(card.title)}</b></p>${keyHtml(card.question)}
+        <div class="row"><button class="btn primary" type="submit">Save key</button><button class="btn ghost" type="button" data-verb="reject">No</button>${laterHtml(card.question)}</div></form>`
     }
     // A bot asked for a service: it is connected on the Connectors page, and the card is settled here.
     if (card.kind === 'connect') {
@@ -3193,6 +3218,46 @@ setView(view) {
     }
     return `<div class="card" data-card="${esc(card.id)}">${head}<p><b>${esc(card.title)}</b></p>${card.detail ? `<p>${esc(card.detail)}</p>` : ''}
       <p class="hint">Answer it in a message below.</p></div>`
+  }
+
+  /** "Later" on a waiting card, in a chat or on a job: set it aside until the time picked, or bring it back now. */
+  async _later(el) {
+    const cardEl = el.closest('[data-card]')
+    const inChat = this.chat.contains(el)
+    const jobId = inChat ? this._chatId : this._job?.id
+    if (!cardEl || !jobId || this._answering) return
+    this._answering = true
+    try {
+      const out = await call('/api/studio/card', { chat: jobId, card: cardEl.dataset.card, verb: 'snooze', choice: el.dataset.later })
+      this.actions.toast(out.until ? 'Set aside. It comes back by itself' : 'Brought back')
+      if (inChat) this._loadChat()
+      else this.openJob(jobId)
+      this.actions.refresh()
+    } catch (err) {
+      this.actions.toast(err.message || 'That did not work', 'err')
+    }
+    this._answering = false
+  }
+
+  /** A key pasted on a key card: sent once to this computer's service, which writes it to its file and closes the card. */
+  async _saveCardKey(form) {
+    const inChat = this.chat.contains(form)
+    const jobId = inChat ? this._chatId : this._job?.id
+    const box = form.elements.key
+    if (!jobId || !box || this._answering) return
+    if (!form.reportValidity()) return
+    this._answering = true
+    try {
+      const out = await call('/api/studio/card', { chat: jobId, card: form.dataset.card, verb: 'key', key: box.value })
+      box.value = ''
+      this.actions.toast(out.replaced ? `Key saved to ${out.file}, in place of the one before` : `Key saved to ${out.file}`)
+      if (inChat) this._loadChat()
+      else this.openJob(jobId)
+      this.actions.refresh()
+    } catch (err) {
+      this.actions.toast(err.message || 'The key was not saved', 'err')
+    }
+    this._answering = false
   }
 
   async _answerCard(id, verb, answers) {

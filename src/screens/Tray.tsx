@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Connection, NeedsYou, TrayItem, TrayQuestion, dropFromTray, getSummary, getTray, getTrayQuestions, holdInTray, sendTrayNow } from '../api';
+import { Connection, NeedsYou, SnoozeChoice, TrayItem, TrayQuestion, dropFromTray, getSummary, getTray, getTrayQuestions, holdInTray, saveCardKey, sendTrayNow, snoozeQuestion } from '../api';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { Icon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
 import { Button, cardOf, Field, Label, Sign, Txt } from '../ui/kit';
 import { None, PageHead } from '../ui/page';
+import { CardFacts, Later } from '../ui/CardFacts';
+import { KeyForm } from './Job';
 
 /** How the tray says what it holds. */
 export function trayWords(items: TrayItem[]) {
@@ -57,23 +59,38 @@ export function TrayBar({ connection, items, onChange }: { connection: Connectio
 
 type Asked = { need: NeedsYou; jobId: string; job: string; questions: TrayQuestion[] };
 
-function QuestionForm({ q, onHold }: { q: TrayQuestion; onHold: (kind: 'answer' | 'accept' | 'reject', extra: { answers?: { questionId: string; optionIds: string[]; otherText?: string }[]; said?: string; reason?: string }) => Promise<void> }) {
+function QuestionForm({ q, onHold, onSnooze, onKey }: {
+  q: TrayQuestion; onHold: (kind: 'answer' | 'accept' | 'reject', extra: { answers?: { questionId: string; optionIds: string[]; otherText?: string }[]; said?: string; reason?: string }) => Promise<void>;
+  onSnooze: (choice: SnoozeChoice) => Promise<void>; onKey: (key: string) => Promise<{ file: string; replaced: boolean }>;
+}) {
   const { t } = useLook();
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState('');
   const run = async (kind: 'answer' | 'accept' | 'reject', extra = {}) => { setBusy(kind); try { await onHold(kind, extra); } finally { setBusy(''); } };
+  const snooze = async (choice: SnoozeChoice) => { setBusy('snooze'); try { await onSnooze(choice); } finally { setBusy(''); } };
+  const later = <Later until={q.snoozedUntil} busy={busy === 'snooze'} onSnooze={snooze} />;
+  // A key is saved at once, never held in the tray: the tray keeps what it holds on the PC to send later.
+  if (q.kind === 'secret') {
+    return (
+      <View style={styles.gap}>
+        <KeyForm question={q} busy={Boolean(busy)} onSave={onKey} onReject={() => run('reject')} noLabel="No: hold" onSnooze={snooze} />
+      </View>
+    );
+  }
   if (q.kind === 'confirm') {
     return (
       <View style={styles.gap}>
         <Sign size={17}>{q.title}</Sign>
         {q.prompt ? <Txt size={14} color={t.ink2}>{q.prompt}</Txt> : null}
+        <CardFacts facts={q.facts} must={q.must} />
         <Field label={q.tripId ? 'What to change, if no (goes back with the work)' : 'Why, if no (optional)'} value={reason} onChangeText={setReason} multiline maxLength={4000} />
         <View style={styles.pair}>
           <View style={styles.flex}><Button label={`${q.accept}: hold`} busy={busy === 'accept'} onPress={() => run('accept')} /></View>
           <View style={styles.flex}><Button label={`${q.reject}: hold`} kind="quiet" busy={busy === 'reject'} onPress={() => run('reject', { reason: reason.trim() })} /></View>
         </View>
+        {later}
       </View>
     );
   }
@@ -83,6 +100,7 @@ function QuestionForm({ q, onHold }: { q: TrayQuestion; onHold: (kind: 'answer' 
   return (
     <View style={styles.gap}>
       <Sign size={17}>{q.title}</Sign>
+      <CardFacts facts={q.facts} must={q.must} />
       {q.items.map((item) => (
         <View key={item.id} style={styles.gap}>
           {item.prompt && item.prompt !== q.title ? <Txt size={14} weight={600}>{item.prompt}</Txt> : null}
@@ -101,6 +119,7 @@ function QuestionForm({ q, onHold }: { q: TrayQuestion; onHold: (kind: 'answer' 
         </View>
       ))}
       <Button label="Hold this answer" busy={busy === 'answer'} disabled={!ready} onPress={() => run('answer', { answers, said })} />
+      {later}
     </View>
   );
 }
@@ -154,6 +173,16 @@ export function TrayScreen({ connection, nav }: { connection: Connection; nav: N
                     const out = await holdInTray(connection, { kind, jobId: a.jobId, cardId: q.id, title: q.title, job: a.job, ...(a.need.botId ? { botId: a.need.botId } : {}), ...(q.tripId ? { tripId: q.tripId } : {}), ...extra });
                     setItems(out.items);
                   } catch (err) { setError((err as Error).message); }
+                }} onSnooze={async (choice) => {
+                  try {
+                    await snoozeQuestion(connection, a.jobId, q.id, choice);
+                    await load();
+                  } catch (err) { setError((err as Error).message); }
+                }} onKey={async (key) => {
+                  const out = await saveCardKey(connection, a.jobId, q.id, key);
+                  setSaid(`Key saved to ${out.file}${out.replaced ? ', in place of the one before' : ''}.`);
+                  load();
+                  return out;
                 }} />
                 <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'review', job: a.jobId })}>
                   <Txt size={13} weight={600} color={t.accentText}>Something to point at instead? Mark exact places</Txt>

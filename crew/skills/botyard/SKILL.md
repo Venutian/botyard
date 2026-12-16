@@ -118,6 +118,35 @@ project"). Then your card is answered the moment you send it: the card you get b
 has `answeredByRule`, and `ask-owner.sh` says so. Go on with that answer in the same run; it counts as
 the owner's. The owner can take it back for seven days, and you are told if they do.
 
+Say what the owner agrees to, above the answer: `--step` once per step in order, `--cost`, `--risk`
+and `--undo`. Do it on every card that changes something. On a card only the owner may answer, a missing
+undo is shown as "The bot did not say", and `ask-owner.sh` warns you.
+
+```sh
+bash scripts/ask-owner.sh --title "Move the site to the new host" --question "Move it this week?" \
+  --option "Move it (recommended)|An hour of my time." --option "Wait|Nothing." --kind money \
+  --step "Copy the files" --step "Point the name at the new host" \
+  --cost "5 EUR a month" --risk "Up to an hour offline" --undo "Point the name back; the old host stays a month"
+```
+
+The owner may set a card aside for an hour, until tomorrow or until Monday. It comes back by itself,
+and its default answer waits for it: four hours after it comes back at the earliest.
+
+### Ask for a key
+
+Never ask for a key, a password or a token in a question or a comment. Ask on a key card:
+
+```sh
+bash scripts/ask-owner.sh --asks-key lighthouse-deploy --title "Paste the deploy key" \
+  --question "In the host's settings, under Keys. It lets me deploy the site." \
+  --url "https://host.example/keys" --risk "It can deploy and delete the site" --undo "Delete the key at the host"
+```
+
+The owner pastes it into a hidden field, on the PC or on the phone (never through the outside link).
+Botyard saves it to `keys/<name>.key` in its home folder, readable by the owner alone, and wakes you; the
+card's result is `{"outcome": "stored", "file": "keys/<name>.key"}`. The key itself never passes through
+the job, a chat or a run. The name is lower case letters, numbers and dashes. The owner may say no.
+
 Otherwise set your job to `in_review` and end your run: you are woken with the answer. Withdraw a card that
 went stale: `POST $api/api/issues/$job/interactions/<card id>/withdraw`.
 

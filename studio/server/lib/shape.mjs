@@ -879,11 +879,13 @@ export async function setupState({ fresh = false, remote = false } = {}) {
  * Do one row's action: start the tool's own sign-in in a terminal on this computer, save a key,
  * forget one, or check everything again. A key goes straight on to the keys file and is in no answer.
  */
-export async function setupAct({ action, id, key } = {}, { remote = false } = {}) {
+export async function setupAct({ action, id, key } = {}, { remote = false, viaEdge = false } = {}) {
   const setup = await part('setup')
   if (!setup?.setupAct) throw NOT_YET('Setup')
   if (!['check', 'start', 'key', 'forget'].includes(action)) throw new Refusal(400, 'Unknown action')
   if (action === 'start' && remote) throw new Refusal(403, 'A sign-in opens on the computer Botyard runs on. Start it there')
+  // The outside link passes through Cloudflare, which can read it (edge/README.md): a key is pasted another way.
+  if (action === 'key' && viaEdge) throw new Refusal(403, 'A key is not taken through the outside link: Cloudflare can read what passes it. Paste it on the PC, or on the phone at home or over Tailscale.')
   if (action === 'key' && (typeof key !== 'string' || key.trim().length < 8 || key.length > 4000)) throw new Refusal(400, 'Paste the key first')
   const [status, body] = await setup.setupAct({ action, ...(id ? { id: String(id) } : {}), ...(action === 'key' ? { key: key.trim() } : {}) })
   if (status >= 400) throw new Refusal(status, body?.error || 'That did not work')
