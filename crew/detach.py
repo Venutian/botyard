@@ -24,6 +24,7 @@ runs the command.
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import time
@@ -32,6 +33,97 @@ RUN_SCOPE = re.compile(r'/botyard-run-[^/]*\.scope(/|$)')
 GB = 1024 ** 3
 SWAP_MAX = 2 * GB  # the same defaults a run's own scope gets (studio/server/engine/boundary.mjs)
 TASKS_MAX = 8192
+
+
+SELF_KILL_MSG = ("the pattern matches this command's own text and would kill it; "
+                 "put the commands in a script file and start that, "
+                 "or use a pattern that does not appear in the command")
+
+SHELL_OP = re.compile(r'^[;&|<>()]+$')
+VAR_ASSIGN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+# Words that start a command without holding it: a pkill after these is still a command.
+COMMAND_KEYWORDS = {'if', 'then', 'else', 'elif', 'while', 'until', 'do', 'time', 'coproc', '!', '{', '}'}
+PKILL_VALUE_LETTERS = set('qgGPstuUFrO')  # pkill short options that take a value (so their value is not the pattern)
+PKILL_VALUE_LONG = {'--queue', '--older', '--signal', '--pgroup', '--group', '--parent', '--session',
+                    '--terminal', '--euid', '--uid', '--pidfile', '--runstates', '--cgroup', '--ns', '--nslist'}
+
+
+def shell_words(text):
+    """The shell words of a bash -c text, quotes removed, with ; & | < > ( ) as their own tokens,
+    or [] when the text does not parse (unbalanced quotes)."""
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        return list(lex)
+    except ValueError:
+        return []
+
+
+def pkill_full_patterns(text):
+    """Each -f / --full pattern the command text hands to pkill, read the way pkill reads it:
+    a regular expression, unquoted. A pattern that is a shell substitution ($x, `x`, $(x)) is a
+    runtime value with no fixed place in the command line, so it is left out."""
+    out = []
+    cmds, cur = [], []
+    for w in shell_words(text):
+        if SHELL_OP.match(w):
+            cmds.append(cur)
+            cur = []
+        else:
+            cur.append(w)
+    cmds.append(cur)
+    for cmd in cmds:
+        i = 0
+        while i < len(cmd) and (VAR_ASSIGN.match(cmd[i]) or cmd[i] in COMMAND_KEYWORDS):
+            i += 1
+        if i >= len(cmd) or cmd[i] != 'pkill':
+            continue
+        full = pattern = None
+        j, args = 0, cmd[i + 1:]
+        while j < len(args):
+            a = args[j]
+            if a.startswith('--'):
+                if a in PKILL_VALUE_LONG:
+                    j += 2
+                    continue
+                if a == '--full':
+                    full = True
+                j += 1
+                continue
+            if a.startswith('-') and len(a) > 1:
+                body = a[1:]
+                if body.isdigit():  # a -<signal number>
+                    j += 1
+                    continue
+                if 'f' in body:
+                    full = True
+                j += 2 if any(c in PKILL_VALUE_LETTERS for c in body) else 1
+                continue
+            if SHELL_OP.match(a):
+                j += 1
+                continue
+            pattern = a  # the first operand is pkill's pattern
+            break
+        if full and pattern is not None and not pattern.startswith(('$', '`')):
+            out.append(pattern)
+    return out
+
+
+def would_kill_itself(argv):
+    """A refusal message when argv is a `bash -c` / `sh -c` whose text hands pkill a -f/--full
+    pattern that, as a regular expression, matches the text itself (so pkill kills the shell that
+    carries it before the rest of the command runs); otherwise None. pgrep -f fed to kill is the
+    same trap but is left to callers: seeing it in a command is not proof it is used to kill."""
+    if len(argv) < 3 or os.path.basename(argv[0]) not in ('bash', 'sh') or argv[1] != '-c':
+        return None
+    text = argv[2]
+    for pattern in pkill_full_patterns(text):
+        try:
+            if re.search(pattern, text):
+                return SELF_KILL_MSG
+        except re.error:
+            pass
+    return None
 
 
 def total_memory():
@@ -148,6 +240,10 @@ def main(argv):
     if not argv or argv[0] in ('-h', '--help'):
         print(__doc__.strip())
         return 0 if argv else 2
+    msg = would_kill_itself(argv)
+    if msg:
+        print(f"botyard-detach: refused: {msg}", file=sys.stderr)
+        return 1
     if folder:
         out = output_file()
         ok, said = ask_keeper(argv, folder, out=out)

@@ -1,12 +1,15 @@
 """A job started detached from a run survives the end of the run's scope. The scope is made and ended the way the
 engine does it (boundary.mjs): systemd-run --user --scope --unit=botyard-run-X.scope, then systemctl --user stop."""
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 CREW = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 spec = importlib.util.spec_from_file_location('detach', os.path.join(CREW, 'detach.py'))
@@ -71,6 +74,86 @@ class Command(unittest.TestCase):
         self.assertTrue(detach.in_run_scope(cg(f'0::/{RUN}/child\n')))
         self.assertFalse(detach.in_run_scope(cg('0::/app.slice/botyard-run-abc.service\n')))
         self.assertFalse(detach.in_run_scope('/nonexistent/cgroup'))
+
+
+class SelfKill(unittest.TestCase):
+    """Detached commands that would kill their own shell are refused."""
+
+    def test_pkill_f_with_pattern_matching_own_text_is_refused(self):
+        argv = ['bash', '-c', "pkill -f 'port 4391'; touch /tmp/x"]
+        msg = detach.would_kill_itself(argv)
+        self.assertIsNotNone(msg)
+        self.assertIn('matches this command', msg)
+        self.assertIn('script file', msg)
+
+    def test_pkill_f_with_pattern_not_matching_own_text_is_allowed(self):
+        argv = ['bash', '-c', "pkill -f '[p]ort 4391'; touch /tmp/x"]
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_pkill_without_f_is_allowed(self):
+        argv = ['bash', '-c', "pkill port 4391; touch /tmp/x"]
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_plain_command_is_allowed(self):
+        argv = ['sleep', '1']
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_sh_c_with_pkill_full_long_option_is_refused(self):
+        argv = ['sh', '-c', "pkill --full 'port 4391'; touch /tmp/x"]
+        msg = detach.would_kill_itself(argv)
+        self.assertIsNotNone(msg)
+        self.assertIn('matches this command', msg)
+
+    def test_non_bash_sh_command_with_pkill_f_is_allowed(self):
+        argv = ['python3', '-c', "pkill -f 'port 4391'"]
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_bash_c_without_c_flag_is_allowed(self):
+        argv = ['bash', 'script.sh']
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_an_unquoted_full_pattern_is_in_its_own_text_and_is_refused(self):
+        # The same trap as a quoted pattern: a plain pkill -f word is part of the command line.
+        argv = ['bash', '-c', 'pkill -f port_4391; touch /tmp/x']
+        msg = detach.would_kill_itself(argv)
+        self.assertIsNotNone(msg)
+        self.assertIn('matches this command', msg)
+
+    def test_a_full_pattern_of_options_in_front_of_it_is_refused(self):
+        # A value-taking option (-u) is skipped so its value is not mistaken for the pattern.
+        argv = ['bash', '-c', "pkill -u someuser -f 'port 4391'; touch /tmp/x"]
+        self.assertIsNotNone(detach.would_kill_itself(argv))
+
+    def test_a_full_pattern_inside_a_for_loop_is_refused(self):
+        argv = ['bash', '-c', "for i in 1 2 3; do pkill -f worker_4391; done"]
+        self.assertIsNotNone(detach.would_kill_itself(argv))
+
+    def test_a_shell_substituted_full_pattern_is_left_alone(self):
+        # pkill -f $(...) gets its pattern at run time; it is not a fixed word in the command line.
+        argv = ['bash', '-c', "pkill -f $(pgrep node); touch /tmp/x"]
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_pkill_used_as_an_argument_to_another_command_is_allowed(self):
+        argv = ['bash', '-c', "echo pkill -f some_literal; touch /tmp/x"]
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_pgrep_fed_to_kill_is_not_refused(self):
+        # The bgrep/kill form is left to callers: its presence is not proof it is used to kill.
+        argv = ['bash', '-c', "pgrep -f 'port 4391' | xargs kill; touch /tmp/x"]
+        self.assertIsNone(detach.would_kill_itself(argv))
+
+    def test_main_refuses_and_returns_one_without_asking_the_keeper(self):
+        # The dead wait this fixes: the job must be refused here, with no request reaching the keeper.
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.dict(os.environ, {'BOTYARD_DETACH_DIR': d, 'BOTYARD_DETACHED': ''}):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = detach.main(['bash', '-c', "pkill -f 'port 4391'; touch /tmp/x"])
+        self.assertEqual(code, 1)
+        self.assertIn('matches this command', err.getvalue())
+        self.assertIn('script file', err.getvalue())
+        self.assertEqual(os.listdir(d), [])
 
 
 class Keeper(unittest.TestCase):
