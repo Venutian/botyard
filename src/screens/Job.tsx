@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  acceptQuestion, addComment, addJob, Answer, answerQuestion, Connection, DocRevision, getDocRevisions, getJob, restoreDoc, getJobMore, getSummary, jobAction, JobDetail, JobMore, JobStart, JobSummary, LinkedJob, Priority, Project, Question, QuestionItem, rejectQuestion, setJobPriority,
+  acceptQuestion, addComment, addJob, Answer, answerQuestion, Connection, saveCardKey, snoozeQuestion, SnoozeChoice, DocRevision, getDocRevisions, getJob, restoreDoc, getJobMore, getSummary, jobAction, JobDetail, JobMore, JobStart, JobSummary, LinkedJob, Priority, Project, Question, QuestionItem, rejectQuestion, setJobPriority,
 } from '../api';
 import { Crew, handsOf, leadOf, Nav } from '../crew';
 import { BotBadge } from '../mascot/BotBadge';
@@ -17,6 +17,7 @@ import { DESCRIBE } from '../ui/describe';
 import { Button, cardOf, Chips, Dot, Field, Group, Label, Segmented, plainField, Sign, Txt, useTap, Words } from '../ui/kit';
 import { Small, useAct } from '../ui/form';
 import { AlwaysFor } from '../ui/Always';
+import { CardFacts, Later } from '../ui/CardFacts';
 import { ago, Banner, Line, PageHead, plural, seconds, Tag, tokens } from '../ui/page';
 import { firstName, OUTCOME_WORDS, shownRun } from '../runFeed';
 import { RunFeed, useRunFeed } from '../ui/RunFeed';
@@ -96,7 +97,10 @@ export const statusColor = (status: string, t: Theme) => (status === 'in_progres
 /** A card that waits for the owner's own answer: a card with the owner's yellow on its edge. */
 const yoursCard = (t: Theme) => [cardOf(t), styles.question, { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 }];
 
-export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Question, { kind: 'choice' }>; onAnswer: (answers: Answer[]) => void; busy: boolean }) {
+/** Set a card aside, or bring it back: shown on every waiting card that has a way to do it. */
+type Snooze = { onSnooze?: (choice: SnoozeChoice) => void };
+
+export function ChoiceCard({ question, onAnswer, busy, onSnooze }: { question: Extract<Question, { kind: 'choice' }>; onAnswer: (answers: Answer[]) => void; busy: boolean } & Snooze) {
   const { t, font } = useLook();
   const tap = useTap();
   const [picked, setPicked] = useState<Record<string, string[]>>({});
@@ -119,6 +123,7 @@ export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Que
     <View style={yoursCard(t)}>
       <View style={styles.kicker}><Tag text="Question for you" color={t.go} /></View>
       <Sign size={18}>{question.title}</Sign>
+      <CardFacts facts={question.facts} must={question.must} />
       {question.items.map((item) => (
         <View key={item.id} style={styles.choice}>
           {item.prompt !== question.title ? <Txt size={14} color={t.ink2}>{item.prompt}</Txt> : null}
@@ -155,24 +160,87 @@ export function ChoiceCard({ question, onAnswer, busy }: { question: Extract<Que
         </View>
       ))}
       <Button label="Send answer" busy={busy} disabled={!ready} onPress={() => onAnswer(answers())} />
+      {onSnooze ? <Later until={question.snoozedUntil} busy={busy} onSnooze={onSnooze} /> : null}
     </View>
   );
 }
 
-export function ConfirmCard({ question, onAccept, onReject, busy, onReview }: { question: Extract<Question, { kind: 'confirm' }>; onAccept: () => void; onReject: () => void; busy: boolean; onReview?: () => void }) {
+export function ConfirmCard({ question, onAccept, onReject, busy, onReview, onSnooze }: { question: Extract<Question, { kind: 'confirm' }>; onAccept: () => void; onReject: () => void; busy: boolean; onReview?: () => void } & Snooze) {
   const { t } = useLook();
   return (
     <View style={yoursCard(t)}>
       <View style={styles.kicker}><Tag text="Needs your yes or no" color={t.go} /></View>
       <Sign size={18}>{question.title}</Sign>
       {question.prompt ? <Txt size={14} color={t.ink2}>{question.prompt}</Txt> : null}
+      <CardFacts facts={question.facts} must={question.must} />
       {question.reviewTrip && onReview ? <Button label="Look at the change first" kind="quiet" onPress={onReview} /> : null}
       <View style={styles.pair}>
         <View style={styles.flex}><Button label={question.accept} onPress={onAccept} busy={busy} /></View>
         <View style={styles.flex}><Button label={question.reject} kind="danger" onPress={onReject} busy={busy} /></View>
       </View>
       <Txt size={13} color={t.ink2}>{DESCRIBE.gate.confirm}</Txt>
+      {onSnooze ? <Later until={question.snoozedUntil} busy={busy} onSnooze={onSnooze} /> : null}
     </View>
+  );
+}
+
+/**
+ * A bot asks for a key (an API key). The key is typed hidden, sent once to the PC, which saves it as
+ * `keys/<name>.key` readable by the owner alone, and is never put back on the screen. It is not sent through
+ * the outside link (api.ts, saveCardKey): the card then says why. `onSave` sends it and gives back the file.
+ */
+type KeyAsk = { question: Extract<Question, { kind: 'secret' }>; onSave: (key: string) => Promise<{ file: string; replaced: boolean }>; onReject: () => void; busy: boolean; /** The no's words; the tray holds a no. */ noLabel?: string } & Snooze;
+
+export function KeyCard(props: KeyAsk) {
+  const { t } = useLook();
+  return (
+    <View style={yoursCard(t)}>
+      <View style={styles.kicker}><Tag text="Needs a key" color={t.go} /></View>
+      <KeyForm {...props} />
+    </View>
+  );
+}
+
+/** The inside of a key card, also used by the tray, where a key is saved at once and never held. */
+export function KeyForm({ question, onSave, onReject, busy, onSnooze, noLabel = 'No' }: KeyAsk) {
+  const { t } = useLook();
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [said, setSaid] = useState<{ good: boolean; words: string } | null>(null);
+  const file = `keys/${question.name || 'key'}.key`;
+  const save = async () => {
+    // The key leaves the screen before the request starts, and is never put back.
+    const secret = key.trim();
+    setKey('');
+    setSaving(true);
+    setSaid(null);
+    try {
+      const out = await onSave(secret);
+      setSaid({ good: true, words: `Key saved${out.file ? ` to ${out.file}` : ''}${out.replaced ? ', in place of the one before' : ''}.` });
+    } catch (err) {
+      setSaid({ good: false, words: (err as Error).message });
+    }
+    setSaving(false);
+  };
+  return (
+    <>
+      <Sign size={18}>{question.title}</Sign>
+      {question.prompt ? <Txt size={14} color={t.ink2}>{question.prompt}</Txt> : null}
+      <CardFacts facts={question.facts} must={question.must} />
+      {/^https?:\/\//i.test(question.url || '') ? (
+        <Pressable accessibilityRole="link" onPress={() => Linking.openURL(question.url).catch(() => tell('That page did not open', question.url))} style={({ pressed }) => [styles.link, pressed && styles.pressed]}>
+          <Txt size={14} weight={600} color={t.accentText}>Where to get it</Txt>
+        </Pressable>
+      ) : null}
+      <Field label="The key" value={key} onChangeText={setKey} secureTextEntry maxLength={16000} autoCapitalize="none" autoCorrect={false} spellCheck={false} autoComplete="off" textContentType="none" importantForAutofill="no" placeholder="Paste it here" />
+      <Txt size={13} color={t.ink2}>{`Saved to ${file} on the computer, readable by you alone. It never goes into a chat or a job.`}</Txt>
+      {said ? <Txt size={14} weight={600} color={said.good ? t.good : t.bad} accessibilityLiveRegion="polite">{said.words}</Txt> : null}
+      <View style={styles.pair}>
+        <View style={styles.flex}><Button label="Save key" onPress={save} busy={saving} disabled={busy || key.trim().length < 8} /></View>
+        <View style={styles.flex}><Button label={noLabel} kind="danger" onPress={onReject} busy={busy} disabled={saving} /></View>
+      </View>
+      {onSnooze ? <Later until={question.snoozedUntil} busy={busy} onSnooze={onSnooze} /> : null}
+    </>
   );
 }
 
@@ -368,6 +436,8 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [acting, setActing] = useState(false);
+  // A key saved on a key card: the card is gone once the job is read again, so the page says it was saved.
+  const [keySaved, setKeySaved] = useState('');
   const [more, setMore] = useState<JobMore | null>(null);
 
   const load = useCallback(async () => {
@@ -515,12 +585,16 @@ export function JobScreen({ id, connection, crew, nav }: { id: string; connectio
             ) : null}
             {job.run && !job.run.live && job.run.status === 'cancelled' && !closed ? <Txt size={14} color={t.ink2}>Stopped. Comment below to start it again.</Txt> : null}
 
+            {keySaved ? <Banner tone="good"><Txt size={14} weight={600}>{keySaved}</Txt></Banner> : null}
             {job.questions.map((question) => (
               <Fragment key={question.id}>
                 {question.kind === 'choice' ? (
-                  <ChoiceCard question={question} busy={acting} onAnswer={(answers) => act(() => answerQuestion(connection, id, question.id, answers))} />
+                  <ChoiceCard question={question} busy={acting} onAnswer={(answers) => act(() => answerQuestion(connection, id, question.id, answers))} onSnooze={(choice) => act(() => snoozeQuestion(connection, id, question.id, choice))} />
+                ) : question.kind === 'secret' ? (
+                  <KeyCard question={question} busy={acting} onReject={() => act(() => rejectQuestion(connection, id, question.id))} onSnooze={(choice) => act(() => snoozeQuestion(connection, id, question.id, choice))}
+                    onSave={async (key) => { const out = await saveCardKey(connection, id, question.id, key); setKeySaved(`Key saved to ${out.file}${out.replaced ? ', in place of the one before' : ''}.`); act(async () => undefined); return out; }} />
                 ) : (
-                  <ConfirmCard question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} onReview={question.reviewTrip ? () => nav.push({ name: 'tripReview', id: question.reviewTrip as string }) : undefined} />
+                  <ConfirmCard question={question} busy={acting} onAccept={() => act(() => acceptQuestion(connection, id, question.id))} onReject={() => act(() => rejectQuestion(connection, id, question.id))} onReview={question.reviewTrip ? () => nav.push({ name: 'tripReview', id: question.reviewTrip as string }) : undefined} onSnooze={(choice) => act(() => snoozeQuestion(connection, id, question.id, choice))} />
                 )}
                 {/* "Always for this kind": the answer saved as a standing rule, after a look at what it would have answered. */}
                 <AlwaysFor question={question} connection={connection} jobId={id} busy={acting} onSaved={() => act(async () => undefined)} />
@@ -634,6 +708,7 @@ const styles = StyleSheet.create({
   pair: { flexDirection: 'row', gap: 10 },
   banner: { alignItems: 'center', flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 10 },
   question: { gap: 10, padding: 14 },
+  link: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
   kicker: { alignItems: 'flex-start' },
   doc: { gap: 8, paddingHorizontal: 14, paddingVertical: 8 },
   docHead: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 44 },

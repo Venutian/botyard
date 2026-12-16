@@ -8,7 +8,7 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&
 
 /** The digest as HTML, or '' when nothing waits and nothing can be taken back. */
 export function digestHtml(digest) {
-  if (!digest || (!digest.cards?.length && !digest.applied?.length)) return ''
+  if (!digest || (!digest.cards?.length && !digest.applied?.length && !digest.snoozed?.length)) return ''
   const open = (c) => (c.chat && c.botId ? `data-bot="${esc(c.botId)}"` : `data-line="${esc(c.jobId)}"`)
   const cards = (digest.cards || []).map((c) => `<button type="button" class="ask digest-card ${c.kind === 'must' ? 'wants' : 'read'}" ${open(c)}>
       <span class="kind"><span class="state ${c.kind === 'must' ? 'warn' : 'info'}">${c.kind === 'must' ? 'Only you' : 'Has a default'}</span>${c.count > 1 ? ` asked ${c.count} times` : ''}${c.job ? ` · ${esc(c.job)}` : ''}</span>
@@ -21,6 +21,13 @@ export function digestHtml(digest) {
       <small>${esc(a.line)}</small>
       ${a.canReverse ? `<span class="sort"><button type="button" class="btn ghost small" data-act="digest-take-back" data-job="${esc(a.jobId)}" data-card-id="${esc(a.id)}" title="The question is open again and waits for your own answer; the bot is told">Take back</button></span>` : ''}
     </div>`).join('')
+  // Set aside by the owner: when each comes back, and a button that brings it back now.
+  const aside = (digest.snoozed || []).map((s) => `<div class="ask digest-card read aside">
+      <span class="kind"><span class="state info">Set aside</span>${s.job ? ` · ${esc(s.job)}` : ''}</span>
+      <b>${esc(s.title)}</b>
+      <small>${esc(s.line)}</small>
+      <span class="sort"><button type="button" class="btn ghost small" data-act="digest-bring-back" data-job="${esc(s.jobId)}" data-card-id="${esc(s.id)}">Bring it back</button></span>
+    </div>`).join('')
   const head = digest.cards?.length ? `<h3 class="digest-head">Your decisions${digest.notes ? `<small>${esc(digest.notes)}</small>` : ''}</h3>` : ''
-  return `<section class="digest" aria-label="Your decisions">${head}${cards}${applied ? `<h3 class="digest-head">Decided for you</h3>${applied}` : ''}</section>`
+  return `<section class="digest" aria-label="Your decisions">${head}${cards}${applied ? `<h3 class="digest-head">Decided for you</h3>${applied}` : ''}${aside ? `<h3 class="digest-head">Set aside</h3>${aside}` : ''}</section>`
 }

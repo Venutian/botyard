@@ -35,6 +35,7 @@ import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
+import { snoozeCard, storeCardKey } from './lib/card-acts.mjs'
 import { guidedChange } from './lib/chapters.mjs'
 import { openLook, pageShot } from './lib/look.mjs'
 import { tracksPage, tripAct, tripPage } from './lib/tracks.mjs'
@@ -388,6 +389,9 @@ async function studioRoute(req, res, url) {
       // "Always for this kind": the answer is given and saved as a standing rule in one step (lib/card-rules.mjs).
       if (body.always) return changed(res, 200, await answerAlways({ jobId: body.chat, cardId: body.card, verb: body.verb, answers: body.answers, reason: body.reason, always: body.always }))
       if (body.verb === 'respond') return send(res, 200, await answerQuestion(body.chat, body.card, body.answers))
+      // Set aside until later, or brought back; and a key pasted on its card (lib/card-acts.mjs).
+      if (body.verb === 'snooze') return changed(res, 200, await snoozeCard({ jobId: body.chat, cardId: body.card, choice: String(body.choice || '') }))
+      if (body.verb === 'key') return changed(res, 200, await storeCardKey({ jobId: body.chat, cardId: body.card, key: body.key }))
       // A card that held a bot's call on the owner's own account: the yes sends it, the no tells the bot.
       if (body.verb === 'accept') { const out = await acceptQuestion(body.chat, body.card); await settleHeld(body.card, 'accept').catch(() => null); settleFound(body.card); return send(res, 200, out) }
       if (body.verb === 'reject') { const out = await rejectQuestion(body.chat, body.card, body.reason); await settleHeld(body.card, 'reject', { reason: body.reason || '' }).catch(() => null); settleFound(body.card); return send(res, 200, out) }

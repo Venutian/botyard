@@ -37,7 +37,9 @@ export function shapeDigest(raw = {}, now = Date.now()) {
   const folded = Number(raw.folded) || 0
   const more = Number(raw.more) || 0
   const notes = [folded ? `${folded} repeat${folded === 1 ? '' : 's'} folded in` : '', more ? `${more} more below` : ''].filter(Boolean).join(', ')
-  return { cards, applied, waiting: Number(raw.waiting) || 0, must: Number(raw.must) || 0, folded, more, notes, at: raw.at || new Date(now).toISOString() }
+  // Set aside by the owner: each says when it comes back by itself.
+  const snoozed = (Array.isArray(raw.snoozed) ? raw.snoozed : []).map((c) => ({ ...tidy(c), line: `Comes back ${untilWords(c.until, now)}.` }))
+  return { cards, applied, snoozed, waiting: Number(raw.waiting) || 0, must: Number(raw.must) || 0, folded, more, notes, at: raw.at || new Date(now).toISOString() }
 }
 
 export async function digestView(options) {

@@ -2,7 +2,7 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 're
 import * as ImagePicker from 'expo-image-picker';
 import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { acceptQuestion, Answer, answerQuestion, ChatCard, ChatMessage, ChatThread, Connection, getChat, MOST_PICTURES, PICTURE_BYTES, PICTURE_TYPES, PickedPicture, SYSTEM, rejectQuestion, settleConnectCard, requestId, sendChat, uploadChatPicture } from '../api';
+import { acceptQuestion, Answer, answerQuestion, ChatCard, ChatMessage, ChatThread, Connection, getChat, MOST_PICTURES, PICTURE_BYTES, PICTURE_TYPES, PickedPicture, SYSTEM, rejectQuestion, saveCardKey, settleConnectCard, snoozeQuestion, SnoozeChoice, requestId, sendChat, uploadChatPicture } from '../api';
 import { Crew, Nav } from '../crew';
 import { BotBadge } from '../mascot/BotBadge';
 import { portraitOf } from '../mascot/look';
@@ -15,7 +15,7 @@ import { DESCRIBE } from '../ui/describe';
 import { Button, cardOf, GlassButton, plainField, Sign, Txt, useTap } from '../ui/kit';
 import { Tag } from '../ui/page';
 import { Wallpaper } from '../ui/Wallpaper';
-import { ChoiceCard, ConfirmCard } from './Job';
+import { ChoiceCard, ConfirmCard, KeyCard } from './Job';
 import { AlwaysFor } from '../ui/Always';
 import { CAN_TALK, speak, stopSpeaking, useDictation } from '../voice';
 
@@ -32,13 +32,19 @@ const isCard = (item?: Item): item is ChatCard => Boolean(item && 'state' in ite
 const side = (m?: Item) => (m ? (isCard(m) ? 'card' : m.note || SYSTEM.includes(m.from) ? 'note' : m.mine ? 'mine' : 'bot') : null);
 
 /** A card a bot put in the conversation, where it was asked: answered here when the app can, otherwise it says where. */
-function CardRow({ card, busy, onAnswer, onConnect, always }: { card: ChatCard; busy: boolean; onAnswer: (verb: 'respond' | 'accept' | 'reject', answers?: Answer[]) => void; onConnect: (connected: boolean | 'open') => void; always?: ReactNode }) {
+function CardRow({ card, busy, onAnswer, onConnect, onSnooze, onKey, always }: {
+  card: ChatCard; busy: boolean; onAnswer: (verb: 'respond' | 'accept' | 'reject', answers?: Answer[]) => void; onConnect: (connected: boolean | 'open') => void;
+  onSnooze: (choice: SnoozeChoice) => void; onKey: (key: string) => Promise<{ file: string; replaced: boolean }>; always?: ReactNode;
+}) {
   const { t } = useLook();
   if (card.state === 'pending' && card.question?.kind === 'choice') {
-    return <View style={styles.card}><ChoiceCard question={card.question} busy={busy} onAnswer={(answers) => onAnswer('respond', answers)} />{always}</View>;
+    return <View style={styles.card}><ChoiceCard question={card.question} busy={busy} onAnswer={(answers) => onAnswer('respond', answers)} onSnooze={onSnooze} />{always}</View>;
   }
   if (card.state === 'pending' && card.question?.kind === 'confirm') {
-    return <View style={styles.card}><ConfirmCard question={card.question} busy={busy} onAccept={() => onAnswer('accept')} onReject={() => onAnswer('reject')} />{always}</View>;
+    return <View style={styles.card}><ConfirmCard question={card.question} busy={busy} onAccept={() => onAnswer('accept')} onReject={() => onAnswer('reject')} onSnooze={onSnooze} />{always}</View>;
+  }
+  if (card.state === 'pending' && card.question?.kind === 'secret') {
+    return <View style={styles.card}><KeyCard question={card.question} busy={busy} onSave={onKey} onReject={() => onAnswer('reject')} onSnooze={onSnooze} /></View>;
   }
   const pending = card.state === 'pending';
   const asksService = pending && card.kind === 'connect';
@@ -190,6 +196,25 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
     }
     setAnswering(false);
   };
+  /** Set a card aside until later, or bring it back. The chat's id stands for the job, as for an answer. */
+  const snooze = async (card: ChatCard, choice: SnoozeChoice) => {
+    if (!thread?.chatId || answering) return;
+    setAnswering(true);
+    try {
+      await snoozeQuestion(connection, thread.chatId, card.id, choice);
+      await load();
+    } catch (err) {
+      tell('That did not work', (err as Error).message);
+    }
+    setAnswering(false);
+  };
+  /** A key pasted on a key card: never through the outside link (api.ts, saveCardKey). The card says how it went. */
+  const saveKey = async (card: ChatCard, key: string) => {
+    if (!thread?.chatId) throw new Error('This conversation is not ready yet. Try again in a moment.');
+    const out = await saveCardKey(connection, thread.chatId, card.id, key);
+    load();
+    return out;
+  };
   /** "Always for this kind" under a waiting card: the answer saved as a standing rule (ui/Always.tsx). */
   const alwaysFor = (card: ChatCard) => (card.state === 'pending' && card.question && thread?.chatId
     ? <AlwaysFor question={card.question} connection={connection} jobId={thread.chatId} busy={answering} onSaved={load} /> : null);
@@ -235,7 +260,7 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
               </Pressable>
             );
           }
-          if (isCard(item)) return <CardRow card={item} busy={answering} onAnswer={(verb, answers) => answer(item, verb, answers)} onConnect={(how) => connect(item, how)} always={alwaysFor(item)} />;
+          if (isCard(item)) return <CardRow card={item} busy={answering} onAnswer={(verb, answers) => answer(item, verb, answers)} onConnect={(how) => connect(item, how)} onSnooze={(choice) => snooze(item, choice)} onKey={(key) => saveKey(item, key)} always={alwaysFor(item)} />;
           const mine = side(item);
           const fresh = known.current ? !known.current.has(item.id) : false;
           const bubble = item.text || !item.pictures?.length
@@ -288,7 +313,7 @@ export function ChatScreen({ botId, connection, crew, nav }: { botId: string; co
           </Pressable>
           {!folded ? (
             <ScrollView style={styles.waitingList} keyboardShouldPersistTaps="handled">
-              {waiting.map((card) => <CardRow key={card.id} card={card} busy={answering} onAnswer={(verb, answers) => answer(card, verb, answers)} onConnect={(how) => connect(card, how)} always={alwaysFor(card)} />)}
+              {waiting.map((card) => <CardRow key={card.id} card={card} busy={answering} onAnswer={(verb, answers) => answer(card, verb, answers)} onConnect={(how) => connect(card, how)} onSnooze={(choice) => snooze(card, choice)} onKey={(key) => saveKey(card, key)} always={alwaysFor(card)} />)}
             </ScrollView>
           ) : null}
         </View>

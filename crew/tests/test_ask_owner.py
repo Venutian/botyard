@@ -132,6 +132,50 @@ class AskOwner(unittest.TestCase):
         kept = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
         self.assertEqual([o['label'] for o in kept[0]['options']], ['Small', 'Large'])
 
+    def test_the_steps_cost_risk_and_undo_go_on_the_card(self):
+        out = self.ask('--question', 'Move the Lighthouse site?', '--option', 'Move it (recommended)', '--option', 'Wait',
+                       '--step', 'Copy the files', '--step', 'Point the name at the new host', '--cost', '5 EUR a month',
+                       '--risk', 'An hour offline', '--undo', 'Point the name back', '--kind', 'money')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stderr, '', 'nothing to warn about when the undo is said')
+        self.assertEqual(Engine.seen[0][2]['payload']['facts'], {
+            'what': ['Copy the files', 'Point the name at the new host'], 'cost': '5 EUR a month',
+            'risk': 'An hour offline', 'undo': 'Point the name back'})
+
+    def test_a_card_that_changes_something_and_says_no_undo_is_sent_with_a_warning(self):
+        out = self.ask('--question', 'Pay for the host?', '--option', 'Yes', '--option', 'No', '--kind', 'money')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('Sent without --undo', out.stderr)
+        self.assertNotIn('facts', Engine.seen[0][2]['payload'], 'no parts said, none sent')
+        self.assertEqual(self.ask('--question', 'Which?', '--option', 'A', '--option', 'B', '--kind', 'choice').stderr, '')
+
+    def test_a_key_card_asks_for_a_named_key_and_needs_no_choices(self):
+        out = self.ask('--asks-key', 'lighthouse-deploy', '--title', 'Paste the deploy key', '--question', 'In the host settings, under Keys',
+                       '--url', 'https://example.com/keys', '--risk', 'It can deploy the site')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        card = Engine.seen[0][2]
+        self.assertEqual(card['kind'], 'request_secret')
+        self.assertEqual(card['idempotencyKey'], 'key:j1:lighthouse-deploy')
+        self.assertEqual(card['payload'], {'name': 'lighthouse-deploy', 'prompt': 'In the host settings, under Keys',
+                                           'url': 'https://example.com/keys', 'facts': {'risk': 'It can deploy the site'}})
+        for bad in ('Deploy Key', 'x', '../keys', '-lead'):
+            out = self.ask('--asks-key', bad, '--question', 'Paste it')
+            self.assertEqual(out.returncode, 1, bad)
+            self.assertIn('lower case letters, numbers and dashes', out.stderr)
+        self.assertEqual(len(Engine.seen), 1, 'a bad name never reached the engine')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to ask the engine')
+    def test_the_parts_it_sends_are_the_ones_the_engine_keeps(self):
+        out = self.ask('--issue-id', 'j7', '--question', 'Move it?', '--option', 'Yes', '--option', 'No',
+                       '--step', 'Copy', '--step', 'Point', '--cost', '5 EUR', '--risk', 'Offline an hour', '--undo', 'Point back', '--dry-run')
+        payload = json.loads(out.stdout)['payload']
+        script = (f"import({json.dumps(ENGINE_WRITE)}).then(({{ factsOf, SECRET_NAME }}) => "
+                  f"process.stdout.write(JSON.stringify([factsOf({{}}, {json.dumps(payload)}), SECRET_NAME.source])))")
+        kept, name_rule = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(kept, payload['facts'])
+        with open(ASK, encoding='utf-8') as f:
+            self.assertIn(name_rule, f.read(), 'the script checks key names by the engine\'s own rule')
+
 
 if __name__ == '__main__':
     unittest.main()

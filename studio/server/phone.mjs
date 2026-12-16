@@ -64,6 +64,7 @@ import { reviewRecord, reviewSources, sendMarks } from './lib/marks.mjs'
 import { dropItem, holdItem, readTray, sendTray, waitingQuestions } from './lib/tray.mjs'
 import { digestView, takeBackDefault } from './lib/digest.mjs'
 import { answerAlways, removeRule, rulesView, tryRule } from './lib/card-rules.mjs'
+import { snoozeCard, storeCardKey } from './lib/card-acts.mjs'
 import { brainRoute } from './lib/brain.mjs'
 import { workList } from './lib/work-list.mjs'
 import { liveHub, serveLive } from './lib/live.mjs'
@@ -518,7 +519,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
     const face = /^\/v1\/faces\/([\w.-]+)$/.exec(pathname)
     const jobAction = /^\/v1\/jobs\/([^/]+)\/(stop|cancel|reopen|retry)$/.exec(pathname)
     const jobPriority = /^\/v1\/jobs\/([^/]+)\/priority$/.exec(pathname)
-    const question = /^\/v1\/jobs\/([^/]+)\/questions\/([^/]+)\/(respond|accept|reject)$/.exec(pathname)
+    const question = /^\/v1\/jobs\/([^/]+)\/questions\/([^/]+)\/(respond|accept|reject|snooze|key)$/.exec(pathname)
     const routineAction = /^\/v1\/routines\/([^/]+)\/(run|pause|resume|remove)$/.exec(pathname)
     const trip = /^\/v1\/trips\/([^/]+)$/.exec(pathname)
     const tripDo = /^\/v1\/trips\/([^/]+)\/(approve|back|context|rerun|pause|resume|stop)$/.exec(pathname)
@@ -585,7 +586,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       }
       // A sign-in opens on the computer Botyard runs on, so the phone is shown the line to run there; a key can be pasted from here.
       if (pathname === '/v1/setup' && get) return send(res, 200, await setupState({ fresh: searchParams.get('fresh') === '1', remote: true }))
-      if (pathname === '/v1/setup' && post) return send(res, 200, await setupAct(await readBody(req), { remote: true }))
+      if (pathname === '/v1/setup' && post) return send(res, 200, await setupAct(await readBody(req), { remote: true, viaEdge }))
       if (pathname === '/v1/helpers' && get) return send(res, 200, await helperTimetable())
       // What works and what needs setting up, from real probes (lib/health.mjs): read only from the phone.
       if (pathname === '/v1/health' && get) return send(res, 200, await (await import('./lib/health.mjs')).health().rows())
@@ -814,6 +815,10 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
           return send(res, 200, await answerAlways({ jobId, cardId: questionId, verb, answers: body.answers, reason: body.reason, always: body.always }, options))
         }
         if (verb === 'respond') return send(res, 200, await answerQuestion(jobId, questionId, body.answers, options))
+        // Set aside until later, or brought back; and a key pasted on its card (lib/card-acts.mjs).
+        if ((verb === 'snooze' || verb === 'key') && process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        if (verb === 'snooze') return send(res, 200, await snoozeCard({ jobId, cardId: questionId, choice: String(body.choice || '') }, options))
+        if (verb === 'key') return send(res, 200, await storeCardKey({ jobId, cardId: questionId, key: body.key }, { viaEdge }, options))
         // A card that held a bot's call on the owner's own account: the yes sends it, the no tells the bot.
         if (verb === 'accept') { const out = await acceptQuestion(jobId, questionId, options); await settleHeld(questionId, 'accept', connectors.options).catch(() => null); settleFound(questionId); return send(res, 200, out) }
         const out = await rejectQuestion(jobId, questionId, body.reason, options)
