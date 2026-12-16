@@ -5,6 +5,12 @@ Free bots: a free model that stops answering (its daily limit, or the offer ende
 is worth asking again, and the free builder and the checker are moved to one that answers; a job left
 with no run is woken again.
 
+Paid bots, before their limit runs out (limit_ahead.py says how it is decided): a bot whose AI is unlikely to
+cover its next run moves to its backup first, and each of its open jobs says so in one plain line; it moves back
+once that AI has reset. Within 30 minutes of the reset it waits instead, and a bot with no backup left waits
+until the first reset: the engine holds its runs, and the map and the phone say "Out of its limit. Runs again
+at 14:00." `fallback.py --dry-run` prints what it would move and changes nothing.
+
 Codex bots: when Codex refuses a run because its limit is used up, they would sit idle until it resets,
 and the owner's message would wait with them. This moves them to Gemini (or, where a bot's file says so,
 to Claude) until then, retries each bot's refused run there so nothing is left unanswered, and moves
@@ -26,6 +32,7 @@ import urllib.request
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import limit_ahead  # noqa: E402
 
 HOME = os.path.expanduser('~')
 API = botyard_home.api()
@@ -581,6 +588,13 @@ def failed_at(call, job, now=None, waiting=()):
     return ended if job.get('id') not in waiting and now - ended >= CHECK_STALLED else None
 
 
+def check_moved_line(left, pick):
+    """The one plain line on a check that moves to another AI: where it went and why."""
+    why = {'nothing else answers': 'nothing else answers now', 'a different family than the build': 'it is of another family than the build'}.get(pick['why'], pick['why'])
+    return (f"This check moved from {limit_ahead.name(left)} to {limit_ahead.name(pick['ai'])}" + (f' because {why}' if why else '')
+            + ('. It is the same family as the build: no other answers now.' if pick['sameFamily'] else '.'))
+
+
 def route_checks(call=call, now=None):
     """Checks that wait for the checker are moved down the order: a check on a free model that is busy or resting, or one
     that has waited CHECK_WAIT, goes to the first lane that answers, and a check that is waiting on a lane that is out
@@ -644,9 +658,7 @@ def route_checks(call=call, now=None):
             if pick['ai'] == 'free':
                 body['assigneeAdapterOverrides'] = {'adapterConfig': {'model': pick['model']}}
             call('PATCH', f"/issues/{job['id']}", body)
-            call('POST', f"/issues/{job['id']}/comments", {'body': f"CHECK ENGINE: {pick['ai']}" + (f", {pick['why']}" if pick['why'] else '')
-                                                           + (' (the same family as the build: no other answers now)' if pick['sameFamily'] else '')
-                                                           + '\n\n<!-- botyard-script: fallback -->', 'wake': False})
+            call('POST', f"/issues/{job['id']}/comments", {'body': check_moved_line(now_on, pick) + MARK, 'wake': False})
             try:
                 call('POST', f"/agents/{target['id']}/wakeup", {'reason': 'issue_assigned', 'payload': {'issueId': job['id']}})
             except urllib.error.HTTPError as err:
@@ -730,6 +742,145 @@ def pick_up_stranded():
         json.dump(woken, f)
 
 
+# ── a bot moves to its backup before its limit runs out ─────────────────────────────
+MOVES = botyard_home.state('limit-moves.json')
+PAID = ('claude', 'codex', 'gemini')
+MARK = '\n\n<!-- botyard-script: fallback -->'
+
+
+def usage_module():
+    spec = importlib.util.spec_from_file_location('usage', f'{HERE}/usage.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def gemini_room(now=None):
+    """(has room, until when it has none): Antigravity says only which of its models are used up, and until when."""
+    now = time.time() if now is None else now
+    noted = read_json(USED_UP)
+    noted = noted if isinstance(noted, dict) else {}
+    has = any(noted.get(model, 0) <= now for model in ANTIGRAVITY)
+    return has, (None if has else min(noted.get(model, 0) for model in ANTIGRAVITY))
+
+
+def note_jobs(call, agent, text):
+    """One plain line on each open job of the bot, so the job's timeline says why it moved. Nobody is woken by it."""
+    done = 0
+    for status in ('in_progress', 'todo'):
+        for job in call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent['id']}&status={status}") or []:
+            call('POST', f"/issues/{job['id']}/comments", {'body': text + MARK, 'wake': False})
+            done += 1
+    return done
+
+
+def iso(stamp):
+    return datetime.fromtimestamp(stamp, tz=__import__('datetime').timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if stamp else None
+
+
+def move_ahead(call=call, now=None, dry=False, readings=None, totals=True):
+    """Each bot on a paid AI runs on the first AI of its chain that is likely to cover its next run (limit_ahead.py).
+    A move rewrites the bot through setup-bots.py and notes each open job; a wait is written on the bot
+    (metadata.limitWait), which the engine holds its runs on. Returns what it did (or, dry, would do), as lines."""
+    now = time.time() if now is None else now
+    bots = setup()
+    files = bots.crew()
+    readings = usage_module().windows() if readings is None else readings
+    agents = call('GET', f'/companies/{COMPANY}/agents')
+    by_name = {a['name']: a for a in agents}
+    moves = read_json(MOVES)
+    moves = moves if isinstance(moves, dict) else {}
+    kept = {}
+
+    def runs_of(agent):
+        if agent['id'] not in kept:
+            kept[agent['id']] = call('GET', f"/companies/{COMPANY}/heartbeat-runs?agentId={agent['id']}&limit=40") or []
+        return kept[agent['id']]
+    every = {}
+    for agent in agents:
+        if agent.get('adapterType') in ('claude_local', 'codex_local', 'gemini_local'):
+            for run in runs_of(agent):
+                every.setdefault(limit_ahead.ai_of_run(run, agent['adapterType']), []).append(run)
+    adapters = {a['id']: a.get('adapterType') or '' for a in agents}
+    sums = {}
+
+    def totals_for(ai):
+        """What every run on `ai` used between two times, from the engine's cost totals (asked once per span)."""
+        def total(start, end):
+            key = (int(start), int(end))
+            if key not in sums:
+                rows = call('GET', f"/companies/{COMPANY}/costs/by-agent-model?from={iso(start)}&to={iso(end)}") or []
+                sums[key] = rows if isinstance(rows, list) else []
+            return sum(limit_ahead.weight_of_total(ai, r) for r in sums[key]
+                       if limit_ahead.ai_of_run({'usageJson': {'model': r.get('model')}}, adapters.get(r.get('agentId'), '')) == ai)
+        return total
+    lines = []
+    for slug in files.slugs():
+        spec = files.spec(slug)
+        agent = by_name.get(spec['name'])
+        if spec['ai'] not in PAID or not agent or agent.get('status') in ('paused', 'terminated'):
+            continue
+        chain = files.chain(slug)
+        current = bots.ai_now(slug)
+        entry = moves.get(spec['name']) if isinstance(moves.get(spec['name']), dict) else {}
+        if current != chain[0] and not entry:
+            continue   # moved by the Codex switch below, which brings it back itself
+        mine = runs_of(agent)
+        states = {}
+        for ai in chain:
+            if ai == 'gemini':
+                states[ai] = limit_ahead.ai_state(ai, None, room=gemini_room(now), signed_in=bots.signed_in(ai), now=now)
+            elif ai == 'free':
+                states[ai] = {'covers': bool(bots.free_open('any')), 'until': None, 'why': 'no free model answers'}
+            else:
+                states[ai] = limit_ahead.ai_state(ai, readings.get(ai), every.get(ai, []),
+                                                  [r for r in mine if limit_ahead.ai_of_run(r, agent['adapterType']) == ai],
+                                                  now, signed_in=bots.signed_in(ai), totals=totals_for(ai) if totals else None)
+        got = limit_ahead.plan(chain, states, now, on=current)
+        target, wait = current, None
+        if 'wait' in got:
+            wait = {'until': iso(got['wait']), 'why': limit_ahead.wait_line(got['ai'], got['wait'], now), 'ai': got['ai'], 'kind': 'wait'}
+        elif 'out' in got:
+            until = got.get('out')
+            wait = {'until': iso(until), 'ai': chain[0], 'kind': 'out',
+                    'why': f"{got.get('why') or limit_ahead.name(chain[0]) + ' is out of its limit'} and no backup has room, so its runs wait"
+                           + (f' until {limit_ahead.when(until, now)}' if until else ' until it resets')}
+        if 'ai' in got and 'wait' not in got:
+            target = limit_ahead.settle(chain, current, got['ai'], entry.get('until'), now)
+        if target != current:
+            if target == chain[0]:
+                text, new = limit_ahead.back_line(chain[0]), None
+            else:
+                left = current if not states.get(current, {}).get('covers', True) else chain[0]
+                until = states.get(left, {}).get('until') or states.get(chain[0], {}).get('until')
+                text = limit_ahead.moved_line(left, target, until, now, too=left != chain[0])
+                new = {'on': target, 'from': chain[0], 'until': until, 'why': text, 'at': int(now)}
+            lines.append(f"{spec['name']}: {text}")
+            if not dry:
+                if new:
+                    moves[spec['name']] = new
+                else:
+                    moves.pop(spec['name'], None)
+                with open(MOVES, 'w') as f:
+                    json.dump(moves, f, indent=1)
+                existing = {a['name']: a for a in call('GET', f'/companies/{COMPANY}/agents')}
+                bots.put(bots.build(slug), existing, existing.get(bots.LEAD or '', {}).get('id'))
+                note_jobs(call, agent, text)
+                with open(SWITCHES, 'a') as f:
+                    f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {spec['name']}: {text}\n")
+        had = (agent.get('metadata') or {}).get('limitWait') or None
+        if (had or {}).get('until') != (wait or {}).get('until') or (had or {}).get('why') != (wait or {}).get('why'):
+            if wait:
+                lines.append(f"{spec['name']}: {wait['why']}")
+            elif had:
+                lines.append(f"{spec['name']}: runs again, {limit_ahead.name(had.get('ai'))} has room")
+            if not dry:
+                call('PATCH', f"/agents/{agent['id']}", {'metadata': {'limitWait': wait}})
+    for line in lines:
+        print(('would: ' if dry else '') + line)
+    return lines
+
+
 def codex_back():
     """When Codex should have room again, from its own readings of its windows."""
     spec = importlib.util.spec_from_file_location('usage', f'{HERE}/usage.py')
@@ -795,6 +946,15 @@ def retry(runs):
 
 
 def main():
+    if '--dry-run' in sys.argv:
+        # What the early move would do now, from the real readings: nothing is written, moved or noted.
+        if not move_ahead(dry=True):
+            print('Nothing to move: every paid bot has room for its next run')
+        return
+    try:
+        move_ahead()
+    except (urllib.error.URLError, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as err:
+        print('Could not move the paid bots ahead of their limits:', err)
     try:
         state = json.load(open(THINKER))
     except (OSError, ValueError):
@@ -828,6 +988,8 @@ def main():
         back = codex_back()
         move('gemini', back)
         print('Codex is out of its limit: the bots think on Gemini until', time.strftime('%a %H:%M', time.localtime(back)))
+        for agent, _run in runs.values():
+            note_jobs(call, agent, f'Codex ran out of its limit, so this job moved to Gemini until {limit_ahead.when(back)}.')
         retry(runs)
     elif time.time() < (state.get('back') or 0):
         # Every Antigravity model can run out too. Then that bot thinks on cheap Claude, as the owner
@@ -846,6 +1008,11 @@ def main():
         runs = refused(agents, moved, 'gemini_local')
         move('codex')
         print('Codex has reset: the bots think on Codex again')
+        files = setup().crew()
+        codex_bots = {files.spec(slug)['name'] for slug in files.slugs() if files.spec(slug)['ai'] == 'codex'}
+        for agent in agents:
+            if agent.get('name') in codex_bots:
+                note_jobs(call, agent, limit_ahead.back_line('codex'))
         retry(runs)
 
 
