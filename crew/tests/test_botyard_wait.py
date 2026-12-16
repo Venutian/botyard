@@ -227,9 +227,11 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
     def test_a_wait_on_a_job_that_ends_with_the_run_is_refused_and_says_how(self):
         import contextlib
         import io
+        tmp_dir = os.path.join(self.dir, 'tmp')
+        os.makedirs(tmp_dir)
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
-            wait.main([os.path.join(self.dir, 'tmp', 'suite.done')])
+            wait.main([os.path.join(tmp_dir, 'suite.done')])
         self.assertEqual(stop.exception.code, 2)
         self.assertIn('botyard-detach', err.getvalue())
         self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
@@ -247,6 +249,29 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
         os.environ['BOTYARD_DETACH_DIR'] = ''
         with contextlib.redirect_stdout(io.StringIO()):
             wait.main([os.path.join(self.dir, 'x.done')])
+        self.assertEqual(len(json.load(open(wait.FILE))), 1)
+
+    def test_done_file_in_missing_folder_is_refused(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        missing_folder = os.path.join(self.dir, 'missing')
+        done_file = os.path.join(missing_folder, 'job.done')
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            wait.main([done_file])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn(missing_folder, err.getvalue())
+        self.assertIn('Create it first', err.getvalue())
+        self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
+
+    def test_done_file_in_existing_folder_registers(self):
+        import contextlib
+        import io
+        existing_folder = os.path.join(self.dir, 'existing')
+        os.makedirs(existing_folder)
+        done_file = os.path.join(existing_folder, 'job.done')
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main([done_file, '--not-mine'])
         self.assertEqual(len(json.load(open(wait.FILE))), 1)
 
 

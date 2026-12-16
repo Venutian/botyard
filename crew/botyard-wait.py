@@ -196,6 +196,11 @@ def main(argv):
     args = [a for a in args if a != note]
     if not args:
         raise SystemExit(__doc__)
+    for f in args:
+        folder = os.path.dirname(os.path.abspath(f))
+        if folder and not os.path.isdir(folder):
+            print(f"botyard-wait: refused. Folder {folder} does not exist. Create it first, then start the command that writes {f}.", file=sys.stderr)
+            raise SystemExit(2)
     import detach
     folder = detach.keeper_dir()
     if folder and '--not-mine' not in argv:
