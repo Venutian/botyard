@@ -204,6 +204,12 @@ def main(argv):
         if missing:
             print(NOT_DETACHED.format(files=', '.join(missing)), file=sys.stderr)
             raise SystemExit(2)
+    for f in args:
+        folder = os.path.dirname(os.path.abspath(f))
+        if not os.path.isdir(folder):
+            print(f"botyard-wait: refused. Folder {folder} does not exist, so {f} can never be written there "
+                  f"(touch makes no folders). Create it first (mkdir -p {folder}), then start the command again.", file=sys.stderr)
+            raise SystemExit(2)
     w = register(args, note)
     shown = w['doneFiles'][0] if len(w['doneFiles']) == 1 else f"all of {', '.join(w['doneFiles'])}"
     print(f"registered: this session is woken once, when {shown} exist{'s' if len(w['doneFiles']) == 1 else ''}. Now write your state in one comment and end your run; do not wait.")
