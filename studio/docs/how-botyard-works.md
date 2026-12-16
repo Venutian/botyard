@@ -66,6 +66,8 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
 Four kinds of tool can run a bot: Claude Code, Codex, Gemini (or any tool that speaks the Agent
 Client Protocol) and OpenCode for free models. Which one, with which model and limits, is the bot's
 own setting.
+A bot on a paid AI moves to its backup before that AI's limit runs out, and waits for the reset when
+none has room (`docs/limits.md`).
 
 ## Where everything is kept
 

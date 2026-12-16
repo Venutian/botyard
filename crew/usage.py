@@ -55,6 +55,36 @@ def claude():
     return None
 
 
+# Every window Claude's log names: the five-hour one and the week (escaped JSON, as above).
+CLAUDE_WINDOWS = re.compile(r'(five_hour|seven_day)\\*"\s*:\s*\{\\*"utilization\\*"\s*:\s*([0-9.]+)\s*,\s*\\*"resetsAt\\*"\s*:\s*(\d+)')
+CLAUDE_MINUTES = {'five_hour': 300, 'seven_day': WEEK_MINUTES}
+
+
+def windows():
+    """Each paid AI's usage windows as its own tool last reported them, for limit_ahead.py:
+    {'claude': [{'name', 'used' (a share), 'resets', 'minutes', 'seen'}], 'codex': [...]}. An AI with no reading is left out."""
+    out = {}
+    for path in newest([RUN_LOGS], '*'):
+        found = CLAUDE_WINDOWS.findall(text(path))
+        if found:
+            latest = {}
+            for kind, used, resets in found:
+                latest[kind] = (float(used), int(resets))
+            out['claude'] = [{'name': k, 'used': u, 'resets': r, 'minutes': CLAUDE_MINUTES[k], 'seen': os.path.getmtime(path)}
+                             for k, (u, r) in sorted(latest.items())]
+            break
+    for path in newest(CODEX_SESSIONS, '*.jsonl'):
+        found = CODEX_WINDOW.findall(text(path))
+        if found:
+            latest = {}
+            for used, minutes, resets in found:
+                latest[int(minutes)] = (float(used) / 100, int(resets))
+            out['codex'] = [{'name': 'week' if m >= WEEK_MINUTES else f'{m // 60} hours', 'used': u, 'resets': r, 'minutes': m,
+                             'seen': os.path.getmtime(path)} for m, (u, r) in sorted(latest.items())]
+            break
+    return out
+
+
 def codex():
     """The latest weekly and five-hour shares from Codex's own session files."""
     for path in newest(CODEX_SESSIONS, '*.jsonl'):

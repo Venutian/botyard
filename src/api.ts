@@ -760,7 +760,7 @@ export type ListCost = { cents: number; text: string; short: string; unpriced: {
 /** One run as a row: who, which job, how it ended and why in plain words, how long, and what it used. */
 export type RunRow = { id: string; bot: string; botId: string; status: string; state: string; failed: boolean; job: JobLink | null; at: number | null; seconds: number | null; tokens: number; cached: number; usd: number; list?: ListCost | null; why: string };
 export type Waste = { runs: number; wasted: number; share: number; flagged: boolean; causes: { text: string; count: number }[] };
-export type CrewBot = Looked & { id: string; name: string; title: string; status: string; state: string; resting: boolean; engine: string; model: string; why: string; tokensToday: number; tokensWeek: number; waste: Waste | null; running?: number; copies?: BotCopy[]; on?: string };
+export type CrewBot = Looked & { id: string; name: string; title: string; status: string; state: string; resting: boolean; /** Its paid AI is out of its limit with no backup left: `state` says when it runs again. */ limit?: boolean; engine: string; model: string; why: string; tokensToday: number; tokensWeek: number; waste: Waste | null; running?: number; copies?: BotCopy[]; on?: string };
 export type CrewList = { bots: CrewBot[]; wasteAt: number | null; wasteStale: boolean; at: number };
 type Spend = { tokens: number; cached: number; cents: number; runs: number; list?: ListCost };
 export type BotPage = Omit<CrewBot, 'tokensToday' | 'tokensWeek'> & {
