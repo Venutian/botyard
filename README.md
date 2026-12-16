@@ -78,6 +78,10 @@ is free, and its Setup page installs it for you on macOS and Linux; on Windows i
 from an empty yard to a bot answering you, a first job and a paired phone, and says what to do when
 something is missing. [`docs/getting-started.md`](docs/getting-started.md) has the same steps, how to
 open an unsigned app on each system, and what to do when something goes wrong.
+[Is it Botyard or my computer?](docs/is-it-botyard-or-my-computer.md) goes from what you see to its cause and fix.
+[Botyard and other tools](docs/compared.md) puts it beside five other open tools that run AI coding agents.
+What changed in each version: [`docs/releases/`](docs/releases) and the
+[GitHub releases](https://github.com/Venutian/botyard/releases).
 
 **From the source**, to change Botyard or keep it running without a window, you need
 **Node.js 22.13 or newer** (24 recommended) and **Git**.
