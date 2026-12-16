@@ -16,7 +16,7 @@
 import { ownerOnly } from './caller.mjs'
 import { REVERSE_FOR_MS, askText, defaultOf, kindOf, ownerOf } from './card-kind.mjs'
 import { rerunTrip } from './tracks.mjs'
-import { Refused, addComment, note, wake } from './write.mjs'
+import { Refused, addComment, isSnoozed, note, wake } from './write.mjs'
 
 /** The most cards a digest shows. */
 export const DIGEST_CARDS = 5
@@ -60,6 +60,8 @@ function stamped(store, card, now) {
 export function applyDefaults(store, { now = Date.now() } = {}) {
   const applied = []
   for (const { card: found, job } of waiting(store)) {
+    // A card the owner set aside is not answered for them while it is set aside (write.mjs, snoozeCard).
+    if (isSnoozed(found, now)) continue
     const card = stamped(store, found, now)
     if (card.owner.kind !== 'default' || !card.owner.applyAt || Date.parse(card.owner.applyAt) > now) continue
     const fresh = kindOf(card)
@@ -150,7 +152,9 @@ export function digest(store, companyId, { now = Date.now() } = {}) {
   // Groups: every card of one job is one group; groups of one request that ask the same words are one group.
   const groups = new Map()
   const bySame = new Map()
+  const asideNow = []
   for (const { card, job } of waiting(store)) {
+    if (isSnoozed(card, now)) { asideNow.push({ card, job }); continue }
     const own = card.owner?.kind ? card.owner : ownerOf(card, now)
     const same = `${rootOf(card, job)}|${askText(card)}`
     const key = groups.has(job.id) ? job.id : bySame.get(same) || job.id
@@ -170,7 +174,8 @@ export function digest(store, companyId, { now = Date.now() } = {}) {
       id: card.id, jobId: job.id, job: job.conversationAgentId ? '' : job.identifier || '', chat: Boolean(job.conversationAgentId), botId, bot: names.get(botId) || '',
       title: flat(card.title, 200) || 'A bot asks you', question: flat(card.payload?.questions?.[0]?.prompt || card.payload?.prompt || card.summary, QUESTION_CHARS),
       kind: own.kind, why: own.kind === 'must' ? own.why : '', default: own.kind === 'default' ? own.default?.label || '' : '', appliesAt: own.kind === 'default' ? own.applyAt : null,
-      answers: card.kind === 'request_confirmation' ? 'confirm' : 'choice', count, since, ...(card.payload?.tripId ? { tripId: card.payload.tripId } : {}),
+      answers: card.kind === 'request_confirmation' ? 'confirm' : card.kind === 'request_secret' ? 'secret' : 'choice', count, since,
+      ...(card.payload?.facts ? { facts: card.payload.facts } : {}), ...(card.payload?.tripId ? { tripId: card.payload.tripId } : {}),
     }
   }).sort((a, b) => (a.kind === 'must' ? 0 : 1) - (b.kind === 'must' ? 0 : 1) || (a.kind === 'must' ? a.since.localeCompare(b.since) : String(a.appliesAt).localeCompare(String(b.appliesAt))))
   const applied = store.objects("SELECT raw FROM cards WHERE status != 'pending' AND resolved_at >= ? ORDER BY resolved_at DESC", iso(now - REVERSE_FOR_MS))
@@ -184,7 +189,12 @@ export function digest(store, companyId, { now = Date.now() } = {}) {
   return {
     cards: cards.slice(0, DIGEST_CARDS), waiting: cards.length, more: Math.max(0, cards.length - DIGEST_CARDS),
     must: cards.filter((c) => c.kind === 'must').length, folded: cards.reduce((sum, c) => sum + c.count - 1, 0),
-    applied: applied.slice(0, DIGEST_CARDS), appliedCount: applied.length, at: iso(now),
+    applied: applied.slice(0, DIGEST_CARDS), appliedCount: applied.length,
+    // Set aside by the owner until a time: listed last, each with when it comes back.
+    snoozed: asideNow.sort((a, b) => String(a.card.snoozedUntil).localeCompare(String(b.card.snoozedUntil))).map(({ card, job }) => ({
+      id: card.id, jobId: job.id, job: job.conversationAgentId ? '' : job.identifier || '', chat: Boolean(job.conversationAgentId), title: flat(card.title, 200) || 'A bot asks you', until: card.snoozedUntil,
+    })),
+    at: iso(now),
   }
 }
 

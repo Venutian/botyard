@@ -302,7 +302,7 @@ async function chatQuestions(id, names, options) {
   const chats = await orElse(call(`/companies/${id}/chats`, options), [])
   const asked = await Promise.all(chats.map(async (chat) => {
     const pending = (await orElse(call(`/issues/${chat.id}/interactions`, options), []))
-      .filter((i) => i.status === 'pending').map(questionView).filter(Boolean)
+      .filter((i) => i.status === 'pending' && !(i.snoozedUntil && Date.parse(i.snoozedUntil) > Date.now())).map(questionView).filter(Boolean)
     if (!pending.length) return null
     const bot = names.get(chat.conversationAgentId) || 'A bot'
     return {
@@ -506,13 +506,41 @@ function ruleOffer(interaction) {
   return kind ? { rule: { kind, words: kindWords(kind) } } : {}
 }
 
+/** The four parts a card says (what, cost, risk, undo), and when it comes back if the owner set it aside. */
+function extrasOf(interaction) {
+  const facts = interaction.payload?.facts
+  const shown = facts && typeof facts === 'object' ? {
+    ...(Array.isArray(facts.what) && facts.what.length ? { what: facts.what.map(String) } : {}),
+    ...Object.fromEntries(['cost', 'risk', 'undo'].filter((k) => typeof facts[k] === 'string' && facts[k]).map((k) => [k, facts[k]])),
+  } : {}
+  // A card only the owner may answer (money, a release, deleting, a sign-in) says when it does not say how to undo.
+  const must = interaction.owner?.kind === 'must'
+  return {
+    ...(Object.keys(shown).length || must ? { facts: shown } : {}),
+    ...(must ? { must: true } : {}),
+    ...(interaction.snoozedUntil && Date.parse(interaction.snoozedUntil) > Date.now() ? { snoozedUntil: interaction.snoozedUntil } : {}),
+  }
+}
+
 export function questionView(interaction) {
   const { id, kind, title, payload } = interaction
+  if (kind === 'request_secret') {
+    return {
+      id,
+      kind: 'secret',
+      ...extrasOf(interaction),
+      title: title || 'A bot needs a key',
+      prompt: payload?.prompt || interaction.summary || '',
+      name: payload?.name || '',
+      url: payload?.url || '',
+    }
+  }
   if (kind === 'ask_user_questions') {
     const asked = payload?.questions || []
     return {
       id,
       kind: 'choice',
+      ...extrasOf(interaction),
       ...ruleOffer(interaction),
       title: title || payload?.title || 'A bot has a question',
       // A bot can ask without giving any choice; the card must still have somewhere to answer.
@@ -529,6 +557,7 @@ export function questionView(interaction) {
     return {
       id,
       kind: 'confirm',
+      ...extrasOf(interaction),
       ...ruleOffer(interaction),
       title: title || 'A bot wants a yes or no',
       // A card that keeps its words in its summary still says them: a yes or no is never asked blind.
@@ -546,6 +575,7 @@ export function questionView(interaction) {
 function answerOf(interaction) {
   const { payload, result } = interaction
   if (result?.summaryMarkdown) return result.summaryMarkdown
+  if (result?.outcome === 'stored') return `Key saved to ${result.file}${result.replaced ? ', in place of the one before' : ''}`
   if (interaction.kind === 'request_confirmation') return interaction.status === 'accepted' ? payload?.acceptLabel || 'Yes' : payload?.rejectLabel || 'No'
   const questions = new Map((payload?.questions || []).map((q) => [q.id, q]))
   return (result?.answers || []).flatMap((answer) => {

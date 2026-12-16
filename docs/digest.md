@@ -119,6 +119,34 @@ try or remove a rule.
 The PC lists the rules under the digest in Needs you; the phone under Style, App, Standing rules. On
 both, a waiting card that may get a rule has "Always for this kind".
 
+## What the owner agrees to
+
+A card may say four things above its answer, as the bot said them: the steps (`what`, in order), the
+`cost`, the `risk`, and how to `undo` it. They are `payload.facts` on the card (`ask-owner.sh --step
+--cost --risk --undo`). A card only the owner may answer that does not say how to undo shows "The bot
+did not say" in amber, so a careless card is visible. They are shown on the PC, on the phone, in the
+tray and in the digest.
+
+## Later
+
+The owner can set a waiting card aside for an hour, until tomorrow at 9:00 or until Monday at 9:00, on
+the PC or the phone. It leaves Needs you, the count and the digest's `cards` until then, and is listed
+under "Set aside" with "Bring it back". Its default answer waits: it applies four hours after the card
+comes back at the earliest. At most a week ahead. Engine:
+`POST /api/issues/<job>/interactions/<card>/snooze {"until": "<time>" | null}`; the map:
+`POST /api/studio/card {"verb": "snooze", "choice"}`; the phone:
+`POST /v1/jobs/<job>/questions/<card>/snooze {"choice"}` with `hour`, `tomorrow`, `monday` or `back`.
+
+## Key cards
+
+A bot that needs a key asks on a key card (`kind: request_secret`, `payload: {name, prompt, url?}`,
+`ask-owner.sh --asks-key NAME`). It is always the owner's alone. The owner pastes the key into a hidden
+field; the map's server writes it to `keys/<name>.key` in the home folder (mode 600) and then tells the
+engine only that it did (`POST .../stored {"replaced"}`); the key never goes to the engine, the job, a
+chat or a run. A key is refused when the request came through the outside link (Cloudflare can read
+it), on the phone's Setup screen too; the phone app also refuses to send one when its way to the PC is
+the outside link. The answer tray never holds a key: it is saved at once from the card.
+
 ## Folding
 
 - The same question asked again on a job while the first still waits is that card, with a count
@@ -135,6 +163,8 @@ both, a waiting card that may get a rule has "Always for this kind".
 - `cards`: at most five. `must` first (longest waiting first), then `default` (soonest to apply first).
   Each has `kind`, `why` (must) or `default` and `appliesAt`, `count`, and `line`, one sentence.
 - `folded`: how many repeats are folded into the cards; `more`: how many cards wait behind the five.
+- `snoozed`: cards set aside, each with `until` and a `line` ("Comes back in 5 h.").
+- Each card also carries `facts` when the bot said them, and `answers: "secret"` for a key card.
 - `applied`: answers applied by default, or given by a standing rule, in the last seven days, each with
   `canReverse`, `by` (`"default"` or `"rule"`) and, for a rule, `rule` (which one). Nothing is answered
   unseen: `line` says "Answered by your rule (…)" for those.

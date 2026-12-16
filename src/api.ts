@@ -10,6 +10,8 @@ import { NOT_A_LINK, connectProblem, parsePairLink } from './pairLink';
 import { SUMMARY_LISTS, readChat, readHello, readJobMore, readManager, readRun, readWork, withLists } from './read';
 import type { HelloAnswer, NeedsKind } from './read';
 import { fromBase64, sha256Hex } from './sign';
+import { KEY_OVER_EDGE, offEdge } from './cardActs';
+import type { CardFacts, SnoozeChoice } from './cardActs';
 
 export type { Refusal } from './door';
 
@@ -37,9 +39,17 @@ export type Session = { title: string; harness: string; project: string };
 export type Comment = { id: string; from: string; text: string; at: string };
 export type QuestionItem = { id: string; prompt: string; multiple: boolean; required: boolean; options: { id: string; label: string; hint: string }[] };
 /** `rule` is there when the card may get a standing rule: the kind the rule would be for, in words. */
-export type Question =
+export type Question = QuestionExtras & (
   | { id: string; kind: 'choice'; title: string; items: QuestionItem[]; rule?: RuleOffer }
-  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer; /** Work ready to land: its trip, to read the whole change first. */ reviewTrip?: string };
+  | { id: string; kind: 'confirm'; title: string; prompt: string; accept: string; reject: string; rule?: RuleOffer; /** Work ready to land: its trip, to read the whole change first. */ reviewTrip?: string }
+  /** A bot asks for a key (an API key), saved as `keys/<name>.key` on the PC. `url` is where to get one. */
+  | { id: string; kind: 'secret'; title: string; prompt: string; name: string; url: string; rule?: undefined });
+export type { CardFacts, SnoozeChoice } from './cardActs';
+/**
+ * What any waiting card may carry: `facts` (what happens, cost, risk, how to undo), `must` (only the owner may
+ * answer it: money, a release, deleting, a sign-in) and `snoozedUntil` (set aside until then; it can still be answered).
+ */
+export type QuestionExtras = { facts?: CardFacts; must?: true; snoozedUntil?: string };
 export type Answer = { questionId: string; optionIds: string[]; otherText?: string };
 export type Proof = { id: string; name: string };
 export type Preview = { name: string; ok: boolean; commit: string; builtAt: string; errors: number; note: string; url: string };
@@ -287,7 +297,7 @@ export async function currentRoute(c: Connection, { fresh = false } = {}): Promi
   }
 }
 
-async function call<T>(connection: Connection, path: string, method = 'GET', body?: unknown): Promise<T> {
+async function call<T>(connection: Connection, path: string, method = 'GET', body?: unknown, { notEdge = false } = {}): Promise<T> {
   if (Platform.OS === 'web') {
     // In the PC window, the app's own process carries the call to the door. A plain browser gets sample data.
     const door = bridge();
@@ -307,6 +317,8 @@ async function call<T>(connection: Connection, path: string, method = 'GET', bod
     // No way answered at all, so say which ones were tried instead of waiting on each in turn.
     throw new Error(unreachable(connection));
   }
+  // A key never goes through the outside link, even when the way changed after it was checked (sendKey).
+  if (notEdge && way.name === 'edge') throw new Error(KEY_OVER_EDGE);
   try {
     return await request<T>(way, connection, path, method, body, TIME_LIMIT_MS);
   } catch (err) {
@@ -647,6 +659,18 @@ export const botAction = (c: Connection, id: string, action: 'pause' | 'resume')
 export const answerQuestion = (c: Connection, job: string, id: string, answers: Answer[]) => call(c, `/jobs/${job}/questions/${id}/respond`, 'POST', { answers });
 export const acceptQuestion = (c: Connection, job: string, id: string) => call(c, `/jobs/${job}/questions/${id}/accept`, 'POST', {});
 export const rejectQuestion = (c: Connection, job: string, id: string, reason?: string) => call(c, `/jobs/${job}/questions/${id}/reject`, 'POST', { reason });
+/** Set a card aside (an hour, tomorrow at 9:00, Monday at 9:00) or bring it back. In a chat, `job` is the chat's id. */
+export const snoozeQuestion = (c: Connection, job: string, id: string, choice: SnoozeChoice) =>
+  call<{ ok: boolean; until: string | null }>(c, `/jobs/${job}/questions/${id}/snooze`, 'POST', { choice });
+/**
+ * Sends a key to the PC, never through the outside link (Cloudflare can read what passes it): the way is asked
+ * afresh first, and on `edge` nothing is sent. Every key the app sends goes through here.
+ */
+const sendKey = <T>(c: Connection, path: string, body: unknown) =>
+  offEdge(() => currentRoute(c, { fresh: true }), () => call<T>(c, path, 'POST', body, { notEdge: true }));
+/** The key a key card asks for, saved by the PC as `keys/<name>.key`, readable by the owner alone. */
+export const saveCardKey = (c: Connection, job: string, id: string, key: string) =>
+  sendKey<{ ok: boolean; file: string; replaced: boolean }>(c, `/jobs/${job}/questions/${id}/key`, { key });
 export const addComment = (c: Connection, id: string, text: string) => call(c, `/jobs/${id}/comments`, 'POST', { text });
 export const getChats = (c: Connection) => call<{ bots: ChatBot[]; error?: string }>(c, '/chats');
 export const getChat = async (c: Connection, botId: string) => readChat<ChatThread>(await call(c, `/chats/${botId}`));
@@ -958,7 +982,7 @@ export type SetupRow = {
 export type Setup = { available: boolean; ready: boolean; summary: string; checkedAt: number | string | null; rows: SetupRow[] };
 export const getSetup = (c: Connection, fresh = false) => call<Setup>(c, `/setup${fresh ? '?fresh=1' : ''}`);
 /** A key is sent once, kept on the PC, and never comes back. */
-export const saveSetupKey = (c: Connection, id: string, key: string) => call<{ ok: boolean; state: Setup }>(c, '/setup', 'POST', { action: 'key', id, key });
+export const saveSetupKey = (c: Connection, id: string, key: string) => sendKey<{ ok: boolean; state: Setup }>(c, '/setup', { action: 'key', id, key });
 export const forgetSetupKey = (c: Connection, id: string) => call<{ ok: boolean; state?: Setup }>(c, '/setup', 'POST', { action: 'forget', id });
 export const checkSetup = (c: Connection) => call<Setup>(c, '/setup', 'POST', { action: 'check' });
 
@@ -1054,9 +1078,11 @@ export const getReviews = (c: Connection, which: { job?: string; project?: strin
 
 // ── the answer tray beside Needs you: answers held to send at once ───────────────
 
-export type TrayQuestion =
+export type TrayQuestion = QuestionExtras & (
   | { id: string; kind: 'choice'; title: string; at?: string; tripId?: string; items: { id: string; prompt: string; multiple: boolean; required: boolean; options: { id: string; label: string; hint: string }[] }[] }
-  | { id: string; kind: 'confirm'; title: string; at?: string; prompt: string; accept: string; reject: string; tripId?: string };
+  | { id: string; kind: 'confirm'; title: string; at?: string; prompt: string; accept: string; reject: string; tripId?: string }
+  /** A key card: the key is saved at once, never held in the tray. */
+  | { id: string; kind: 'secret'; title: string; at?: string; prompt: string; name: string; url: string; tripId?: string });
 export type TrayAnswer = { questionId: string; optionIds: string[]; otherText?: string };
 export type TrayItem = {
   key: string; kind: 'answer' | 'accept' | 'reject' | 'review'; jobId: string; cardId?: string; botId?: string; tripId?: string; title: string; job: string;
@@ -1065,10 +1091,13 @@ export type TrayItem = {
 export type TrayHold = Omit<TrayItem, 'key' | 'heldAt' | 'error'>;
 // ── the decision digest: five cards at most, the owner's own first ───────────────────
 /** A card that waits: `must` is the owner's alone; `default` carries its answer and when that applies by itself. */
-export type DigestCard = { id: string; jobId: string; job: string; chat: boolean; botId: string; bot: string; title: string; question: string; kind: 'must' | 'default'; why: string; default: string; appliesAt: string | null; count: number; line: string; tripId?: string };
+export type DigestCard = { id: string; jobId: string; job: string; chat: boolean; botId: string; bot: string; title: string; question: string; kind: 'must' | 'default'; why: string; default: string; appliesAt: string | null; count: number; line: string; tripId?: string; /** What happens, cost, risk, how to undo, when the card says. */ facts?: CardFacts; answers?: 'choice' | 'confirm' | 'secret' };
 /** An answer the engine applied by default or a standing rule gave (`by`, with the rule), and whether it can still be taken back. */
 export type DigestApplied = { id: string; jobId: string; job: string; title: string; answer: string; by: 'default' | 'rule'; rule?: { id: string; kind: string; line: string }; appliedAt: string; reverseUntil: string; canReverse: boolean; whyNot?: string; line: string };
-export type Digest = { cards: DigestCard[]; applied: DigestApplied[]; waiting: number; must: number; folded: number; more: number; notes: string; at: string };
+/** A card the owner set aside: `until` is when it comes back by itself, `line` says so in words. */
+export type DigestAside = { id: string; jobId: string; job: string; chat: boolean; title: string; until: string; line?: string };
+/** `snoozed` is missing on an older door. */
+export type Digest = { cards: DigestCard[]; applied: DigestApplied[]; snoozed?: DigestAside[]; waiting: number; must: number; folded: number; more: number; notes: string; at: string };
 export const getDigest = (c: Connection) => call<Digest>(c, '/digest');
 export const takeBackDefault = (c: Connection, jobId: string, cardId: string) => call<Digest>(c, '/digest', 'POST', { action: 'take-back', jobId, cardId });
 
