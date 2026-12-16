@@ -99,7 +99,7 @@ function runSuite(suite) {
   const out = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: process.platform === 'win32' })
   const text = `${out.stdout || ''}\n${out.stderr || ''}`
   return suite === 'studio' ? aloneAgain(text, (files) => {
-    const again = spawnSync(process.execPath, ['--import', './tools/test-home.mjs', '--import', './tools/test-watchdog.mjs', '--test', ...files], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    const again = spawnSync(process.execPath, ['--import', './tools/test-home.mjs', '--import', './tools/test-watchdog.mjs', '--test-concurrency=1', '--test', ...files], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     return `${again.stdout || ''}\n${again.stderr || ''}`
   }) : text
 }
@@ -108,7 +108,7 @@ function runSuite(suite) {
  * The studio suite's output, with failures that were only the machine's load taken out. On a loaded computer a few
  * tests that wait on a timer or a socket fail inside the full run and pass alone (one yard, 15 Dec 2026, load 30: two
  * such tests, every time, in a suite that is green on CI); a landing that ran this would send good work back. So the
- * files that failed run once more, alone. When every test passes then, the count says so and a line names each test as
+ * files that failed run once more, alone and one after another. When every test passes then, the count says so and a line names each test as
  * failing under load only, so it stays seen; when any fails again, the first run stands. `rerun(files)` gives that
  * run's output. Not run on saved output (--studio FILE): CI's runners are not loaded so.
  */
