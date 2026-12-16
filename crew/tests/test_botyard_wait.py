@@ -227,11 +227,9 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
     def test_a_wait_on_a_job_that_ends_with_the_run_is_refused_and_says_how(self):
         import contextlib
         import io
-        tmp_dir = os.path.join(self.dir, 'tmp')
-        os.makedirs(tmp_dir)
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
-            wait.main([os.path.join(tmp_dir, 'suite.done')])
+            wait.main([os.path.join(self.dir, 'tmp', 'suite.done')])
         self.assertEqual(stop.exception.code, 2)
         self.assertIn('botyard-detach', err.getvalue())
         self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
@@ -254,14 +252,26 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
     def test_done_file_in_missing_folder_is_refused(self):
         import contextlib
         import io
-        err = io.StringIO()
-        missing_folder = os.path.join(self.dir, 'missing')
+        missing_folder = os.path.join(self.dir, 'apps', 'tool', 'tmp')
         done_file = os.path.join(missing_folder, 'job.done')
-        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
-            wait.main([done_file])
+        self.started(['bash', '-c', f'make test > log 2>&1; touch {done_file}'], self.dir)
+        for extra in ([], ['--not-mine']):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                wait.main([done_file] + extra)
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn(f'Folder {missing_folder} does not exist', err.getvalue())
+            self.assertIn('Create it first', err.getvalue())
+            self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
+
+    def test_one_missing_folder_among_several_files_refuses_the_whole_wait(self):
+        import contextlib
+        import io
+        os.makedirs(os.path.join(self.dir, 'ok'))
+        good, bad = os.path.join(self.dir, 'ok', 'a.done'), os.path.join(self.dir, 'gone', 'b.done')
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+            wait.main([good, bad, '--not-mine'])
         self.assertEqual(stop.exception.code, 2)
-        self.assertIn(missing_folder, err.getvalue())
-        self.assertIn('Create it first', err.getvalue())
         self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
 
     def test_done_file_in_existing_folder_registers(self):
@@ -270,8 +280,19 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
         existing_folder = os.path.join(self.dir, 'existing')
         os.makedirs(existing_folder)
         done_file = os.path.join(existing_folder, 'job.done')
+        self.started(['bash', '-c', f'make test > log 2>&1; touch {done_file}'], self.dir)
         with contextlib.redirect_stdout(io.StringIO()):
-            wait.main([done_file, '--not-mine'])
+            wait.main([done_file])
+        self.assertEqual(json.load(open(wait.FILE))[0]['doneFiles'], [done_file])
+
+    def test_relative_done_file_in_existing_folder_registers(self):
+        import contextlib
+        import io
+        os.makedirs(os.path.join(self.dir, 'tmp'))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main(['tmp/job.done', '--not-mine'])
         self.assertEqual(len(json.load(open(wait.FILE))), 1)
 
 
