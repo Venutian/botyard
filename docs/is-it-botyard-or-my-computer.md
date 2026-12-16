@@ -1,12 +1,8 @@
 # Is it Botyard or my computer?
 
 When the crew stops or a page looks wrong, the cause is most often one thing on this computer: a paused bot, an AI
-tool that is signed out or out of its limit, memory, the network, or a page from before an update. Botyard checks
-most of these itself and says so in plain words. This page starts with what you see, then the checks in order,
-quickest first. Every check names the page, button or command to use.
-
-Most answers are on two pages of the map: **Setup** (the health checklist, "N things need a fix" at the top) and
-**Status** ("Does everything work", the same checks). **Check again** on Setup asks every part again.
+tool that is signed out or out of its limit, memory, the network, or a page from before an update. Find what you see
+below; the checks after it go quickest first, and each names the page, button or command to use.
 
 ## What you see
 
@@ -53,7 +49,7 @@ button, and reloads. To see the new page at once, reload it yourself.
 
 ### 3. Read the health checklist
 
-Open **Setup**. What needs a fix is at the top, each with one sentence that says what to do. Each row is **Works**,
+Open **Setup** (or **Status**, "Does everything work", which shows the same checks). What needs a fix is at the top, each with one sentence that says what to do. Each row is **Works**,
 **Needs a fix**, or **Not checked** (set up, but not asked yet). Press **Check again** after you fix something. The
 rows that answer most questions on this page:
 
