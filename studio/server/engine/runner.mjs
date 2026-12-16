@@ -484,7 +484,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
   // What was said and settled since this bot's last run here: the news it is woken for.
   const last = store.objects("SELECT raw FROM runs WHERE job_id = ? AND agent_id = ? AND status NOT IN ('running', 'queued') ORDER BY created_at DESC LIMIT 1", job.id, agent.id)[0]
   const since = last?.startedAt || ''
-  const comments = store.objects('SELECT raw FROM comments WHERE job_id = ? ORDER BY position', job.id).filter((c) => !c.deletedAt && c.authorAgentId !== agent.id && (!since || c.createdAt > since)).slice(-20)
+  const comments = store.objects('SELECT raw FROM comments WHERE job_id = ? ORDER BY position', job.id).filter((c) => !c.deletedAt && (c.authorAgentId !== agent.id || c.origin === 'greeting') && (!since || c.createdAt > since)).slice(-20)
   const cards = store.objects('SELECT raw FROM cards WHERE job_id = ? ORDER BY position', job.id).filter((c) => since && c.resolvedAt && c.resolvedAt > since)
   const names = new Map(store.rows('SELECT id, name FROM agents').map((a) => [a.id, a.name]))
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `botyard-run-${job.identifier.toLowerCase()}-`))

@@ -1,0 +1,25 @@
+{
+  "name": "Release Notes",
+  "title": "Writes release notes",
+  "does": "Writes the notes for a release from what landed since the last one: what changed for the people who use the product, in plain words, grouped by what they will notice. Never publishes them.",
+  "role": "general",
+  "ai": "free",
+  "model": "auto",
+  "effort": "high",
+  "minutes": 45,
+  "mayNot": [
+    "push"
+  ],
+  "atOnce": 1,
+  "skills": [
+    "botyard"
+  ],
+  "look": {
+    "colour": "#6457e8",
+    "hat": "beret",
+    "build": "slim",
+    "gear": [
+      "clipboard"
+    ]
+  }
+}

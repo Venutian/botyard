@@ -1,4 +1,4 @@
-import type { Flow, FlowBot, FlowEdge, FlowKind, FlowRole, FlowStatus, FlowWindow } from './api';
+import type { BotRole, Flow, FlowBot, FlowEdge, FlowKind, FlowRole, FlowStatus, FlowWindow, Look } from './api';
 
 /** Sample studio data for the web build, used only to check the design at phone size on the PC. */
 const minutes = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
@@ -484,7 +484,30 @@ const template = (slug: string, bot: SampleBot, needs = '') => ({
   id: `starter/${slug}`, set: 'starter', default: true, setName: 'The default crew', name: bot.name, title: bot.title, does: bot.does, ai: bot.ai, aiName: choices.ais.find((a) => a.id === bot.ai)?.name ?? '', model: bot.model, needs,
   fields: { name: bot.name, title: bot.title, does: bot.does, role: bot.role, ai: bot.ai, model: bot.model, mayNot: bot.mayNot, minutes: bot.minutes, ...(bot.turns ? { turns: bot.turns } : {}), ...(bot.effort ? { effort: bot.effort } : {}) },
 });
-const newBot = { choices, lead: 'lead', templates: [template('lead', teaBots[0], 'claude'), template('builder', teaBots[1]), template('checker', teaBots[2]), template('reviewer', teaBots[3], 'claude')] };
+/** The gallery of ready-made bots (crew/templates on the PC), as the door sends it: a sample of what ships. */
+const ready = (slug: string, name: string, title: string, does: string, hello: string, worksWith: string[], tags: string[], role: BotRole, look: Look) => ({
+  id: `gallery/${slug}`, slug, name, title, does, hello: hello.replace('{{name}}', name), worksWith, tags, ai: 'free', aiName: 'Free models', role, look, colour: look.colour ?? '',
+});
+const gallery = [
+  ready('dependency-updater', 'Dependency Updater', 'Keeps packages up to date', 'Updates a project\'s packages one at a time, runs the tests after each, and says which are safe to land.',
+    'Hello, I\'m {{name}}. I keep a project\'s packages up to date, one at a time: I read what changed in each new version, update it on a branch of its own, run the tests, and tell you which updates are safe to land and which need you. Which project should I look at first?',
+    ['A project whose tests run from one command', 'A checker bot to run the tests again before you merge'], ['dependencies', 'packages'], 'builder', { colour: '#07b2ce', hat: 'hardhat', build: 'heavy', gear: ['wrench'] }),
+  ready('docs-keeper', 'Docs Keeper', 'Keeps the docs true', 'Runs every command your docs give and checks every name they use, then fixes what no longer matches.',
+    'Hello, I\'m {{name}}. I keep a project\'s docs true to its code: I run every command the README and docs give, and fix what no longer matches on a branch for you to look at. Which project\'s docs should I check first?',
+    ['A README that says how to install and run the project', 'A reviewer bot to read the changes before you merge'], ['docs', 'readme'], 'general', { colour: '#c49a6c', hat: 'antenna', build: 'standard', gear: ['satchel'] }),
+  ready('flaky-test-finder', 'Flaky Test Finder', 'Finds tests that flip', 'Runs your tests many times, names each one that passes and fails with no change, and says why.',
+    'Hello, I\'m {{name}}. I find tests that pass and fail with no change to the code, and say why each one flips and how to make it steady. Which project should I check, and what command runs its tests?',
+    ['A test suite that runs from one command', 'A builder bot to make the fixes I suggest'], ['tests', 'flaky'], 'checker', { colour: '#f06fae', hat: 'feelers', build: 'lady', gear: ['magnifier'] }),
+  ready('morning-briefer', 'Morning Briefer', 'Writes the morning note', 'Writes you a short note on the crew: what finished, what is stuck and why, what waits for you.',
+    'Hello, I\'m {{name}}. When I run I write you one short note on the crew: what finished, what is stuck and why, and what is waiting for your answer. Which projects should the note cover: all of them, or only the ones you name?',
+    ['A routine that wakes it at the time you start your day'], ['briefing', 'daily'], 'researcher', { colour: '#eaae20', hat: 'tophat', build: 'slim', gear: ['bowtie'] }),
+  ready('release-notes', 'Release Notes', 'Writes release notes', 'Writes release notes from what landed since your last release, for the people who use the product.',
+    'Hello, I\'m {{name}}. I write release notes from what has landed since your last release, in plain words. Which project should I write them for, and where do they go: a CHANGELOG.md, or text you paste into the release?',
+    ['A project that tags its releases in git', 'A reviewer bot to read the notes before you do'], ['releases', 'changelog'], 'general', { colour: '#6457e8', hat: 'beret', build: 'slim', gear: ['clipboard'] }),
+];
+const newBot = { choices, lead: 'lead', templates: [template('lead', teaBots[0], 'claude'), template('builder', teaBots[1]), template('checker', teaBots[2]), template('reviewer', teaBots[3], 'claude')], gallery };
+/** A bot added from the gallery has spoken first: its chat holds its first message and nothing else. */
+const greeted = new Map<string, { bot: { id: string; name: string; title: string; look: Look; role: BotRole }; text: string; at: string }>();
 
 const setupRows = [
   { id: 'opencode', name: 'OpenCode', kind: 'free', needed: true, state: 'ok', stateWords: 'Ready', what: 'Runs the free models. With it alone a whole crew can work.', detail: 'Version 1.4.2, 9 free models answer', action: null, forget: false },
@@ -557,6 +580,14 @@ function shaping(route: string, method: string, body: Record<string, any> = {}):
   const bot = /^\/bots\/([^/]+)\/(settings|remove|variables|variables\/remove|instructions|instructions\/restore)$/.exec(route);
   if (route === '/bots/new' && get) return newBot;
   if (route === '/bots/starter') return { ok: true, added: [], already: teaBots.length };
+  if (route === '/bots' && !get && String(body.from || '').startsWith('gallery/')) {
+    const ready = gallery.find((g) => g.id === body.from);
+    if (!ready) throw refuse('That template is not in this copy of Botyard');
+    const made = teaBot(`bot-${teaBots.length + 1}`, ready.name, ready.title, ready.does, ready.role, 'free', 'auto', ['push']);
+    teaBots.push(made);
+    greeted.set(made.id, { bot: { id: made.id, name: made.name, title: String(made.title), look: ready.look, role: ready.role }, text: ready.hello, at: new Date().toISOString() });
+    return { id: made.id, name: made.name, paused: false, needs: '', chat: true };
+  }
   if (route === '/bots' && !get) {
     if (!String(body.name || '').trim()) throw refuse('A bot needs a name');
     const made = teaBot(`bot-${teaBots.length + 1}`, body.name, body.title || '', body.does || '', body.role || 'general', body.ai || 'free', body.model || 'auto', ['push', ...(body.mayNot?.[0] && body.mayNot[0] !== 'push' ? [body.mayNot[0]] : [])]);
@@ -953,6 +984,8 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (route === '/flow') return flow((/window=(now|24h|7d)/.exec(path)?.[1] as FlowWindow | undefined) ?? 'now');
   if (path === '/chats') return { bots: chats };
   if (/^\/chats\/[^/]+\/pictures/.test(path) && method === 'POST') return { id: `shot-${Date.now()}`, name: (_body as { name?: string })?.name || 'picture' };
+  const first = [...greeted.values()].find((g) => path.startsWith('/chats/') && path.endsWith(g.bot.id));
+  if (first && method === 'GET') return { bot: first.bot, chatId: `chat-${first.bot.id}`, working: false, stopped: null, cards: [], messages: [{ id: `hello-${first.bot.id}`, from: first.bot.name, mine: false, note: false, text: first.text, at: first.at, pictures: [] }] };
   if (path.startsWith('/chats/') && method === 'GET') return { ...thread, bot: chats.find((c) => path.endsWith(c.id)) ?? thread.bot };
   if (path.startsWith('/jobs/') && method === 'GET') return detail;
   return { id: 'j1', ref: 'LH-34' };

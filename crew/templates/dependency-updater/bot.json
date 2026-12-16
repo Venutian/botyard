@@ -1,0 +1,25 @@
+{
+  "name": "Dependency Updater",
+  "title": "Keeps packages up to date",
+  "does": "Updates a project's packages one at a time on its own branch: reads what changed in each new version, runs the tests, and says which updates are safe to land and which need a person.",
+  "role": "builder",
+  "ai": "free",
+  "model": "auto",
+  "effort": "high",
+  "minutes": 90,
+  "mayNot": [
+    "push"
+  ],
+  "atOnce": 1,
+  "skills": [
+    "botyard"
+  ],
+  "look": {
+    "colour": "#07b2ce",
+    "hat": "hardhat",
+    "build": "heavy",
+    "gear": [
+      "wrench"
+    ]
+  }
+}

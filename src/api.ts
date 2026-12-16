@@ -953,8 +953,11 @@ export type BotSettings = BotFields & {
 export type BotChange = Partial<Omit<BotFields, 'mayNot'>> & { mayNot?: string[]; skills?: 'set' | 'all' | string[]; shapesProjects?: boolean };
 export type BotInstructions = { file: string; managed: boolean; content: string; revisionId: string | null; history: { id: string; at: string; by: string; bytes: number }[] };
 export type BotTemplate = { id: string; set: string; setName: string; default?: boolean; name: string; title: string; does: string; ai: string; aiName: string; model: string; needs: string; fields: Partial<BotFields> };
-export type NewBotChoices = { choices: BotChoices; lead: string; templates: BotTemplate[] };
-export type AddedBot = { id: string; name: string; paused: boolean; needs: string };
+/** A ready-made bot of the gallery (crew/templates on the PC, docs/templates.md): one tap adds it, and it speaks first in its chat. */
+export type GalleryTemplate = { id: string; slug: string; name: string; title: string; does: string; hello: string; worksWith: string[]; tags: string[]; ai: string; aiName: string; role: BotRole; look: Look; colour: string };
+export type NewBotChoices = { choices: BotChoices; lead: string; templates: BotTemplate[]; gallery?: GalleryTemplate[] };
+/** `chat`: it was added from the gallery and its chat holds its first message: open the chat next. */
+export type AddedBot = { id: string; name: string; paused: boolean; needs: string; chat?: boolean };
 
 export const getBotSettings = (c: Connection, id: string) => call<BotSettings>(c, `/bots/${id}/settings`);
 export const saveBotSettings = (c: Connection, id: string, change: BotChange) => call<{ ok: boolean; changed: string[] | boolean; moved?: boolean }>(c, `/bots/${id}/settings`, 'POST', change);

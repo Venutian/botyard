@@ -33,6 +33,10 @@ jobs:
           python-version: '3.12'
       - name: Nothing personal, secret or heavy in the tree
         run: node tools/release-check.mjs
+      - name: Every bot template passes its check
+        # docs/templates.md: a template that is malformed, names a secret, a path or one person's set-up,
+        # or asks for more than a bot may have is refused here as well as by the tests.
+        run: node tools/template-check.mjs
       - name: Let Chrome use its sandbox
         run: |
           # ubuntu-24.04 runners set this to 1, so AppArmor blocks the unprivileged user

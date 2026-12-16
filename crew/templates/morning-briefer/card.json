@@ -1,0 +1,15 @@
+{
+  "name": "Morning Briefer",
+  "does": "Writes you a short note on the crew: what finished, what is stuck and why, what waits for you.",
+  "hello": "Hello, I'm {{name}}. When I run I write you one short note on the crew: what finished since the last note, what is stuck and why, and what is waiting for your answer, most urgent first. I write the first one as soon as you answer. Which projects should the note cover: all of them, or only the ones you name?",
+  "worksWith": [
+    "A routine that wakes it at the time you start your day",
+    "A crew with a few jobs moving each day"
+  ],
+  "tags": [
+    "briefing",
+    "summary",
+    "daily",
+    "status"
+  ]
+}

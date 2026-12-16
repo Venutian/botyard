@@ -46,6 +46,10 @@ not use up your subscription, helper scripts that move a finished job on to its 
 [MCP server](docs/mcp.md), so Claude Code, Codex or any tool that speaks MCP can read the yard and give the crew
 work (it cannot answer a card for you).
 
+A gallery of ready-made bots (a release-notes writer, a dependency updater, a flaky-test finder, a docs keeper,
+a morning briefer) is on Add a bot: one click adds one, and it opens its chat to ask the one thing it needs.
+Anyone can add a bot to the gallery with a pull request: [docs/templates.md](docs/templates.md) says how.
+
 ## What it is
 
 One program that you start on your computer. It holds four things:
