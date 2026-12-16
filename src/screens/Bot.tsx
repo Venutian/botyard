@@ -89,7 +89,7 @@ export function BotScreen({ botId, connection, crew, nav }: { botId: string; con
           {info ? (
             <>
               <Row title={info.state} detail={info.restingWhy || (info.job ? `On ${info.job.ref} ${info.job.title}` : info.status === 'error' ? 'Its last run stopped on an error' : undefined)}
-                right={info.resting ? <Tag text="Resting" color={stateTone(info.status, t)} /> : undefined}
+                right={info.resting ? <Tag text={info.limit ? 'Out of its limit' : 'Resting'} color={stateTone(info.status, t)} /> : undefined}
                 onPress={info.job ? () => nav.push({ name: 'job', id: info.job!.id }) : undefined} />
               <Row title={`Thinks on ${engineLine(info).what}`} detail={engineLine(info).why || undefined} />
               <Row title={`${tokens(info.today.tokens)} tokens today, ${tokens(info.week.tokens)} this week`} detail={`${info.week.runs} runs this week${info.week.list?.text ? `, ${info.week.list.text}` : ''}${info.reportsTo ? `. Reports to ${info.reportsTo}` : ''}`} />

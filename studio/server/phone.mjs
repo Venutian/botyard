@@ -195,7 +195,7 @@ const clip = (text, max) => {
 /** The crew list for a phone: state, engine and why, tokens, and the waste flag, without the org chart. */
 const phoneBots = ({ bots, wasteAt, wasteStale, at }) => ({
   bots: bots.map((b) => ({
-    id: b.id, name: b.name, title: b.title, status: b.status, state: b.state, resting: Boolean(b.resting),
+    id: b.id, name: b.name, title: b.title, status: b.status, state: b.state, resting: Boolean(b.resting), limit: Boolean(b.limit),
     engine: b.engine, model: b.model, why: b.why, tokensToday: b.tokensToday, tokensWeek: b.tokensWeek,
     waste: b.waste ? { runs: b.waste.runs, wasted: b.waste.wasted, share: b.waste.share, flagged: b.waste.flagged, causes: b.waste.causes } : null,
   })),

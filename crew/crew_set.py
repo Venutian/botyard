@@ -258,6 +258,22 @@ class CrewSet:
             return []
         return [ai for ai, f in spec['fallbacks'].items() if ai in AIS and ai != 'free' and (f or {}).get('for') == 'backup']
 
+    def chain(self, slug):
+        """The AIs a bot runs on, in turn, when the one before is low on its limit: its own, then each of its
+        "fallbacks" marked "for": "backup", in the order its file gives (the first backup's backup is the next one).
+        Each AI is in it once, so a move down it never loops. A Codex bot whose file names none keeps the old way:
+        Gemini, then Claude ("codexOut": "claude" goes to Claude alone). The art bot has no backup."""
+        spec = self.spec(slug)
+        out = [spec['ai']]
+        if spec.get('artOnly'):
+            return out
+        for ai, f in spec['fallbacks'].items():
+            if ai in AIS and (f or {}).get('for') == 'backup' and ai not in out:
+                out.append(ai)
+        if spec['ai'] == 'codex' and len(out) == 1:
+            out += ['claude'] if spec.get('codexOut') == 'claude' else ['gemini', 'claude']
+        return out
+
     def check_order(self, slug):
         """The AIs a checker's checks move down, in the order its file gives: its own, then each of its "fallbacks"
         that says "for": "checks" (a bot that runs on a paid AI lists them all). A free bot's other fallbacks are
