@@ -1,0 +1,26 @@
+{
+  "name": "Flaky Test Finder",
+  "title": "Finds tests that flip",
+  "does": "Runs a project's tests many times and names each test that passes and fails with no change to the code, with why it flips and how to make it steady. Reports only; changes nothing.",
+  "role": "checker",
+  "ai": "free",
+  "model": "auto",
+  "effort": "high",
+  "minutes": 90,
+  "mayNot": [
+    "push",
+    "commit"
+  ],
+  "atOnce": 1,
+  "skills": [
+    "botyard"
+  ],
+  "look": {
+    "colour": "#f06fae",
+    "hat": "feelers",
+    "build": "sleek",
+    "gear": [
+      "magnifier"
+    ]
+  }
+}

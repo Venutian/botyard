@@ -1,0 +1,25 @@
+{
+  "name": "Docs Keeper",
+  "title": "Keeps the docs true",
+  "does": "Checks a project's README and docs against its code: runs every command they give, looks up every setting, file and option they name, and fixes what no longer matches on a branch.",
+  "role": "general",
+  "ai": "free",
+  "model": "auto",
+  "effort": "high",
+  "minutes": 75,
+  "mayNot": [
+    "push"
+  ],
+  "atOnce": 1,
+  "skills": [
+    "botyard"
+  ],
+  "look": {
+    "colour": "#c49a6c",
+    "hat": "cap",
+    "build": "standard",
+    "gear": [
+      "satchel"
+    ]
+  }
+}

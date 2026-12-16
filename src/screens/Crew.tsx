@@ -85,7 +85,7 @@ export function BotsScreen({ connection, nav }: { connection: Connection; nav: N
             </Group>
           ) : <None>This studio has no bots yet. Add one below, or add the default crew from the first run in Setup.</None>}
           <Group>
-            <Line title="Add a bot" detail="Start from nothing, or from a bot that is already written" onPress={() => nav.push({ name: 'botNew' })} last />
+            <Line title="Add a bot" detail="Start from a template, from nothing, or from a bot of the default crew" onPress={() => nav.push({ name: 'botNew' })} last />
           </Group>
           {data.wasteStale ? <Txt size={12} color={t.ink3}>The waste count is more than two hours old{data.wasteAt ? ` (${ago(data.wasteAt)})` : ''}.</Txt> : null}
         </>

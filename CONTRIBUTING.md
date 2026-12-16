@@ -28,6 +28,7 @@ with one of those is welcome, as long as it argues with the reason.
 | Jobs, runs, the wake queue, how a bot's tool is started | `studio/server/engine/` |
 | What the phone may ask | `studio/server/phone.mjs`, and the app in `src/` and `App.tsx` |
 | The starter crew and its instructions | `crew/bots/` |
+| A ready-made bot for the gallery anyone can add from | `crew/templates/<name>/`: [`docs/templates.md`](docs/templates.md) says how to write one and send it |
 | Helper scripts and when they run | `crew/*.py`, `crew/timetable.json` |
 | Support for another AI tool | `studio/server/engine/adapters.mjs` (to run bots on it), `studio/server/lib/sessions.mjs` (to show its sessions on the phone) |
 

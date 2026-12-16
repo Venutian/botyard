@@ -277,7 +277,7 @@ function filesFor(store, job, ids) {
   })
 }
 
-export function addComment(store, jobId, body = {}, { now = Date.now(), actor, quiet = false } = {}) {
+export function addComment(store, jobId, body = {}, { now = Date.now(), actor, quiet = false, origin = 'comment' } = {}) {
   const job = jobOr404(store, jobId)
   const said = text(body.body).trim()
   if (body.clientRequestId) {
@@ -290,7 +290,7 @@ export function addComment(store, jobId, body = {}, { now = Date.now(), actor, q
   const comment = {
     id: randomUUID(), companyId: job.companyId, issueId: job.id, body: said,
     authorAgentId: actor?.agent || null, authorUserId: actor?.agent ? null : actor?.user || 'local-board', authorType: actor?.agent ? 'agent' : 'user',
-    createdByRunId: actor?.run || null, clientRequestId: body.clientRequestId || null, origin: 'comment', metadata: {}, deletedAt: null,
+    createdByRunId: actor?.run || null, clientRequestId: body.clientRequestId || null, origin, metadata: {}, deletedAt: null,
     createdAt: iso(now), updatedAt: iso(now),
   }
   // A chat closed before chats could not be closed is opened again by the next word in it.

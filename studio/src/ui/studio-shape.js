@@ -3,7 +3,7 @@
  * Setup, the first run, a project's own settings, and when a routine runs. Pure functions of what
  * the server sent, like `studio-crew.js`; the Studio class fetches, routes clicks and asks first.
  */
-import { botStyle } from './crew-colours.js'
+import { botStyle, inkOn } from './crew-colours.js'
 import { esc, when } from './studio-crew.js'
 
 const opt = (value, name, picked) => `<option value="${esc(value)}" ${String(picked ?? '') === String(value) ? 'selected' : ''}>${esc(name)}</option>`
@@ -260,12 +260,45 @@ export function rulesScreen(bot) {
 
 // ── adding a bot ────────────────────────────────────────────────────────────────────
 
-/** First what to start from: nothing, or one of the templates the repository ships. */
+/** Where a person reads how to write a template and send it as a pull request. */
+export const TEMPLATES_DOC = 'https://github.com/Venutian/botyard/blob/main/docs/templates.md'
+
+/** The words a template is found by: its name, what it does, its first message, what it works with, its tags. */
+export const templateWords = (t) => [t.name, t.title, t.does, t.hello, ...(t.worksWith || []), ...(t.tags || []), t.aiName].join(' ').toLowerCase()
+
+/** One template of the gallery as a card: its face, what it does, its first message, what it works better with, and the one button. */
+export function templateCard(t) {
+  const paint = /^#[0-9a-f]{6}$/i.test(t.colour || '') ? t.colour : ''
+  const face = paint ? `<i class="face" aria-hidden="true">${esc(t.name.slice(0, 1))}</i>` : '<i class="face empty" aria-hidden="true"></i>'
+  return `<li data-words="${esc(templateWords(t))}"><article class="tpl-card" aria-label="${esc(t.name)}"${paint ? ` style="--bot:${paint};--bot-ink:${inkOn(paint)}"` : ''}>
+      <header class="tpl-top">${face}<div class="tpl-name"><b>${esc(t.name)}</b><small>${esc(t.title)}, on ${esc(String(t.aiName || '').toLowerCase())}</small></div></header>
+      <p class="tpl-does">${esc(t.does)}</p>
+      <figure class="tpl-hello"><figcaption>Its first message</figcaption><blockquote>${esc(t.hello)}</blockquote></figure>
+      <div class="tpl-with"><span>Works better with</span><ul>${(t.worksWith || []).map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>
+      <div class="acts"><button class="btn small" data-act="template-add" data-from="${esc(t.id)}">Add ${esc(t.name)}</button></div>
+    </article></li>`
+}
+
+/** "Start from a template": the gallery with its search, each template one click from a bot that speaks first. */
+export function galleryHtml(list = []) {
+  if (!list.length) return ''
+  return `<section class="tpl-gallery" data-part="gallery">
+      <h3>Start from a template <small>${list.length}</small></h3>
+      <p class="hint">Bots others have written and checked. One click adds it to your crew, and it opens its chat to ask the one thing it needs to start. <a href="${TEMPLATES_DOC}" target="_blank" rel="noopener noreferrer">Write your own and send it as a pull request</a>.</p>
+      <label class="tpl-search"><span class="sr-only">Find a template</span><input class="search" type="search" data-template-search placeholder="Find a template by what it does" autocomplete="off" spellcheck="false"></label>
+      <p class="hint tpl-found" hidden></p>
+      <ul class="tpl-list">${list.map(templateCard).join('')}</ul>
+      <p class="none tpl-nomatch" hidden>No template does that yet. Start from a blank bot below, or write the template and send it in.</p>
+    </section>`
+}
+
+/** First what to start from: a template of the gallery, nothing, or a bot of the default crew. */
 export function botNewScreen(d) {
   const sets = [...new Set(d.templates.map((t) => t.setName))]
   const group = (name) => `<h3>${esc(name)}</h3><div class="pick-list">${d.templates.filter((t) => t.setName === name).map((t) => `<button class="pick-row" data-act="bot-new-from" data-from="${esc(t.id)}"><b>${esc(t.name)}</b><span>${esc(t.does || t.title)}</span><i>${esc(t.aiName)}</i></button>`).join('')}</div>`
-  return `<div class="pick-list"><button class="pick-row other" data-act="bot-new-from" data-from=""><b>A blank bot</b><span>You say what it is for and write its instructions.</span><i>Blank</i></button></div>
-    ${sets.map(group).join('') || '<p class="none">This copy of Botyard ships no templates yet.</p>'}`
+  const gallery = galleryHtml(d.gallery || [])
+  return `${gallery}${gallery ? '<h3>Or start from</h3>' : ''}<div class="pick-list"><button class="pick-row other" data-act="bot-new-from" data-from=""><b>A blank bot</b><span>You say what it is for and write its instructions.</span><i>Blank</i></button></div>
+    ${sets.map(group).join('') || (gallery ? '' : '<p class="none">This copy of Botyard ships no templates yet.</p>')}`
 }
 
 /** A blank bot's starting fields, or a template's. */
