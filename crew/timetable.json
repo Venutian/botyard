@@ -104,6 +104,20 @@
       "on": true
     },
     {
+      "name": "free-check",
+      "kind": "timer",
+      "what": "Asks every free model one word and writes what each said (free-checks.json), so the Models panel knows the whole list. Also run by the Check now button. Uses no AI.",
+      "command": [
+        "{python}",
+        "{scripts}/free_checks.py"
+      ],
+      "every": "6h",
+      "after": "finish",
+      "first": "10m",
+      "limit": "15m",
+      "on": true
+    },
+    {
       "name": "free-scout",
       "kind": "timer",
       "what": "Looks for new free models every morning, tests them and adds the ones that work.",

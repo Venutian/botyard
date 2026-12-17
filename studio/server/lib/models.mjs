@@ -34,6 +34,8 @@ const WORDS = {
   deepseek: 'DeepSeek', glm: 'GLM', gpt: 'GPT', mimo: 'MiMo', longcat: 'LongCat', minimax: 'MiniMax', vl: 'VL',
   oss: 'OSS', ai: 'AI', agi: 'AGI', it: 'IT', north: 'North',
 }
+/** The states and the words that tell them apart: one data file, which the crew's free_checks.py reads too. */
+export const CARRIED_FREE_STATES = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..', '..', 'crew', 'free-states.json')
 const PROVIDERS = { openrouter: 'OpenRouter', nvidia: 'NVIDIA', opencode: '' }
 
 export const crewFolder = (env = process.env) => env.BOTYARD_CREW_FOLDER || crewDir(env)
@@ -232,7 +234,28 @@ export function chipMeaning(chip) {
   return `About as good as Claude ${name}${chip.startsWith('+') ? ', a bit better' : ''}`
 }
 
-function freeModels({ folder, now, listed, detail = false }) {
+/** The state words and rules, from the yard's crew folder or the copy Botyard carries. */
+export function freeRules(folder = crewFolder(), carried = CARRIED_FREE_STATES) {
+  const own = path.join(folder, 'free-states.json')
+  const got = readJson(fs.existsSync(own) ? own : carried, {})
+  const states = Array.isArray(got.states) ? got.states.filter((r) => Array.isArray(r) && r.length === 2) : []
+  return { states: new Map(states), rules: Array.isArray(got.rules) ? got.rules : [], most: Number(got.errorMost) || 200, attemptsKept: Number(got.attemptsKept) || 20 }
+}
+
+/** What an older yard's set-aside words mean, by the same rules free_checks.py applies: the first rule whose words fit; busy when none does. */
+export function stateOfWords(text, rules) {
+  const low = String(text || '').toLowerCase()
+  return rules.rules.find((r) => Array.isArray(r.words) && r.words.some((w) => low.includes(w)))?.state || 'busy'
+}
+
+const STATE_ORDER = ['available', 'busy', 'not_checked', 'check_failed', 'rate_limited', 'unavailable']
+/** A model out of use for a reason a person has to wait out or fix, as against one not asked yet or briefly busy. */
+const OUT = new Set(['rate_limited', 'unavailable'])
+const cut = (text, most) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, most)
+
+const chipOf = (claude, phone) => (!phone ? { claude } : claude.chip === 'unrated' ? {} : { claude: Object.fromEntries(Object.entries(claude).filter(([key]) => key !== 'tier')) })
+
+function freeModels({ folder, now, listed, detail = false, rules, phone = false }) {
   const found = readJson(path.join(folder, 'free-found.json'), [])
     .filter((row) => Array.isArray(row) && row.length === 3 && row.every((v) => typeof v === 'string'))
     .filter((row) => !listed.some((r) => r.model === row[0]))
@@ -240,6 +263,9 @@ function freeModels({ folder, now, listed, detail = false }) {
   const scores = readJson(path.join(folder, 'free-scores.json'), {})
   const ok = readJson(path.join(folder, 'free-ok.json'), {})
   const out = readJson(path.join(folder, 'free-out.json'), {})
+  const seen = readJson(path.join(folder, 'free-checks.json'), {}).models
+  const checked = seen && typeof seen === 'object' && !Array.isArray(seen) ? seen : {}
+  const whyMost = phone ? 90 : rules.most
   // What each model's history says, for the top bar's usage list: the phone's answer stays small without it.
   const learned = detail ? freeForecast(readJson(path.join(folder, 'free-limits.json'), {}), now) : new Map()
   const ids = []
@@ -248,28 +274,62 @@ function freeModels({ folder, now, listed, detail = false }) {
     const score = scores[row.model] && typeof scores[row.model] === 'object' ? scores[row.model] : {}
     const pass = Number(score.pass) || 0
     const fail = Number(score.fail) || 0
-    const checked = pass + fail
-    const demoted = checked >= 3 && pass / checked < 0.5
+    const total = pass + fail
+    const demoted = total >= 3 && pass / total < 0.5
     const aside = out[row.model] && typeof out[row.model] === 'object' && Number(out[row.model].until) > now ? out[row.model] : null
-    const checkedAt = Number(ok[row.model]) > 0 ? Math.floor(Number(ok[row.model])) : null
+    const answeredAt = Number(ok[row.model]) > 0 ? Math.floor(Number(ok[row.model])) : null
+    const entry = checked[row.model] && typeof checked[row.model] === 'object' ? checked[row.model] : null
+    // One entry per model from the crew's helpers wins; an older yard has only the two older files, read by the same rules.
+    let state, checkedAt = null, why = '', retryAt = null
+    if (entry && rules.states.has(entry.state)) {
+      state = entry.state
+      checkedAt = Number(entry.checkedAt) > 0 ? Math.floor(Number(entry.checkedAt)) : null
+      why = cut(entry.error, whyMost)
+      retryAt = Number(entry.retryAt) > 0 ? Math.floor(Number(entry.retryAt)) : null
+    } else if (aside) {
+      state = stateOfWords(aside.error, rules)
+      why = cut(aside.error || 'did not answer', whyMost)
+      retryAt = Math.floor(Number(aside.until))
+    } else if (answeredAt) {
+      state = 'available'
+      checkedAt = answeredAt
+    } else {
+      state = 'not_checked'
+    }
     return {
+      id: row.model,
       label: modelLabel(row.model),
       // Where it stands against Claude, shown as a chip beside the name (CLAUDE_SCALE).
-      claude: claudeLike({ pass, fail, model: row.model }),
-      family: row.family,
-      tier: demoted ? 'light' : row.tier,
+      ...chipOf(claudeLike({ pass, fail, model: row.model }), phone),
+      // The phone's answer is kept under 20 KB: it has no use for the family, the chip's tier, nor an "unrated" chip.
+      ...(phone ? {} : { family: row.family }),
+      // The phone takes a missing tier as strong, the common one: its answer is kept under 20 KB.
+      ...(phone && !demoted && row.tier === 'strong' ? {} : { tier: demoted ? 'light' : row.tier }),
       ...(demoted ? { demoted: true } : {}),
       ...(row.found ? { found: true } : {}),
-      state: aside ? 'aside' : checkedAt ? 'answering' : 'unchecked',
+      state,
       ...(checkedAt ? { checkedAt } : {}),
-      ...(aside ? { until: Math.floor(Number(aside.until)), why: String(aside.error || 'did not answer').slice(0, 120) } : {}),
-      ...(checked ? { pass, fail } : {}),
+      ...(why ? { why } : {}),
+      ...(retryAt ? { retryAt } : {}),
+      ...(total ? { pass, fail } : {}),
       ...(detail ? { provider: freeProvider(row.model), published: publishedLimit(row.model) } : {}),
       ...(learned.has(row.model) ? { learned: learned.get(row.model) } : {}),
     }
   })
-  const rank = { answering: 0, unchecked: 1, aside: 2 }
-  return { ids, rows: rows.map((row, index) => ({ row, index })).sort((a, b) => rank[a.row.state] - rank[b.row.state] || a.index - b.index).map(({ row }) => row) }
+  return { ids, rows: rows.map((row, index) => ({ row, index })).sort((a, b) => STATE_ORDER.indexOf(a.row.state) - STATE_ORDER.indexOf(b.row.state) || a.index - b.index).map(({ row }) => row) }
+}
+
+/** The last runs' lists of what was asked in order and what was skipped, newest first, cut down for a phone. */
+function attemptsView(folder, rules, phone) {
+  const list = readJson(path.join(folder, 'free-checks.json'), {}).attempts
+  const most = phone ? 3 : rules.attemptsKept
+  return (Array.isArray(list) ? list : []).filter((a) => a && typeof a === 'object').slice(-rules.attemptsKept).reverse().slice(0, most).map((a) => ({
+    at: Math.floor(Number(a.at)) || 0,
+    bot: cut(a.bot, 40),
+    result: cut(a.result, 40),
+    asked: (Array.isArray(a.asked) ? a.asked : []).slice(0, 8).map((m) => ({ model: cut(m.model, 80), state: rules.states.has(m.state) ? m.state : 'check_failed', ...(m.error ? { why: cut(m.error, phone ? 40 : rules.most) } : {}) })),
+    skipped: (Array.isArray(a.skipped) ? a.skipped : []).slice(0, phone ? 3 : 8).map((m) => ({ model: cut(m.model, 80), why: cut(m.why, phone ? 50 : 120) })),
+  }))
 }
 
 function subscriptions({ folder, plans, now }) {
@@ -293,8 +353,8 @@ function subscriptions({ folder, plans, now }) {
 
 /** One sentence a first-time reader can act on: what is stuck, and why. */
 function health({ bots, free, plans, now }) {
-  const answering = free.filter((m) => m.state === 'answering')
-  const aside = free.filter((m) => m.state === 'aside')
+  const answering = free.filter((m) => m.state === 'available')
+  const aside = free.filter((m) => OUT.has(m.state))
   const parts = []
   let tone = 'good'
   const troubled = bots.filter((b) => b.status === 'error')
@@ -303,16 +363,17 @@ function health({ bots, free, plans, now }) {
     parts.push(`${troubled.map((b) => b.name).join(' and ')} in trouble`)
   }
   if (free.length) {
-    const unchecked = free.length - answering.length - aside.length
-    // Only a model a bot on a free model ran on gets checked, so most of the list is never tried: say so.
-    parts.push(`${answering.length} of ${free.length} free models answer${unchecked ? ` (${unchecked} not checked yet)` : ''}`)
+    const count = (state) => free.filter((m) => m.state === state).length
+    const others = [['busy', 'busy'], ['rate_limited', 'rate limited'], ['unavailable', 'unavailable'], ['check_failed', 'check failed'], ['not_checked', 'not checked yet']]
+      .map(([state, words]) => [count(state), words]).filter(([n]) => n)
+    // A model nobody has asked is not an unusable one: only a model that was asked and said no counts against the list.
+    parts.push(`${answering.length} of ${free.length} free models answer${others.length ? ` (${others.map(([n, w]) => `${n} ${w}`).join(', ')})` : ''}`)
     if (aside.length === free.length) {
       tone = 'bad'
-      const back = Math.min(...aside.map((m) => m.until))
-      parts.push(`every free model is set aside, the first is back at ${clock(back)}`)
-    } else if (aside.length) {
+      const times = aside.map((m) => m.retryAt).filter(Boolean)
+      parts.push(times.length ? `every free model is out, the first is back at ${clock(Math.min(...times))}` : 'every free model is out')
+    } else if (aside.length || count('check_failed')) {
       if (tone === 'good') tone = 'warn'
-      parts.push(`${aside.length} set aside`)
     }
   }
   if (plans.thinking.on === 'gemini') {
@@ -340,7 +401,7 @@ function health({ bots, free, plans, now }) {
  * their models, `plans` what readPlans() gives. Every file may be missing: each part then shows
  * less, and the free list says why when it cannot be read.
  */
-export async function readModels({ folder = crewFolder(), carried = CARRIED_FREE_LIST, agents, plans = null, now = Math.floor(Date.now() / 1000), detail = false } = {}) {
+export async function readModels({ folder = crewFolder(), carried = CARRIED_FREE_LIST, agents, plans = null, now = Math.floor(Date.now() / 1000), detail = false, phone = false, carriedStates = CARRIED_FREE_STATES, checking = freeCheckRunning } = {}) {
   let listed = []
   let freeListError = null
   try {
@@ -350,7 +411,8 @@ export async function readModels({ folder = crewFolder(), carried = CARRIED_FREE
   } catch (err) {
     freeListError = err.code === 'ENOENT' ? 'The free model list is not on this machine' : err.message
   }
-  const { ids, rows: free } = freeModels({ folder, now, listed, detail })
+  const rules = freeRules(folder, carriedStates)
+  const { ids, rows: free } = freeModels({ folder, now, listed, detail, rules, phone })
   const freeIds = new Set(ids)
   const agentList = await agents()
   const order = { error: 0, running: 1, idle: 2, paused: 3 }
@@ -373,9 +435,42 @@ export async function readModels({ folder = crewFolder(), carried = CARRIED_FREE
     subscriptions: subs,
     free,
     freeListError,
+    // The state words (one list, free-states.json), what the last runs asked in order, and whether a check is running now.
+    states: [...rules.states],
+    attempts: attemptsView(folder, rules, phone),
+    ...(await checking() ? { checking: true } : {}),
     switches: readLog(path.join(folder, 'fallback.log'), SHOWN_SWITCHES).map(tidy),
     scout: readLog(path.join(folder, 'free-scout.log'), SHOWN_SCOUT).map(tidy),
     limits: PROVIDER_LIMITS,
     at: now,
   }
+}
+
+/** True while the free-check helper runs (the timetable knows). A service with no timetable says no. */
+export async function freeCheckRunning() {
+  try {
+    const { timetableState } = await import('./timetable.mjs')
+    return Boolean(timetableState()?.jobs?.find((job) => job.name === 'free-check')?.running)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The Check now button: starts the crew's free-check helper through the timetable (never a spawn of its own) and
+ * answers at once. A second start while one runs is the timetable's own refusal. `act` is the timetable's order taker.
+ * → [status, body]
+ */
+export async function startFreeCheck({ folder = crewFolder(), carried = CARRIED_FREE_LIST, act } = {}) {
+  let count = 0
+  try {
+    const own = path.join(folder, 'setup-bots.py')
+    const listed = parseFreeList(fs.readFileSync(fs.existsSync(own) || !carried ? own : carried, 'utf8'))
+    const extra = readJson(path.join(folder, 'free-found.json'), []).filter((r) => Array.isArray(r) && !listed.some((l) => l.model === r[0]))
+    count = listed.length + extra.length
+  } catch { /* the helper reads the list itself */ }
+  const [status, body] = act({ action: 'run', name: 'free-check' })
+  if (status === 200) return [200, { started: true, count, text: count ? `Checking ${count} models` : 'Checking the free models' }]
+  const running = /already running/i.test(String(body?.error || ''))
+  return [409, { started: false, running, error: running ? 'A check is already running. It fills the list in when it is done.' : String(body?.error || 'The check could not be started').slice(0, 200) }]
 }
