@@ -8,7 +8,7 @@ import { LIMIT_RETRY_MS, LONGEST_LIMIT_WAIT_MS, aiNamed, limitRefusal, resetTime
 import { plainError } from '../server/lib/crew.mjs'
 
 const CODEX = "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 9:13 PM."
-const CLAUDE = "You've hit your limit · resets 5pm (Europe/Stockholm)"
+const CLAUDE = "You've hit your limit · resets 5pm (Europe/Lisbon)"
 const GEMINI = 'Quota exceeded for this model: RESOURCE_EXHAUSTED'
 const at = (d, h, m = 0) => new Date(2026, 10, d, h, m).getTime()
 
