@@ -321,3 +321,26 @@ test('a store that is up to date opens while another writer holds it: opening on
   writer.close()
   gone(file)
 })
+
+test('the job list carries the jobs a job waits on, and migration 5 puts them in the rows written before (NGE-9981)', () => {
+  // The break: the list left blockedBy out, so every crew script that reads the list (standing-still, free-fill,
+  // start-session, blocked-jobs) took a job that waits on another for a job that waits on nothing.
+  const waits = { ...JOB, id: 'j2', blockedBy: [{ id: 'j9', identifier: 'NGE-9', title: 'The check', status: 'in_progress' }] }
+  const file = oldYard()
+  let store = openStore(file, { migrations: [] })
+  store.put('jobs', waits)
+  store.put('jobs', { ...JOB, id: 'j3', blockedBy: [] })
+  const listed = (s, id) => JSON.parse(s.row('SELECT list_raw FROM jobs WHERE id = ?', id).list_raw)
+  assert.deepEqual(listed(store, 'j2').blockedBy, waits.blockedBy)
+  // A row written by a Botyard that left the field out, as every store holds today:
+  store.db.exec("UPDATE jobs SET list_raw = json_remove(list_raw, '$.blockedBy')")
+  assert.equal(listed(store, 'j2').blockedBy, undefined)
+  store.close()
+  const said = []
+  store = openStore(file, { migrations: MIGRATIONS.filter((m) => m.version <= 5), log: (line) => said.push(line) })
+  assert.deepEqual(listed(store, 'j2').blockedBy, waits.blockedBy)
+  assert.equal(listed(store, 'j3').blockedBy, undefined)    // a job that waits on nothing is not rewritten
+  assert.ok(said.some((line) => /^migration 5 \(the job list carries the jobs each job waits on\) ran in .*: 1 jobs$/.test(line)), said.join('\n'))
+  store.close()
+  gone(file)
+})

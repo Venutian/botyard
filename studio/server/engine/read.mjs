@@ -170,7 +170,7 @@ function withPaceHold(store, found) {
 }
 
 // What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).
-const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
+const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'blockedBy', 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
 
 /** The shortest shape of a job: what `view=compact` gives. */
 export function compact(issue) {
