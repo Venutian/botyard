@@ -366,7 +366,8 @@ export const BUILD_TRACK = {
     { from: 'check', to: 'review', on: 'pass' }, { from: 'check', to: 'build', on: 'fail', rounds: 2, then: 'rule' },
     { from: 'review', to: 'look-rule', on: 'pass' }, { from: 'review', to: 'build', on: 'fail', rounds: 2, then: 'rule' },
     // The ruler decides every failure past its rounds: PASS goes on, FAIL sends it back with his plan, STOP ends it,
-    // and only ASK OWNER reaches the owner's gate.
+    // and only ASK OWNER reaches the owner's gate. A PASS that ruled on the brief itself starts the build
+    // instead, since nothing has been built yet (briefBuildAfter in route).
     { from: 'rule', to: 'review', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 2, then: 'rule' }, { from: 'rule', to: 'owner', on: 'ask' },
     { from: 'owner', to: 'land', on: 'pass' },
     // The look before landing, when the studio asks for one: the ruler's comments or the owner's go back to the builder.
@@ -1276,6 +1277,29 @@ function triesOf(store, trip, version, stepId) {
   return store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status != 'retried'", trip.id, stepId).filter((r) => String(r.createdAt || '') > since).length
 }
 
+/**
+ * The build step a ruling that passed a brief starts, or '' when the ruling was not about a brief: the
+ * newest failed try before this ruling was a step that leaves (or is named for) the brief, no commit
+ * stands or is named by the ruling, and a bot step after it makes the commit. Passing a brief starts
+ * its build; passing a build keeps the pass line, which hands its commit on (valuesOf).
+ */
+function briefBuildAfter(store, trip, version, row) {
+  if (valuesOf(store, trip).commit) return ''
+  const rows = rowsOf(store, trip.id)
+  const at = rows.findIndex((r) => r.id === row.id)
+  if (at < 0) return ''
+  const stepOf = (id) => version.steps.find((s) => s.id === id)
+  let ruled = null
+  for (let n = at - 1; n >= 0; n--) {
+    const before = rows[n]
+    if (before.status !== 'failed' || stepOf(before.stepId)?.ruling) continue
+    ruled = stepOf(before.stepId)
+    break
+  }
+  if (!ruled || !((ruled.leaves || []).includes('brief') || /brief/i.test(ruled.id))) return ''
+  return version.steps.slice(version.steps.indexOf(ruled) + 1).find((s) => s.kind === 'bot' && (s.leaves || []).includes('commit'))?.id || ''
+}
+
 /** Where a step's outcome sends the trip, and the trip after it. */
 function route(store, trip, version, step, row, outcome, now) {
   const lines = version.lines.filter((l) => l.from === step.id)
@@ -1293,6 +1317,12 @@ function route(store, trip, version, step, row, outcome, now) {
     const tries = triesOf(store, trip, version, target)
     if (tries >= (Number(version.maxTries) || MAX_TRIES)) return { ...trip, status: 'stuck', reason: words(`${reason.split('\n')[0]} "${target}" was already tried ${tries} times.`, 500) }
     return goTo(store, trip, version, target, refused.reviewStep === target ? {} : { findings: reason }, now)
+  }
+  // A ruling that passed a brief starts the build: its pass line (to the review, on the crew track)
+  // assumes work already exists, and nothing has been built yet.
+  if (step.ruling && outcome === 'pass') {
+    const build = briefBuildAfter(store, trip, version, row)
+    if (build) return goTo(store, trip, version, build, {}, now)
   }
   const line = lines.find((l) => l.on === outcome) || lines.find((l) => l.on === 'always')
   const order = version.steps.map((s) => s.id)
