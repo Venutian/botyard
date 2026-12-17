@@ -35,7 +35,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
-import { removedTests, removedWords } from './land-tests.mjs'
+import { loweredWords, removedTests, removedWords } from './land-tests.mjs'
 
 const env = process.env
 // The commit id, from a value that may say more around it (`1f7431e on its-branch`).
@@ -99,6 +99,7 @@ if (tree.status !== 0) hold('other', `git could not make the trial merge of ${co
 // A test file the work deletes and does not name: the suites would pass without it, so no check below could see it.
 const gone = removedTests({ repo, base: main, commit })
 if (gone.unnamed?.length) refuse(removedWords(gone.unnamed, main))
+if (gone.lowered?.length) refuse(loweredWords(gone.lowered, main))
 const treeId = tree.stdout.split('\n')[0].trim()
 // The trial commit is thrown away, so it needs no one's identity: a machine with no git name set still lands.
 const trial = git('-c', 'user.name=Botyard', '-c', 'user.email=botyard@localhost', 'commit-tree', treeId, '-p', main, '-p', commit, '-m', 'trial merge')
