@@ -39,7 +39,7 @@ import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MOST_NO_MODEL_RETRIES, noModelInARow } from './model-wait.mjs'
 import { limitWaitOf } from './limit-wait.mjs'
-import { MOST_LIMIT_RETRIES, limitRefusal, limitWaitLine, retryAfterLimit } from './limit-refusal.mjs'
+import { MOST_LIMIT_RETRIES, aiNamed, limitRefusal, limitWaitLine, refusedUntil, retryAfterLimit } from './limit-refusal.mjs'
 import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
@@ -407,6 +407,13 @@ export function hold(store, wake, agent, job, ctx = {}) {
   // the owner asked with Retry, or when the bot was moved to another AI since (crew/fallback.py moves Codex bots).
   const notBefore = Date.parse(wake?.payload?.notBefore || '')
   const at = ctx.now ?? Date.now()
+  // Any other wake for the bot (a scan, a send-back, a new job) waits for the reset its newest refusal named.
+  const [last] = job.conversationAgentId || wake?.payload?.ownerAsked ? [] : store.objects('SELECT raw FROM runs WHERE agent_id = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1', agent.id)
+  const refusedTill = refusedUntil(last, agent, at)
+  if (refusedTill && refusedTill > (notBefore || 0)) {
+    const why = limitWaitLine(aiNamed(last.error, agent.adapterType), refusedTill, at)
+    return { wait: why, limit: { why, until: new Date(refusedTill).toISOString() } }
+  }
   if (!job.conversationAgentId && notBefore > at && !wake.payload.ownerAsked && (!wake.payload.limitOn || wake.payload.limitOn === agent.adapterType)) {
     const why = limitWaitLine(wake.payload.limitAi, notBefore, at)
     return { wait: why, limit: { why, until: new Date(notBefore).toISOString() } }

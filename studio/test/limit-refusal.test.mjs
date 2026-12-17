@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { LIMIT_RETRY_MS, LONGEST_LIMIT_WAIT_MS, aiNamed, limitRefusal, resetTimeOf, retryAfterLimit } from '../server/engine/limit-refusal.mjs'
+import { LIMIT_RETRY_MS, LONGEST_LIMIT_WAIT_MS, aiNamed, limitRefusal, refusedUntil, resetTimeOf, retryAfterLimit } from '../server/engine/limit-refusal.mjs'
 import { plainError } from '../server/lib/crew.mjs'
 
 const CODEX = "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 9:13 PM."
@@ -51,4 +51,17 @@ test('the owner reads which AI\'s limit ran out, and when it resets', () => {
   assert.equal(plainError(CLAUDE), "Claude's limit ran out (it resets 5pm)")
   assert.equal(plainError(GEMINI), "Gemini's limit ran out")
   assert.equal(plainError('Too many requests'), "A free model's limit was reached")
+})
+
+test('a refusal that named its reset holds the bot until then; a guess, a moved bot or a past time holds nothing', () => {
+  const at = new Date(2026, 10, 12, 20, 0).getTime()
+  const codex = { adapterType: 'codex_local' }
+  const run = { errorCode: 'provider_quota', error: "You've hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 9:13 PM.", createdAt: new Date(at).toISOString() }
+  const reset = new Date(2026, 10, 12, 21, 13).getTime()
+  assert.equal(refusedUntil(run, codex, at + 60_000), reset)
+  assert.equal(refusedUntil(run, codex, reset + 1), null, 'past the reset')
+  assert.equal(refusedUntil({ ...run, error: "You've hit your usage limit." }, codex, at + 60_000), null, 'no time named: not a reason to hold other jobs')
+  assert.equal(refusedUntil(run, { adapterType: 'gemini_local' }, at + 60_000), null, 'the bot moved to another AI')
+  assert.equal(refusedUntil({ ...run, errorCode: 'adapter_failed' }, codex, at + 60_000), null)
+  assert.equal(refusedUntil(undefined, codex, at), null)
 })
