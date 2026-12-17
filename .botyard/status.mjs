@@ -14,9 +14,10 @@
  *      of a read, so `node .botyard/status.mjs --record` runs them (detached) through tools/test-floor.mjs, the
  *      runner that holds the commands, the counting and the floors in tools/test-floor.json. It keeps the count
  *      lines of each run in .botyard/test-evidence.json with the commit and whether the tracked files were
- *      clean. A read counts those lines again with test-floor.mjs and judges them against the floors as they
- *      are. Evidence for another commit, or with uncommitted changes, is not measured. The text says whether the
- *      commit is in main yet: a worktree result is never called a main pass.
+ *      clean, and the names of the failing tests (up to 20 a suite) beside them, so a later job can see which
+ *      test was red instead of only how many. A read counts those lines again with test-floor.mjs and judges them
+ *      against the floors as they are. Evidence for another commit, or with uncommitted changes, is not measured.
+ *      The text says whether the commit is in main yet: a worktree result is never called a main pass.
  *   3. Every page has a phone view. The pages are the dock of the PC page (`const DOCK` in studio/src/ui/studio.js);
  *      a phone view is a screen the phone app draws (`route.name === '...'` in App.tsx, or a bottom tab). Three
  *      pages go by another name on the phone (PHONE_NAME below); a page with no screen of its name has none.
@@ -29,7 +30,7 @@
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -80,6 +81,68 @@ function summaryOf(suite, text) {
   return at === undefined ? '' : lines.slice(at).join('\n')
 }
 
+/** How many failing test names the evidence keeps per suite, and how long each one may be. */
+const KEEP_FAILURES = 20
+const NAME_MAX = 200
+
+/** node --test paints its output when it thinks it has a terminal; the record never sees one, but CI can force it. */
+const plain = (text) => String(text).replace(/\u001b\[[0-9;]*m/g, '')
+
+/** One suite's failing tests, as names to read months later: "file:line:col test name" where the run gives both. */
+const truncate = (list) => [...new Set(list.map((n) => n.trim()).filter(Boolean))].slice(0, KEEP_FAILURES).map((n) => n.slice(0, NAME_MAX))
+
+/**
+ * The failing tests of a node --test run (the studio suite). The spec reporter ends with a failing tests section
+ * that pairs `test at <file>:<line>:<col>` with the `✖ <name> (duration)` line under it; the TAP reporter says
+ * `not ok <n> - <name>` and marks a real failure with `failureType: 'testCodeFailure'` in its YAML block. A skipped
+ * test is not a failure, so it is not in either. When neither section is there, the inline ✖ lines are used.
+ */
+export function parseStudioFailures(text) {
+  const lines = plain(text).split('\n')
+  const names = []
+  const sectionHeader = /^\s*✖\s+failing tests:/
+  const sectioned = lines.some((l) => sectionHeader.test(l))
+  let where = ''
+  let inFailing = false
+  for (const line of lines) {
+    const at = /^test at\s+(\S+?:\d+:\d+)\s*$/.exec(line)
+    const mark = /^\s*✖\s+(.+?)\s+\([\d.]+(?:ms|s)\)\s*$/.exec(line)
+    if (sectionHeader.test(line)) { inFailing = true; continue }
+    if (inFailing && at) { where = at[1]; continue }
+    // The lines above the section are the run in progress: they name suites as well as tests, so they are only
+    // used when the reporter never printed a failing tests section to read.
+    if (mark && sectioned === inFailing) names.push(where ? `${where} ${mark[1]}` : mark[1])
+  }
+  if (!names.length) {
+    // TAP: a `not ok` entry whose own YAML block reports a code failure, not a suite whose subtest failed, and
+    // not a child entry's block (the walk stops at the next entry, however far it is indented).
+    for (let i = 0; i < lines.length; i++) {
+      const bad = /^(\s*)not ok \d+ - (.+?)\s*$/.exec(lines[i])
+      if (!bad) continue
+      let block = ''
+      for (let j = i + 1; j < lines.length; j++) {
+        if (/^\s*(?:not ok|ok) \d+ - /.test(lines[j])) break
+        if (lines[j].trim() && lines[j].search(/\S/) <= bad[1].length) break
+        block += `${lines[j]}\n`
+      }
+      if (/failureType: 'testCodeFailure'/.test(block)) names.push(bad[2])
+    }
+  }
+  return truncate(names)
+}
+
+/**
+ * The failing tests of a unittest run (the crew suite), from the FAIL: and ERROR: lines it prints for each one.
+ */
+export function parseCrewFailures(text) {
+  const names = []
+  for (const line of plain(text).split('\n')) {
+    const m = /^(?:FAIL|ERROR):\s+(\S+)\s+\((\S+)\)\s*$/.exec(line)
+    if (m) names.push(`${m[1]} (${m[2]})`)
+  }
+  return truncate(names)
+}
+
 /**
  * `node .botyard/status.mjs --record` runs both suites through tools/test-floor.mjs (its commands, its counting) and
  * keeps their count lines in .botyard/test-evidence.json, tied to the commit and to the tracked files being unchanged
@@ -93,7 +156,10 @@ async function record() {
   const raw = {}
   const { results } = lib.checkFloors({ floors, read: (suite) => (raw[suite] = runSuiteRaw(suite)) })
   const evidence = { head, dirty: dirty || treeDirty(), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), at: new Date().toISOString(), floors, suites: {} }
-  for (const r of results) evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line }
+  for (const r of results) {
+    const failures = r.suite === 'studio' ? parseStudioFailures(raw[r.suite]) : parseCrewFailures(raw[r.suite])
+    evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line, failures }
+  }
   writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
   // test-floor.mjs judges the floor on the passed count alone, so a run with a failing test can clear it. The record
   // must not call that a pass: crew-side test-evidence.py reads this exit code to decide whether to try the run again.
@@ -139,7 +205,11 @@ async function suitePart(suite) {
   if (!result.ok) return { part, measured: true, met: false, text: result.line, number: Math.max(1, result.count.tests - result.count.passed) }
   // test-floor.mjs judges the floor on the passed count alone, so a run with failing tests can still clear it.
   // A pass here also needs zero failures in the real run output.
-  if (result.count.failed > 0) return { part, measured: true, met: false, text: `${suite}: ${result.count.failed} tests failed in the run (${result.count.passed} passed, floor ${floorOf(result)})`, number: result.count.failed }
+  if (result.count.failed > 0) {
+    const failures = ev.suites?.[suite]?.failures || []
+    const few = failures.length ? `: ${failures.slice(0, 3).join('; ')}${failures.length > 3 ? '; ...' : ''}` : ''
+    return { part, measured: true, met: false, text: `${suite}: ${result.count.failed} tests failed in the run (${result.count.passed} passed, floor ${floorOf(result)})${few}`, number: result.count.failed }
+  }
   const onMain = ['main', 'origin/main'].some((ref) => git('merge-base', '--is-ancestor', head, ref) !== null)
   const where = onMain ? `commit ${head.slice(0, 8)}, in main` : `commit ${head.slice(0, 8)} on ${ev.branch}, not in main yet: a worktree result, not a main pass`
   return { part, measured: true, met: true, text: `${result.line.replace(/\.$/, '')}, counted from the run output at ${where}` }
@@ -235,4 +305,6 @@ async function main() {
   console.log(JSON.stringify(out))
 }
 
-main()
+/** Run only when this file is the entry point, so a test can import the parsers above it. */
+const entryPoint = process.argv[1] ? resolve(process.argv[1]) === fileURLToPath(import.meta.url) : false
+if (entryPoint) main()

@@ -1,0 +1,16 @@
+{
+  "name": "Dependency Updater",
+  "does": "Updates a project's packages one at a time, runs the tests after each, and says which are safe to land.",
+  "hello": "Hello, I'm {{name}}. I keep a project's packages up to date, one at a time: I read what changed in each new version, update it on a branch of its own, run the tests, and tell you which updates are safe to land and which need you. I start with a list of what is out of date and change nothing before you have seen it. Which project should I look at first?",
+  "worksWith": [
+    "A project whose tests run from one command",
+    "A lockfile: package-lock.json, poetry.lock, Cargo.lock or go.sum",
+    "A checker bot to run the tests again before you merge"
+  ],
+  "tags": [
+    "dependencies",
+    "packages",
+    "upgrades",
+    "security"
+  ]
+}

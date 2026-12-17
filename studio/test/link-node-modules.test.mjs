@@ -125,3 +125,18 @@ test('with no app packages in the main checkout it says where to install them an
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a worktree with packages of its own runs even when the main checkout has none (a landing\'s trial tree in a fresh clone)', () => {
+  const root = inRoot('own-no-main')
+  try {
+    const { worktree } = makeWorktree(root, { studioDeps: false })
+    const mine = path.join(worktree, 'studio', 'node_modules')
+    fs.mkdirSync(mine, { recursive: true })
+    const out = linkTool(path.join(worktree, 'studio'))
+    assert.equal(out.status, 0, out.stderr)
+    assert.match(out.stdout, /ok node_modules already in/)
+    assert.ok(!fs.lstatSync(mine).isSymbolicLink())
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

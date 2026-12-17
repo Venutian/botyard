@@ -1,4 +1,4 @@
-import type { Flow, FlowBot, FlowEdge, FlowKind, FlowRole, FlowStatus, FlowWindow } from './api';
+import type { BotRole, Flow, FlowBot, FlowEdge, FlowKind, FlowRole, FlowStatus, FlowWindow, Look } from './api';
 
 /** Sample studio data for the web build, used only to check the design at phone size on the PC. */
 const minutes = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
@@ -116,9 +116,16 @@ const thread = {
     { id: 'm8', from: 'Crew check', mine: false, text: 'The crew check found 1 thing to fix. Act on each in this turn.\n\n1. LH-42 has 61 comments, and every wake on it reads them again.', at: minutes(2) },
   ],
   // A question the lead asked a while back, still waiting: the chat pins it at the top.
+  chatId: 'chat-lead',
   cards: [{
     id: 'c1', at: minutes(9), state: 'pending', kind: 'choice', title: 'Which map size should ship?',
-    question: { id: 'c1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }] },
+    question: { id: 'c1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }],
+      facts: { what: ['Builder cuts the map to the size you pick'], cost: 'Nothing' } },
+  }, {
+    id: 'c2', at: minutes(8), state: 'pending', kind: 'other', title: 'Lead needs a key for the store',
+    question: { id: 'c2', kind: 'secret', title: 'Lead needs a key for the store', prompt: 'The store asks for an API key to upload the Lighthouse build.', name: 'store-upload', url: 'https://example.org/keys', must: true, facts: {} },
+  }, {
+    id: 'c3', at: minutes(20), state: 'done', kind: 'other', title: 'Lead needed a key for the tile service', detail: 'Key saved to keys/tiles.key',
   }],
 };
 
@@ -130,8 +137,13 @@ const detail = {
   previews: [{ name: 'Lighthouse', ok: true, commit: 'bbab327', builtAt: minutes(6), errors: 0, note: '', url: 'http://localhost:8099/' }, { name: 'Harbour', ok: false, commit: 'bbab327', builtAt: minutes(5), errors: 0, note: 'npm ERR! Missing script: dist', url: '' }],
   changes: { files: 3, added: 42, removed: 9 },
   questions: [
-    { id: 'q1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }] },
-    { id: 'q2', kind: 'confirm', title: 'Ship it?', prompt: 'Merge the fix once the tests pass?', accept: 'Yes, merge', reject: 'Hold it' },
+    { id: 'q1', kind: 'choice', title: 'Which map size should ship?', items: [{ id: 'size', prompt: 'The large map loads slowly on phones.', multiple: false, required: true, options: [{ id: 's', label: 'Small', hint: 'Loads in 2 seconds' }, { id: 'l', label: 'Large', hint: 'Loads in 6 seconds' }] }],
+      facts: { what: ['Builder cuts the map to the size you pick', 'Checker runs the load test on a phone'], undo: 'Pick the other size later; the map is rebuilt in about an hour.' } },
+    { id: 'q2', kind: 'confirm', title: 'Ship it?', prompt: 'Merge the fix once the tests pass?', accept: 'Yes, merge', reject: 'Hold it',
+      facts: { what: ['Merge the branch into main', 'Build the Lighthouse release', 'Send it to the store for review'], cost: 'Nothing', risk: 'Players on the old save format lose their last level' }, must: true },
+    { id: 'q3', kind: 'secret', title: 'Builder needs a key for the map tiles', prompt: 'The tile service asks for an API key to fetch the large map tiles.', name: 'tiles', url: 'https://example.org/keys',
+      facts: { what: ['Botyard saves the key on the PC', 'Builder fetches the tiles with it'], cost: 'Free up to 10,000 tiles a day' } },
+    { id: 'q4', kind: 'confirm', title: 'Add a second checker?', prompt: 'Checker has 6 jobs waiting.', accept: 'Yes, add one', reject: 'No', snoozedUntil: new Date(Date.now() + 5 * 3600_000).toISOString() },
   ],
   comments: [
     { id: 'c1', from: 'Lead', text: 'Brief sent to Builder.', at: minutes(30) },
@@ -469,7 +481,30 @@ const template = (slug: string, bot: SampleBot, needs = '') => ({
   id: `starter/${slug}`, set: 'starter', default: true, setName: 'The default crew', name: bot.name, title: bot.title, does: bot.does, ai: bot.ai, aiName: choices.ais.find((a) => a.id === bot.ai)?.name ?? '', model: bot.model, needs,
   fields: { name: bot.name, title: bot.title, does: bot.does, role: bot.role, ai: bot.ai, model: bot.model, mayNot: bot.mayNot, minutes: bot.minutes, ...(bot.turns ? { turns: bot.turns } : {}), ...(bot.effort ? { effort: bot.effort } : {}) },
 });
-const newBot = { choices, lead: 'lead', templates: [template('lead', teaBots[0], 'claude'), template('builder', teaBots[1]), template('checker', teaBots[2]), template('reviewer', teaBots[3], 'claude')] };
+/** The gallery of ready-made bots (crew/templates on the PC), as the door sends it: a sample of what ships. */
+const ready = (slug: string, name: string, title: string, does: string, hello: string, worksWith: string[], tags: string[], role: BotRole, look: Look) => ({
+  id: `gallery/${slug}`, slug, name, title, does, hello: hello.replace('{{name}}', name), worksWith, tags, ai: 'free', aiName: 'Free models', role, look, colour: look.colour ?? '',
+});
+const gallery = [
+  ready('dependency-updater', 'Dependency Updater', 'Keeps packages up to date', 'Updates a project\'s packages one at a time, runs the tests after each, and says which are safe to land.',
+    'Hello, I\'m {{name}}. I keep a project\'s packages up to date, one at a time: I read what changed in each new version, update it on a branch of its own, run the tests, and tell you which updates are safe to land and which need you. Which project should I look at first?',
+    ['A project whose tests run from one command', 'A checker bot to run the tests again before you merge'], ['dependencies', 'packages'], 'builder', { colour: '#07b2ce', hat: 'hardhat', build: 'heavy', gear: ['wrench'] }),
+  ready('docs-keeper', 'Docs Keeper', 'Keeps the docs true', 'Runs every command your docs give and checks every name they use, then fixes what no longer matches.',
+    'Hello, I\'m {{name}}. I keep a project\'s docs true to its code: I run every command the README and docs give, and fix what no longer matches on a branch for you to look at. Which project\'s docs should I check first?',
+    ['A README that says how to install and run the project', 'A reviewer bot to read the changes before you merge'], ['docs', 'readme'], 'general', { colour: '#c49a6c', hat: 'antenna', build: 'standard', gear: ['satchel'] }),
+  ready('flaky-test-finder', 'Flaky Test Finder', 'Finds tests that flip', 'Runs your tests many times, names each one that passes and fails with no change, and says why.',
+    'Hello, I\'m {{name}}. I find tests that pass and fail with no change to the code, and say why each one flips and how to make it steady. Which project should I check, and what command runs its tests?',
+    ['A test suite that runs from one command', 'A builder bot to make the fixes I suggest'], ['tests', 'flaky'], 'checker', { colour: '#f06fae', hat: 'feelers', build: 'lady', gear: ['magnifier'] }),
+  ready('morning-briefer', 'Morning Briefer', 'Writes the morning note', 'Writes you a short note on the crew: what finished, what is stuck and why, what waits for you.',
+    'Hello, I\'m {{name}}. When I run I write you one short note on the crew: what finished, what is stuck and why, and what is waiting for your answer. Which projects should the note cover: all of them, or only the ones you name?',
+    ['A routine that wakes it at the time you start your day'], ['briefing', 'daily'], 'researcher', { colour: '#eaae20', hat: 'tophat', build: 'slim', gear: ['bowtie'] }),
+  ready('release-notes', 'Release Notes', 'Writes release notes', 'Writes release notes from what landed since your last release, for the people who use the product.',
+    'Hello, I\'m {{name}}. I write release notes from what has landed since your last release, in plain words. Which project should I write them for, and where do they go: a CHANGELOG.md, or text you paste into the release?',
+    ['A project that tags its releases in git', 'A reviewer bot to read the notes before you do'], ['releases', 'changelog'], 'general', { colour: '#6457e8', hat: 'beret', build: 'slim', gear: ['clipboard'] }),
+];
+const newBot = { choices, lead: 'lead', templates: [template('lead', teaBots[0], 'claude'), template('builder', teaBots[1]), template('checker', teaBots[2]), template('reviewer', teaBots[3], 'claude')], gallery };
+/** A bot added from the gallery has spoken first: its chat holds its first message and nothing else. */
+const greeted = new Map<string, { bot: { id: string; name: string; title: string; look: Look; role: BotRole }; text: string; at: string }>();
 
 const setupRows = [
   { id: 'opencode', name: 'OpenCode', kind: 'free', needed: true, state: 'ok', stateWords: 'Ready', what: 'Runs the free models. With it alone a whole crew can work.', detail: 'Version 1.4.2, 9 free models answer', action: null, forget: false },
@@ -542,6 +577,14 @@ function shaping(route: string, method: string, body: Record<string, any> = {}):
   const bot = /^\/bots\/([^/]+)\/(settings|remove|variables|variables\/remove|instructions|instructions\/restore)$/.exec(route);
   if (route === '/bots/new' && get) return newBot;
   if (route === '/bots/starter') return { ok: true, added: [], already: teaBots.length };
+  if (route === '/bots' && !get && String(body.from || '').startsWith('gallery/')) {
+    const ready = gallery.find((g) => g.id === body.from);
+    if (!ready) throw refuse('That template is not in this copy of Botyard');
+    const made = teaBot(`bot-${teaBots.length + 1}`, ready.name, ready.title, ready.does, ready.role, 'free', 'auto', ['push']);
+    teaBots.push(made);
+    greeted.set(made.id, { bot: { id: made.id, name: made.name, title: String(made.title), look: ready.look, role: ready.role }, text: ready.hello, at: new Date().toISOString() });
+    return { id: made.id, name: made.name, paused: false, needs: '', chat: true };
+  }
   if (route === '/bots' && !get) {
     if (!String(body.name || '').trim()) throw refuse('A bot needs a name');
     const made = teaBot(`bot-${teaBots.length + 1}`, body.name, body.title || '', body.does || '', body.role || 'general', body.ai || 'free', body.model || 'auto', ['push', ...(body.mayNot?.[0] && body.mayNot[0] !== 'push' ? [body.mayNot[0]] : [])]);
@@ -861,10 +904,23 @@ export function sample(path: string, method: string, _body?: unknown) {
     return workSample(new URLSearchParams(path.split('?')[1] ?? ''));
   }
   if (route === '/marks/sources') return reviewSample;
-  if (route === '/digest') return { cards: [], applied: [], waiting: 0, must: 0, folded: 0, more: 0, notes: '', at: new Date().toISOString() };
+  if (route === '/digest') {
+    return {
+      cards: [
+        { id: 'q2', jobId: 'j1', job: 'LH-31', chat: false, botId: 'builder', bot: 'Builder', title: 'Ship it?', question: 'Merge the fix once the tests pass?', kind: 'must', why: 'A store release', default: '', appliesAt: null, count: 1, line: 'Only you can answer: a store release.', answers: 'confirm',
+          facts: { what: ['Merge the branch into main', 'Send the Lighthouse build to the store'], risk: 'Players on the old save format lose their last level' } },
+      ],
+      applied: [],
+      snoozed: [{ id: 'q4', jobId: 'j1', job: 'LH-31', chat: false, title: 'Add a second checker?', until: new Date(Date.now() + 5 * 3600_000).toISOString(), line: 'Comes back in 5 h.' }],
+      waiting: 1, must: 1, folded: 0, more: 0, notes: '', at: new Date().toISOString(),
+    };
+  }
+  if (/^\/jobs\/[^/]+\/questions\/[^/]+\/snooze$/.test(route)) return { ok: true, until: (_body as { choice?: string })?.choice === 'back' ? null : new Date(Date.now() + 3600_000).toISOString() };
+  if (/^\/jobs\/[^/]+\/questions\/[^/]+\/key$/.test(route)) return { ok: true, file: 'keys/tiles.key', replaced: false };
   if (route === '/tray' && method === 'GET') return { items: [] };
   if (route === '/tray' && method === 'POST') return { items: [], sent: 0, failed: 0 };
-  if (route === '/tray/questions') return { jobId: 'j1', job: 'HAR-15 Checkout: one page instead of three', questions: [{ id: 'q1', kind: 'choice', title: 'How should a buyer pay on the one page?', items: [{ id: 'pay', prompt: 'Which payment form goes on the checkout page?', multiple: false, required: true, options: [{ id: 'in', label: 'The provider\'s form, in the page', hint: 'Fewer steps.' }, { id: 'out', label: 'Send the buyer to the provider\'s page', hint: 'One more step.' }] }] }] };
+  if (route === '/tray/questions') return { jobId: 'j1', job: 'HAR-15 Checkout: one page instead of three', questions: [{ id: 'q1', kind: 'choice', title: 'How should a buyer pay on the one page?', items: [{ id: 'pay', prompt: 'Which payment form goes on the checkout page?', multiple: false, required: true, options: [{ id: 'in', label: 'The provider\'s form, in the page', hint: 'Fewer steps.' }, { id: 'out', label: 'Send the buyer to the provider\'s page', hint: 'One more step.' }] }], facts: { what: ['Builder puts the payment form on the checkout page'], cost: 'Nothing', risk: 'A buyer with an old browser may not see the form' } },
+    { id: 'q5', kind: 'secret', title: 'Builder needs a key for the payment provider', prompt: 'A test key from the provider, to try the checkout.', name: 'payments-test', url: 'https://example.org/keys', must: true, facts: { cost: 'Nothing: a test key moves no money' } }] };
   if (route === '/marks' && method === 'POST') return { id: 'r1', text: '', verdict: 'back', marks: ((_body as { marks?: unknown[] })?.marks ?? []).map((_, i) => ({ n: i + 1 })), createdAt: new Date().toISOString(), piece: { kind: 'work', title: '' }, jobRef: 'HAR-15', note: '', gate: null };
   if (route === '/marks' && method === 'GET') return { reviews: [] };
   if (route === '/bots') return crewBots;
@@ -925,6 +981,8 @@ export function sample(path: string, method: string, _body?: unknown) {
   if (route === '/flow') return flow((/window=(now|24h|7d)/.exec(path)?.[1] as FlowWindow | undefined) ?? 'now');
   if (path === '/chats') return { bots: chats };
   if (/^\/chats\/[^/]+\/pictures/.test(path) && method === 'POST') return { id: `shot-${Date.now()}`, name: (_body as { name?: string })?.name || 'picture' };
+  const first = [...greeted.values()].find((g) => path.startsWith('/chats/') && path.endsWith(g.bot.id));
+  if (first && method === 'GET') return { bot: first.bot, chatId: `chat-${first.bot.id}`, working: false, stopped: null, cards: [], messages: [{ id: `hello-${first.bot.id}`, from: first.bot.name, mine: false, note: false, text: first.text, at: first.at, pictures: [] }] };
   if (path.startsWith('/chats/') && method === 'GET') return { ...thread, bot: chats.find((c) => path.endsWith(c.id)) ?? thread.bot };
   if (path.startsWith('/jobs/') && method === 'GET') return detail;
   return { id: 'j1', ref: 'LH-34' };

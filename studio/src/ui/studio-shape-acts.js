@@ -281,7 +281,7 @@ export function shapeMethods({ call, STAGE }) {
     // ── adding a bot ───────────────────────────────────────────────────────────────
 
     async openBotNew(from = null) {
-      this._openSheet('bot-new', 'Add a bot', from === null ? 'Start from nothing, or from a bot that is already written' : 'Change anything; it can all be changed later too', { wide: true })
+      this._openSheet('bot-new', 'Add a bot', from === null ? 'Start from a template, from nothing, or from a bot of the default crew' : 'Change anything; it can all be changed later too', { wide: true })
       this._reopen = () => this.openBotNew(from)
       const col = this.cur
       this._setDirty(col, false)
@@ -297,6 +297,53 @@ export function shapeMethods({ call, STAGE }) {
       })
       if (d) this._botNew = d
       if (from !== null) col.el.querySelector('input[name="name"]')?.focus()
+      // The gallery's search narrows the cards as words are typed: one listener per column.
+      if (from === null && !col.el.dataset.templateListen) {
+        col.el.dataset.templateListen = '1'
+        col.el.addEventListener('input', (e) => { if (e.target.matches?.('[data-template-search]')) this._templateFilter(e.target.closest('.sheet-body'), e.target.value) })
+      }
+    },
+
+    /** Typing in the gallery's search hides the cards that do not match; nothing is asked of the server. */
+    _templateFilter(body, text) {
+      const words = String(text || '').toLowerCase().split(/\s+/).filter(Boolean)
+      const cards = [...body.querySelectorAll('.tpl-list > li')]
+      let shown = 0
+      for (const card of cards) {
+        const hit = words.every((word) => card.dataset.words.includes(word))
+        card.hidden = !hit
+        if (hit) shown += 1
+      }
+      const found = body.querySelector('.tpl-found')
+      if (found) { found.hidden = !words.length || !shown; found.textContent = `${shown} of ${cards.length} templates` }
+      const none = body.querySelector('.tpl-nomatch')
+      if (none) none.hidden = shown > 0
+    },
+
+    /**
+     * One click on a template: the bot is added as the template has it, and its chat opens with its first
+     * message already there (the engine writes it; no run is spent on it).
+     */
+    async _addTemplate(from, button) {
+      if (this._saving) return
+      this._saving = true
+      const label = button?.textContent
+      if (button) { button.disabled = true; button.textContent = 'Adding…' }
+      try {
+        const made = await call('/api/studio/bot', { action: 'add', fields: { from } })
+        this._botNew = null
+        this.actions.toast(`${made.name} is added. Its chat is open`)
+        this._refreshSoon()
+        this._firstRefresh()
+        if (this.cols.a.screen === 'bots') { const b = this.cur; this.cur = this.cols.a; this.openBots(); this.cur = b }
+        this.openChat(made.id)
+        // The gallery stays open: the same template can be added again, as a second bot with a number after its name.
+        if (button) { button.disabled = false; button.textContent = label }
+      } catch (err) {
+        this.actions.toast(err.message || 'The bot was not added', 'err')
+        if (button) { button.disabled = false; button.textContent = 'Try again' }
+      }
+      this._saving = false
     },
 
     async _addBot(form) {
@@ -813,6 +860,7 @@ export function shapeMethods({ call, STAGE }) {
       if (act === 'bot-rules') return go(() => this.openRules(id || this._botPage?.id))
       if (act === 'bot-new') { this._beside(() => this.openBotNew(null)); return true }
       if (act === 'bot-new-from') return go(() => this.openBotNew(el.dataset.from))
+      if (act === 'template-add') { this._addTemplate(el.dataset.from, el); return true }
       if (act === 'bot-edit-undo') { const col = this.cur; this._setDirty(col, false); this.openBotEdit(this._botEdit.id); return true }
       if (act === 'bot-remove') { this._removeBot(); return true }
       if (act === 'var-replace') { const f = this.sheet.querySelector('[data-part="var-add"]'); f.elements.name.value = el.dataset.name; f.elements.value.focus(); return true }

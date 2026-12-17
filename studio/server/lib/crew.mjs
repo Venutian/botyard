@@ -15,6 +15,7 @@ import { ALL_JOBS, EngineError, call, companyId, crewOf, orElse, plainTitle, ref
 import { keptJobs } from './jobs-kept.mjs'
 import { laneOf, laneView } from './lane.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
+import { limitWaitOf } from '../engine/limit-wait.mjs'
 import { crewLooks } from './looks.mjs'
 import { copyGroups, runningCopy } from './copies.mjs'
 import { runFeed, scrub, toolLine } from './run-feed.mjs'
@@ -50,6 +51,18 @@ const FAILED = new Set(['failed', 'timed_out', 'cancelled', 'interrupted'])
 const STATUS_WORDS = { succeeded: 'Done', failed: 'Failed', timed_out: 'Ran out of time', cancelled: 'Stopped', interrupted: 'Cut off', running: 'Running', queued: 'Waiting to start' }
 
 const clock = (ms) => new Date(ms).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+/** A time soon as 14:00, and one more than a day away with its day: "Fri 14:00". */
+const timeOf = (ms, now) => (ms - now < 20 * 3600_000 ? new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : clock(ms))
+const AI_WORD = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', free: 'the free models' }
+
+/** What the map and the phone say of a bot whose paid AI is out of its limit (engine/limit-wait.mjs), or null. */
+export function limitState(agent, now = Date.now()) {
+  const wait = limitWaitOf(agent, now)
+  if (!wait) return null
+  const until = wait.until ? Date.parse(wait.until) : 0
+  const again = until ? `Runs again at ${timeOf(until, now)}.` : 'Runs again when its limit resets.'
+  return { status: 'paused', state: `${wait.kind === 'wait' ? 'Waits for its limit to reset.' : 'Out of its limit.'} ${again}`, resting: true, limit: true, restingWhy: wait.why }
+}
 const num = (value) => Number(value) || 0
 const stamp = (value) => (value ? Date.parse(value) || 0 : 0)
 export const cut = (text, max) => { const s = String(text ?? '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s }
@@ -163,13 +176,19 @@ export function readRested(folder = crewFolder(), now = Date.now()) {
 }
 
 /** Which engine a bot is on and why, in one line, from its settings and the crew's switch files. */
-function engineOf(agent, { thinker, freeOut }, now) {
+function engineOf(agent, { thinker, freeOut, moves = {} }, now) {
   const engine = ENGINE[agent.adapterType] || 'Other'
   const model = typeof agent.adapterConfig?.model === 'string' ? agent.adapterConfig.model : ''
   const codexOut = thinker.on === 'gemini'
   const back = num(thinker.back) * 1000
   const until = back > now ? ` until ${clock(back)}` : ''
   let why = ''
+  const moved = moves[agent.name]
+  if (moved && typeof moved === 'object' && AI_WORD[moved.on] && ENGINE[agent.adapterType] && agent.adapterType.startsWith(moved.on)) {
+    // Moved to its backup before its own AI's limit ran out (crew/limit_ahead.py).
+    const back = num(moved.until) * 1000
+    return { engine, model: model ? modelLabel(model) : '', why: `${AI_WORD[moved.from] || 'Its AI'} was low on its limit, so it runs on ${AI_WORD[moved.on]}${back > now ? ` until ${timeOf(back, now)}` : ''}` }
+  }
   if (agent.adapterType === 'opencode_local') {
     const aside = freeOut[model]
     why = aside && num(aside.until) * 1000 > now ? `Its first pick is set aside until ${clock(num(aside.until) * 1000)}, so it runs on the next that answers` : 'Free models, the best that answers first'
@@ -188,6 +207,7 @@ function crewFiles(folder, now) {
   const at = (name) => path.join(folder, name)
   return {
     thinker: readJson(at('thinker.json'), {}),
+    moves: readJson(at('limit-moves.json'), {}),
     freeOut: readJson(at('free-out.json'), {}),
     pace: readJson(at('pace.json'), {}),
     waste: readWaste(folder, now),
@@ -195,8 +215,10 @@ function crewFiles(folder, now) {
   }
 }
 
-const stateOf = (agent, live, rested) => {
+const stateOf = (agent, live, rested, now = Date.now()) => {
   if (live.has(agent.id)) return { status: 'running', state: 'Working' }
+  const limited = limitState(agent, now)
+  if (limited) return limited
   if (agent.status === 'paused' && rested[agent.id]) return { status: 'paused', state: rested[agent.id].text, resting: true }
   return { status: agent.status, state: { idle: 'Free', paused: 'Paused', error: 'Stopped on an error', running: 'Working' }[agent.status] || agent.status }
 }
@@ -293,7 +315,7 @@ export async function botList({ folder = crewFolder(), now = Date.now(), ...opti
     const on = runningCopy(agent, fold, { liveIds })
     const sum = (m) => family.reduce((n, a) => n + (m.get(a.id) || 0), 0)
     const mine = live.filter((r) => family.some((a) => a.id === r.agentId))
-    const state = stateOf(agent, liveIds, files.rested)
+    const state = stateOf(agent, liveIds, files.rested, now)
     return {
       id: agent.id,
       name: agent.name,
@@ -396,9 +418,9 @@ export async function botPage(botId, { folder = crewFolder(), now = Date.now(), 
     name: agent.name,
     title: agent.title || '',
     ...crewLooks(agents).get(agent.id),
-    ...stateOf(agent, new Set(live.map((r) => r.agentId)), files.rested),
+    ...stateOf(agent, new Set(live.map((r) => r.agentId)), files.rested, now),
     ...engineOf(agent, files, now),
-    restingWhy: files.rested[agent.id]?.why || '',
+    restingWhy: limitState(agent, now)?.restingWhy || files.rested[agent.id]?.why || '',
     reportsTo: nameOf.get(agent.reportsTo) || '',
     reports: agents.filter((a) => a.reportsTo === agent.id).map((a) => a.name),
     job: current ? { id: current.id, ref: current.ref, title: current.title } : null,

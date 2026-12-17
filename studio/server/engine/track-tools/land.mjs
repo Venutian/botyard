@@ -10,8 +10,12 @@
  *   - the folder must be on its main branch, with no changed tracked file the merge would touch;
  *   - the merge must be clean (git merge-tree), else the conflicts go back as findings; when git cannot make the
  *     trial merge at all, it says so and does not call it a conflict;
+ *   - a test file the work deletes must be named in its commit messages (land-tests.mjs), else it goes back: a suite
+ *     with a test file gone still passes;
  *   - the merged tree is checked out apart, and there the repo's own release check (tools/release-check.mjs,
- *     when the repo has one) and the test command must pass;
+ *     when the repo has one), its test floor (tools/test-floor.mjs, when it has one: every suite run, none failing,
+ *     none fewer than the floor) and the test command must pass. The floor runs even when the request names no test
+ *     command, as one made from a GitHub issue does;
  *   - then `git merge --no-ff` into main. Nothing is pushed.
  *
  * Only what the work did goes back to its builder (land-cause.mjs, docs/landing.md). When the checks fail on the merged
@@ -31,6 +35,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
+import { removedTests, removedWords } from './land-tests.mjs'
 
 const env = process.env
 // The commit id, from a value that may say more around it (`1f7431e on its-branch`).
@@ -91,6 +96,9 @@ const tree = spawnSync('git', ['-C', repo, 'merge-tree', '--write-tree', '--name
 const conflicting = tree.status === 1 ? tree.stdout.split('\n').slice(1).map((l) => l.trim()).filter((l) => l && !/^(Auto-merging|CONFLICT)\b/.test(l)) : []
 if (tree.status === 1 && conflicting.length) refuse(`The commit does not merge cleanly into ${main}. Bring it up to date with ${main} and settle these:\n${[...new Set(conflicting)].slice(0, 30).join('\n')}`)
 if (tree.status !== 0) hold('other', `git could not make the trial merge of ${commit.slice(0, 12)} into ${main} (it ended with ${tree.status ?? tree.signal}): ${`${tree.stderr || ''}`.trim().slice(-600) || 'it said nothing'}\nThis is not a conflict, and there is nothing in the work to settle: nothing was merged. The landing step must be able to write to the project's repository.`)
+// A test file the work deletes and does not name: the suites would pass without it, so no check below could see it.
+const gone = removedTests({ repo, base: main, commit })
+if (gone.unnamed?.length) refuse(removedWords(gone.unnamed, main))
 const treeId = tree.stdout.split('\n')[0].trim()
 // The trial commit is thrown away, so it needs no one's identity: a machine with no git name set still lands.
 const trial = git('-c', 'user.name=Botyard', '-c', 'user.email=botyard@localhost', 'commit-tree', treeId, '-p', main, '-p', commit, '-m', 'trial merge')
@@ -106,6 +114,7 @@ try {
   }
   installDependencies(place)
   if (fs.existsSync(path.join(place, 'tools', 'release-check.mjs'))) run(process.execPath, ['tools/release-check.mjs'], 'The release check')
+  if (!failed && fs.existsSync(path.join(place, 'tools', 'test-floor.mjs'))) run(process.execPath, ['tools/test-floor.mjs'], 'The test floor (tools/test-floor.mjs)')
   if (!failed && testCommand) run('/bin/sh', ['-c', testCommand], `The tests (${testCommand})`)
 } finally {
   spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', place], { stdio: 'ignore' })

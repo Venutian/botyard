@@ -167,6 +167,10 @@ skipped and done later from **Setup**.
 | The helpers do not run | They need Python 3 (`python3`, or `python` on Windows). The map and the bots work without it. |
 | The app says Botyard did not start | Press **Log** in its top bar for what Botyard wrote. |
 
+Something else, or later on, when the crew stops or a bot is stuck: [Is it Botyard or my
+computer?](is-it-botyard-or-my-computer.md) goes from what you see to the check that finds the cause. Still choosing a
+tool? [Botyard and other tools](compared.md) puts it beside five others.
+
 Where things are: the yard itself is in `~/.botyard` (on Windows `C:\Users\<you>\.botyard`). The
 desktop app writes Botyard's log to `~/.config/Botyard/logs/botyard` on Linux,
 `~/Library/Logs/Botyard/botyard` on macOS and `%APPDATA%\Botyard\logs\botyard` on Windows.

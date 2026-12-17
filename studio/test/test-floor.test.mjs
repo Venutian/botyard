@@ -10,7 +10,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { FLOORS_FILE, checkFloors, crewCount, judge, readFloors, studioCount } from '../../tools/test-floor.mjs'
+import { FLOORS_FILE, aloneAgain, checkFloors, crewCount, judge, readFloors, studioCount } from '../../tools/test-floor.mjs'
+import { failingTests } from '../server/engine/track-tools/land-cause.mjs'
 
 const tool = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'tools', 'test-floor.mjs')
 const SPEC = '✔ a test (1ms)\nℹ tests 721\nℹ suites 0\nℹ pass 720\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 1\nℹ duration_ms 36580.39\n'
@@ -65,4 +66,32 @@ test('from the command line it reads saved output and ends with status 1 under t
   assert.match(low.stderr, /crew: 3 tests passed, under the floor/)
   assert.match(low.stderr, /change tools\/test-floor\.json/)
   assert.equal(run('--only', 'nothing').status, 2)
+})
+
+test('a suite with a failing test fails the floor whatever its count, so a landing that runs it needs every test green', () => {
+  const failing = SPEC.replace('pass 720', 'pass 5000').replace('fail 0', 'fail 2')
+  const out = judge('studio', failing, 700)
+  assert.equal(out.ok, false)
+  assert.match(out.line, /studio: 2 tests failed \(5000 passed\)\. Every test must pass\./)
+  // Each failing test is named, so a landing can tell the work's failures from main's own.
+  const named = judge('studio', `✖ the lamp turns (3.1ms)\n✖ failing tests:\n✖ the lamp turns (3.1ms)\n✖ a wick burns\n${failing}`, 700)
+  assert.deepEqual(named.line.split('\n').slice(1), ['✖ the lamp turns', '✖ a wick burns'])
+  assert.deepEqual(failingTests(named.line), ['the lamp turns', 'a wick burns'])
+  const crew = judge('crew', `FAIL: test_turns (test_lamp.Lamp.test_turns)\nERROR: test_wick (test_lamp.Lamp.test_wick)\n${UNIT_BAD}`, 1)
+  assert.deepEqual(crew.line.split('\n').slice(1), ['✖ test_turns (test_lamp.Lamp.test_turns)', '✖ test_wick (test_lamp.Lamp.test_wick)'])
+  assert.equal(judge('crew', UNIT_BAD, 1).ok, false, 'failures and errors count, skipped tests do not')
+  assert.equal(judge('crew', 'Ran 7 tests in 0.1s\n\nOK (skipped=2)\n', 5).ok, true)
+})
+
+test('a studio test that fails in the full run and passes when its file runs alone is load, not a failure, and is named', () => {
+  const full = 'test at test/lamp.test.mjs:12:1\n✖ the lamp turns (3ms)\nℹ tests 721\nℹ pass 719\nℹ fail 2\ntest at test\\wick.test.mjs:4:1\n✖ a wick burns\n'
+  let asked = []
+  const passes = aloneAgain(full, (files) => { asked = files; return 'ℹ tests 9\nℹ pass 9\nℹ fail 0\n' })
+  assert.deepEqual(asked, ['test/lamp.test.mjs', 'test/wick.test.mjs'])
+  assert.deepEqual(studioCount(passes), { tests: 721, passed: 721, failed: 0 })
+  assert.match(passes, /failed under load only \(passed when its file ran alone\): the lamp turns/)
+  assert.equal(judge('studio', passes, 700).ok, true)
+  const fails = aloneAgain(full, () => 'ℹ tests 9\nℹ pass 8\nℹ fail 1\n')
+  assert.deepEqual(studioCount(fails), { tests: 721, passed: 719, failed: 2 }, 'a test that fails alone too: the first run stands')
+  assert.equal(aloneAgain(SPEC, () => assert.fail('a green run is not run again')), SPEC)
 })

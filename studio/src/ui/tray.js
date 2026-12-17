@@ -9,6 +9,7 @@
  */
 import './tray.css'
 import { CLOSE_ICON, WAIT, esc, keepFocus, sentence, toast } from './marks-core.js'
+import { factsHtml } from './card-extras.js'
 
 async function call(url, payload) {
   const res = await fetch(url, payload === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -91,12 +92,17 @@ export function answersOf(form, q) {
 /** One waiting question as a card: its choices (or a yes and a no), and the button that holds the answer. `shown` is the title the dialog's head already says. */
 function questionHtml(q, shown = '') {
   const head = q.title && q.title !== shown ? `<h3>${esc(q.title)}</h3>` : ''
+  // The tray holds answers on the service until they are sent: a key is never held there. It is pasted on its card.
+  if (q.kind === 'secret') {
+    return `<div class="tray-q">${head}${q.prompt ? `<p class="prompt">${esc(q.prompt)}</p>` : ''}${factsHtml(q)}
+      <p class="hint">This card asks for a key. Paste it on the card itself, in its ${from.bot ? 'chat' : 'job'}: the tray never holds a key.</p></div>`
+  }
   if (q.kind === 'confirm') {
-    return `<form class="tray-q" data-q="${esc(q.id)}">${head}${q.prompt ? `<p class="prompt">${esc(q.prompt)}</p>` : ''}
+    return `<form class="tray-q" data-q="${esc(q.id)}">${head}${q.prompt ? `<p class="prompt">${esc(q.prompt)}</p>` : ''}${factsHtml(q)}
       <label class="stack">${q.stops ? `Why, if you choose “${esc(q.reject)}” (optional)` : q.tripId ? `What to change, if you choose “${esc(q.reject)}” (goes back with the work)` : 'Why, if no (optional)'}<textarea name="reason" rows="2" maxlength="4000"></textarea></label>
       <div class="acts"><button class="btn primary" type="button" data-hold="accept">${esc(q.accept)}: hold</button><button class="btn" type="button" data-hold="reject">${esc(q.reject)}: hold</button></div></form>`
   }
-  return `<form class="tray-q" data-q="${esc(q.id)}">${head}${q.items.map((item) => `
+  return `<form class="tray-q" data-q="${esc(q.id)}">${head}${factsHtml(q)}${q.items.map((item) => `
     <fieldset>${item.prompt && item.prompt !== q.title ? `<legend>${esc(item.prompt)}</legend>` : `<legend class="sr-only">${esc(q.title)}</legend>`}
       ${item.options.map((o) => `<label class="opt"><input type="${item.multiple ? 'checkbox' : 'radio'}" name="${esc(q.id)}:${esc(item.id)}" value="${esc(o.id)}"><span><b>${esc(o.label)}</b>${o.hint ? `<small>${esc(o.hint)}</small>` : ''}</span></label>`).join('')}
       <label class="stack other">${item.options.length ? 'Other' : 'Your answer'}<textarea name="${esc(q.id)}:${esc(item.id)}::other" rows="2"></textarea></label>

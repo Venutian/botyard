@@ -13,7 +13,7 @@ import { ADAPTER_TYPES } from './adapters.mjs'
 import { ownerOrScript } from './caller.mjs'
 import { HIDDEN, botSecretsFile, instructionsDir, isHidden, keysDir } from './names.mjs'
 import { cancelRun } from './runner.mjs'
-import { Refused, note } from './write.mjs'
+import { Refused, addComment, note, openChat } from './write.mjs'
 import { startsShaping } from './project-shape.mjs'
 
 const iso = (now) => new Date(now).toISOString()
@@ -168,6 +168,7 @@ export function putAgent(store, companyId, id, body = {}, { now = Date.now(), ac
   if (body.instructions !== undefined && (typeof body.instructions !== 'string' || !body.instructions.trim())) throw new Refused(400, 'The instructions are empty')
   if (body.permissions !== undefined && (body.permissions === null || typeof body.permissions !== 'object' || Array.isArray(body.permissions))) throw new Refused(400, 'permissions is a set of switches')
   if (body.permissions?.shapeProjects !== undefined && typeof body.permissions.shapeProjects !== 'boolean') throw new Refused(400, 'shapeProjects is true or false')
+  if (body.greeting !== undefined && (before || typeof body.greeting !== 'string' || !body.greeting.trim() || body.greeting.length > MAX_GREETING)) throw new Refused(400, before ? 'Only a new bot has a first message' : `A first message is words, up to ${MAX_GREETING} characters`)
   const botId = before?.id || randomUUID()
   const role = body.role || before?.role || 'general'
   // What the bot may do beyond its own jobs. Only the switches sent are touched; a new bot that leads the crew may shape projects.
@@ -193,8 +194,26 @@ export function putAgent(store, companyId, id, body = {}, { now = Date.now(), ac
     note(store, before ? 'agent.updated' : 'agent.created', { type: 'agent', id: next.id }, actor, {}, now)
   })
   if (body.instructions !== undefined) saveInstructions(store, next.id, { content: body.instructions }, { now, actor, dataDir })
+  if (body.greeting !== undefined) greet(store, next, body.greeting.trim(), { now, actor })
   return agentOf(store, next.id)
 }
+
+/** The longest first message a new bot may be made with. */
+export const MAX_GREETING = 2000
+
+/**
+ * A new bot speaks first: its chat with the owner is opened and its first message put there in its own
+ * name, from its template, with no run. It wakes nobody: the bot is woken when the owner answers, and
+ * that run is shown this message beside the answer (runner.mjs), so it knows what it asked.
+ */
+function greet(store, agent, words, { now, actor }) {
+  const chat = openChat(store, agent.companyId, agent.id, { now, actor })
+  addComment(store, chat.id, { body: words }, { now, actor: { agent: agent.id }, quiet: true, origin: GREETING })
+  note(store, 'agent.greeted', { type: 'agent', id: agent.id }, actor, { chatId: chat.id }, now)
+}
+
+/** The origin of a bot's first message, as its comment keeps it. */
+export const GREETING = 'greeting'
 
 /** Set a bot's settings back to what one revision left (or, with `to: 'before'`, to what it found). */
 export function rollbackAgent(store, agentId, revisionId, body = {}, { now = Date.now(), actor, dataDir = '' } = {}) {

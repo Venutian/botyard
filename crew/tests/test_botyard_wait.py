@@ -249,6 +249,52 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
             wait.main([os.path.join(self.dir, 'x.done')])
         self.assertEqual(len(json.load(open(wait.FILE))), 1)
 
+    def test_done_file_in_missing_folder_is_refused(self):
+        import contextlib
+        import io
+        missing_folder = os.path.join(self.dir, 'apps', 'tool', 'tmp')
+        done_file = os.path.join(missing_folder, 'job.done')
+        self.started(['bash', '-c', f'make test > log 2>&1; touch {done_file}'], self.dir)
+        for extra in ([], ['--not-mine']):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                wait.main([done_file] + extra)
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn(f'Folder {missing_folder} does not exist', err.getvalue())
+            self.assertIn('Create it first', err.getvalue())
+            self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
+
+    def test_one_missing_folder_among_several_files_refuses_the_whole_wait(self):
+        import contextlib
+        import io
+        os.makedirs(os.path.join(self.dir, 'ok'))
+        good, bad = os.path.join(self.dir, 'ok', 'a.done'), os.path.join(self.dir, 'gone', 'b.done')
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+            wait.main([good, bad, '--not-mine'])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
+
+    def test_done_file_in_existing_folder_registers(self):
+        import contextlib
+        import io
+        existing_folder = os.path.join(self.dir, 'existing')
+        os.makedirs(existing_folder)
+        done_file = os.path.join(existing_folder, 'job.done')
+        self.started(['bash', '-c', f'make test > log 2>&1; touch {done_file}'], self.dir)
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main([done_file])
+        self.assertEqual(json.load(open(wait.FILE))[0]['doneFiles'], [done_file])
+
+    def test_relative_done_file_in_existing_folder_registers(self):
+        import contextlib
+        import io
+        os.makedirs(os.path.join(self.dir, 'tmp'))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main(['tmp/job.done', '--not-mine'])
+        self.assertEqual(len(json.load(open(wait.FILE))), 1)
+
 
 def wait_jobs(folder):
     import detach

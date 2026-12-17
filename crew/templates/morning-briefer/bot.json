@@ -1,0 +1,26 @@
+{
+  "name": "Morning Briefer",
+  "title": "Writes the morning note",
+  "does": "Writes the owner a short note on the crew: what finished since the last note, what is stuck and why, and what waits for the owner's answer. Reads only; changes nothing.",
+  "role": "researcher",
+  "ai": "free",
+  "model": "auto",
+  "effort": "medium",
+  "minutes": 20,
+  "mayNot": [
+    "push",
+    "edit"
+  ],
+  "atOnce": 1,
+  "skills": [
+    "botyard"
+  ],
+  "look": {
+    "colour": "#eaae20",
+    "hat": "tophat",
+    "build": "slim",
+    "gear": [
+      "bowtie"
+    ]
+  }
+}

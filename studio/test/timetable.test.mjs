@@ -128,7 +128,10 @@ test('a job never overlaps itself', async () => {
 
 test('a run still going from before a restart is the run: a second is not started beside it', async () => {
   const dir = temp()
-  const jobs = [{ name: 'long', command: ['{node}', script(dir, 'long.mjs', 'setTimeout(() => {}, 1500)')], every: '1h' }]
+  // The run ends when the test says so, not after a fixed time: on a loaded PC a short fixed wait
+  // could be over before the second timetable looked, and there would be no run left to find.
+  const release = path.join(dir, 'release')
+  const jobs = [{ name: 'long', command: ['{node}', script(dir, 'long.mjs', `import fs from 'node:fs'; const t = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) clearInterval(t) }, 50)`)], every: '1h' }]
   const first = make(jobs, { dir })
   first.table.act({ action: 'run', name: 'long' })
   // The service is restarted: a new timetable over the same folders, the old run left going.
@@ -137,7 +140,8 @@ test('a run still going from before a restart is the run: a second is not starte
   assert.equal(status, 409)
   assert.match(body.error, /still running from before the service restarted/)
   assert.equal(second.job('long').running, true)
-  assert.ok(await until(() => !first.job('long').running))
+  fs.writeFileSync(release, 'go')
+  assert.ok(await until(() => !first.job('long').running, 30000))
   second.table.tick()
   assert.equal(second.job('long').running, false)
 })

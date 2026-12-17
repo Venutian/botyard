@@ -26,6 +26,7 @@ import * as homes from './home.mjs'
 import { devicesFile, readDevices } from './devices.mjs'
 import { modelLabel } from './models.mjs'
 import { pcSkills } from './pc-skills.mjs'
+import { fillHello, gallery, galleryTemplate, renderTemplate } from './bot-templates.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -201,6 +202,8 @@ export async function newBotChoices(options = {}) {
     choices: { bosses: crew.map((a) => ({ id: a.id, name: a.name })).sort((a, b) => a.name.localeCompare(b.name)), ...choices() },
     lead: crew.find((a) => a.role === 'ceo')?.id || '',
     templates: templates(options),
+    // Ready-made bots anyone can add to with a pull request (crew/templates, docs/templates.md): one click adds one.
+    gallery: gallery(options).map((g) => ({ ...g, aiName: AIS[g.ai]?.name || g.ai })),
   }
 }
 
@@ -490,6 +493,7 @@ function templateInput(t, bossId) {
  * not signed in yet, is made paused.
  */
 export async function addBot(input = {}, options = {}) {
+  if (String(input.from || '').startsWith('gallery/')) return addFromGallery(input, options)
   const id = await companyId(options)
   const [crew, company] = await Promise.all([crewOf(id, options), orElse(call(`/companies/${id}`, options), {})])
   let t = null
@@ -522,6 +526,51 @@ export async function addBot(input = {}, options = {}) {
   if (off) await orElse(call(`/agents/${made.id}/pause`, { ...options, method: 'POST', body: {} }), null)
   forgetReads()
   return { id: made.id, name: made.name, paused: off, needs: t?.bot.needs || '' }
+}
+
+/** A name no bot of the crew has yet: the template's own, else with a number after it. */
+function freeName(name, crew) {
+  const taken = new Set(crew.map((a) => a.name.toLowerCase()))
+  if (!taken.has(name.toLowerCase())) return name
+  for (let n = 2; ; n++) if (!taken.has(`${name} ${n}`.toLowerCase())) return `${name} ${n}`
+}
+
+/**
+ * Add a bot from the gallery in one click: its settings and instructions from the template, answering to
+ * the lead, and its chat opened with its first message in it (the engine's `greeting`), so it speaks first
+ * without a run. The page then opens that chat.
+ */
+async function addFromGallery(input, options) {
+  const slug = String(input.from).slice('gallery/'.length)
+  const t = galleryTemplate(slug, options)
+  if (!t) throw new Refusal(404, 'That template is not in this copy of Botyard')
+  const id = await companyId(options)
+  const [crew, company] = await Promise.all([crewOf(id, options), orElse(call(`/companies/${id}`, options), {})])
+  const b = t.bot
+  const ai = b.ai
+  const lead = crew.find((a) => a.role === 'ceo')
+  const reportsTo = input.reportsTo !== undefined ? input.reportsTo : lead?.id || null
+  const fields = {
+    name: freeName(b.name, crew), title: b.title, does: b.does, role: CREW_ROLES[b.role] || 'general', reportsTo, ai,
+    model: b.model || AIS[ai].models[0], ...(b.effort && AIS[ai].effortKey ? { effort: b.effort } : {}), minutes: b.minutes,
+    ...(b.turns && AIS[ai].turns ? { turns: b.turns } : {}), atOnce: b.atOnce || 1, mayNot: b.mayNot, skills: b.skills,
+  }
+  const { top, config, atOnce } = checked(fields, { ai, crew })
+  const adapterConfig = { ...movedConfig({}, ai), ...config }
+  if (ai === 'claude') adapterConfig.extraArgs = withDeny([], config.mayNot || ['push'])
+  const made = await call(`/companies/${id}/agents`, {
+    ...options, method: 'POST',
+    body: {
+      ...top, adapterType: AIS[ai].type, adapterConfig,
+      ...(atOnce ? { runtimeConfig: { heartbeat: { maxConcurrentRuns: atOnce } } } : {}),
+      // How the map and the phone draw it: its kind of work and look as its template gives them (lib/looks.mjs).
+      metadata: { role: b.role, look: b.look || {}, template: t.slug },
+      instructions: renderTemplate(t, { name: top.name, title: top.title, studio: company?.name, minutes: fields.minutes }),
+      greeting: fillHello(t.card.hello, top.name),
+    },
+  })
+  forgetReads()
+  return { id: made.id, name: made.name, paused: false, needs: '', chat: true, template: t.slug }
 }
 
 /**
@@ -735,7 +784,8 @@ async function firstAnswer(id, crew, options) {
   let waiting = null
   for (const chat of chats) {
     const comments = await orElse(call(`/issues/${chat.id}/comments?limit=20`, options), [])
-    const answer = comments.find((c) => c.authorType === 'agent')
+    // A first message a bot was made with (its template's, engine/bots.mjs greet) proves nothing ran: it is not an answer.
+    const answer = comments.find((c) => c.authorType === 'agent' && c.origin !== 'greeting')
     const bot = { botId: chat.conversationAgentId || '', bot: names.get(chat.conversationAgentId) || 'A bot' }
     if (answer) return { ...bot, answered: true, text: String(answer.body || '').slice(0, 280) }
     if (!waiting && comments.some((c) => c.authorType === 'user')) waiting = { ...bot, answered: false, text: '' }
@@ -879,11 +929,13 @@ export async function setupState({ fresh = false, remote = false } = {}) {
  * Do one row's action: start the tool's own sign-in in a terminal on this computer, save a key,
  * forget one, or check everything again. A key goes straight on to the keys file and is in no answer.
  */
-export async function setupAct({ action, id, key } = {}, { remote = false } = {}) {
+export async function setupAct({ action, id, key } = {}, { remote = false, viaEdge = false } = {}) {
   const setup = await part('setup')
   if (!setup?.setupAct) throw NOT_YET('Setup')
   if (!['check', 'start', 'key', 'forget'].includes(action)) throw new Refusal(400, 'Unknown action')
   if (action === 'start' && remote) throw new Refusal(403, 'A sign-in opens on the computer Botyard runs on. Start it there')
+  // The outside link passes through Cloudflare, which can read it (edge/README.md): a key is pasted another way.
+  if (action === 'key' && viaEdge) throw new Refusal(403, 'A key is not taken through the outside link: Cloudflare can read what passes it. Paste it on the PC, or on the phone at home or over Tailscale.')
   if (action === 'key' && (typeof key !== 'string' || key.trim().length < 8 || key.length > 4000)) throw new Refusal(400, 'Paste the key first')
   const [status, body] = await setup.setupAct({ action, ...(id ? { id: String(id) } : {}), ...(action === 'key' ? { key: key.trim() } : {}) })
   if (status >= 400) throw new Refusal(status, body?.error || 'That did not work')

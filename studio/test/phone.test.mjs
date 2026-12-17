@@ -204,7 +204,7 @@ async function withDoor(run, { calls, away, edge, build, sessions, attentionDela
     req.end(raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body))
   })
   try {
-    await run(ask)
+    await run(ask, folder)
   } finally {
     server.close()
   }
@@ -1065,10 +1065,11 @@ test('the new sections need the token', async () => {
 
 test('the phone lists the connectors and changes who may use one; adding and signing in stay on the PC', async () => {
   let folder = ''
-  await withDoor(async (ask) => {
+  await withDoor(async (ask, door) => {
     assert.deepEqual((await ask('/v1/connectors')).body.connectors, [])
     // The door reads the same store the PC writes.
-    const keys = fs.readdirSync(os.tmpdir()).filter((d) => d.startsWith('studio-door-')).map((d) => path.join(os.tmpdir(), d)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
+    // The door's own folder, not the newest one in the shared temp folder: another test file or run beside this one makes folders too.
+    const keys = door
     folder = path.join(keys, 'keys')
     fs.mkdirSync(folder, { recursive: true })
     fs.writeFileSync(path.join(folder, 'connectors.json'), JSON.stringify({ connectors: { docs: { id: 'docs', name: 'Docs', url: 'https://docs.test/mcp', auth: 'open', tools: [{ name: 'search', about: 'Search', readOnly: true }, { name: 'write', about: 'Write a page' }], writes: [], bots: {}, signedInAt: 1 } }, passes: {} }))

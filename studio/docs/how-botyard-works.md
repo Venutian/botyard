@@ -24,6 +24,8 @@ Who answers a path under `/api` on the people port:
    Everyone else is told nothing is there. The engine's own port asks the same (`lib/local-call.mjs`),
    and then who is calling: a run's pass, the owner key (the map's server, the phone's door) or the
    scripts key with the script's name (`engine/caller.mjs`). Only the owner answers a card.
+   A key a card asks for is written to `keys/` by the map's server and never reaches the engine; it is
+   refused through the outside link (`docs/digest.md`, Key cards).
 
 The phone's door passes nothing on raw. Each thing a phone may ask is written out in `phone.mjs`.
 
@@ -64,6 +66,8 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
 Four kinds of tool can run a bot: Claude Code, Codex, Gemini (or any tool that speaks the Agent
 Client Protocol) and OpenCode for free models. Which one, with which model and limits, is the bot's
 own setting.
+A bot on a paid AI moves to its backup before that AI's limit runs out, and waits for the reset when
+none has room (`docs/limits.md`).
 
 ## Where everything is kept
 

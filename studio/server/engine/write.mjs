@@ -21,7 +21,33 @@ export class Refused extends Error {
 
 const STATUSES = new Set(['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled'])
 const PRIORITIES = new Set(['critical', 'high', 'medium', 'low'])
-const CARD_KINDS = new Set(['ask_user_questions', 'request_confirmation'])
+const CARD_KINDS = new Set(['ask_user_questions', 'request_confirmation', 'request_secret'])
+/** A key a card asks for is saved as `keys/<name>.key` in the home folder: a plain name, so it can never be a path. */
+export const SECRET_NAME = /^[a-z0-9][a-z0-9-]{1,40}$/
+const SAY_SECRET = 'A key card names the key, in lower case with dashes, and says what it is for: '
+  + '{"kind": "request_secret", "title": "Paste the Lighthouse deploy key", "payload": {"name": "lighthouse-deploy", "prompt": "Where to find it and what it may do", "cost": "...", "risk": "...", "undo": "..."}}. '
+  + 'The owner pastes it on the card; it is saved to keys/<name>.key, readable by them alone, and never passes through the job, a chat or a run.'
+/** The longest a snooze lasts: a card is never set aside past next week. */
+export const MOST_SNOOZE_MS = 8 * 24 * 3600 * 1000
+/** After a snooze ends, a card's default answer waits at least this long, so the owner sees it back before it applies. */
+export const AFTER_SNOOZE_MS = 4 * 3600 * 1000
+const MOST_STEPS = 12
+
+/**
+ * What a card says the owner is agreeing to, in four parts every page shows the same way: `what` (the steps, in
+ * order), `cost`, `risk` and `undo`. Taken from `body.facts`, `payload.facts`, or the four keys written straight into
+ * the payload; each part is optional, and {} when none is said. Nothing here judges the words.
+ */
+export function factsOf(body = {}, payload = {}) {
+  const given = [body.facts, payload.facts, payload].find((f) => f && typeof f === 'object' && ['what', 'cost', 'risk', 'undo'].some((k) => f[k] != null)) || {}
+  const steps = (Array.isArray(given.what) ? given.what : typeof given.what === 'string' ? given.what.split(/\n+/) : [])
+    .map((line) => text(typeof line === 'string' ? line : '', 300).replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim()).filter(Boolean).slice(0, MOST_STEPS)
+  const one = (value) => text(typeof value === 'string' ? value : '', 600).trim()
+  const out = {}
+  if (steps.length) out.what = steps
+  for (const key of ['cost', 'risk', 'undo']) if (one(given[key])) out[key] = one(given[key])
+  return out
+}
 const MOST_QUESTIONS = 10
 const MOST_OPTIONS = 12
 const SAY_QUESTIONS = 'A question card needs its questions, each with a prompt and at least one option to choose: '
@@ -277,7 +303,7 @@ function filesFor(store, job, ids) {
   })
 }
 
-export function addComment(store, jobId, body = {}, { now = Date.now(), actor, quiet = false } = {}) {
+export function addComment(store, jobId, body = {}, { now = Date.now(), actor, quiet = false, origin = 'comment' } = {}) {
   const job = jobOr404(store, jobId)
   const said = text(body.body).trim()
   if (body.clientRequestId) {
@@ -290,7 +316,7 @@ export function addComment(store, jobId, body = {}, { now = Date.now(), actor, q
   const comment = {
     id: randomUUID(), companyId: job.companyId, issueId: job.id, body: said,
     authorAgentId: actor?.agent || null, authorUserId: actor?.agent ? null : actor?.user || 'local-board', authorType: actor?.agent ? 'agent' : 'user',
-    createdByRunId: actor?.run || null, clientRequestId: body.clientRequestId || null, origin: 'comment', metadata: {}, deletedAt: null,
+    createdByRunId: actor?.run || null, clientRequestId: body.clientRequestId || null, origin, metadata: {}, deletedAt: null,
     createdAt: iso(now), updatedAt: iso(now),
   }
   // A chat closed before chats could not be closed is opened again by the next word in it.
@@ -319,6 +345,11 @@ export function createCard(store, jobId, body = {}, { now = Date.now(), actor } 
   // so a slip of the pen is seen by the bot that made it and not read as "other".
   const stated = kindId(body.decisionKind ?? sent.decisionKind)
   if (stated && !isCardKind(stated)) throw new Refused(400, `A card's kind is one of: ${DECISION_KINDS.map(([id]) => id).join(', ')}`)
+  if (body.kind === 'request_secret') {
+    const name = typeof sent.name === 'string' ? sent.name.trim() : ''
+    if (!SECRET_NAME.test(name)) throw new Refused(400, SAY_SECRET)
+    payload = { name, prompt: text(sent.prompt, 2000).trim(), url: /^https:\/\/[^\s]{1,500}$/.test(String(sent.url || '')) ? sent.url : '' }
+  }
   if (body.kind === 'ask_user_questions') {
     // The owner answers what is on the card: a card with nothing to choose from is refused before it reaches them.
     const questions = questionsOf(sent)
@@ -326,6 +357,10 @@ export function createCard(store, jobId, body = {}, { now = Date.now(), actor } 
     const { questionSet, ...rest } = sent
     payload = { version: 1, ...rest, questions }
   }
+  // The four parts are kept in one place, in one shape, whatever shape the bot sent them in.
+  const facts = factsOf(body, sent)
+  const { facts: _f, what: _w, cost: _c, risk: _r, undo: _u, ...plain } = payload
+  payload = Object.keys(facts).length ? { ...plain, facts } : plain
   if (body.idempotencyKey) {
     const before = store.objects('SELECT raw FROM cards WHERE job_id = ?', job.id).find((c) => c.idempotencyKey === body.idempotencyKey)
     if (before) return before
@@ -356,7 +391,7 @@ export function createCard(store, jobId, body = {}, { now = Date.now(), actor } 
   return answerByRule(store, card, job, { now }) || card
 }
 
-const SETTLED = { accept: 'accepted', reject: 'rejected', respond: 'answered', withdraw: 'cancelled', cancel: 'cancelled' }
+const SETTLED = { accept: 'accepted', reject: 'rejected', respond: 'answered', stored: 'answered', withdraw: 'cancelled', cancel: 'cancelled' }
 
 /**
  * The owner answers a card, or the bot that asked takes it back. An answer wakes the bot that has the job.
@@ -373,11 +408,16 @@ export function settleCard(store, jobId, cardId, verb, body = {}, { now = Date.n
   if (!takenBack) ownerOnly(actor, 'answers a card')
   if (verb === 'respond' && !(Array.isArray(body.answers) && body.answers.length)) throw new Refused(400, 'Answer the question first')
   if (verb === 'accept' && card.kind !== 'request_confirmation') throw new Refused(400, 'This card is a question: answer it')
+  // A key card is settled only by the map, after it wrote the key to its file: the key itself never comes here.
+  if (card.kind === 'request_secret' && !['stored', 'reject', 'withdraw', 'cancel'].includes(verb)) throw new Refused(400, 'This card asks for a key: paste it on the card in Botyard')
+  if (verb === 'stored' && card.kind !== 'request_secret') throw new Refused(400, 'Only a key card is answered with a stored key')
+  if (verb === 'stored' && body.key != null) throw new Refused(400, 'A key is never sent to the engine: Botyard writes it to its file and says only that it did')
   // "Always for this kind": the rule is checked before anything is written, so a refused rule leaves the card waiting.
   const always = !takenBack && body.always ? ruleFromAnswer(store, card, job, verb, body, body.always === true ? {} : body.always) : null
   const position = store.row('SELECT position FROM cards WHERE id = ?', card.id).position
-  const result = verb === 'respond' ? { answers: body.answers } : verb === 'reject' ? { outcome: 'rejected', reason: text(body.reason, 4000) || null } : verb === 'accept' ? { outcome: 'accepted' } : { outcome: 'withdrawn' }
-  const settled = { ...card, status: SETTLED[verb], result, resolvedAt: iso(now), updatedAt: iso(now), resolvedByUserId: actor?.agent ? null : actor?.user || 'local-board', resolvedByAgentId: actor?.agent || null }
+  const result = verb === 'stored' ? { outcome: 'stored', file: `keys/${card.payload?.name}.key`, replaced: body.replaced === true } : verb === 'respond' ? { answers: body.answers } : verb === 'reject' ? { outcome: 'rejected', reason: text(body.reason, 4000) || null } : verb === 'accept' ? { outcome: 'accepted' } : { outcome: 'withdrawn' }
+  const { snoozedUntil, ...unsnoozed } = card
+  const settled = { ...unsnoozed, status: SETTLED[verb], result, resolvedAt: iso(now), updatedAt: iso(now), resolvedByUserId: actor?.agent ? null : actor?.user || 'local-board', resolvedByAgentId: actor?.agent || null }
   store.put('cards', settled, { position })
   note(store, `issue.interaction_${SETTLED[verb]}`, { type: 'issue', id: job.id }, actor, { kind: card.kind }, now)
   if (!takenBack && card.continuationPolicy !== 'none' && job.assigneeAgentId && !['done', 'cancelled'].includes(job.status)) {
@@ -386,6 +426,40 @@ export function settleCard(store, jobId, cardId, verb, body = {}, { now = Date.n
   if (always) return { ...settled, madeRule: ruleView(store, saveRule(store, always, { now, actor, fromCardId: card.id })) }
   return settled
 }
+
+/**
+ * The owner sets a waiting card aside until `until` (an ISO time, at most MOST_SNOOZE_MS ahead), or brings it back
+ * (`until: null`). A set-aside card leaves Needs you, the count and the digest until then, and its default answer
+ * waits until AFTER_SNOOZE_MS after it comes back, so it is never applied while the owner said "later".
+ */
+export function snoozeCard(store, jobId, cardId, body = {}, { now = Date.now(), actor } = {}) {
+  const job = jobOr404(store, jobId)
+  const card = store.object('SELECT raw FROM cards WHERE id = ? AND job_id = ?', cardId, job.id)
+  if (!card) throw new Refused(404, 'Interaction not found')
+  ownerOnly(actor, 'sets a card aside')
+  if (card.status !== 'pending') throw new Refused(409, 'This card was already settled')
+  const position = store.row('SELECT position FROM cards WHERE id = ?', card.id).position
+  if (body.until == null) {
+    const { snoozedUntil, ...back } = card
+    const next = { ...back, updatedAt: iso(now) }
+    store.put('cards', next, { position })
+    note(store, 'issue.interaction_unsnoozed', { type: 'issue', id: job.id }, actor, { kind: card.kind, cardId: card.id }, now)
+    return next
+  }
+  const until = Date.parse(String(body.until))
+  if (!Number.isFinite(until) || until <= now) throw new Refused(400, 'Say when the card comes back: a time still to come')
+  if (until - now > MOST_SNOOZE_MS) throw new Refused(400, 'A card can be set aside for a week at most')
+  const owner = card.owner?.kind === 'default' && card.owner.applyAt && Date.parse(card.owner.applyAt) < until + AFTER_SNOOZE_MS
+    ? { ...card.owner, applyAt: iso(until + AFTER_SNOOZE_MS), heldBySnooze: true }
+    : card.owner
+  const next = { ...card, ...(owner ? { owner } : {}), snoozedUntil: iso(until), updatedAt: iso(now) }
+  store.put('cards', next, { position })
+  note(store, 'issue.interaction_snoozed', { type: 'issue', id: job.id }, actor, { kind: card.kind, cardId: card.id, until: iso(until) }, now)
+  return next
+}
+
+/** Whether a card is set aside right now. */
+export const isSnoozed = (card, now = Date.now()) => Boolean(card?.snoozedUntil) && Date.parse(card.snoozedUntil) > now
 
 // ── documents ───────────────────────────────────────────────────────────────────────
 
