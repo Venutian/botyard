@@ -50,11 +50,13 @@ export const PASS_PREFIX = 'stu_'
 /** The yard's own folder inside a project's repository, and a job's own folder in it. */
 /** A failed run's code when no free model answered: the bot never got a model to work on, and is woken again when one answers. */
 export const NO_FREE_MODEL = 'no_free_model'
+/** A failed run's code when a paid AI (Claude, Codex, Gemini) refused it because its limit is used up: the job runs again when it resets (limit-refusal.mjs). */
+export const PROVIDER_QUOTA = 'provider_quota'
 /**
  * Codes of a failed run that the bot did not fail: the pace kept it from running, the computer was off the network,
- * or no free model answered. Not counted against the bot.
+ * no free model answered, or its paid AI was out of its limit. Not counted against the bot.
  */
-export const KEPT_CODES = ['pace_hold', 'offline', NO_FREE_MODEL]
+export const KEPT_CODES = ['pace_hold', 'offline', NO_FREE_MODEL, PROVIDER_QUOTA]
 /** The same codes as the inside of an SQL `IN (...)`, for the pages that count failures in the store itself. */
 export const KEPT_CODES_SQL = KEPT_CODES.map((code) => `'${code}'`).join(', ')
 

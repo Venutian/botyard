@@ -67,6 +67,15 @@ made, and it starts by itself once the time is past. The owner's chats with the 
 - The job's page: "Waits for its bot's AI limit, no run is spent: ..." and its place in the line says the same.
 - The phone: the same words on the Bots screen and the bot's screen, tagged "Out of its limit".
 
+## When a run is refused anyway
+
+A run that Claude, Codex or Gemini refuses because its limit is used up is booked `provider_quota`
+(`studio/server/engine/limit-refusal.mjs`), not as the bot failing, and leaves one wake (`retry_after_limit`) held until
+the reset the message names ("try again at 9:13 PM", "resets 5pm", "in 2 hours"), else the bot's `limitWait`, else 30
+minutes, in this computer's time. The job says "Codex is out of its limit: this job runs again at 21:13". The wake goes
+at once on Retry or when `fallback.py` has moved the bot to another AI; after 6 refusals in a row the job says once that
+it waits for a Retry.
+
 ## Try it without changing anything
 
 ```

@@ -60,7 +60,7 @@ const ENGINE = { user: 'engine:breaker' }
 const OWN_NOTES = new Set(['engine:runs', ENGINE.user])
 const SIGN = /<!-- [\w-]*script: ([^>]+?) -->/
 /** The wakes that only say "run it (again)". Any other reason names something that happened: an event. */
-const PLAIN_WAKES = new Set(['', 'issue_assigned', 'issue_commented', 'on_demand', 'retry_failed_run', 'retry_after_offline', 'retry_after_no_free_model', 'restart_quiet_run'])
+const PLAIN_WAKES = new Set(['', 'issue_assigned', 'issue_commented', 'on_demand', 'retry_failed_run', 'retry_after_offline', 'retry_after_no_free_model', 'retry_after_limit', 'restart_quiet_run'])
 export const isEvent = (reason) => !PLAIN_WAKES.has(String(reason || ''))
 /** A job its bot has put aside: it has said what it waits on, and the same words again are no reason to run it. */
 const PARKED = new Set(['blocked', 'in_review'])

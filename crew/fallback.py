@@ -917,8 +917,9 @@ def refused(agents, since, on):
             continue
         newest = call('GET', f"/companies/{COMPANY}/heartbeat-runs?agentId={agent['id']}&limit=1")
         run = newest[0] if newest else None
-        out = run and (run.get('errorCode') == 'provider_quota' if on == 'codex_local'
-                       else 'quota reached' in (run.get('error') or '').lower())
+        # The engine books a run a paid AI refused for its limit as provider_quota (studio/server/engine/limit-refusal.mjs).
+        out = run and (run.get('errorCode') == 'provider_quota'
+                       or (on != 'codex_local' and 'quota reached' in (run.get('error') or '').lower()))
         if (run and run.get('status') == 'failed' and out
                 and datetime.fromisoformat(run['createdAt'].replace('Z', '+00:00')).timestamp() > since):
             runs[agent['name']] = (agent, run)
@@ -936,10 +937,12 @@ def move(to, back=None, on_claude_now=()):
 
 
 def retry(runs):
-    # The engine takes an exact retry of a failed run only with this reason and nothing else changed.
+    # The engine takes an exact retry of a failed run only with this reason and nothing else changed. The job is named:
+    # a wake without one is skipped, and with it the wake the engine left for the limit's reset is the one that goes
+    # (the bot is on another AI now, so it is no longer held).
     for name, (agent, run) in runs.items():
         try:
-            call('POST', f"/agents/{agent['id']}/wakeup", {'failedRunId': run['id'], 'reason': 'retry_failed_run'})
+            call('POST', f"/agents/{agent['id']}/wakeup", {'failedRunId': run['id'], 'reason': 'retry_failed_run', 'issueId': run.get('issueId')})
             print('retried', name)
         except urllib.error.HTTPError as err:
             print(f'could not retry {name}: {err.read()[:200].decode()}')
