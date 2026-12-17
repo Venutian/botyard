@@ -8,6 +8,7 @@
  * then the work's own commit messages name each file (its path or its file name) and say why.
  *
  *   node land-tests.mjs --repo DIR --base main --commit SHA
+ *   node land-tests.mjs --repo DIR --check SHA     a commit or merge already on main (no base needed)
  *
  * prints `{ removed, unnamed }` as JSON and ends with status 1 when a removed test file is not named, 2 when git could
  * not answer. The landing step (land.mjs) and any other landing (a yard's own scripts) call the same check.
@@ -24,10 +25,19 @@ export function isTestFile(file) {
   return TEST_FILE.some((shape) => shape.test(name))
 }
 
-/** Of the removed test files, the ones the messages do not name (by path or by file name). Pure. */
+/**
+ * The words that say a test file was taken out. "back", "test" and "file" are not among them: a message that says a test
+ * "is back" while its file is deleted (one yard, 16 Dec 2026) must not pass for one that owns up to the deletion.
+ */
+const TAKEN_OUT = /\b(?:delet\w*|remov\w*|dropp\w*|moved?|go|goes|gone|folded|merged|replaced|retired|split)\b/i
+
+/**
+ * Of the removed test files, the ones the messages do not name: a file counts as named when one line of a message holds
+ * its path or its file name together with a word that says it was taken out (deleted, removed, dropped, moved ...). Pure.
+ */
 export function unnamedOf(removed, messages) {
-  const text = String(messages || '')
-  return removed.filter((file) => !text.includes(file) && !text.includes(path.posix.basename(file)))
+  const lines = String(messages || '').split('\n').filter((line) => TAKEN_OUT.test(line))
+  return removed.filter((file) => !lines.some((line) => line.includes(file) || line.includes(path.posix.basename(file))))
 }
 
 /**
@@ -45,6 +55,19 @@ export function removedTests({ repo, base = 'main', commit }) {
   return { removed, unnamed: unnamedOf(removed, log.stdout) }
 }
 
+/**
+ * The same check for a commit already on a branch, for a person to catch a direct commit or a merge that never went
+ * through the landing step: a merge commit is checked as its second parent against its first, any other commit against
+ * its parent. Returns what removedTests returns.
+ */
+export function removedByCommit({ repo, commit }) {
+  const parents = spawnSync('git', ['-C', repo, 'rev-list', '--parents', '-n', '1', commit], { encoding: 'utf8' })
+  if (parents.status !== 0) return { error: String(parents.stderr || '').trim().slice(-400) || `git rev-list ended with ${parents.status}` }
+  const [, first, second] = parents.stdout.trim().split(/\s+/)
+  if (!first) return { removed: [], unnamed: [] }
+  return second ? removedTests({ repo, base: first, commit: second }) : removedTests({ repo, base: first, commit })
+}
+
 /** The words for a builder whose work deletes tests without saying so. Pure. */
 export function removedWords(unnamed, main = 'main') {
   return `The work deletes test files and its commit messages do not say so: ${unnamed.slice(0, 20).join(', ')}${unnamed.length > 20 ? ` and ${unnamed.length - 20} more` : ''}.\n`
@@ -56,12 +79,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const args = process.argv.slice(2)
   const value = (flag) => { const at = args.indexOf(flag); return at >= 0 ? String(args[at + 1] || '') : '' }
   const repo = value('--repo')
+  const checked = value('--check')
   const commit = value('--commit')
-  if (!repo || !commit) {
-    console.error('Usage: node land-tests.mjs --repo DIR --base main --commit SHA')
+  if (!repo || !(commit || checked)) {
+    console.error('Usage: node land-tests.mjs --repo DIR --base main --commit SHA | --repo DIR --check SHA')
     process.exit(2)
   }
-  const found = removedTests({ repo, base: value('--base') || 'main', commit })
+  const found = checked ? removedByCommit({ repo, commit: checked }) : removedTests({ repo, base: value('--base') || 'main', commit })
   console.log(JSON.stringify(found))
   process.exit(found.error ? 2 : found.unnamed.length ? 1 : 0)
 }

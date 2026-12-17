@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { TRACK_TOOLS } from '../server/engine/tracks.mjs'
-import { isTestFile, removedTests, unnamedOf } from '../server/engine/track-tools/land-tests.mjs'
+import { isTestFile, removedByCommit, removedTests, unnamedOf } from '../server/engine/track-tools/land-tests.mjs'
 
 process.env.BOTYARD_GIT_ALLOW = 'commit,push,merge,rebase,clean,worktree'
 process.env.BOTYARD_GIT_MAIN_ONLY = '1'
@@ -103,4 +103,40 @@ test('from the command line it says what was removed and ends with status 1 when
   assert.equal(r.status, 1)
   assert.deepEqual(JSON.parse(r.stdout), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
   assert.equal(spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--commit', 'nope'], { encoding: 'utf8' }).status, 2)
+})
+
+test('a message that names the file but only says the test "is back" does not count as owning up to the deletion', () => {
+  const removed = ['studio/test/lamp.test.mjs']
+  assert.deepEqual(unnamedOf(removed, 'The lamp test is back: lamp.test.mjs'), removed)
+  assert.deepEqual(unnamedOf(removed, 'studio/test/lamp.test.mjs is back\nthe test file was lost'), removed)
+  assert.deepEqual(unnamedOf(removed, 'The lamp tests moved on\nlamp.test.mjs is removed on purpose'), [])
+  assert.deepEqual(unnamedOf(removed, 'Dropped studio/test/lamp.test.mjs'), [])
+})
+
+test('a landing refuses a deleted test file whose message names it and says it is back', () => {
+  const dir = repo({ 'lamp.mjs': 'export const on = 1\n', 'lamp.test.mjs': 'test\n' })
+  const sha = work(dir, 'back', { gone: ['lamp.test.mjs'], message: 'The lamp.test.mjs test is back' })
+  assert.deepEqual(removedTests({ repo: dir, commit: sha }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  assert.equal(land(dir, sha).verdict, 'fail')
+  assert.ok(!inMain(dir, sha))
+  const said = work(dir, 'said', { gone: ['lamp.test.mjs'], message: 'lamp.test.mjs is removed: the lamp is gone' })
+  assert.equal(land(dir, said).verdict, 'pass')
+})
+
+test('a person can check a direct commit or a merge already on main', () => {
+  const dir = repo({ 'lamp.mjs': '1\n', 'lamp.test.mjs': 'test\n' })
+  git(dir, 'rm', '-q', 'lamp.test.mjs')
+  git(dir, 'commit', '-qm', 'The lamp test is back')
+  const direct = git(dir, 'rev-parse', 'HEAD')
+  assert.deepEqual(removedByCommit({ repo: dir, commit: direct }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  const cli = spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--check', direct], { encoding: 'utf8' })
+  assert.equal(cli.status, 1)
+  const other = repo({ 'lamp.mjs': '1\n', 'lamp.test.mjs': 'test\n', 'beam.mjs': '1\n' })
+  const side = work(other, 'side', { gone: ['lamp.test.mjs'], message: 'The lamp test is back' })
+  fs.writeFileSync(path.join(other, 'beam.mjs'), '2\n')
+  git(other, 'commit', '-qam', 'beam')
+  git(other, 'merge', '-q', '--no-ff', '-m', 'Merge: the lamp test is back', side)
+  assert.deepEqual(removedByCommit({ repo: other, commit: 'HEAD' }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  const quiet = repo({ 'lamp.test.mjs': 'test\n', 'lamp.mjs': '1\n' })
+  assert.deepEqual(removedByCommit({ repo: quiet, commit: 'HEAD' }), { removed: [], unnamed: [] })
 })

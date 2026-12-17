@@ -111,9 +111,14 @@ A conflict with main, a missing pass and a failing test the work added go back a
 loss. (One yard, 15 Dec 2026: a build deleted a test file of 43 tests while its message spoke of something else; it
 landed, and only CI after the push turned red.) Before the checks, the landing step lists the test files the work
 deletes (`track-tools/land-tests.mjs`: `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py`, `*_test.go`, `test_*.gd`; a
-rename is no delete). Each must be named, by its path or its file name, in the work's own commit messages; else the
-work goes back with the list and nothing is merged. A yard's own landing scripts call the same tool:
-`node land-tests.mjs --repo DIR --base main --commit SHA` ends with status 1 when a removed test is not named.
+rename is no delete). Each must be named, by its path or its file name, in the work's own commit messages, on a line
+that also says it was taken out (deleted, removed, dropped, moved, gone, folded ...): "the phone test is back" names
+no deletion, and the wording "test", "file" or "back" never counts (one yard, 16 Dec 2026: a direct commit deleted a
+70-test file under such a message and main ran under its floor). Else the work goes back with the list and nothing is merged. A yard's own landing scripts call the same tool:
+`node land-tests.mjs --repo DIR --base main --commit SHA` ends with status 1 when a removed test is not named. A direct commit or a merge that never went through the landing
+step is caught by a person with `node land-tests.mjs --repo DIR --check SHA` (a merge commit is checked as its second
+parent against its first), then `node tools/test-floor.mjs` for the floor. Only a commit hook would stop a direct
+commit before it lands, and `tools/hooks/` is not changed by a landing job.
 
 **The repository's own test floor.** When the merged tree has `tools/test-floor.mjs`, the landing runs it after the
 release check, whatever the request names as its test command, so a request made from a GitHub issue (which names
