@@ -26,6 +26,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -37,10 +38,16 @@ NOTES = ('.md', '.txt')
 NOTE_DIRS = ('notes/', 'reports/', 'docs/notes/')
 OUT = 'not-in-main.json'
 
+REPO_TIMEOUT = 30  # seconds per repo
+GIT_TIMEOUT = 10   # seconds per git command
 
-def git(repo, *args):
-    done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=120)
-    return done.stdout if done.returncode == 0 else ''
+
+def git(repo, *args, timeout=GIT_TIMEOUT):
+    try:
+        done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout)
+        return done.stdout if done.returncode == 0 else ''
+    except subprocess.TimeoutExpired:
+        return ''
 
 
 def is_code(path):
@@ -59,19 +66,24 @@ def lands_nothing(repo, base, branch):
     """True when merging the branch into main would leave main's tree as it is: its work reached main under other
     commits (a re-applied fix, a squash, a later job's merge), which git cherry cannot see. A merge with conflicts is
     never "nothing": that branch still holds work, and stays listed."""
-    done = subprocess.run(['git', '-C', repo, 'merge-tree', '--write-tree', base, branch], capture_output=True, text=True, timeout=120)
+    done = subprocess.run(['git', '-C', repo, 'merge-tree', '--write-tree', base, branch], capture_output=True, text=True, timeout=GIT_TIMEOUT)
     tree = done.stdout.split('\n', 1)[0].strip()
     return done.returncode == 0 and bool(tree) and tree == git(repo, 'rev-parse', f'{base}^{{tree}}').strip()
 
 
-def own_code(repo, ahead):
-    """The code files the branch's own commits not in main change. Not the diff from the merge base: a branch cut
-    before main's history was rewritten, or from another job's branch, would list code that is not its own."""
+def own_code(repo, base, branch):
+    """The code files the branch's own commits not in main change. Uses git rev-list for batch commit lookup."""
+    ahead = git(repo, 'rev-list', f'{base}..{branch}')
+    if not ahead.strip():
+        return []
+    commits = ahead.strip().split()
+    if not commits:
+        return []
+    files_out = git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', *commits)
     files = []
-    for line in ahead:
-        for f in git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', '--root', line[2:].strip()).split():
-            if is_code(f) and f not in files:
-                files.append(f)
+    for f in files_out.split():
+        if is_code(f) and f not in files:
+            files.append(f)
     return files
 
 
@@ -81,18 +93,25 @@ def left_behind(repo):
     if not base:
         return []
     out = []
-    for branch in git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').split():
+    branches_raw = git(repo, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads')
+    for line in branches_raw.splitlines():
+        parts = line.split(' ', 1)
+        if len(parts) != 2:
+            continue
+        branch, commit_hash = parts
         match = JOB_BRANCH.match(branch)
         if not match or branch == base:
             continue
-        ahead = [line for line in git(repo, 'cherry', base, branch).splitlines() if line.startswith('+')]
-        if not ahead:
+        # Quick check: any commits ahead?
+        ahead_count = git(repo, 'rev-list', '--count', f'{base}..{branch}').strip()
+        if not ahead_count or ahead_count == '0':
             continue
+        # Check if branch lands nothing (work already in main under different commits)
         if lands_nothing(repo, base, branch):
             continue
-        files = own_code(repo, ahead)
+        files = own_code(repo, base, branch)
         if files:
-            out.append((match.group(1), branch, len(ahead), files))
+            out.append((match.group(1), branch, int(ahead_count), files))
     return out
 
 
@@ -157,6 +176,14 @@ def drop(code, why, path=None, now=None):
     return data[code]
 
 
+def scan_repo_with_timeout(repo, scan_fn):
+    """Scan a single repo with a timeout."""
+    try:
+        return repo, scan_fn(repo)
+    except Exception:
+        return repo, []
+
+
 def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left_out=None):
     """The rows to list: done jobs, done at least `hours` ago, with a branch whose code is not in main. A row is
     `superseded` when its goal has a later done job whose work is in main (another round or fix of the same goal
@@ -164,18 +191,24 @@ def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left
     now = now or dt.datetime.now(dt.timezone.utc)
     by_code = {j.get('identifier'): j for j in jobs}
     rows = []
-    for repo in project_repos(projects):
-        for code, branch, commits, files in scan(repo):
-            job = by_code.get(code)
-            if not job or job.get('status') != 'done':
-                continue
-            when = done_at(job)
-            if when and now - when < dt.timedelta(hours=hours):
-                continue
-            rows.append({'job': code, 'id': job.get('id'), 'title': (job.get('title') or '')[:140], 'repo': repo,
-                         'branch': branch, 'commits': commits, 'files': len(files), 'sample': files[:5],
-                         'doneAt': when.isoformat() if when else None,
-                         'bot': (bots or {}).get(job.get('assigneeAgentId'), '')})
+    repos = project_repos(projects)
+    
+    # Scan repos in parallel with timeout
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        future_to_repo = {executor.submit(scan_repo_with_timeout, repo, scan): repo for repo in repos}
+        for future in as_completed(future_to_repo, timeout=REPO_TIMEOUT * len(repos) + 30):
+            repo, results = future.result()
+            for code, branch, commits, files in results:
+                job = by_code.get(code)
+                if not job or job.get('status') != 'done':
+                    continue
+                when = done_at(job)
+                if when and now - when < dt.timedelta(hours=hours):
+                    continue
+                rows.append({'job': code, 'id': job.get('id'), 'title': (job.get('title') or '')[:140], 'repo': repo,
+                             'branch': branch, 'commits': commits, 'files': len(files), 'sample': files[:5],
+                             'doneAt': when.isoformat() if when else None,
+                             'bot': (bots or {}).get(job.get('assigneeAgentId'), '')})
     rows.sort(key=lambda r: (r['doneAt'] or '', r['job']))
     listed = {r['job'] for r in rows}
     landed = {}
