@@ -165,6 +165,38 @@ class Ready(unittest.TestCase):
         got = fb.check_engine(Bots(), ORDER, builder_ai='codex', have={'codex', 'gemini', 'claude'})
         self.assertEqual(got['ai'], 'gemini')
 
+    def test_every_antigravity_model_used_up_until_later_closes_the_lane(self):
+        """The real note file: every model out until a future time closes the Gemini lane; after the reset it opens."""
+        import time
+        real = self.saved[5]
+        until = time.time() + 3600
+        with open(f'{self.dir}/used.json', 'w') as f:
+            json.dump({m: until for m in fb.ANTIGRAVITY}, f)
+        old = fb.USED_UP
+        fb.USED_UP = f'{self.dir}/used.json'
+        try:
+            self.assertFalse(real())
+            fb.antigravity_has_room = real
+            self.assertNotIn('gemini', fb.engines_ready(Bots(), now=1000))
+            with open(fb.USED_UP, 'w') as f:
+                json.dump({m: time.time() - 5 for m in fb.ANTIGRAVITY}, f)
+            self.assertTrue(real())
+        finally:
+            fb.USED_UP = old
+
+    def test_gemini_not_cached_when_antigravity_runs_out(self):
+        """When antigravity_has_room changes from True to False, engines_ready should not return cached True for gemini."""
+        # First call: antigravity has room, gemini should be available
+        fb.gemini_ready = lambda: True
+        fb.antigravity_has_room = lambda: True
+        ready1 = fb.engines_ready(Bots(), now=1000)
+        self.assertIn('gemini', ready1, "gemini should be available when antigravity has room")
+
+        # Second call: antigravity is out, gemini should NOT be available (no stale cache)
+        fb.antigravity_has_room = lambda: False
+        ready2 = fb.engines_ready(Bots(), now=1060)  # 1 minute later, within cache TTL
+        self.assertNotIn('gemini', ready2, "gemini should not be available when antigravity is out, even within cache TTL")
+
 
 class Lanes(Studio):
     def setUp(self):
