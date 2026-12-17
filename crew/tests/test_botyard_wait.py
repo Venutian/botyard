@@ -274,6 +274,29 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
         self.assertEqual(stop.exception.code, 2)
         self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
 
+    def test_done_file_in_the_runs_private_tmp_is_refused_but_its_own_temp_folder_is_not(self):
+        import contextlib
+        import io
+        # A run sees /tmp as a private folder of its own; only $TMPDIR is shared with the jobs the keeper starts and
+        # with the pass that wakes the session. A job started from a script in that private /tmp never writes the
+        # file where this wait looks. The folder is real in the run, so the missing-folder check lets it through.
+        private = tempfile.mkdtemp(prefix='lh-private-', dir='/tmp')
+        shared = tempfile.mkdtemp(prefix='lh-run-', dir='/tmp')
+        self.addCleanup(lambda: [os.rmdir(d) for d in (private, shared)])
+        os.environ['TMPDIR'] = shared
+        bad, good = os.path.join(private, 'job.done'), os.path.join(shared, 'job.done')
+        self.started(['bash', '-c', f'make test; touch {bad}; touch {good}'], self.dir)
+        for extra in ([], ['--not-mine']):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                wait.main([bad] + extra)
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("this run's own /tmp", err.getvalue())
+            self.assertFalse(os.path.exists(wait.FILE), 'nothing was registered')
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main([good])
+        self.assertEqual(json.load(open(wait.FILE))[0]['doneFiles'], [good])
+
     def test_done_file_in_existing_folder_registers(self):
         import contextlib
         import io
