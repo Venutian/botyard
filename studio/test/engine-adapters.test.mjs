@@ -371,7 +371,9 @@ esac
 test('a Gemini run cut at its time limit still says what it used until then', async (t) => {
   const s = await studio(t)
   const agent = s.script('acp-agent.js', ACP_AGENT(s.dir))
-  const bot = await s.ok('POST', `/api/companies/${s.id}/agents`, { name: 'Slow One', adapterType: 'gemini_local', adapterConfig: { agentCommand: agent, timeoutSec: 2, graceSec: 3, env: { ACP_STANDIN: 'hangs' } } })
+  // The limit must leave room for three cold Node starts and the ACP handshake before the stand-in reports its usage:
+  // 2 seconds was too short on a busy macOS runner (the run was cut before any usage arrived).
+  const bot = await s.ok('POST', `/api/companies/${s.id}/agents`, { name: 'Slow One', adapterType: 'gemini_local', adapterConfig: { agentCommand: agent, timeoutSec: 6, graceSec: 3, env: { ACP_STANDIN: 'hangs' } } })
   const run = await s.runOn(bot, await s.ok('POST', `/api/companies/${s.id}/issues`, { title: 'A long build', projectId: s.project.id, assigneeAgentId: bot.id }))
   assert.equal(run.status, 'timed_out')
   assert.deepEqual([run.usageJson.inputTokens, run.usageJson.cachedInputTokens, run.usageJson.outputTokens], [900, 7000, 60])

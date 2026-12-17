@@ -33,6 +33,7 @@
     "git-identity.test.mjs": "starts real child processes (git, shells, the service); writes or compares #!/bin/sh scripts; uses Unix permission bits",
     "install.test.mjs": "starts real child processes (git, shells, the service)",
     "issue-to-pr.test.mjs": "starts real child processes (git, shells, the service); writes or compares #!/bin/sh scripts; uses Unix permission bits",
+    "limit-wait.test.mjs": "its stand-in bot tool is a #!/bin/sh script, which Windows cannot start",
     "launch.test.mjs": "starts real child processes (git, shells, the service)",
     "link-node-modules.test.mjs": "starts real child processes (git, shells, the service)",
     "mcp.test.mjs": "starts real child processes (git, shells, the service)",

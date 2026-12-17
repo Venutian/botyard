@@ -192,10 +192,10 @@ export const freeProbe = ({ read = async () => (await import('./models.mjs')).re
     const models = await read()
     const rows = models.free || []
     if (!rows.length) return row('free', title, 'not_checked', models.freeListError || 'No free model is listed on this computer.', 'Add the starter crew from the first run: it brings the list of free models.')
-    const answering = rows.filter((r) => r.state === 'answering' && r.checkedAt)
+    const answering = rows.filter((r) => (r.state === 'available' || r.state === 'answering') && r.checkedAt)
     const newest = Math.max(0, ...answering.map((r) => r.checkedAt))
     if (newest && now() - newest < 24 * 3600) return row('free', title, 'ready', `${answering.filter((r) => now() - r.checkedAt < 24 * 3600).length} answered in the last day, the newest ${ago((now() - newest) * 1000)}.`)
-    if (rows.every((r) => r.state === 'aside')) return row('free', title, 'needs_setup', 'Every free model is set aside: none answered when last asked.', 'Wait for the next try (each is tried again by itself), or paste a key for another free provider on this page.')
+    if (rows.every((r) => ['aside', 'rate_limited', 'unavailable'].includes(r.state))) return row('free', title, 'needs_setup', 'Every free model is set aside: none answered when last asked.', 'Wait for the next try (each is tried again by itself), or paste a key for another free provider on this page.')
     return row('free', title, 'not_checked', newest ? `None answered in the last day; the last answer was ${ago((now() - newest) * 1000)}. No free run has asked one since.` : 'No free model has been asked yet.', 'Run a bot on free models once: the crew\'s scripts note which model answered.')
   },
 })

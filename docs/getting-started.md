@@ -104,6 +104,14 @@ OpenCode's free models have a daily allowance. When it is used up, a bot says so
 at once, add free keys on **Setup**. Nothing to install: press **Get a free key** beside a provider,
 make the key on its site, then press **Paste a key** and paste it.
 
+**What is known about each free model.** Settings, Models (and the Models screen in the phone app) list every
+free model with one of six states: Available, Busy now, Rate limited, Unavailable, Check failed or Not checked.
+Each line says the exact model id, when it was last asked, what the provider said (keys and addresses removed, at
+most 200 characters) and when it is worth asking again, when the provider says. **Check now** asks every model one
+word, three at a time, and fills the whole list in; the same check also runs every six hours. A model nobody has
+asked is "Not checked", never "unavailable". When a run on Auto finds no free model, "Latest attempts" lists which
+models it asked, in order, what each said, and which it did not ask and why. The facts are in
+`free-checks.json` in the crew folder, written only by the crew's helpers (`free_checks.py`, `free-runner.py`).
 When no free model answers, the run says why for each model it asked, on the job page and on the phone: the
 provider, the model id, the HTTP status, what the provider said, a retry time only when the provider gave one,
 and what was done next (set aside, next model tried, or none left). That tells a limit from an overload, a bad

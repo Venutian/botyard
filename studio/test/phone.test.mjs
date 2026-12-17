@@ -428,13 +428,19 @@ test('the models screen reads every bot\'s model and the free list, and leaves c
   await withDoor(async (ask) => {
     assert.equal((await ask('/v1/models', { token: 'wrong' })).status, 401)
     assert.equal((await ask('/v1/models', { method: 'POST', body: {} })).status, 404)
+    // Check now is written out for the phone: it needs the key, and without a timetable here it says so rather than starting anything.
+    assert.equal((await ask('/v1/models/check', { method: 'POST', body: {}, token: 'wrong' })).status, 401)
+    const started = await ask('/v1/models/check', { method: 'POST', body: {} })
+    assert.equal(started.status, 409)
+    assert.equal(started.body.started, false)
     const { status, body } = await ask('/v1/models')
     assert.equal(status, 200)
     assert.deepEqual(body.bots.map((b) => [b.name, b.label, b.where, b.status]), [['Critic', 'GPT 6.1 Sol', 'Codex', 'idle'], ['Lead', 'Sonnet 5.5', 'Claude', 'idle'], ['Scout', 'GPT 6 Luna', 'Codex', 'idle']])
-    assert.deepEqual(body.free.map((m) => [m.label, m.state]), [['DeepSeek V4.1 Flash, free', 'unchecked'], ['Beam, free', 'aside']])
+    assert.deepEqual(body.free.map((m) => [m.label, m.state]), [['Beam, free', 'busy'], ['DeepSeek V4.1 Flash, free', 'not_checked']])
     assert.equal(body.subscriptions.claude.week, 0.4)
     assert.equal(body.switches[0].text, 'Freelancer moved from DeepSeek V4.1 Flash, free to Beam, free')
-    assert.equal(body.health.tone, 'warn')
+    // Not checked and busy are not faults: nothing here is out of use.
+    assert.equal(body.health.tone, 'good')
     assert.equal(JSON.stringify(body).includes('/secret'), false)
     assert.equal(JSON.stringify(body).includes('hidden'), false)
     assert.equal(JSON.stringify(body).includes('setup-bots'), false)
