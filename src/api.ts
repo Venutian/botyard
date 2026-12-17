@@ -81,20 +81,27 @@ export type Plans = {
 export type ModelBot = Looked & { id: string; name: string; status: string; label: string; where: string; free: boolean };
 /** Where a free model stands against Claude (the service's CLAUDE_SCALE). */
 export type ClaudeChip = { chip: string; tier: 'below' | 'haiku' | 'sonnet' | 'opus' | 'unrated'; from?: 'benchmark' | 'checks'; score?: number; benchmark?: string };
+export type FreeState = 'available' | 'busy' | 'rate_limited' | 'unavailable' | 'check_failed' | 'not_checked';
 export type FreeModel = {
-  claude?: ClaudeChip;
+  claude?: Omit<ClaudeChip, 'tier'> & { tier?: ClaudeChip['tier'] };
+  /** The exact model id, as the provider knows it. */
+  id: string;
   label: string;
-  family: string;
-  tier: 'strong' | 'light';
+  /** A missing tier is strong, the common one (the door leaves it out to keep its answer small). */
+  tier?: 'strong' | 'light';
   demoted?: boolean;
   found?: boolean;
-  state: 'answering' | 'aside' | 'unchecked';
+  state: FreeState;
   checkedAt?: number;
-  until?: number;
+  /** The provider's own words, cleaned of keys, cut short. */
   why?: string;
+  /** When it is worth asking again, in epoch seconds, when that is known. */
+  retryAt?: number;
   pass?: number;
   fail?: number;
 };
+/** What one run did when it looked for a free model: the models it asked in order and the ones it did not. */
+export type FreeAttempt = { at: number; bot: string; result: string; asked: { model: string; state: FreeState; why?: string }[]; skipped: { model: string; why: string }[] };
 export type Switch = { at: number | null; text: string };
 export type Models = {
   health: { tone: 'good' | 'warn' | 'bad'; text: string; at: number };
@@ -105,6 +112,11 @@ export type Models = {
   };
   free: FreeModel[];
   freeListError: string | null;
+  /** Each state and its words, from the one list the PC reads too. */
+  states: [FreeState, string][];
+  attempts: FreeAttempt[];
+  /** True while a check of every free model is running. */
+  checking?: boolean;
   switches: Switch[];
   scout: Switch[];
   limits: { provider: string; note: string }[];
@@ -450,6 +462,8 @@ export async function getFlow(c: Connection, window: FlowWindow): Promise<Flow |
 export const getJob = (c: Connection, id: string) => call<JobDetail>(c, `/jobs/${id}`);
 export const getRoutines = (c: Connection) => call<{ routines: Routine[] }>(c, '/routines');
 export const getModels = (c: Connection) => call<Models>(c, '/models');
+/** Check now: asks every free model one word. Answers at once with how many it will ask, or says one is already running. */
+export const startModelCheck = (c: Connection) => call<{ started: boolean; count: number; text: string }>(c, '/models/check', 'POST', {});
 
 // ── launch: every product on every channel, read from the channels (docs/launch.md) ──
 export type LaunchCell = { state: string; tone: 'ok' | 'go' | 'look' | 'bad' | 'wait'; how: 'read' | 'told' | 'none'; version: string; detail: string; waits: string; next: string; checkedAt?: number; by?: string };
