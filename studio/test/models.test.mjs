@@ -7,7 +7,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { modelLabel, parseFreeList, readModels } from '../server/lib/models.mjs'
+import { fileURLToPath } from 'node:url'
+import { modelLabel, parseFreeList, readModels, startFreeCheck } from '../server/lib/models.mjs'
+import { createTimetable } from '../server/lib/timetable.mjs'
 
 const NOW = 1_794_290_000
 const HOUR = 3600
@@ -85,17 +87,18 @@ test('a model set aside stays aside only until its time, then counts by its last
   const { free, health } = await read(folder)
   const deepseek = free.find((m) => m.family === 'deepseek')
   const glm = free.find((m) => m.family === 'glm')
-  assert.equal(deepseek.state, 'answering')
+  assert.equal(deepseek.state, 'available')
   assert.equal(deepseek.checkedAt, NOW - 600)
   assert.equal(deepseek.until, undefined)
-  assert.equal(free.find((m) => m.state === 'unchecked').checkedAt, undefined)
-  assert.equal(glm.state, 'aside')
-  assert.equal(glm.until, NOW + HOUR)
+  assert.equal(free.find((m) => m.state === 'not_checked').checkedAt, undefined)
+  // Its words name no limit, so by the shared rules an older yard's set-aside reads as busy, back at its time.
+  assert.equal(glm.state, 'busy')
+  assert.equal(glm.retryAt, NOW + HOUR)
   assert.equal(glm.why, 'did not answer: its free limit, or the offer ended')
-  // Answering first, then never checked, then set aside.
-  assert.deepEqual(free.map((m) => m.state), ['answering', 'unchecked', 'unchecked', 'unchecked', 'unchecked', 'aside'])
-  assert.equal(health.tone, 'warn')
-  assert.match(health.text, /^Mostly fine: 1 of 6 free models answer \(4 not checked yet\), 1 set aside\.$/)
+  // Answering first, then busy, then never checked.
+  assert.deepEqual(free.map((m) => m.state), ['available', 'busy', 'not_checked', 'not_checked', 'not_checked', 'not_checked'])
+  assert.equal(health.tone, 'good')
+  assert.match(health.text, /^All good: 1 of 6 free models answer \(1 busy, 4 not checked yet\)\.$/)
 })
 
 test('a crew folder with no free list of its own reads the one Botyard carries', async () => {
@@ -184,11 +187,12 @@ test('the subscriptions say where the thinking bots are and what is used up', as
 test('every free model set aside, or a bot in trouble, reads as stuck', async () => {
   const folder = crew({
     'setup-bots.py': "FREE = [('opencode/a-free', 'a', 'strong'), ('opencode/b-free', 'b', 'strong')]\n",
-    'free-out.json': { 'opencode/a-free': { until: NOW + 2 * HOUR, error: 'x' }, 'opencode/b-free': { until: NOW + HOUR, error: 'y' } },
+    'free-out.json': { 'opencode/a-free': { until: NOW + 2 * HOUR, error: 'Rate limit exceeded: free-models-per-day' }, 'opencode/b-free': { until: NOW + HOUR, error: '429 too many requests' } },
   })
   const stuck = await read(folder)
+  // Both were set aside with words that name a limit: every model is out, and the page says when the first is back.
   assert.equal(stuck.health.tone, 'bad')
-  assert.match(stuck.health.text, /^Something is stuck: 0 of 2 free models answer, every free model is set aside, the first is back at \w{3},? \d\d:\d\d\.$/)
+  assert.match(stuck.health.text, /^Something is stuck: 0 of 2 free models answer \(2 rate limited\), every free model is out, the first is back at \w{3},? \d\d:\d\d\.$/)
   const trouble = await read(crew({ 'setup-bots.py': SETUP_BOTS }), { agents: async () => [{ ...AGENTS[0], status: 'error' }] })
   assert.equal(trouble.health.tone, 'bad')
   assert.match(trouble.health.text, /^Something is stuck: Lead in trouble, 0 of 6 free models answer \(6 not checked yet\)\.$/)
@@ -208,9 +212,123 @@ test('the answer stays under 20 KB with a long free list, a full crew and full l
     'thinker.json': { on: 'gemini', back: NOW + HOUR, moved: NOW, claude: ['Lead', 'Planner', 'Critic', 'Scout', 'Clerk'] },
   })
   const agents = async () => Array.from({ length: 12 }, (_, i) => ({ id: `bot-${i}`, name: `Bot number ${i}`, status: 'running', model: `openrouter/maker-${i}/some-long-model-name-${i}-preview:free`, adapter: 'opencode_local' }))
-  const answer = await read(folder, { agents, plans: { claude: { week: 0.5, resets: NOW }, codex: { week: 0.5, fiveHours: 0.5, resets: NOW, fiveHoursResets: NOW }, backup: null } })
+  const answer = await read(folder, { phone: true, agents, plans: { claude: { week: 0.5, resets: NOW }, codex: { week: 0.5, fiveHours: 0.5, resets: NOW, fiveHoursResets: NOW }, backup: null } })
   assert.equal(answer.free.length, 40)
   assert.equal(answer.switches.length, 15)
   assert.equal(answer.scout.length, 10)
   assert.ok(Buffer.byteLength(JSON.stringify(answer)) < 20 * 1024, `${Buffer.byteLength(JSON.stringify(answer))} bytes`)
+})
+
+// ── what is known about every free model (free-checks.json, written by the crew's helpers) ──
+
+const SIX = `FREE = [('provider-a/model-one', 'one', 'strong'), ('provider-a/model-two', 'two', 'strong'), ('provider-b/model-three:free', 'three', 'strong'),
+  ('provider-b/model-four:free', 'four', 'strong'), ('provider-c/model-five', 'five', 'light'), ('provider-c/model-six', 'six', 'light')]\n`
+const entry = (state, extra = {}) => ({ state, checkedAt: NOW - 120, error: '', retryAt: null, source: 'check', ...extra })
+
+test('a yard with free-checks.json shows all six states, each with its id, when it was asked, why and when to ask again', async () => {
+  const folder = crew({
+    'setup-bots.py': SIX,
+    'free-checks.json': { models: {
+      'provider-a/model-one': entry('available'),
+      'provider-a/model-two': entry('busy', { error: 'No reply within 30 seconds', retryAt: NOW + 600 }),
+      'provider-b/model-three:free': entry('rate_limited', { error: 'Rate limit exceeded: free-models-per-day', retryAt: NOW + 5 * HOUR }),
+      'provider-b/model-four:free': entry('unavailable', { error: 'Model not found' }),
+      'provider-c/model-five': entry('check_failed', { error: 'The check could not start', retryAt: NOW + 600 }),
+      'provider-c/model-six': entry('not_checked', { error: 'not asked: no key for its provider' }),
+    }, attempts: [] },
+  })
+  const { free, states } = await read(folder)
+  assert.deepEqual(free.map((m) => m.state), ['available', 'busy', 'not_checked', 'check_failed', 'rate_limited', 'unavailable'])
+  assert.deepEqual(states.map(([id]) => id).sort(), ['available', 'busy', 'check_failed', 'not_checked', 'rate_limited', 'unavailable'])
+  const by = Object.fromEntries(free.map((m) => [m.id, m]))
+  assert.equal(by['provider-b/model-three:free'].retryAt, NOW + 5 * HOUR)
+  assert.equal(by['provider-b/model-three:free'].why, 'Rate limit exceeded: free-models-per-day')
+  assert.equal(by['provider-a/model-two'].checkedAt, NOW - 120)
+  assert.equal(by['provider-c/model-six'].why, 'not asked: no key for its provider')
+})
+
+test('an older yard with only free-ok.json and free-out.json still reads: aside is classified, answered is available, none is not checked', async () => {
+  const folder = crew({
+    'setup-bots.py': SIX,
+    'free-out.json': {
+      'provider-a/model-two': { until: NOW + HOUR, error: 'did not answer' },
+      'provider-b/model-three:free': { until: NOW + HOUR, error: 'Rate limit exceeded: free-models-per-day' },
+      'provider-b/model-four:free': { until: NOW + HOUR, error: 'never serves this PC: model not found' },
+    },
+    'free-ok.json': { 'provider-a/model-one': NOW - 300 },
+  })
+  const { free } = await read(folder)
+  const state = (id) => free.find((m) => m.id === id).state
+  assert.equal(state('provider-a/model-one'), 'available')
+  assert.equal(state('provider-a/model-two'), 'busy')
+  assert.equal(state('provider-b/model-three:free'), 'rate_limited')
+  assert.equal(state('provider-b/model-four:free'), 'unavailable')
+  assert.equal(state('provider-c/model-five'), 'not_checked')
+  assert.equal(state('provider-c/model-six'), 'not_checked')
+})
+
+test('a model nobody has asked never makes the health bad and never counts as unusable', async () => {
+  const folder = crew({ 'setup-bots.py': SIX })
+  const { health, free } = await read(folder)
+  assert.equal(health.tone, 'good')
+  assert.match(health.text, /6 not checked yet/)
+  assert.doesNotMatch(health.text, /out|stuck|unusable|set aside/)
+  assert.ok(free.every((m) => m.state === 'not_checked'))
+  // The same list with every model out for a stated reason is what turns it bad.
+  const out = await read(crew({ 'setup-bots.py': SIX, 'free-checks.json': { models: Object.fromEntries(free.map((m) => [m.id, entry('rate_limited', { error: '429', retryAt: NOW + HOUR })])) } }))
+  assert.equal(out.health.tone, 'bad')
+  assert.match(out.health.text, /6 rate limited/)
+})
+
+test('the words in the file say counts plainly: seven answer, two busy, one rate limited, two not checked yet', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `provider-a/model-${i}`)
+  const states = [...Array(7).fill('available'), 'busy', 'busy', 'rate_limited', 'not_checked', 'not_checked']
+  const folder = crew({ 'setup-bots.py': `FREE = [${ids.map((id, i) => `('${id}', 'f${i}', 'strong')`).join(', ')}]\n`, 'free-checks.json': { models: Object.fromEntries(ids.map((id, i) => [id, entry(states[i], { retryAt: NOW + HOUR })])) } })
+  assert.match((await read(folder)).health.text, /^Mostly fine: 7 of 12 free models answer \(2 busy, 1 rate limited, 2 not checked yet\)\.$/)
+})
+
+test('the phone answer stays under 20 KB with 60 models and 20 lists of attempts, and the PC answer keeps the long reasons', async () => {
+  const ids = Array.from({ length: 60 }, (_, i) => `provider-${i % 5}/model-number-${i}`)
+  const states = ['available', 'busy', 'rate_limited', 'unavailable', 'check_failed', 'not_checked']
+  const why = 'HTTP 429 Too Many Requests: the free tier allows 20 requests a minute for this model and every other one on the key'
+  const attempts = Array.from({ length: 20 }, (_, n) => ({ at: NOW - n, bot: `Builder ${n}`, result: 'no free model answered',
+    asked: ids.slice(0, 8).map((model, i) => ({ model, state: states[i % 6], error: why })), skipped: ids.slice(8, 20).map((model) => ({ model, why: 'set aside until 14:00: its provider is at its daily cap' })) }))
+  const folder = crew({ 'setup-bots.py': `FREE = [${ids.map((id, i) => `('${id}', 'f${i}', 'strong')`).join(', ')}]\n`, 'free-checks.json': { models: Object.fromEntries(ids.map((id, i) => [id, entry(states[i % 6], { error: why, retryAt: NOW + HOUR })])), attempts } })
+  const phone = await read(folder, { phone: true })
+  assert.equal(phone.free.length, 60)
+  assert.ok(Buffer.byteLength(JSON.stringify(phone)) < 20 * 1024, `${Buffer.byteLength(JSON.stringify(phone))} bytes`)
+  const pc = await read(folder)
+  assert.equal(pc.attempts.length, 20)
+  assert.equal(pc.free.find((m) => m.state === 'busy').why, why)
+  assert.equal(pc.attempts[0].asked.length, 8)
+})
+
+test('Check now starts the helper once through the timetable, says how many models, and refuses a second start while one runs', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-check-'))
+  fs.writeFileSync(path.join(dir, 'slow.mjs'), 'setTimeout(() => {}, 30000)\n')
+  fs.writeFileSync(path.join(dir, 'timetable.json'), JSON.stringify({ jobs: [{ name: 'free-check', command: ['{node}', '{scripts}/slow.mjs'], every: '6h', first: '6h', limit: '1m' }] }))
+  const table = createTimetable({ file: path.join(dir, 'timetable.json'), stateFile: path.join(dir, 'state.json'), logDir: path.join(dir, 'logs'), tickMs: 25, vars: { node: process.execPath, scripts: dir, repo: dir }, log: () => {} })
+  const folder = crew({ 'setup-bots.py': SIX })
+  const act = (body) => table.act(body)
+  try {
+    const first = await startFreeCheck({ folder, carried: '', act })
+    assert.equal(first[0], 200)
+    assert.deepEqual([first[1].started, first[1].count, first[1].text], [true, 6, 'Checking 6 models'])
+    const second = await startFreeCheck({ folder, carried: '', act })
+    assert.equal(second[0], 409)
+    assert.equal(second[1].started, false)
+    assert.equal(second[1].running, true)
+    assert.match(second[1].error, /already running/)
+    assert.equal((await read(folder, { checking: async () => table.state().jobs.find((j) => j.name === 'free-check').running })).checking, true)
+  } finally {
+    await table.stop?.()
+  }
+})
+
+test('the shipped timetable has the free-check helper, the check script exists, and the phone door lists the route', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const table = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'crew', 'timetable.json'), 'utf8'))
+  assert.ok(table.jobs.some((job) => job.name === 'free-check' && job.command.includes('{scripts}/free_checks.py')))
+  assert.ok(fs.existsSync(path.join(here, '..', '..', 'crew', 'free_checks.py')))
+  assert.match(fs.readFileSync(path.join(here, '..', 'server', 'phone.mjs'), 'utf8'), /'\/v1\/models\/check'/)
 })
