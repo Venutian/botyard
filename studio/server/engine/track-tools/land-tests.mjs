@@ -10,8 +10,12 @@
  *   node land-tests.mjs --repo DIR --base main --commit SHA
  *   node land-tests.mjs --repo DIR --check SHA     a commit or merge already on main (no base needed)
  *
- * prints `{ removed, unnamed }` as JSON and ends with status 1 when a removed test file is not named, 2 when git could
- * not answer. The landing step (land.mjs) and any other landing (a yard's own scripts) call the same check.
+ * A floor lowered with no test file taken out goes back too. One yard, 17 Dec 2026: a builder whose sandbox could not
+ * run some tests lowered the studio floor from 1505 to 1495 to make its own run pass; every test was still there, so
+ * the floor only stopped guarding them. The floor file says it is lowered only when tests are taken out on purpose.
+ *
+ * prints `{ removed, unnamed, lowered }` as JSON and ends with status 1 when a removed test file is not named or a floor
+ * is lowered with no test file removed, 2 when git could not answer. The landing step (land.mjs) and any other landing (a yard's own scripts) call the same check.
  */
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -40,19 +44,37 @@ export function unnamedOf(removed, messages) {
   return removed.filter((file) => !lines.some((line) => line.includes(file) || line.includes(path.posix.basename(file))))
 }
 
+/** The test floor file, the fewest tests each suite must pass (tools/test-floor.mjs reads it). */
+export const FLOOR_FILE = 'tools/test-floor.json'
+
+/** The suites whose floor number is lower in `after` than in `before` (both the floor file's JSON text): `[{ suite, from, to }]`. Pure. */
+export function loweredOf(before, after) {
+  const read = (text) => { try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch { return {} } }
+  const was = read(before)
+  const now = read(after)
+  return Object.keys(now)
+    .filter((suite) => typeof was[suite] === 'number' && typeof now[suite] === 'number' && now[suite] < was[suite])
+    .map((suite) => ({ suite, from: was[suite], to: now[suite] }))
+}
+
 /**
- * The test files the work deletes (a rename is no delete) and those its commit messages do not name:
- * `{ removed, unnamed }`, or `{ error }` when git could not answer.
+ * The test files the work deletes (a rename is no delete), those its commit messages do not name, and the floors it
+ * lowers while it deletes no test file: `{ removed, unnamed, lowered }`, or `{ error }` when git could not answer.
  */
 export function removedTests({ repo, base = 'main', commit }) {
   const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   const gone = git('diff', '--name-only', '--diff-filter=D', '-M', `${base}...${commit}`)
   if (gone.status !== 0) return { error: String(gone.stderr || '').trim().slice(-400) || `git diff ended with ${gone.status}` }
   const removed = gone.stdout.split('\n').map((l) => l.trim()).filter((f) => f && isTestFile(f))
-  if (!removed.length) return { removed, unnamed: [] }
+  if (!removed.length) {
+    const from = git('merge-base', base, commit)
+    const floor = (at) => { const shown = git('show', `${at}:${FLOOR_FILE}`); return shown.status === 0 ? shown.stdout : '' }
+    const lowered = from.status === 0 ? loweredOf(floor(from.stdout.trim()), floor(commit)) : []
+    return { removed, unnamed: [], lowered }
+  }
   const log = git('log', '--format=%B', `${base}..${commit}`)
   if (log.status !== 0) return { error: String(log.stderr || '').trim().slice(-400) || `git log ended with ${log.status}` }
-  return { removed, unnamed: unnamedOf(removed, log.stdout) }
+  return { removed, unnamed: unnamedOf(removed, log.stdout), lowered: [] }
 }
 
 /**
@@ -64,7 +86,7 @@ export function removedByCommit({ repo, commit }) {
   const parents = spawnSync('git', ['-C', repo, 'rev-list', '--parents', '-n', '1', commit], { encoding: 'utf8' })
   if (parents.status !== 0) return { error: String(parents.stderr || '').trim().slice(-400) || `git rev-list ended with ${parents.status}` }
   const [, first, second] = parents.stdout.trim().split(/\s+/)
-  if (!first) return { removed: [], unnamed: [] }
+  if (!first) return { removed: [], unnamed: [], lowered: [] }
   return second ? removedTests({ repo, base: first, commit: second }) : removedTests({ repo, base: first, commit })
 }
 
@@ -73,6 +95,13 @@ export function removedWords(unnamed, main = 'main') {
   return `The work deletes test files and its commit messages do not say so: ${unnamed.slice(0, 20).join(', ')}${unnamed.length > 20 ? ` and ${unnamed.length - 20} more` : ''}.\n`
     + `Nothing was merged into ${main}. If the deletion is a mistake, bring the files back from ${main}. If the tests are taken out on purpose, `
     + 'add a commit whose message names each file and says why, and lower the test floor in the same commit when the repository keeps one.'
+}
+
+/** The words for a builder whose work lowers a test floor while every test is still there. Pure. */
+export function loweredWords(lowered, main = 'main') {
+  return `The work lowers the test floor in ${FLOOR_FILE} (${lowered.map((l) => `${l.suite} ${l.from} to ${l.to}`).join(', ')}) and takes out no test file.\n`
+    + `Nothing was merged into ${main}. A floor is lowered only when tests are taken out on purpose. If some tests fail or do not run where you work, `
+    + 'fix them or run the suite where it can run; keep the floor as it is.'
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
@@ -87,5 +116,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   }
   const found = checked ? removedByCommit({ repo, commit: checked }) : removedTests({ repo, base: value('--base') || 'main', commit })
   console.log(JSON.stringify(found))
-  process.exit(found.error ? 2 : found.unnamed.length ? 1 : 0)
+  process.exit(found.error ? 2 : found.unnamed.length || found.lowered?.length ? 1 : 0)
 }
