@@ -44,8 +44,8 @@ THINKERS = ('codex_local', 'gemini_local')
 SWITCHES = botyard_home.state('fallback.log')
 # agy-acp.py notes here each Antigravity model that is used up, and when it resets.
 USED_UP = botyard_home.state('agy-used-up.json')
-ANTIGRAVITY = ['gemini-3.8-flash-high', 'claude-opus-4-6-thinking', 'claude-sonnet-4-6', 'gemini-3.8-flash-medium',
-               'gemini-3.8-flash-low', 'gpt-oss-120b-medium']
+# Read from agy's real answers (see crew_set.ANTIGRAVITY); the two lists must name the same models.
+ANTIGRAVITY = ['gemini-4-hydrogen-high']
 # A Codex window this full counts as out, so the bots come back when that window resets.
 FULL = 0.95
 # When Codex refuses but its readings show no full window, try it again after this long.
@@ -488,7 +488,7 @@ def engines_ready(bots, build_family=None, have=None, now=None):
             continue
         if ai == 'codex' and _read(THINKER).get('on', 'codex') != 'codex':
             continue
-        if ai == 'gemini' and not _cached('gemini', lambda: gemini_ready() and antigravity_has_room(), now):
+        if ai == 'gemini' and not (_cached('gemini', gemini_ready, now) and antigravity_has_room()):
             continue
         out[ai] = True
     return out

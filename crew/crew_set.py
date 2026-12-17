@@ -50,14 +50,14 @@ MERGE = 'Bash(git merge:*)'
 ALLOW_MERGE = ','.join([MERGE, 'Bash(git fetch:*)', 'Bash(git merge --abort)'])
 DENY_REVIEW = DENY_ALWAYS + ',Edit,Write,NotebookEdit,Bash(git commit:*)'
 
-# Every Antigravity model the plan offers, in the order a bot falls back on them after its own: all
-# of them are used up before a bot moves to Claude. Gemini has one allowance, and the Claude and GPT
-# models share another; agy-acp.py skips a model that is used up or gone (Opus 4.6, Sonnet 4.6 and
-# GPT-OSS are being retired by their providers).
-ANTIGRAVITY = ['gemini-3.8-flash-high', 'claude-opus-4-6-thinking', 'claude-sonnet-4-6', 'gemini-3.8-flash-medium',
-               'gemini-3.8-flash-low', 'gpt-oss-120b-medium']
+# Every Antigravity model the plan offers, in the order a bot falls back on them after its own. The
+# names are what agy really answers on, read from a failed run's log of 17 Dec 2026: set_model was
+# refused ("not offered") for gemini-3.8-flash-high, -medium, -low, claude-opus-4-6-thinking,
+# claude-sonnet-4-6 and gpt-oss-120b-medium, and the session ran on gemini-4-hydrogen-high. Add a
+# name only when a run log or agy's own list shows it; a name agy refuses is never noted as used up.
+ANTIGRAVITY = ['gemini-4-hydrogen-high']
 # A Codex bot with no "fallbacks" of its own, by the Codex model it runs on.
-GEMINI_MODELS = {'gpt-6.1-sol': 'gemini-3.8-flash-high', 'gpt-6-luna': 'gemini-3.8-flash-medium'}
+GEMINI_MODELS = {'gpt-6.1-sol': ANTIGRAVITY[0], 'gpt-6-luna': ANTIGRAVITY[0]}
 # Where a bot thinks when its file does not say, while its own AI is out. On Claude it is a reviewer:
 # it cannot edit files or commit.
 FALLBACK = {'gemini': {}, 'claude': {'model': 'claude-haiku-5-5', 'effort': 'medium', 'turns': 80, 'minutes': 45,
