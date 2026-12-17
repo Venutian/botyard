@@ -837,7 +837,13 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       if (pathname === '/v1/status' && req.method === 'GET') return send(res, 200, await statusForPhone({ force: q('force') === '1', quick: q('quick') === '1' }))
       if (pathname === '/v1/models' && req.method === 'GET') {
         // Which model every bot runs on, the free models' health and the subscriptions: files and the engine only.
-        return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans() }))
+        return send(res, 200, await readModels({ folder: crew, agents: () => agentModels(options), plans: await plans(), phone: true }))
+      }
+      // Check now on the Models screen: starts the crew's free-check helper through the timetable, answers at once.
+      if (pathname === '/v1/models/check' && req.method === 'POST') {
+        const [{ startFreeCheck }, { timetableAct }] = await Promise.all([import('./lib/models.mjs'), import('./lib/timetable.mjs')])
+        const [status, body] = await startFreeCheck({ folder: crew, act: timetableAct })
+        return send(res, status, body)
       }
       // The map's sections, read the same way the map reads them and cut down for a phone.
       // The Work list, the same one the map shows: pieces of work by tab, with project, bot and search (lib/work-list.mjs).
