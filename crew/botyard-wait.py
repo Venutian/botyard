@@ -31,6 +31,7 @@ import urllib.error
 import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import detach  # noqa: E402
 
 HOME = os.path.expanduser('~')
 API = os.environ.get('BOTYARD_API') or botyard_home.api()
@@ -187,6 +188,18 @@ NOT_DETACHED = ('botyard-wait: refused. Nothing you started with botyard-detach 
                 'again. For a file something other than your run writes, add --not-mine.')
 
 
+def private_tmp(done_file, env=None):
+    """True inside a sandboxed run (a keeper folder) for a done file under /tmp that is not under the run's own temp
+    folder ($TMPDIR, the one /tmp folder the run shares with its detached jobs and the host): the rest of /tmp is
+    private to the run, so a detached job writes its own copy and the wake pass never sees it."""
+    env = os.environ if env is None else env
+    if not detach.keeper_dir(env) or not env.get('TMPDIR'):
+        return False
+    path = os.path.realpath(done_file)
+    shared = os.path.realpath(env['TMPDIR'])
+    return path.startswith('/tmp/') and not (path + '/').startswith(shared + '/')
+
+
 def main(argv):
     if '--wake' in argv:
         wake_pass(dry='--dry' in argv)
@@ -205,6 +218,11 @@ def main(argv):
             print(NOT_DETACHED.format(files=', '.join(missing)), file=sys.stderr)
             raise SystemExit(2)
     for f in args:
+        if private_tmp(f):
+            print(f"botyard-wait: refused. {f} is in this run's own /tmp, which is a private folder: the job botyard-detach starts "
+                  f"and the pass that wakes you cannot see it, so the file would never come. Put it in your job's tmp/ folder or "
+                  f"under $TMPDIR ({os.environ.get('TMPDIR', '')}), start the command again with that path.", file=sys.stderr)
+            raise SystemExit(2)
         folder = os.path.dirname(os.path.abspath(f))
         if not os.path.isdir(folder):
             print(f"botyard-wait: refused. Folder {folder} does not exist, so {f} can never be written there "
