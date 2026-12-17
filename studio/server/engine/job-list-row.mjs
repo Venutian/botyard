@@ -4,8 +4,11 @@
  * read it.
  */
 
-// What a job's own page adds to its row in the list.
-export const JOB_PAGE_ONLY = ['ancestors', 'executionBlocker', 'scheduledRetry', 'blockedBy', 'blocks', 'relatedWork', 'referencedIssueIdentifiers', 'planDocument', 'documentSummaries', 'legacyPlanDocument', 'project', 'goal', 'mentionedProjects', 'currentExecutionWorkspace', 'workProducts', 'linkedCases', 'externalChannelBinding', 'createdFrom']
+// What a job's own page adds to its row in the list. The jobs a job waits on (`blockedBy`) stay in its row: the
+// crew's scripts read them from the list to tell a job that waits from one that stands still, and without them
+// every one of those scripts read "waits on nothing" (17 Dec 2026, NGE-9981: the idle alarm called nineteen waiting
+// jobs stuck and woke their bots for nothing; close-stale.py and waiting-scan.py had each read every page instead).
+export const JOB_PAGE_ONLY = ['ancestors', 'executionBlocker', 'scheduledRetry', 'blocks', 'relatedWork', 'referencedIssueIdentifiers', 'planDocument', 'documentSummaries', 'legacyPlanDocument', 'project', 'goal', 'mentionedProjects', 'currentExecutionWorkspace', 'workProducts', 'linkedCases', 'externalChannelBinding', 'createdFrom']
 const JOB_LIST_DESCRIPTION = 1200
 
 /** Where the first `n` letters of a text end (a pair of UTF-16 halves is one letter), without splitting the whole text. */
