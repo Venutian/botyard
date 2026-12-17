@@ -53,12 +53,26 @@ class UsedUp(unittest.TestCase):
         self.assertIn(self.fb.ANTIGRAVITY[0], noted)
         self.assertGreater(noted[self.fb.ANTIGRAVITY[0]], time.time() + 4 * 3600)
 
-    def test_every_model_refusing_closes_the_lane_for_fallback(self):
-        for model in self.fb.ANTIGRAVITY:
-            os.environ['GEMINI_MODEL'] = model
-            self.agy.current.clear()
-            self.refuse()
+    def test_quota_on_every_model_with_unlisted_session_closes_lane_until_reset(self):
+        """Real run: GEMINI_MODEL unset, all six set_model refused, agy runs on a model not in the list."""
+        agy = self.agy
+        del os.environ['GEMINI_MODEL']
+        os.environ['AGY_MODELS'] = ','.join(self.fb.ANTIGRAVITY)
+        agy.to_agy = lambda m: agy.waiting.pop(m['id'])({'id': m['id'], 'error': {'message': 'not offered'}}) \
+            if m.get('method') == 'session/set_model' else None
+        agy.out_of_allowance['s'] = 'Individual quota reached. Resets in 93h42m37s'
+        agy.prompts['s'], agy.asked['s'] = 7, {'sessionId': 's'}
+        agy.turn_over('s', {'jsonrpc': '2.0', 'id': 7, 'result': {'stopReason': 'end_turn'}})
+        self.assertIn('quota reached on every model', self.sent[-1]['error']['message'])
         self.assertFalse(self.fb.antigravity_has_room())
+        reset = time.time() + 93 * 3600 + 42 * 60
+        self.assertTrue(all(abs(v - reset) < 60 for v in json.load(open(agy.USED_UP)).values()))
+        real = time.time
+        time.time = lambda: reset + 120
+        try:
+            self.assertTrue(self.fb.antigravity_has_room())
+        finally:
+            time.time = real
 
 
 if __name__ == '__main__':

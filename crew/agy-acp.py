@@ -272,9 +272,13 @@ def turn_over(session, reply):
             if model:
                 ask_agy('session/prompt', asked[session], lambda again: turn_over(session, again))
             else:
+                # Every model failed: close the whole lane until the reset, so no run starts on it.
+                for tried in untried:
+                    note_used_up(tried, reason)
                 to_engine({'jsonrpc': '2.0', 'id': prompts[session],
                               'error': {'code': -32000, 'message': f'Antigravity quota reached on every model: {reason}'}})
-        put_on_model(session, [m for m in chain() if m != gone_model], moved)
+        untried = [m for m in chain() if m != gone_model]
+        put_on_model(session, untried, moved)
         return
     if 'result' in reply and refusals.get(session) and follow_ups.get(session, 0) < MOST_FOLLOW_UPS:
         follow_ups[session] = follow_ups.get(session, 0) + 1
