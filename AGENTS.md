@@ -57,6 +57,7 @@ Node 22.13 or newer, Python 3.
 - `studio/server/engine/api.mjs` and `studio/server/studio.mjs` are changed by many jobs at once. Keep the change there small and merge main before closing.
 - A page that reads right on the PC and was never opened at phone width.
 - A timing test that passes alone and fails under load: give it a generous bound or a fake clock, not a retry.
+- A test that passes on Linux and fails on macOS or Windows: a temp path compared as written (on macOS the temp folder is a link, so compare `fs.realpathSync` of both), a child stopped with a signal Windows does not have, a line end. CI runs the studio's tests on both systems; `studio/tools/other-os-tests.json` names each file left out there, with the reason.
 
 ## Commits
 
