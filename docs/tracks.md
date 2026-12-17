@@ -158,8 +158,9 @@ Seven tables, each row with its whole object kept as JSON next to the columns th
 - **build-check-land** — the crew's way. A brief check (the request's words, with the sections the
   studio asks for; a lead bot writes the brief when they are missing), a build, the tests, a check by
   another bot, back to the builder with the findings when a check fails (two rounds), a ruling when the
-  rounds are used, the owner only when the ruling asks (a spend, deleting unmerged work, a final store
-  release, final art, a sign-in), an optional look at the whole change before it lands (`land_review`: `owner` or
+  rounds are used (a ruling that passes the brief itself, with no commit named, starts the build), the
+  owner only when the ruling asks (a spend, deleting unmerged work, a final store release, final art, a
+  sign-in), an optional look at the whole change before it lands (`land_review`: `owner` or
   `ruler`, see [diff review](diff-review.md)), and the landing in main, or a pull request ([issue to PR](issue-to-pr.md)). Its bots
   are named by role: `$builder`, `$checker` and `$lead` are inputs, which a studio fills once as the
   track's **defaults** (saved as its own copy) or a request names. A request may give `test_command`.

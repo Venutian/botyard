@@ -1041,3 +1041,79 @@ test('a ruling that sends the work back opens a new budget of tries, so a build 
   assert.notEqual(view.status, 'stuck', view.reason)
   assert.equal(view.current, 'build')
 })
+
+test('a ruling that passes a brief starts the build, and a ruling that passes a build still hands its commit on', async () => {
+  // The crew-track shape: a brief check, a written brief, a build, a ruling, a scored review, landing.
+  // Project and jobs are made up: project "Lighthouse", jobs LH-n (this yard's prefix).
+  const TRACK = {
+    key: 'brief-then-build', title: 'Brief, build, review, land', inputs: ['words'],
+    steps: [
+      { id: 'brief', kind: 'script', title: 'Brief check', command: 'brief check', leaves: ['brief'] },
+      { id: 'write-brief', kind: 'bot', bot: 'Builder', title: 'Write the brief', needs: ['words'], leaves: ['brief'] },
+      { id: 'build', kind: 'bot', bot: 'Builder', title: 'Build', needs: ['brief'], leaves: ['commit', 'report'] },
+      { id: 'rule', kind: 'bot', bot: 'Judge', title: 'Ruling', ruling: true, leaves: ['verdict'] },
+      { id: 'review', kind: 'bot', bot: 'Checker', title: 'Scored review', needs: ['brief', 'commit'], leaves: ['verdict'] },
+      { id: 'land', kind: 'script', title: 'Land', command: 'land it', needs: ['commit'], leaves: ['commit'] },
+    ],
+    lines: [
+      { from: 'brief', to: 'build', on: 'pass' }, { from: 'brief', to: 'write-brief', on: 'fail' },
+      { from: 'write-brief', to: 'build', on: 'pass' }, { from: 'write-brief', to: 'rule', on: 'fail' },
+      { from: 'build', to: 'review', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' },
+      { from: 'rule', to: 'review', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 1, then: 'rule' },
+      { from: 'review', to: 'land', on: 'pass' }, { from: 'review', to: 'build', on: 'fail', rounds: 1, then: 'rule' },
+      { from: 'land', to: 'rule', on: 'fail' },
+    ],
+  }
+  const setup = (briefCheck) => {
+    const { store, dataDir } = yard()
+    store.put('projects', { ...store.object('SELECT raw FROM projects WHERE id = ?', 'p1'), name: 'Lighthouse' }, { position: 0 })
+    saveTrack(store, 'co', TRACK, { now: T0, actor: OWNER })
+    const io = fakeIo({
+      'brief check': () => briefCheck,
+      'land it': () => ({ out: { verdict: 'pass', leaves: { commit: 'abc1234' } } }),
+    })
+    startRequest(store, 'co', { track: 'brief-then-build', title: 'Fit the lamp', projectId: 'p1', inputs: { words: 'Fit the lamp in the hall.' } }, { now: T0, actor: OWNER })
+    const tripId = store.row('SELECT id FROM trips').id
+    const tick = async (n) => { await tickTracks(store, { dataDir, io, now: T0 + n * 1000 }); return tripView(store, tripId) }
+    return { store, dataDir, io, tripId, tick }
+  }
+
+  // The brief check fails, the written brief fails its check, and the ruling passes the brief with no
+  // commit named. Nothing has been built, so the trip must start the build, not go to the review.
+  {
+    const { store, tripId, tick } = setup({ exitCode: 1, out: { verdict: 'fail', findings: 'missing COSTS', leaves: {} } })
+    await tick(1)
+    assert.equal(tripView(store, tripId).current, 'write-brief')
+    botDoes(store, workingJob(store, tripId, 'write-brief'), { brief: 'LH brief: fit the lamp', verdict: 'FAIL: the brief check still fails' + PROOF }, T0)
+    await tick(2)
+    assert.equal(tripView(store, tripId).current, 'rule')
+    botDoes(store, workingJob(store, tripId, 'rule'), { verdict: 'VERDICT: PASS for the brief, with the brief check waived. COSTS: one build session.' }, T0)
+    const view = await tick(3)
+    assert.notEqual(view.status, 'stuck', view.reason)
+    assert.equal(view.current, 'build', 'a ruling passing a brief starts its build')
+    const buildJob = workingJob(store, tripId, 'build')
+    assert.ok(buildJob, 'the build step has a job')
+    assert.match(store.object('SELECT raw FROM jobs WHERE id = ?', buildJob).identifier, /^LH-/, 'made-up job code')
+    assert.match(saidOn(store, buildJob), /LH brief: fit the lamp/, 'the build is handed the brief that was passed')
+  }
+
+  // A ruling passing a build names no new work to do: it still hands its commit on, as today, to the review.
+  {
+    const { store, io, tripId, tick } = setup({ out: { verdict: 'pass', leaves: { brief: 'LH brief: fit the lamp' } } })
+    await tick(1)
+    assert.equal(tripView(store, tripId).current, 'build')
+    store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build')), status: 'cancelled' })
+    await tick(2)
+    assert.equal(tripView(store, tripId).current, 'rule')
+    botDoes(store, workingJob(store, tripId, 'rule'), { verdict: 'PASS. Land commit 53e702cc as it is.' }, T0)
+    const view = await tick(3)
+    assert.notEqual(view.status, 'stuck', view.reason)
+    assert.equal(view.current, 'review', 'a ruling passing a build goes on as its pass line says')
+    assert.match(saidOn(store, workingJob(store, tripId, 'review')), /53e702cc/, 'the review is handed the commit the ruling named')
+    botDoes(store, workingJob(store, tripId, 'review'), { verdict: 'PASS: true to the brief' }, T0)
+    await tick(4)
+    await tick(5)
+    assert.equal(tripView(store, tripId).status, 'done')
+    assert.equal(io.ran.at(-1).env.BOTYARD_IN_COMMIT, '53e702cc')
+  }
+})
