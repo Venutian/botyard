@@ -202,6 +202,12 @@ def note_used_up(model, reason):
         json.dump(noted, f)
 
 
+def model_of(session):
+    """The model a session runs on: the one this set, else the one the engine named (set_model may have been
+    refused or never sent, and agy then runs on that model all the same). Without it no refusal is noted."""
+    return current.get(session) or os.environ.get('GEMINI_MODEL') or None
+
+
 def chain():
     """The bot's model, then the others it may fall back on, minus those used up."""
     models = [os.environ.get('GEMINI_MODEL')] + os.environ.get('AGY_MODELS', '').split(',')
@@ -257,17 +263,22 @@ def turn_over(session, reply):
     refusal, or give the engine the answer."""
     if session in out_of_allowance and 'result' in reply:
         reason = out_of_allowance.pop(session)
-        if current.get(session):
-            note_used_up(current[session], reason)
-        sys.stderr.write(f'[agy-acp] {current.get(session)} is used up: {reason[:120]}\n')
+        gone_model = model_of(session)
+        if gone_model:
+            note_used_up(gone_model, reason)
+        sys.stderr.write(f'[agy-acp] {gone_model} is used up: {reason[:120]}\n')
 
         def moved(model):
             if model:
                 ask_agy('session/prompt', asked[session], lambda again: turn_over(session, again))
             else:
+                # Every model failed: close the whole lane until the reset, so no run starts on it.
+                for tried in untried:
+                    note_used_up(tried, reason)
                 to_engine({'jsonrpc': '2.0', 'id': prompts[session],
                               'error': {'code': -32000, 'message': f'Antigravity quota reached on every model: {reason}'}})
-        put_on_model(session, [m for m in chain() if m != current.get(session)], moved)
+        untried = [m for m in chain() if m != gone_model]
+        put_on_model(session, untried, moved)
         return
     if 'result' in reply and refusals.get(session) and follow_ups.get(session, 0) < MOST_FOLLOW_UPS:
         follow_ups[session] = follow_ups.get(session, 0) + 1

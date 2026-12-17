@@ -488,7 +488,7 @@ def engines_ready(bots, build_family=None, have=None, now=None):
             continue
         if ai == 'codex' and _read(THINKER).get('on', 'codex') != 'codex':
             continue
-        if ai == 'gemini' and not _cached('gemini', lambda: gemini_ready() and antigravity_has_room(), now):
+        if ai == 'gemini' and not (_cached('gemini', gemini_ready, now) and antigravity_has_room()):
             continue
         out[ai] = True
     return out
