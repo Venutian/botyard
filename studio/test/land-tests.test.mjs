@@ -165,3 +165,34 @@ test('work that lowers the test floor and takes out no test goes back; raising i
   const out = work(dir, 'out', { gone: ['beam.test.mjs'], files: { 'tools/test-floor.json': floor(19) }, message: 'beam.test.mjs is removed: the beam is gone, and the floor goes down with it' })
   assert.equal(land(dir, out).verdict, 'pass')
 })
+
+test('a push refuses a deleted test file its messages do not name and a lowered floor, and lets a named removal through', { skip: process.platform === 'win32' && 'git hooks there run through its own shell and ignore the file mode' }, () => {
+  const hook = path.join(TRACK_TOOLS, '..', '..', '..', '..', 'tools', 'hooks', 'pre-push')
+  const floor = (studio) => JSON.stringify({ how: 'fewest tests', studio }) + '\n'
+  const dir = repo({ 'lamp.mjs': '1\n', 'lamp.test.mjs': 'test\n', 'beam.test.mjs': 'test\n', 'tools/test-floor.json': floor(20),
+    'tools/release-check.mjs': '', 'tools/hooks/pre-push': fs.readFileSync(hook, 'utf8'),
+    'studio/server/engine/track-tools/land-tests.mjs': fs.readFileSync(path.join(TRACK_TOOLS, 'land-tests.mjs'), 'utf8') })
+  fs.chmodSync(path.join(dir, 'tools/hooks/pre-push'), 0o755)
+  git(dir, 'add', '-A')
+  git(dir, 'commit', '-qm', 'the hook runs')
+  const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'land-tests-remote-'))
+  git(remote, 'init', '-q', '--bare')
+  git(dir, 'remote', 'add', 'origin', remote)
+  git(dir, 'push', '-q', 'origin', 'main')
+  git(dir, 'config', 'core.hooksPath', 'tools/hooks')
+  const push = () => spawnSync('git', ['-C', dir, 'push', '-q', 'origin', 'main'], { encoding: 'utf8' })
+  const commit = (message, change) => { change(); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', message) }
+  commit('tidy', () => fs.rmSync(path.join(dir, 'lamp.test.mjs')))
+  const quiet = push()
+  assert.equal(quiet.status, 1, quiet.stderr + quiet.stdout)
+  assert.match(quiet.stderr, /takes tests away unseen.*lamp\.test\.mjs/)
+  git(dir, 'reset', '-q', '--hard', 'origin/main')
+  commit('Lower the floor to match the sandbox', () => fs.writeFileSync(path.join(dir, 'tools/test-floor.json'), floor(18)))
+  const low = push()
+  assert.equal(low.status, 1, low.stderr)
+  assert.match(low.stderr, /"lowered":\[\{"suite":"studio","from":20,"to":18\}\]/)
+  git(dir, 'reset', '-q', '--hard', 'origin/main')
+  commit('beam.test.mjs is removed: the beam is gone', () => { fs.rmSync(path.join(dir, 'beam.test.mjs')); fs.writeFileSync(path.join(dir, 'tools/test-floor.json'), floor(19)) })
+  const named = push()
+  assert.equal(named.status, 0, named.stderr)
+})
