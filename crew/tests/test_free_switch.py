@@ -66,9 +66,11 @@ class Switching(unittest.TestCase):
         self.assertEqual(set(self.fb.aside), {'openrouter/a:free', 'openrouter/b:free'})
         self.assertLessEqual(self.fb.aside['openrouter/b:free'][0], time.time() + 86400 + 400)
 
-    def test_a_busy_model_keeps_the_learned_pause(self):
+    def test_a_model_that_did_not_reply_rests_ten_minutes_not_what_its_history_says(self):
+        # A timeout or an empty reply is not a quota: it is asked again in ten minutes, never for a learned day.
         fred.set_aside(self.fb, self.bots, 'opencode/c-free', None)
-        self.assertIsNone(self.fb.aside['opencode/c-free'][0])
+        until = self.fb.aside['opencode/c-free'][0]
+        self.assertTrue(590 <= until - time.time() <= 610)
 
     def test_the_next_model_is_asked_first_and_a_dead_one_is_skipped(self):
         order = iter(['openrouter/a:free', 'opencode/c-free'])

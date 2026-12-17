@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Connection, FreeModel, getModels, getSpend, ModelBot, Models, SpendLine, SpendView, Switch } from '../api';
+import { Connection, FreeAttempt, FreeModel, getModels, getSpend, ModelBot, Models, SpendLine, SpendView, startModelCheck, Switch } from '../api';
+import { freeCounts, freeFacts } from '../freeModels';
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { DESCRIBE } from '../ui/describe';
@@ -116,15 +117,11 @@ function Subscriptions({ subs, now }: { subs: Models['subscriptions']; now: numb
   );
 }
 
-function FreeRow({ model, now, last }: { model: FreeModel; now: number; last: boolean }) {
+function FreeRow({ model, words, now, last }: { model: FreeModel; words: Map<string, string>; now: number; last: boolean }) {
   const { t } = useLook();
-  const tone = model.state === 'answering' ? t.goodPaint : model.state === 'aside' ? t.warnPaint : t.greyPaint;
-  const tier = `${TIER_WORDS[model.tier]}${model.demoted ? ' after failed checks' : ''}${model.found ? ', found by the scout' : ''}`;
-  const state = model.state === 'answering' && model.checkedAt
-    ? `Answered ${ago(model.checkedAt, now)}`
-    : model.state === 'aside'
-      ? `Set aside: ${model.why || 'did not answer'}. Back ${until(model.until, now) === 'any moment' ? 'any moment' : `in ${until(model.until, now)}, at ${at(model.until, now)}`}`
-      : 'Not checked yet';
+  const facts = freeFacts(model, words, now, (stamp) => at(stamp, now));
+  const tone = facts.tone === 'good' ? t.goodPaint : facts.tone === 'warn' ? t.warnPaint : t.greyPaint;
+  const tier = `${TIER_WORDS[model.tier ?? 'strong']}${model.demoted ? ' after failed checks' : ''}${model.found ? ', found by the scout' : ''}`;
   const record = model.pass != null || model.fail != null ? `The checker's tests: ${model.pass ?? 0} passed, ${model.fail ?? 0} failed` : null;
   return (
     <View style={[kit.row, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
@@ -135,10 +132,24 @@ function FreeRow({ model, now, last }: { model: FreeModel; now: number; last: bo
             <Txt size={15} weight={600}>{model.label}</Txt>
             {model.claude ? <ClaudeChipTag claude={model.claude} /> : null}
           </View>
-          <Txt size={13} color={model.state === 'aside' ? t.warn : t.ink2}>{state}</Txt>
+          <Txt size={12} color={t.ink3} selectable>{model.id}</Txt>
+          {facts.lines.map((line, index) => <Txt key={line} size={13} color={index === 0 && facts.tone === 'warn' ? t.warn : t.ink2}>{line}</Txt>)}
           <Txt size={13} color={t.ink3}>{[tier, record].filter(Boolean).join('. ')}</Txt>
         </View>
       </View>
+    </View>
+  );
+}
+
+/** What one run did when it looked for a free model: who it was, what it asked in order, what each said, and what it skipped. */
+function AttemptRow({ attempt, words, now, last }: { attempt: FreeAttempt; words: Map<string, string>; now: number; last: boolean }) {
+  const { t } = useLook();
+  return (
+    <View style={[kit.row, !last && { borderBottomColor: t.line, borderBottomWidth: 1 }]}>
+      <Txt size={14} weight={600}>{attempt.bot}: {attempt.result}</Txt>
+      <Txt size={13} color={t.ink3}>{at(attempt.at, now)}</Txt>
+      {attempt.asked.map((m, index) => <Txt key={`${m.model}-${index}`} size={13} color={t.ink2}>{index + 1}. {m.model}: {words.get(m.state) ?? m.state}{m.why ? `, ${m.why}` : ''}</Txt>)}
+      {attempt.skipped.length ? <Txt size={13} color={t.ink3}>Not asked: {attempt.skipped.map((m) => `${m.model} (${m.why})`).join('; ')}</Txt> : null}
     </View>
   );
 }
@@ -226,8 +237,18 @@ export function ModelsScreen({ connection, nav }: { connection: Connection; nav:
     setRefreshing(false);
   };
 
-  const answering = models?.free.filter((m) => m.state === 'answering').length ?? 0;
-  const strong = models?.free.filter((m) => m.state === 'answering' && m.tier === 'strong').length ?? 0;
+  const { answering, strong, waiting } = freeCounts(models?.free ?? []);
+  const words = new Map<string, string>(models?.states ?? []);
+  const [checkSaid, setCheckSaid] = useState('');
+  // Check now: answers at once ("Checking 12 models"); the list below fills in as the helper writes each answer.
+  const check = async () => {
+    try {
+      setCheckSaid((await startModelCheck(connection)).text);
+    } catch (err) {
+      setCheckSaid((err as Error).message);
+    }
+    load();
+  };
 
   return (
     <ScrollView
@@ -262,9 +283,15 @@ export function ModelsScreen({ connection, nav }: { connection: Connection; nav:
           {models.freeListError ? <Txt size={14} color={t.bad} style={styles.note}>{models.freeListError}</Txt> : null}
           {models.free.length ? (
             <>
-              <Txt size={14} color={t.ink2} style={styles.note}>{answering} of {models.free.length} answer, {strong} strong. Set-aside models are tried again when their hour is up.</Txt>
+              <Txt size={14} color={t.ink2} style={styles.note}>{answering} of {models.free.length} answer, {strong} strong{waiting ? `, ${waiting} not checked yet` : ''}. Each line says when the model was last asked and what it said.</Txt>
+              <Button label={models.checking ? 'Checking…' : 'Check now'} kind="quiet" onPress={check} disabled={models.checking} />
+              {checkSaid ? <Txt size={13} color={t.ink2} style={styles.note}>{checkSaid}</Txt> : null}
               <Group>
-                {models.free.map((model, index) => <FreeRow key={model.label} model={model} now={now} last={index === models.free.length - 1} />)}
+                {models.free.map((model, index) => <FreeRow key={model.id} model={model} words={words} now={now} last={index === models.free.length - 1} />)}
+              </Group>
+              <Label>Latest attempts</Label>
+              <Group>
+                {models.attempts.length ? models.attempts.map((attempt, index) => <AttemptRow key={`${attempt.at}-${index}`} attempt={attempt} words={words} now={now} last={index === models.attempts.length - 1} />) : <View style={styles.inner}><Txt size={14} color={t.ink2}>No run has had to look for a free model yet.</Txt></View>}
               </Group>
             </>
           ) : null}
