@@ -1067,7 +1067,7 @@ test('a run that ended because no free model answered has its own code, and is n
   await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
   assert.equal(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)[0].errorCode, 'adapter_failed')
   assert.equal(NO_FREE_MODEL, 'no_free_model')
-  assert.deepEqual(KEPT_CODES, ['pace_hold', 'offline', 'no_free_model'])
+  assert.deepEqual(KEPT_CODES, ['pace_hold', 'offline', 'no_free_model', 'provider_quota'])
 })
 
 test('a job\'s folder gets minutes to be checked out, and a checkout cut short leaves nothing for the next try to take for whole', async () => {
@@ -1173,4 +1173,145 @@ test('Retry now queues one wake that goes ahead of the free-model rest, a second
   const [made] = s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").filter((w) => w.payload.issueId === again.id)
   assert.equal(made.reason, 'on_demand')
   assert.equal(made.payload.forceFreshSession, false)
+})
+
+/** What Codex says when its limit is used up, as its JSON lines, from a stand-in tool. */
+const CODEX_LIMIT = "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 9:13 PM."
+const codexRefuses = `cat > /dev/null
+cat <<'LINES'
+{"type":"thread.started","thread_id":"t-1"}
+{"type":"turn.started"}
+{"type":"error","message":"${CODEX_LIMIT}"}
+{"type":"turn.failed","error":{"message":"${CODEX_LIMIT}"}}
+LINES
+exit 1`
+
+/** A bot on Codex beside the studio's own two, with the same stand-in tool. */
+function codexBot(s, id = 'bot-codex') {
+  const builder = s.store.object('SELECT raw FROM agents WHERE id = ?', 'bot-builder')
+  s.store.put('agents', { ...builder, id, name: 'Lead', adapterType: 'codex_local' })
+  return id
+}
+
+/** Ticks at one fake moment until no run is going. */
+async function settle(s, now) {
+  const end = Date.now() + 10000
+  for (;;) {
+    await tick(s.store, s.opts(now))
+    if (!s.store.rows("SELECT id FROM runs WHERE status = 'running'").length) return
+    assert.ok(Date.now() < end, 'the run did not end in time')
+    await sleep(80)
+  }
+}
+
+test('a run Codex refused for its limit is booked provider_quota and leaves one wake that starts after the time Codex named', async () => {
+  const { KEPT_CODES, PROVIDER_QUOTA } = await import('../server/engine/names.mjs')
+  const { runRow } = await import('../server/lib/crew.mjs')
+  const flag = path.join(os.tmpdir(), `limit-reset-${process.pid}-${Date.now()}`)
+  const s = studio({ script: `if [ -f "${flag}" ]; then cat > /dev/null; echo '{"type":"turn.completed","usage":{}}'; exit 0; fi\n${codexRefuses}` })
+  const bot = codexBot(s)
+  // Eight in the evening, this computer's time: Codex said "try again at 9:13 PM".
+  const T = new Date(2026, 10, 12, 20, 0).getTime()
+  const reset = new Date(2026, 10, 12, 21, 13).getTime()
+  const job = createJob(s.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: bot }, { now: T })
+  assert.equal((await tick(s.store, s.opts(T))).started.length, 1)
+  await settle(s, T)
+  const [run] = s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)
+  assert.equal(run.status, 'failed')
+  assert.equal(run.errorCode, 'provider_quota')
+  assert.equal(PROVIDER_QUOTA, 'provider_quota')
+  assert.ok(KEPT_CODES.includes(PROVIDER_QUOTA))
+  assert.equal(runRow(run, new Map(), new Map()).failed, false, 'not counted as the bot failing')
+  const queued = () => s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").filter((w) => w.payload.issueId === job.id)
+  assert.equal(queued().length, 1)
+  const [wake] = queued()
+  assert.equal(wake.reason, 'retry_after_limit')
+  assert.equal(wake.payload.failedRunId, run.id)
+  assert.equal(Date.parse(wake.payload.notBefore), reset)
+  // Before the reset it waits, and says why in plain words.
+  const before = await tick(s.store, s.opts(reset - 60_000))
+  assert.equal(before.started.length, 0)
+  assert.equal(before.limitHeld[0].why, 'Codex is out of its limit: this job runs again at 21:13')
+  assert.equal(queued()[0].paceHold.for, 'limit')
+  // After it, the job starts again by itself, and the run goes well.
+  fs.writeFileSync(flag, '')
+  assert.equal((await tick(s.store, s.opts(reset + 60_000))).started.length, 1)
+  await settle(s, reset + 60_000)
+  assert.deepEqual(s.store.objects('SELECT raw FROM runs WHERE job_id = ? ORDER BY started_at', job.id).map((r) => r.status), ['failed', 'succeeded'])
+  assert.equal(queued().length, 0)
+  fs.rmSync(flag, { force: true })
+})
+
+test('a second limit refusal leaves no second wake, the cap stops the retries with one comment, and a closed job gets none', async () => {
+  const { MOST_LIMIT_RETRIES } = await import('../server/engine/limit-refusal.mjs')
+  const hold = path.join(os.tmpdir(), `limit-hold-${process.pid}-${Date.now()}`)
+  fs.writeFileSync(hold, '')
+  const s = studio({ limit: 4, script: `while [ -e ${hold} ]; do sleep 0.1; done\n${codexRefuses}` })
+  const bot = codexBot(s)
+  const T = new Date(2026, 10, 12, 20, 0).getTime()
+  const make = (title) => createJob(s.store, COMPANY, { title, projectId: 'p-game', assigneeAgentId: bot }, { now: T })
+  const [open, closed, capped] = ['Build the pier', 'Closed build', 'Hopeless build'].map(make)
+  for (let n = 0; n < MOST_LIMIT_RETRIES; n += 1) {
+    const at = new Date(T - 3_600_000 + n * 1000).toISOString()
+    s.store.put('runs', { id: `old-${n}`, companyId: COMPANY, agentId: bot, issueId: capped.id, status: 'failed', errorCode: 'provider_quota', createdAt: at, startedAt: at, finishedAt: at, updatedAt: at })
+  }
+  const queued = (id) => s.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").filter((w) => w.payload.issueId === id)
+  assert.equal((await tick(s.store, s.opts(T))).started.length, 3)
+  s.store.put('jobs', { ...s.store.object('SELECT raw FROM jobs WHERE id = ?', closed.id), status: 'done' })
+  // A comment on the open job while its run goes queues a wake of its own: the refusal adds none beside it.
+  addComment(s.store, open.id, { body: 'Mind the tide.' }, { now: T })
+  assert.equal(queued(open.id).length, 1)
+  fs.rmSync(hold)
+  await settle(s, T)
+  assert.equal(queued(open.id).length, 1, 'one wake, not two')
+  assert.equal(queued(closed.id).length, 0, 'a finished job is not woken')
+  assert.equal(queued(capped.id).length, 0, 'past the cap no wake is left')
+  const said = () => s.store.objects('SELECT raw FROM comments WHERE job_id = ?', capped.id).map((c) => c.body)
+  assert.equal(said().length, 1)
+  assert.match(said()[0], /^Codex refused the last 7 runs .*press Retry/)
+  // The engine's own wake, refused again after its reset, leaves one wake again and never two.
+  const again = make('Second try')
+  assert.equal((await tick(s.store, s.opts(T))).started.length, 1)
+  await settle(s, T)
+  assert.equal(queued(again.id).length, 1)
+  const later = T + 2 * 60_000
+  s.store.put('wakes', { ...queued(again.id)[0], payload: { ...queued(again.id)[0].payload, notBefore: new Date(later - 1000).toISOString() } })
+  assert.equal((await tick(s.store, s.opts(later))).started.length, 1)
+  await settle(s, later)
+  assert.equal(queued(again.id).length, 1)
+  assert.equal(queued(again.id)[0].reason, 'retry_after_limit')
+  assert.equal(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', again.id).length, 2)
+})
+
+test('a free model refusing, an offline run and a plain failure keep their own codes; a limit wake goes at once after Retry or a move to another AI', async () => {
+  const { hold: holdOf } = await import('../server/engine/runner.mjs')
+  // A free bot's tool saying the same words is not a paid limit: free models have their own rest.
+  const s = studio({ script: `echo "You've hit your usage limit" >&2; exit 1` })
+  const job = createJob(s.store, COMPANY, { title: 'Check the story', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  await tick(s.store, s.opts())
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  assert.equal(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', job.id)[0].errorCode, 'adapter_failed')
+  assert.equal(s.store.objects("SELECT raw FROM wakes WHERE reason = 'retry_after_limit'").length, 0)
+  // A paid bot off the network is offline, not out of its limit.
+  const off = studio({ script: 'echo "API Error: getaddrinfo EAI_AGAIN api.example.invalid" >&2; exit 1' })
+  const offJob = createJob(off.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const io = { ...realIo, online: async () => false }
+  await tick(off.store, { ...off.opts(), io })
+  for (const end = Date.now() + 10000; off.store.rows("SELECT id FROM runs WHERE status = 'running'").length; await sleep(80)) { await tick(off.store, { ...off.opts(), io }); assert.ok(Date.now() < end) }
+  assert.equal(off.store.objects('SELECT raw FROM runs WHERE job_id = ?', offJob.id)[0].errorCode, 'offline')
+  assert.deepEqual(off.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").map((w) => w.reason), ['retry_after_offline'])
+  // A paid bot's other failure is still the adapter's.
+  const plain = studio({ script: 'echo "Something broke" >&2; exit 1' })
+  const plainJob = createJob(plain.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  await tick(plain.store, plain.opts())
+  await until(plain, () => !plain.store.rows("SELECT id FROM runs WHERE status = 'running'").length)
+  assert.equal(plain.store.objects('SELECT raw FROM runs WHERE job_id = ?', plainJob.id)[0].errorCode, 'adapter_failed')
+  // A held limit wake: moved to another AI it goes; the owner's Retry lets it go too, and so does the reset.
+  const agent = { ...s.store.object('SELECT raw FROM agents WHERE id = ?', 'bot-builder'), adapterType: 'codex_local' }
+  const paid = createJob(s.store, COMPANY, { title: 'Build the jetty', projectId: 'p-game' })
+  const wake = { id: 'w-1', reason: 'retry_after_limit', payload: { issueId: paid.id, notBefore: new Date(NOW + 3_600_000).toISOString(), limitAi: 'Codex', limitOn: 'codex_local' } }
+  assert.match(holdOf(s.store, wake, agent, paid, { now: NOW }).wait, /^Codex is out of its limit: this job runs again at /)
+  assert.equal(holdOf(s.store, wake, { ...agent, adapterType: 'gemini_local' }, paid, { now: NOW }).wait, undefined, 'moved to Gemini: no wait')
+  assert.equal(holdOf(s.store, { ...wake, payload: { ...wake.payload, ownerAsked: true } }, agent, paid, { now: NOW }).wait, undefined, 'Retry: no wait')
+  assert.equal(holdOf(s.store, wake, agent, paid, { now: NOW + 3_600_001 }).wait, undefined, 'after the reset: no wait')
 })

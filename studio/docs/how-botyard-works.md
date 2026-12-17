@@ -67,7 +67,8 @@ Four kinds of tool can run a bot: Claude Code, Codex, Gemini (or any tool that s
 Client Protocol) and OpenCode for free models. Which one, with which model and limits, is the bot's
 own setting.
 A bot on a paid AI moves to its backup before that AI's limit runs out, and waits for the reset when
-none has room (`docs/limits.md`).
+none has room (`docs/limits.md`). A run the paid AI refuses for its limit anyway is booked `provider_quota` and
+its job starts again by itself after the reset the message names (`engine/limit-refusal.mjs`).
 
 ## Where everything is kept
 

@@ -39,7 +39,8 @@ import { forReplay } from './evals.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MOST_NO_MODEL_RETRIES, noModelInARow } from './model-wait.mjs'
 import { limitWaitOf } from './limit-wait.mjs'
-import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
+import { MOST_LIMIT_RETRIES, limitRefusal, limitWaitLine, retryAfterLimit } from './limit-refusal.mjs'
+import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
 
@@ -402,6 +403,14 @@ export function hold(store, wake, agent, job, ctx = {}) {
   // Its paid AI is out of its limit with no backup that has room, or resets soon (limit-wait.mjs): a run now would be refused.
   const limited = job.conversationAgentId ? null : limitWaitOf(agent, ctx.now ?? Date.now())
   if (limited) return { wait: limited.why, limit: limited }
+  // A run its paid AI refused for its limit left this wake to start after the reset (finishRun). It goes at once when
+  // the owner asked with Retry, or when the bot was moved to another AI since (crew/fallback.py moves Codex bots).
+  const notBefore = Date.parse(wake?.payload?.notBefore || '')
+  const at = ctx.now ?? Date.now()
+  if (!job.conversationAgentId && notBefore > at && !wake.payload.ownerAsked && (!wake.payload.limitOn || wake.payload.limitOn === agent.adapterType)) {
+    const why = limitWaitLine(wake.payload.limitAi, notBefore, at)
+    return { wait: why, limit: { why, until: new Date(notBefore).toISOString() } }
+  }
   // The owner's chat with a bot is not held by the bot's own work, and does not take its room: a word to the lead
   // waited behind its long plan. One chat run at a time is the rule above (one run a job).
   if (!job.conversationAgentId && liveCount(store, `agent_id = ? AND ${NOT_A_CHAT}`, agent.id) >= limitOf(agent)) return { wait: 'The bot has no room for another run' }
@@ -604,6 +613,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   // No free model answered (crew/free-runner.py, or OpenCode itself refusing): the bot never got a model to work on.
   const noFree = status === 'failed' && !held && NO_FREE_SIGN.test(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}`)
   const offline = status === 'failed' && !held && noNetworkSign(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}\n${log.stdout.slice(-2000)}`)
+  // A paid AI (Claude, Codex, Gemini) refused the run because its limit is used up (limit-refusal.mjs): no fault of the job.
+  const quota = status === 'failed' && !held && !noFree && !offline ? limitRefusal(`${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}`, agent.adapterType) : null
   const why = status === 'succeeded' ? null
     : noFree && noFreeBlock(log.stderr) ? noFreeBlock(log.stderr)
     : made.quietStop ? `Stopped: no sign of life for ${made.quietStop.minutes} minutes (no output, no work on the processor)`
@@ -616,7 +627,7 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
   const usage = ownShare(agent.adapterType, reported, made.sessionIdBefore ? lastPrinted(store, made.agentId, made.sessionIdBefore, made.createdAt) : null)
   const done = {
     ...made, status, finishedAt: result.finishedAt || iso(now), exitCode: result.exitCode ?? null, signal: result.signal || null,
-    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : noFree ? NO_FREE_MODEL : 'adapter_failed') : null,
+    error: why, errorCode: made.quietStop ? 'quiet' : status === 'timed_out' ? 'timeout' : status === 'failed' ? (held ? 'pace_hold' : offline ? OFFLINE : noFree ? NO_FREE_MODEL : quota ? PROVIDER_QUOTA : 'adapter_failed') : null,
     usageJson: usage, resultJson: { summary: read.said.slice(0, 2000) }, sessionIdAfter: read.session || made.sessionIdBefore || null,
     logBytes: result.logBytes || 0, stdoutExcerpt: log.stdout, stderrExcerpt: noFree ? scrub(log.stderr) : log.stderr, updatedAt: iso(now),
     // How the run was held (run-one.mjs): one line the map shows.
@@ -665,6 +676,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     })
     return done
   }
+  if (quota && job) afterLimitRefusal(store, made, job, agent, quota, `${read.why || ''}\n${result.error || ''}\n${log.stderr.slice(-2000)}`, now)
+  if (quota) return done
   // A run that failed because the session it was to carry on is gone is tried once more from a fresh one.
   if (status === 'failed' && made.sessionIdBefore && !read.session && sessionIsGone(`${why}\n${log.stderr}\n${log.stdout}`) && job && !['done', 'cancelled'].includes(job.status)) {
     store.tx(() => {
@@ -732,6 +745,37 @@ function offlineInARow(store, jobId) {
   const codes = store.rows('SELECT error_code AS code FROM runs WHERE job_id = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT ?', jobId, MOST_OFFLINE_RETRIES + 1)
   const first = codes.findIndex((r) => r.code !== OFFLINE)
   return first < 0 ? codes.length : first
+}
+
+/** How many of the job's newest ended runs, counted from the newest, a paid AI refused for its limit. */
+function limitInARow(store, jobId) {
+  const codes = store.rows('SELECT error_code AS code FROM runs WHERE job_id = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT ?', jobId, MOST_LIMIT_RETRIES + 2)
+  const first = codes.findIndex((r) => r.code !== PROVIDER_QUOTA)
+  return first < 0 ? codes.length : first
+}
+
+/**
+ * A run its paid AI refused for its limit leaves one wake for the job, held until the limit resets (`hold`): the time
+ * the refusal names, else the bot's own limit wait, else half an hour. Not for a closed or blocked job or the owner's
+ * chat, and not when a wake already waits for the job. After MOST_LIMIT_RETRIES in a row it leaves none, and the job
+ * says once that it waits for a Retry.
+ */
+function afterLimitRefusal(store, made, job, agent, quota, text, now) {
+  if (job.conversationAgentId || ['done', 'cancelled', 'blocked'].includes(job.status)) return
+  const inARow = limitInARow(store, made.issueId)
+  if (inARow > MOST_LIMIT_RETRIES) {
+    if (inARow === MOST_LIMIT_RETRIES + 1) {
+      addComment(store, job.id, { body: `${quota.ai || 'Its AI'} refused the last ${inARow} runs of this job because its limit was used up. Botyard no longer starts it by itself: press Retry when ${quota.ai || 'the AI'} has room again, or give the job to a bot on another AI.` }, { now, actor: { user: 'engine:runs' }, quiet: true })
+    }
+    return
+  }
+  if (store.objects("SELECT raw FROM wakes WHERE agent_id = ? AND status = 'queued'", made.agentId).some((w) => w.payload?.issueId === made.issueId)) return
+  const notBefore = retryAfterLimit(text, { now, waitUntil: agent.metadata?.limitWait?.until })
+  store.put('wakes', {
+    id: randomUUID(), companyId: made.companyId, agentId: made.agentId, source: 'automation', reason: 'retry_after_limit', status: 'queued', coalescedCount: 0,
+    payload: { issueId: made.issueId, failedRunId: made.id, notBefore: iso(notBefore), limitAi: quota.ai, limitOn: agent.adapterType }, requestedByActorType: 'system', requestedByActorId: 'engine',
+    runId: null, requestedAt: iso(now), claimedAt: null, finishedAt: null, error: null, createdAt: iso(now), updatedAt: iso(now),
+  })
 }
 
 /** True when the newest ended run of a bot on this kind of tool failed for want of the network. */

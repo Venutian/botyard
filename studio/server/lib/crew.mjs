@@ -16,6 +16,7 @@ import { keptJobs } from './jobs-kept.mjs'
 import { laneOf, laneView } from './lane.mjs'
 import { crewFolder, modelLabel } from './models.mjs'
 import { limitWaitOf } from '../engine/limit-wait.mjs'
+import { aiNamed, isLimitText } from '../engine/limit-refusal.mjs'
 import { crewLooks } from './looks.mjs'
 import { copyGroups, runningCopy } from './copies.mjs'
 import { runFeed, scrub, toolLine } from './run-feed.mjs'
@@ -102,7 +103,12 @@ export function plainError(text) {
   const t = String(text || '').trim()
   if (!t) return ''
   const reset = /resets ([^·()\n]+?)(?:\s*\(|$|\n)/i.exec(t)?.[1]?.trim()
-  if (/hit your .*limit|weekly limit|usage limit|session limit/i.test(t)) return `Claude's limit ran out${reset ? ` (it resets ${reset})` : ''}`
+  // Which AI: the one the words name (Codex's mention chatgpt.com), else Claude, whose words these first were.
+  const claudeWords = /hit your .*limit|weekly limit|usage limit|session limit/i.test(t)
+  if (claudeWords || isLimitText(t)) {
+    const again = reset || /try again at ([^.()\n]+?)(?:\.|\s*\(|$|\n)/i.exec(t)?.[1]?.trim()
+    return `${aiNamed(t) || (claudeWords ? 'Claude' : 'The AI')}'s limit ran out${again ? ` (it resets ${again})` : ''}`
+  }
   if (/free-models-per-day|rate limit exceeded|too many requests|\b429\b/i.test(t)) return "A free model's limit was reached"
   if (/model is unavailable|model .*does not exist|no such model|model not found/i.test(t)) return 'That free model is no longer offered'
   const handed = /^(\S+) ran out; continuing the same session on (\S+?)\.?$/.exec(t)
