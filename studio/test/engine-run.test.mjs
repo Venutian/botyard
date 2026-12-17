@@ -1242,6 +1242,28 @@ test('a run Codex refused for its limit is booked provider_quota and leaves one 
   fs.rmSync(flag, { force: true })
 })
 
+test('another job woken for a bot whose AI named its reset waits for that time, then starts', async () => {
+  const flag = path.join(os.tmpdir(), `limit-other-${process.pid}-${Date.now()}`)
+  const s = studio({ script: `if [ -f "${flag}" ]; then cat > /dev/null; echo '{"type":"turn.completed","usage":{}}'; exit 0; fi\n${codexRefuses}` })
+  const bot = codexBot(s)
+  const T = new Date(2026, 10, 12, 20, 0).getTime()
+  const reset = new Date(2026, 10, 12, 21, 13).getTime()
+  createJob(s.store, COMPANY, { title: 'Build the pier', projectId: 'p-game', assigneeAgentId: bot }, { now: T })
+  assert.equal((await tick(s.store, s.opts(T))).started.length, 1)
+  await settle(s, T)
+  // A scan or a new job wakes the bot for another job before the reset: no run that would be refused again.
+  const other = createJob(s.store, COMPANY, { title: 'Paint the lamp', projectId: 'p-game', assigneeAgentId: bot }, { now: T + 60_000 })
+  const before = await tick(s.store, s.opts(T + 120_000))
+  assert.equal(before.started.length, 0, 'no second refused run')
+  assert.equal(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', other.id).length, 0)
+  assert.equal(before.limitHeld[0].why, 'Codex is out of its limit: this job runs again at 21:13')
+  fs.writeFileSync(flag, '')
+  await tick(s.store, s.opts(reset + 60_000))
+  await settle(s, reset + 60_000)
+  assert.deepEqual(s.store.objects('SELECT raw FROM runs WHERE job_id = ?', other.id).map((r) => r.status), ['succeeded'])
+  fs.rmSync(flag, { force: true })
+})
+
 test('a second limit refusal leaves no second wake, the cap stops the retries with one comment, and a closed job gets none', async () => {
   const { MOST_LIMIT_RETRIES } = await import('../server/engine/limit-refusal.mjs')
   const hold = path.join(os.tmpdir(), `limit-hold-${process.pid}-${Date.now()}`)
@@ -1269,14 +1291,18 @@ test('a second limit refusal leaves no second wake, the cap stops the retries wi
   const said = () => s.store.objects('SELECT raw FROM comments WHERE job_id = ?', capped.id).map((c) => c.body)
   assert.equal(said().length, 1)
   assert.match(said()[0], /^Codex refused the last 7 runs .*press Retry/)
-  // The engine's own wake, refused again after its reset, leaves one wake again and never two.
+  // The engine's own wake, refused again after its reset, leaves one wake again and never two. Codex said 9:13 PM, so a
+  // new job waits for it (the refusal above), and the second refusal at 9:14 PM names 9:13 PM of the next day.
+  const reset = new Date(2026, 10, 12, 21, 13).getTime()
   const again = make('Second try')
-  assert.equal((await tick(s.store, s.opts(T))).started.length, 1)
-  await settle(s, T)
+  assert.equal((await tick(s.store, s.opts(T))).started.length, 0, 'held until the reset Codex named')
+  const ranOf = (id) => s.store.objects('SELECT raw FROM runs WHERE job_id = ?', id).length
+  await tick(s.store, s.opts(reset + 60_000))
+  await settle(s, reset + 60_000)
+  assert.equal(ranOf(again.id), 1)
   assert.equal(queued(again.id).length, 1)
-  const later = T + 2 * 60_000
-  s.store.put('wakes', { ...queued(again.id)[0], payload: { ...queued(again.id)[0].payload, notBefore: new Date(later - 1000).toISOString() } })
-  assert.equal((await tick(s.store, s.opts(later))).started.length, 1)
+  const later = new Date(2026, 10, 13, 21, 14).getTime()
+  await tick(s.store, s.opts(later))
   await settle(s, later)
   assert.equal(queued(again.id).length, 1)
   assert.equal(queued(again.id)[0].reason, 'retry_after_limit')
