@@ -12,6 +12,7 @@
     "release-notes.test.mjs": "not passing on macOS yet: expects a folder name's capitals to matter, and the macOS file system ignores them"
   },
   "win32": {
+    "bot-templates.test.mjs": "writes a #!/bin/sh script as the bot's tool and runs it; uses Unix permission bits",
     "boundary.test.mjs": "starts real child processes (git, shells, the service); writes or compares #!/bin/sh scripts; uses Unix permission bits",
     "changes.test.mjs": "starts real child processes (git, shells, the service); writes or compares #!/bin/sh scripts; uses Unix permission bits",
     "connectors.test.mjs": "uses Unix permission bits",
