@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { TRACK_TOOLS } from '../server/engine/tracks.mjs'
-import { isTestFile, removedByCommit, removedTests, unnamedOf } from '../server/engine/track-tools/land-tests.mjs'
+import { isTestFile, loweredOf, removedByCommit, removedTests, unnamedOf } from '../server/engine/track-tools/land-tests.mjs'
 
 process.env.BOTYARD_GIT_ALLOW = 'commit,push,merge,rebase,clean,worktree'
 process.env.BOTYARD_GIT_MAIN_ONLY = '1'
@@ -63,7 +63,7 @@ test('a removed test file is named by its path or its file name in a message', (
 test('work that deletes a test file and does not say so goes back, and nothing is merged', () => {
   const dir = repo({ 'lamp.mjs': 'export const on = 1\n', 'lamp.test.mjs': 'test\n', 'wick.test.mjs': 'test\n' })
   const sha = work(dir, 'quiet', { files: { 'lamp.mjs': 'export const on = 2\n' }, gone: ['lamp.test.mjs'], message: 'The lamp shows its errors' })
-  assert.deepEqual(removedTests({ repo: dir, commit: sha }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  assert.deepEqual(removedTests({ repo: dir, commit: sha }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'], lowered: [] })
   const out = land(dir, sha)
   assert.equal(out.verdict, 'fail')
   assert.match(out.findings, /deletes test files and its commit messages do not say so: lamp\.test\.mjs/)
@@ -78,7 +78,7 @@ test('a deletion the messages name lands, and so does a renamed test file', () =
   assert.equal(land(dir, named).verdict, 'pass')
   assert.ok(inMain(dir, named))
   const moved = work(dir, 'moved', { moved: [['wick.test.mjs', 'beam.test.mjs']], message: 'The wick is a beam now' })
-  assert.deepEqual(removedTests({ repo: dir, commit: moved }), { removed: [], unnamed: [] })
+  assert.deepEqual(removedTests({ repo: dir, commit: moved }), { removed: [], unnamed: [], lowered: [] })
   assert.equal(land(dir, moved).verdict, 'pass')
 })
 
@@ -101,7 +101,7 @@ test('from the command line it says what was removed and ends with status 1 when
   const sha = work(dir, 'quiet', { gone: ['lamp.test.mjs'], message: 'tidy' })
   const r = spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--base', 'main', '--commit', sha], { encoding: 'utf8' })
   assert.equal(r.status, 1)
-  assert.deepEqual(JSON.parse(r.stdout), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  assert.deepEqual(JSON.parse(r.stdout), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'], lowered: [] })
   assert.equal(spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--commit', 'nope'], { encoding: 'utf8' }).status, 2)
 })
 
@@ -116,7 +116,7 @@ test('a message that names the file but only says the test "is back" does not co
 test('a landing refuses a deleted test file whose message names it and says it is back', () => {
   const dir = repo({ 'lamp.mjs': 'export const on = 1\n', 'lamp.test.mjs': 'test\n' })
   const sha = work(dir, 'back', { gone: ['lamp.test.mjs'], message: 'The lamp.test.mjs test is back' })
-  assert.deepEqual(removedTests({ repo: dir, commit: sha }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  assert.deepEqual(removedTests({ repo: dir, commit: sha }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'], lowered: [] })
   assert.equal(land(dir, sha).verdict, 'fail')
   assert.ok(!inMain(dir, sha))
   const said = work(dir, 'said', { gone: ['lamp.test.mjs'], message: 'lamp.test.mjs is removed: the lamp is gone' })
@@ -128,7 +128,7 @@ test('a person can check a direct commit or a merge already on main', () => {
   git(dir, 'rm', '-q', 'lamp.test.mjs')
   git(dir, 'commit', '-qm', 'The lamp test is back')
   const direct = git(dir, 'rev-parse', 'HEAD')
-  assert.deepEqual(removedByCommit({ repo: dir, commit: direct }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  assert.deepEqual(removedByCommit({ repo: dir, commit: direct }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'], lowered: [] })
   const cli = spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--check', direct], { encoding: 'utf8' })
   assert.equal(cli.status, 1)
   const other = repo({ 'lamp.mjs': '1\n', 'lamp.test.mjs': 'test\n', 'beam.mjs': '1\n' })
@@ -136,7 +136,32 @@ test('a person can check a direct commit or a merge already on main', () => {
   fs.writeFileSync(path.join(other, 'beam.mjs'), '2\n')
   git(other, 'commit', '-qam', 'beam')
   git(other, 'merge', '-q', '--no-ff', '-m', 'Merge: the lamp test is back', side)
-  assert.deepEqual(removedByCommit({ repo: other, commit: 'HEAD' }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'] })
+  assert.deepEqual(removedByCommit({ repo: other, commit: 'HEAD' }), { removed: ['lamp.test.mjs'], unnamed: ['lamp.test.mjs'], lowered: [] })
   const quiet = repo({ 'lamp.test.mjs': 'test\n', 'lamp.mjs': '1\n' })
-  assert.deepEqual(removedByCommit({ repo: quiet, commit: 'HEAD' }), { removed: [], unnamed: [] })
+  assert.deepEqual(removedByCommit({ repo: quiet, commit: 'HEAD' }), { removed: [], unnamed: [], lowered: [] })
+})
+
+test('a floor is lower only where a suite number dropped', () => {
+  assert.deepEqual(loweredOf('{"how":"x","studio":1505,"crew":738}', '{"how":"y","studio":1495,"crew":739}'), [{ suite: 'studio', from: 1505, to: 1495 }])
+  assert.deepEqual(loweredOf('{"studio":10}', '{"studio":12,"crew":3}'), [])
+  assert.deepEqual(loweredOf('', '{"studio":1}'), [])
+  assert.deepEqual(loweredOf('{"studio":10}', 'not json'), [])
+})
+
+test('work that lowers the test floor and takes out no test goes back; raising it, or lowering it with a named removal, lands', () => {
+  const floor = (studio) => JSON.stringify({ how: 'fewest tests', studio, crew: 5 }) + '\n'
+  const dir = repo({ 'lamp.mjs': '1\n', 'lamp.test.mjs': 'test\n', 'beam.test.mjs': 'test\n', 'tools/test-floor.json': floor(20) })
+  const low = work(dir, 'low', { files: { 'tools/test-floor.json': floor(18) }, message: 'Lower the floor to match the sandbox' })
+  assert.deepEqual(removedTests({ repo: dir, commit: low }), { removed: [], unnamed: [], lowered: [{ suite: 'studio', from: 20, to: 18 }] })
+  const cli = spawnSync(process.execPath, [path.join(TRACK_TOOLS, 'land-tests.mjs'), '--repo', dir, '--base', 'main', '--commit', low], { encoding: 'utf8' })
+  assert.equal(cli.status, 1)
+  const refused = land(dir, low)
+  assert.equal(refused.verdict, 'fail')
+  assert.match(refused.findings, /lowers the test floor in tools\/test-floor\.json \(studio 20 to 18\) and takes out no test file/)
+  assert.ok(!inMain(dir, low))
+  const high = work(dir, 'high', { files: { 'tools/test-floor.json': floor(22) }, message: 'Raise the floor' })
+  assert.deepEqual(removedTests({ repo: dir, commit: high }).lowered, [])
+  assert.equal(land(dir, high).verdict, 'pass')
+  const out = work(dir, 'out', { gone: ['beam.test.mjs'], files: { 'tools/test-floor.json': floor(19) }, message: 'beam.test.mjs is removed: the beam is gone, and the floor goes down with it' })
+  assert.equal(land(dir, out).verdict, 'pass')
 })
