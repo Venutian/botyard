@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -38,16 +39,22 @@ NOTES = ('.md', '.txt')
 NOTE_DIRS = ('notes/', 'reports/', 'docs/notes/')
 OUT = 'not-in-main.json'
 
-REPO_TIMEOUT = 30  # seconds per repo
+REPO_TIMEOUT = 30  # seconds per repo, the whole scan of one repo
 GIT_TIMEOUT = 10   # seconds per git command
 
 
+class RepoTimeout(Exception):
+    """A repo's scan ran past its deadline: the repo is skipped, the run goes on."""
+
+
 def git(repo, *args, timeout=GIT_TIMEOUT):
+    """One git command. A timeout raises RepoTimeout (the repo is skipped), never '' which would read as
+    'nothing left behind' and silently drop the repo's work."""
     try:
         done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout)
-        return done.stdout if done.returncode == 0 else ''
     except subprocess.TimeoutExpired:
-        return ''
+        raise RepoTimeout(f'{repo}: git {args[0] if args else ""} timed out after {timeout}s')
+    return done.stdout if done.returncode == 0 else ''
 
 
 def is_code(path):
@@ -66,35 +73,46 @@ def lands_nothing(repo, base, branch):
     """True when merging the branch into main would leave main's tree as it is: its work reached main under other
     commits (a re-applied fix, a squash, a later job's merge), which git cherry cannot see. A merge with conflicts is
     never "nothing": that branch still holds work, and stays listed."""
-    done = subprocess.run(['git', '-C', repo, 'merge-tree', '--write-tree', base, branch], capture_output=True, text=True, timeout=GIT_TIMEOUT)
+    try:
+        done = subprocess.run(['git', '-C', repo, 'merge-tree', '--write-tree', base, branch], capture_output=True, text=True, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RepoTimeout(f'{repo}: git merge-tree timed out after {GIT_TIMEOUT}s')
     tree = done.stdout.split('\n', 1)[0].strip()
     return done.returncode == 0 and bool(tree) and tree == git(repo, 'rev-parse', f'{base}^{{tree}}').strip()
 
 
 def own_code(repo, base, branch):
-    """The code files the branch's own commits not in main change. Uses git rev-list for batch commit lookup."""
-    ahead = git(repo, 'rev-list', f'{base}..{branch}')
-    if not ahead.strip():
+    """The code files the branch's own commits not in main change. Uses git cherry to find commits not in main
+    (by patch-id, so re-applied fixes are detected), then gets files for each commit."""
+    # Use git cherry to find commits in branch that are not in main (patch-id comparison, marked with +)
+    cherry_out = git(repo, 'cherry', base, branch)
+    if not cherry_out.strip():
         return []
-    commits = ahead.strip().split()
-    if not commits:
+    ahead_commits = [line[2:].strip() for line in cherry_out.splitlines() if line.startswith('+')]
+    if not ahead_commits:
         return []
-    files_out = git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', *commits)
     files = []
-    for f in files_out.split():
-        if is_code(f) and f not in files:
-            files.append(f)
+    for commit in ahead_commits:
+        files_out = git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', commit)
+        for f in files_out.split():
+            if is_code(f) and f not in files:
+                files.append(f)
     return files
 
 
-def left_behind(repo):
-    """[(job code, branch, commits not in main, code files changed)] for every job-named branch of one repo."""
+def left_behind(repo, deadline=None):
+    """[(job code, branch, commits not in main, code files changed)] for every job-named branch of one repo.
+    Raises RepoTimeout when the repo's deadline passes, so one slow repo is skipped instead of stalling the run."""
+    def check():
+        if deadline is not None and time.monotonic() > deadline:
+            raise RepoTimeout(f'{repo}: past its {REPO_TIMEOUT}s budget')
     base = main_of(repo)
     if not base:
         return []
     out = []
     branches_raw = git(repo, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads')
     for line in branches_raw.splitlines():
+        check()
         parts = line.split(' ', 1)
         if len(parts) != 2:
             continue
@@ -102,16 +120,18 @@ def left_behind(repo):
         match = JOB_BRANCH.match(branch)
         if not match or branch == base:
             continue
-        # Quick check: any commits ahead?
-        ahead_count = git(repo, 'rev-list', '--count', f'{base}..{branch}').strip()
-        if not ahead_count or ahead_count == '0':
+        # git cherry (patch-id): a commit already in main, even under another id, is not ahead.
+        cherry_out = git(repo, 'cherry', base, branch)
+        ahead = [line for line in cherry_out.splitlines() if line.startswith('+')]
+        if not ahead:
             continue
+        check()
         # Check if branch lands nothing (work already in main under different commits)
         if lands_nothing(repo, base, branch):
             continue
         files = own_code(repo, base, branch)
         if files:
-            out.append((match.group(1), branch, int(ahead_count), files))
+            out.append((match.group(1), branch, len(ahead), files))
     return out
 
 
@@ -177,11 +197,20 @@ def drop(code, why, path=None, now=None):
 
 
 def scan_repo_with_timeout(repo, scan_fn):
-    """Scan a single repo with a timeout."""
+    """Scan one repo under its own deadline. A timeout or any other failure is printed with the repo's name and
+    the repo is skipped: it never vanishes silently, and it never fails the whole run."""
     try:
-        return repo, scan_fn(repo)
-    except Exception:
-        return repo, []
+        try:
+            return repo, scan_fn(repo, deadline=time.monotonic() + REPO_TIMEOUT)
+        except TypeError:
+            # A scan that takes no deadline (a test's stub): still bounded by the per-git-call timeouts.
+            return repo, scan_fn(repo)
+    except RepoTimeout as e:
+        print(f'skipped {e}', file=sys.stderr)
+        return repo, None
+    except Exception as e:
+        print(f'skipped {repo}: {type(e).__name__}: {e}', file=sys.stderr)
+        return repo, None
 
 
 def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left_out=None):
@@ -193,11 +222,13 @@ def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left
     rows = []
     repos = project_repos(projects)
     
-    # Scan repos in parallel with timeout
+    # Scan repos in parallel; each repo bounds itself (per-git-call timeout + its own deadline).
     with ThreadPoolExecutor(max_workers=4) as executor:
         future_to_repo = {executor.submit(scan_repo_with_timeout, repo, scan): repo for repo in repos}
-        for future in as_completed(future_to_repo, timeout=REPO_TIMEOUT * len(repos) + 30):
+        for future in as_completed(future_to_repo):
             repo, results = future.result()
+            if results is None:
+                continue
             for code, branch, commits, files in results:
                 job = by_code.get(code)
                 if not job or job.get('status') != 'done':

@@ -135,6 +135,81 @@ class NotInMain(unittest.TestCase):
         for path in ('notes/a.md', 'README.md', 'reports/LH-1/x.json', 'art/shot.PNG', 'docs/notes/x.txt'):
             self.assertFalse(nim.is_code(path), path)
 
+    def test_multi_commit_branch_files_are_found(self):
+        # A branch with 3 commits adding a.py, b.py, c.py - batched lookup must find all files
+        git(self.repo, 'checkout', '-q', '-b', 'LH-9-multi', 'main')
+        self.write('a.py', 'a\n')
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', 'add a')
+        self.write('b.py', 'b\n')
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', 'add b')
+        self.write('c.py', 'c\n')
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', 'add c')
+        git(self.repo, 'checkout', '-q', 'main')
+        found = nim.left_behind(self.repo)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][0], 'LH-9')
+        self.assertEqual(set(found[0][3]), {'a.py', 'b.py', 'c.py'})
+
+    def test_time_box_skips_a_repo_that_times_out_and_keeps_the_others(self):
+        # One repo times out: it is skipped with a printed line naming it, and the other repo's jobs are still
+        # listed, so the run finishes with exit 0 instead of failing whole.
+        import contextlib
+        import io
+        second = tempfile.mkdtemp()
+        git(second, 'init', '-q', '-b', 'main')
+        now = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
+        projects = [{'workspaces': [{'cwd': self.repo}]}, {'workspaces': [{'cwd': second}]}]
+        jobs = [{'identifier': 'LH-1', 'id': 'a', 'status': 'done', 'completedAt': '2026-11-18T01:00:00Z', 'title': 'Old'}]
+
+        def scan(repo):
+            if repo == os.path.realpath(second):
+                raise nim.RepoTimeout(f'{repo}: past its budget')
+            return [('LH-1', 'LH-1-x', 1, ['a.js'])]
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rows = nim.measure(projects, jobs, hours=6, now=now, scan=scan)
+        self.assertEqual([r['job'] for r in rows], ['LH-1'])
+        self.assertIn('skipped', err.getvalue())
+        self.assertIn(os.path.realpath(second), err.getvalue())
+
+    def test_time_box_deadline_stops_a_slow_repo(self):
+        # left_behind checks its deadline between git steps: a repo whose git calls are slow raises RepoTimeout
+        # instead of running on, so the pool skips it rather than stalling.
+        import time as _time
+        real_git = nim.git
+
+        def slow_git(repo, *args, **kwargs):
+            _time.sleep(0.05)
+            return real_git(repo, *args, **kwargs)
+
+        self.branch('LH-1-x', {'a.js': 'a\n'})
+        nim.git = slow_git
+        try:
+            with self.assertRaises(nim.RepoTimeout):
+                nim.left_behind(self.repo, deadline=_time.monotonic() + 0.01)
+        finally:
+            nim.git = real_git
+
+    def test_a_repo_that_fails_for_another_reason_is_skipped_with_its_reason(self):
+        import contextlib
+        import io
+        now = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
+        projects = [{'workspaces': [{'cwd': self.repo}]}]
+
+        def scan(repo):
+            raise RuntimeError('bad repository')
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rows = nim.measure(projects, [], hours=6, now=now, scan=scan)
+        self.assertEqual(rows, [])
+        self.assertIn('bad repository', err.getvalue())
+        self.assertIn(os.path.realpath(self.repo), err.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()
