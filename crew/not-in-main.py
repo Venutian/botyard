@@ -19,6 +19,7 @@ or drop. Read-only on every repo: it runs git cherry, git diff and git for-each-
 """
 import argparse
 import datetime as dt
+import inspect
 import json
 import os
 import re
@@ -48,9 +49,10 @@ class RepoTimeout(Exception):
     """A repo's scan ran past its deadline: the repo is skipped, the run goes on."""
 
 
-def git(repo, *args, timeout=GIT_TIMEOUT):
+def git(repo, *args, timeout=None):
     """One git command. A timeout raises RepoTimeout (the repo is skipped), never '' which would read as
     'nothing left behind' and silently drop the repo's work."""
+    timeout = timeout or GIT_TIMEOUT
     try:
         done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -120,7 +122,8 @@ def own_code(repo, base, branch):
 def left_behind(repo, deadline=None, cache=None):
     """[(job code, branch, commits not in main, code files changed)] for every job-named branch of one repo.
     Raises RepoTimeout when the repo's deadline passes, so one slow repo is skipped instead of stalling the run.
-    Uses cache keyed by (repo, branch_tip_hash) to skip unchanged branches between runs."""
+    The cache is keyed by (repo, branch, branch tip, main tip): when either tip moves the entry is not used, so a
+    branch whose work has since reached main is never kept from an old answer."""
     def check():
         if deadline is not None and time.monotonic() > deadline:
             raise RepoTimeout(f'{repo}: past its {REPO_TIMEOUT}s budget')
@@ -128,6 +131,7 @@ def left_behind(repo, deadline=None, cache=None):
     if not base:
         return []
     out = []
+    main_tip = git(repo, 'rev-parse', base).strip()
     branches_raw = git(repo, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads')
     repo_key = os.path.realpath(repo)
     repo_cache = cache.get(repo_key, {}) if cache else {}
@@ -147,14 +151,14 @@ def left_behind(repo, deadline=None, cache=None):
                                     capture_output=True, timeout=GIT_TIMEOUT)
             if merged.returncode == 0:
                 # Branch is fully merged into main, nothing to do
-                new_repo_cache[branch] = {'tip': commit_hash, 'jobs': []}
+                new_repo_cache[branch] = {'tip': commit_hash, 'main': main_tip, 'jobs': []}
                 continue
         except subprocess.TimeoutExpired:
             raise RepoTimeout(f'{repo}: git merge-base timed out after {GIT_TIMEOUT}s')
         # Check cache
         cached = repo_cache.get(branch)
-        if cached and cached.get('tip') == commit_hash:
-            # Cache hit - use cached result
+        if cached and cached.get('tip') == commit_hash and cached.get('main') == main_tip and main_tip:
+            # Cache hit: same branch tip and same main tip, so git cherry and the merge check would answer the same
             for job_code, job_branch, commits, files in cached.get('jobs', []):
                 if files:
                     out.append((job_code, job_branch, commits, files))
@@ -164,19 +168,19 @@ def left_behind(repo, deadline=None, cache=None):
         cherry_out = git(repo, 'cherry', base, branch)
         ahead = [line for line in cherry_out.splitlines() if line.startswith('+')]
         if not ahead:
-            new_repo_cache[branch] = {'tip': commit_hash, 'jobs': []}
+            new_repo_cache[branch] = {'tip': commit_hash, 'main': main_tip, 'jobs': []}
             continue
         check()
         # Check if branch lands nothing (work already in main under different commits)
         if lands_nothing(repo, base, branch):
-            new_repo_cache[branch] = {'tip': commit_hash, 'jobs': []}
+            new_repo_cache[branch] = {'tip': commit_hash, 'main': main_tip, 'jobs': []}
             continue
         files = own_code(repo, base, branch)
         jobs_data = []
         if files:
             out.append((match.group(1), branch, len(ahead), files))
             jobs_data.append((match.group(1), branch, len(ahead), files))
-        new_repo_cache[branch] = {'tip': commit_hash, 'jobs': jobs_data}
+        new_repo_cache[branch] = {'tip': commit_hash, 'main': main_tip, 'jobs': jobs_data}
     if cache is not None:
         cache[repo_key] = new_repo_cache
     return out
@@ -247,11 +251,10 @@ def scan_repo_with_timeout(repo, scan_fn, cache):
     """Scan one repo under its own deadline. A timeout or any other failure is printed with the repo's name and
     the repo is skipped: it never vanishes silently, and it never fails the whole run."""
     try:
-        try:
+        if 'deadline' in inspect.signature(scan_fn).parameters:
             return repo, scan_fn(repo, deadline=time.monotonic() + REPO_TIMEOUT, cache=cache)
-        except TypeError:
-            # A scan that takes no deadline (a test's stub): still bounded by the per-git-call timeouts.
-            return repo, scan_fn(repo)
+        # A scan that takes no deadline (a test's stub): still bounded by the per-git-call timeouts.
+        return repo, scan_fn(repo)
     except RepoTimeout as e:
         print(f'skipped {e}', file=sys.stderr)
         return repo, None
