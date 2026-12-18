@@ -94,6 +94,23 @@ export function retryAfterLimit(text, { now = Date.now(), waitUntil = null } = {
   return Math.min(when, now + LONGEST_LIMIT_WAIT_MS)
 }
 
+/**
+ * When the bot's newest ended run was refused for its AI's limit with a reset time still ahead, that time (ms), else null.
+ * Any other job woken for the bot before then would be refused the same way: NGE-8890 started and failed six times in
+ * a day on "try again at 6:06 AM" because a scan, a retry and a send-back each woke it. Only a reset the message names
+ * counts (a guess of half an hour is not a reason to hold other jobs), and only when the bot is still on that AI.
+ * `run` is the bot's newest ended run: `{ errorCode, error, createdAt }`.
+ */
+export function refusedUntil(run, agent, now = Date.now()) {
+  if (!run || run.errorCode !== 'provider_quota' || !PAID[agent?.adapterType]) return null
+  if (aiNamed(run.error, agent.adapterType) !== aiNamed('', agent.adapterType)) return null // moved to another AI since
+  // A time of day is read from when the run began: a refusal comes in seconds, and this is the clock the engine woke by.
+  const began = Date.parse(run.createdAt || run.finishedAt || '')
+  const base = Number.isFinite(began) ? began : now
+  const when = resetTimeOf(run.error, base)
+  return when && when > now && when <= base + LONGEST_LIMIT_WAIT_MS ? when : null
+}
+
 /** A time as the owner reads it: "21:13" today or within the day, else "Fri 18 Dec 21:13". */
 export function clockOf(ms, now = Date.now()) {
   const time = new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })

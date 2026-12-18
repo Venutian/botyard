@@ -98,10 +98,10 @@ export function usageRows({ plans = null, windows = [], free = [], usedUp = [], 
     const common = [...new Set(notes)].sort((x, y) => notes.filter((n) => n === y).length - notes.filter((n) => n === x).length)[0] || ''
     const models = (byProvider.get(name) || []).map((f) => {
       const l = f.learned || {}
-      const state = f.state === 'aside' ? 'aside' : f.state === 'answering' ? 'answering' : 'unchecked'
+      const state = ['aside', 'rate_limited', 'unavailable'].includes(f.state) ? 'aside' : ['answering', 'available'].includes(f.state) ? 'answering' : 'unchecked'
       return {
         label: f.label, state,
-        ...(state === 'aside' ? { back: STAMP(f.until) || STAMP(l.back) } : {}),
+        ...(state === 'aside' ? { back: STAMP(f.retryAt || f.until) || STAMP(l.back) } : {}),
         ...(state !== 'aside' && l.usualSeconds ? { usualSeconds: l.usualSeconds, leftSeconds: l.leftSeconds ?? null, roundSeconds: l.round?.seconds || 0 } : {}),
         ...(f.why && state === 'aside' ? { why: f.why } : {}),
         ...(f.published && f.published !== common ? { limit: f.published } : {}),

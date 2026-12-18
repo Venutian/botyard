@@ -1,6 +1,9 @@
 #!/bin/sh
-# Before a push: nothing personal, secret or heavy in the tree, and every commit being pushed is clean in its
-# message and has a GitHub no-reply author and committer. Turn it on with: git config core.hooksPath tools/hooks
+# Before a push: nothing personal, secret or heavy in the tree, every commit being pushed is clean in its message and
+# has a GitHub no-reply author and committer, and the push takes away no test unseen: a deleted test file its commit
+# messages do not name, or a test floor lowered with no test file taken out, is refused (land-tests.mjs, the same check
+# a landing runs; a direct commit to main never goes through a landing, and on 15 and 16 Dec 2026 two whole test files
+# left that way and only CI after the push saw it). Turn it on with: git config core.hooksPath tools/hooks
 # git hands this hook one line per ref: <local ref> <local sha> <remote ref> <remote sha>
 zero=0000000000000000000000000000000000000000
 root=$(git rev-parse --show-toplevel)
@@ -16,6 +19,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   first=$(git rev-list $range | tail -1)
   [ -z "$first" ] && continue
   node "$root/tools/release-check.mjs" --commits "$first^..$local_sha" || status=1
+  tests="$root/studio/server/engine/track-tools/land-tests.mjs"
+  if [ -f "$tests" ] && git rev-parse -q --verify "$first^" >/dev/null; then
+    if ! found=$(node "$tests" --repo "$root" --base "$first^" --commit "$local_sha"); then
+      echo "pre-push: the push takes tests away unseen: $found" >&2
+      echo "pre-push: bring a deleted test file back, or add a commit whose message names it and says why it goes; keep the test floor unless tests are taken out." >&2
+      status=1
+    fi
+  fi
 done
 [ $status -eq 0 ] || echo "pre-push: refused. Fix what is listed above (a commit's message or author needs a new commit or a rebuilt one)." >&2
 exit $status

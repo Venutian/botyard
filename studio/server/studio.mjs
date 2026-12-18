@@ -59,7 +59,7 @@ const HEALTH_PATHS = new Set(['/api/health/checks', '/api/health/check'])
 export const GATEWAY_PATH = /^\/api\/mcp\/[a-z0-9-]+\/[\w-]+$/
 /** How often the crew's script links are looked at (lib/crew-links.mjs): a few dozen readlink calls each time. */
 const CREW_LINKS_MS = 10_000
-const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test', '/api/studio/running/stop'])
+const MINE = new Set(['/api/studio/setup', '/api/studio/timetable', '/api/studio/pair', '/api/studio/throttle', '/api/studio/ntfy', '/api/studio/ntfy/test', '/api/studio/running/stop', '/api/studio/models/check'])
 /** The Tools page's calls (lib/tools.mjs): they start programs, so they are the owner's alone, like the timetable. */
 const TOOLS_PATH = '/api/studio/tools'
 const MAX_BODY = 64 * 1024
@@ -142,6 +142,14 @@ async function mine(req, res, url, door) {
     const { toolsRequest } = await import('./lib/tools.mjs')
     if (await toolsRequest(req, res, url, { base: TOOLS_PATH, by: 'owner (page)', send, readBody })) return undefined
     return send(res, 404, { error: 'Unknown endpoint' })
+  }
+  if (url.pathname === '/api/studio/models/check') {
+    // The Models panel's Check now: starts the crew's free-check helper through the timetable and answers at once.
+    if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' })
+    if (!fromOwnPage(req)) return send(res, 403, { error: 'Botyard only answers its own page on this machine' })
+    const { startFreeCheck } = await import('./lib/models.mjs')
+    const [status, body] = await startFreeCheck({ act: timetableAct })
+    return send(res, status, body)
   }
   if (url.pathname === '/api/studio/running/stop') {
     // The Running list's Stop button: ends a heavy job whose run is over (lib/heavy-stop.mjs). It stops programs, so
