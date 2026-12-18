@@ -1,4 +1,6 @@
-"""Jobs marked done whose code never reached main are listed; notes, open jobs and fresh ones are not."""
+"""Jobs marked done whose code never reached main are listed; notes, open jobs and fresh ones are not.
+Tests cover: multi-commit branch file listing, timeout hang handling, cherry-picked branch detection.
+"""
 import datetime as dt
 import importlib.util
 import os
