@@ -38,9 +38,10 @@ PICTURES = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif')
 NOTES = ('.md', '.txt')
 NOTE_DIRS = ('notes/', 'reports/', 'docs/notes/')
 OUT = 'not-in-main.json'
+CACHE = 'not-in-main-cache.json'
 
-REPO_TIMEOUT = 30  # seconds per repo, the whole scan of one repo
-GIT_TIMEOUT = 10   # seconds per git command
+REPO_TIMEOUT = 240  # seconds per repo, the whole scan of one repo (safety net only)
+GIT_TIMEOUT = 30    # seconds per git command
 
 
 class RepoTimeout(Exception):
@@ -69,6 +70,22 @@ def main_of(repo):
     return ''
 
 
+def load_cache():
+    path = botyard_home.state(CACHE)
+    try:
+        with open(path, encoding='utf8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_cache(cache):
+    path = botyard_home.state(CACHE)
+    with open(path + '.tmp', 'w', encoding='utf8') as f:
+        json.dump(cache, f, indent=1)
+    os.replace(path + '.tmp', path)
+
+
 def lands_nothing(repo, base, branch):
     """True when merging the branch into main would leave main's tree as it is: its work reached main under other
     commits (a re-applied fix, a squash, a later job's merge), which git cherry cannot see. A merge with conflicts is
@@ -83,7 +100,7 @@ def lands_nothing(repo, base, branch):
 
 def own_code(repo, base, branch):
     """The code files the branch's own commits not in main change. Uses git cherry to find commits not in main
-    (by patch-id, so re-applied fixes are detected), then gets files for each commit."""
+    (by patch-id, so re-applied fixes are detected), then gets files for all ahead commits in one batched call."""
     # Use git cherry to find commits in branch that are not in main (patch-id comparison, marked with +)
     cherry_out = git(repo, 'cherry', base, branch)
     if not cherry_out.strip():
@@ -91,18 +108,19 @@ def own_code(repo, base, branch):
     ahead_commits = [line[2:].strip() for line in cherry_out.splitlines() if line.startswith('+')]
     if not ahead_commits:
         return []
+    # Batched git show for all ahead commits at once (much faster than per-commit diff-tree)
+    files_out = git(repo, 'show', '--name-only', '--pretty=format:', *ahead_commits)
     files = []
-    for commit in ahead_commits:
-        files_out = git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', commit)
-        for f in files_out.split():
-            if is_code(f) and f not in files:
-                files.append(f)
+    for f in files_out.split():
+        if is_code(f) and f not in files:
+            files.append(f)
     return files
 
 
-def left_behind(repo, deadline=None):
+def left_behind(repo, deadline=None, cache=None):
     """[(job code, branch, commits not in main, code files changed)] for every job-named branch of one repo.
-    Raises RepoTimeout when the repo's deadline passes, so one slow repo is skipped instead of stalling the run."""
+    Raises RepoTimeout when the repo's deadline passes, so one slow repo is skipped instead of stalling the run.
+    Uses cache keyed by (repo, branch_tip_hash) to skip unchanged branches between runs."""
     def check():
         if deadline is not None and time.monotonic() > deadline:
             raise RepoTimeout(f'{repo}: past its {REPO_TIMEOUT}s budget')
@@ -111,6 +129,9 @@ def left_behind(repo, deadline=None):
         return []
     out = []
     branches_raw = git(repo, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads')
+    repo_key = os.path.realpath(repo)
+    repo_cache = cache.get(repo_key, {}) if cache else {}
+    new_repo_cache = {}
     for line in branches_raw.splitlines():
         check()
         parts = line.split(' ', 1)
@@ -120,18 +141,44 @@ def left_behind(repo, deadline=None):
         match = JOB_BRANCH.match(branch)
         if not match or branch == base:
             continue
+        # Early skip: if branch tip is already an ancestor of main, it's fully merged
+        try:
+            merged = subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', commit_hash, base],
+                                    capture_output=True, timeout=GIT_TIMEOUT)
+            if merged.returncode == 0:
+                # Branch is fully merged into main, nothing to do
+                new_repo_cache[branch] = {'tip': commit_hash, 'jobs': []}
+                continue
+        except subprocess.TimeoutExpired:
+            raise RepoTimeout(f'{repo}: git merge-base timed out after {GIT_TIMEOUT}s')
+        # Check cache
+        cached = repo_cache.get(branch)
+        if cached and cached.get('tip') == commit_hash:
+            # Cache hit - use cached result
+            for job_code, job_branch, commits, files in cached.get('jobs', []):
+                if files:
+                    out.append((job_code, job_branch, commits, files))
+            new_repo_cache[branch] = cached
+            continue
         # git cherry (patch-id): a commit already in main, even under another id, is not ahead.
         cherry_out = git(repo, 'cherry', base, branch)
         ahead = [line for line in cherry_out.splitlines() if line.startswith('+')]
         if not ahead:
+            new_repo_cache[branch] = {'tip': commit_hash, 'jobs': []}
             continue
         check()
         # Check if branch lands nothing (work already in main under different commits)
         if lands_nothing(repo, base, branch):
+            new_repo_cache[branch] = {'tip': commit_hash, 'jobs': []}
             continue
         files = own_code(repo, base, branch)
+        jobs_data = []
         if files:
             out.append((match.group(1), branch, len(ahead), files))
+            jobs_data.append((match.group(1), branch, len(ahead), files))
+        new_repo_cache[branch] = {'tip': commit_hash, 'jobs': jobs_data}
+    if cache is not None:
+        cache[repo_key] = new_repo_cache
     return out
 
 
@@ -196,12 +243,12 @@ def drop(code, why, path=None, now=None):
     return data[code]
 
 
-def scan_repo_with_timeout(repo, scan_fn):
+def scan_repo_with_timeout(repo, scan_fn, cache):
     """Scan one repo under its own deadline. A timeout or any other failure is printed with the repo's name and
     the repo is skipped: it never vanishes silently, and it never fails the whole run."""
     try:
         try:
-            return repo, scan_fn(repo, deadline=time.monotonic() + REPO_TIMEOUT)
+            return repo, scan_fn(repo, deadline=time.monotonic() + REPO_TIMEOUT, cache=cache)
         except TypeError:
             # A scan that takes no deadline (a test's stub): still bounded by the per-git-call timeouts.
             return repo, scan_fn(repo)
@@ -222,9 +269,12 @@ def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left
     rows = []
     repos = project_repos(projects)
     
+    # Load cache once
+    cache = load_cache()
+    
     # Scan repos in parallel; each repo bounds itself (per-git-call timeout + its own deadline).
     with ThreadPoolExecutor(max_workers=4) as executor:
-        future_to_repo = {executor.submit(scan_repo_with_timeout, repo, scan): repo for repo in repos}
+        future_to_repo = {executor.submit(scan_repo_with_timeout, repo, scan, cache): repo for repo in repos}
         for future in as_completed(future_to_repo):
             repo, results = future.result()
             if results is None:
@@ -240,6 +290,10 @@ def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left
                              'branch': branch, 'commits': commits, 'files': len(files), 'sample': files[:5],
                              'doneAt': when.isoformat() if when else None,
                              'bot': (bots or {}).get(job.get('assigneeAgentId'), '')})
+    
+    # Save cache after all repos scanned
+    save_cache(cache)
+    
     rows.sort(key=lambda r: (r['doneAt'] or '', r['job']))
     listed = {r['job'] for r in rows}
     landed = {}
