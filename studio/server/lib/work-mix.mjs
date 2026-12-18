@@ -27,7 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { configDir } from './home.mjs'
 
-export const DEFAULTS = Object.freeze({ upkeepShare: 1, days: 7, repeatLimit: 0, huntPerDay: 0, minJobs: 30, upkeep: [], hunt: [] })
+export const DEFAULTS = Object.freeze({ upkeepShare: 1, days: 7, repeatLimit: 0, huntPerDay: 0, minJobs: 30, upkeep: [], hunt: [], work: [] })
 
 /** Titles that are the crew looking after itself, wherever they sit. */
 const UPKEEP = [
@@ -63,6 +63,7 @@ export function mixSettings(file = mixFile()) {
     huntPerDay: num(own.huntPerDay, DEFAULTS.huntPerDay, 0, 1000),
     upkeep: [...UPKEEP, ...patterns(own.upkeep)],
     hunt: patterns(own.hunt),
+    work: patterns(own.work),
   }
 }
 
@@ -75,6 +76,7 @@ export function kindOf(job, { lookup = () => null, parent = () => null, children
   const title = String(job?.title || '')
   if (settings.hunt.some((p) => p.test(title))) return 'hunt'
   if (settings.upkeep.some((p) => p.test(title))) return 'upkeep'
+  if ((settings.work || []).some((p) => p.test(title))) return 'work'
   if (depth < 3) {
     const ref = CARRIES.test(title) ? REF.exec(title)?.[1] : ''
     const named = ref ? lookup(ref) : null
