@@ -1013,6 +1013,11 @@ test('a ruling that says PASS and names the commit hands that commit to the next
   assert.equal(rulingCommit("PASS. NGE-1 (9fcf12fa, merged with main as 472eeec1) lands as it is.\nWAIVER: the check (only its device run) and the review, for this change only."), '9fcf12fa')
   assert.equal(rulingCommit('PASS. Land the defaced facade as it is'), '', 'a word of letters a to f is not a commit')
   assert.equal(rulingCommit('PASS. It is good. The check ran on 9fcf12fa.'), '', 'a commit in another sentence is not the one to land')
+  assert.equal(rulingCommit("VERDICT: PASS\nNEXT: Karen's scored look round on 17f00f84 (the track's review step, which follows this PASS)"), '17f00f84', 'a PASS naming its commit for the review hands it on')
+  assert.equal(rulingCommit('PASS. Review of 17f00f84 next. Land 53e702cc as it is'), '53e702cc', 'a land sentence wins over a review one')
+  assert.equal(rulingCommit("FAIL. Karen's scored look round on 17f00f84"), '', 'a FAIL hands nothing on')
+  assert.equal(rulingCommit("PASS. Karen's scored look round comes next"), '', 'a PASS with no commit names none')
+  assert.equal(rulingCommit('PASS. The review of the defaced facade is next'), '', 'a word of letters a to f is not a commit')
 })
 
 test('a ruling that sends the work back opens a new budget of tries, so a build cancelled past the cap is not stuck after the ruling', async () => {
@@ -1116,4 +1121,45 @@ test('a ruling that passes a brief starts the build, and a ruling that passes a 
     assert.equal(tripView(store, tripId).status, 'done')
     assert.equal(io.ran.at(-1).env.BOTYARD_IN_COMMIT, '53e702cc')
   }
+})
+
+test('a trip stuck for a missing commit goes on by itself once a passing ruling names it, and stays stuck while a need is missing', async () => {
+  const { store, dataDir } = yard()
+  const RULED = {
+    key: 'ruled', title: 'Build, rule, land', inputs: ['brief'],
+    steps: [
+      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit', 'report'] },
+      { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
+      { id: 'land', kind: 'script', command: 'land it', needs: ['commit', 'report'], leaves: ['commit'] },
+    ],
+    lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 1, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
+  }
+  saveTrack(store, 'co', RULED, { now: T0, actor: OWNER })
+  const io = fakeIo({ 'land it': () => ({ out: { verdict: 'pass', leaves: { commit: 'abc1234' } } }) })
+  startRequest(store, 'co', { track: 'ruled', title: 'Fix the sims', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (n) => tickTracks(store, { dataDir, io, now: T0 + n * 1000 })
+  await tick(1)
+  const tripId = store.row('SELECT id FROM trips').id
+  const build = workingJob(store, tripId, 'build')
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', build), status: 'cancelled' })
+  await tick(2)
+  // The ruling passes but names no commit: the landing is stuck.
+  const rule = workingJob(store, tripId, 'rule')
+  botDoes(store, rule, { verdict: 'PASS. Good work.' }, T0)
+  await tick(3)
+  await tick(4)
+  assert.equal(tripView(store, tripId).status, 'stuck')
+  assert.match(tripView(store, tripId).reason, /needs commit, report, and nothing left it/)
+  const journalLines = () => store.rows("SELECT id FROM step_journal WHERE trip_id = ? AND raw LIKE '%resumed%'", tripId).length
+  await tick(5)
+  assert.equal(tripView(store, tripId).status, 'stuck', 'still missing a need: stays stuck')
+  assert.equal(journalLines(), 0)
+  // The ruling's words now name the commit (the owner's fix of the row): the trip goes on by itself.
+  const row = store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = 'rule' AND status = 'passed'", tripId)[0]
+  store.put('trip_steps', { ...row, snapshot: { ...row.snapshot, leaves: { ...row.snapshot.leaves, verdict: "VERDICT: PASS\nNEXT: Karen's scored look round on 17f00f84" } } })
+  await tick(6)
+  await tick(7)
+  assert.notEqual(tripView(store, tripId).status, 'stuck', tripView(store, tripId).reason)
+  assert.equal(io.ran.at(-1).env.BOTYARD_IN_COMMIT, '17f00f84')
+  assert.equal(journalLines(), 1)
 })

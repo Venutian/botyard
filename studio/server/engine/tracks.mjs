@@ -558,11 +558,20 @@ export function rulingCommit(verdict) {
   if (said) return said
   for (const sentence of text.split(/[.!?](?:\s|$)|\n/)) {
     if (!/\bland(?:s|ed|ing)?\b/i.test(sentence)) continue
-    const sha = [...sentence.matchAll(/\b[0-9a-f]{7,40}\b/gi)].map((m) => m[0]).find((word) => /\d/.test(word))
+    const sha = shaIn(sentence)
+    if (sha) return sha
+  }
+  // A PASS that sends the commit to the next review ("NEXT: Karen's scored look round on 17f00f84") hands it on too;
+  // a "land" sentence, when there is one, has won above.
+  for (const sentence of text.split(/[.!?](?:\s|$)|\n/)) {
+    if (!/\b(?:review|scored)\b/i.test(sentence)) continue
+    const sha = shaIn(sentence)
     if (sha) return sha
   }
   return ''
 }
+
+const shaIn = (sentence) => [...sentence.matchAll(/\b[0-9a-f]{7,40}\b/gi)].map((m) => m[0]).find((word) => /\d/.test(word))
 
 const latestRow = (store, tripId, stepId) => store.objects(`SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status NOT IN (${NOT_LIVE}) ORDER BY created_at DESC, try_number DESC LIMIT 1`, tripId, stepId)[0] || null
 
@@ -1416,6 +1425,16 @@ async function moveTrip(store, tripId, ctx) {
     putTrip(store, await checkMain(store, trip, requestOr404(store, trip.requestId), version, ctx), now)
     return false
   }
+  if (trip.status === 'stuck' && /\bneeds .* and nothing left it/.test(trip.reason || '')) {
+    // Stuck for a missing need: when a ruling has since named the commit (or anything else it lacked), it goes on by itself.
+    const wanted = version.steps.find((s) => s.id === trip.current)
+    const values = wanted ? valuesOf(store, trip) : {}
+    const row = wanted && latestRow(store, trip.id, wanted.id)
+    if (!wanted || !row || wanted.needs.some((n) => values[n] === undefined && row.inputs?.[n] === undefined)) return false
+    putTrip(store, { ...trip, status: 'running', reason: '', endedAt: null }, now)
+    journal(store, { tripId: trip.id, stepId: wanted.id }, 'resumed', { from: 'stuck', note: 'what the step needed has been left since' }, now)
+    trip = tripOr404(store, tripId)
+  }
   if (trip.status !== 'running') return false
   const request = requestOr404(store, trip.requestId)
   const step = version.steps.find((s) => s.id === trip.current)
@@ -1498,7 +1517,7 @@ async function moveTrip(store, tripId, ctx) {
 export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(), stopped = false } = {}) {
   ensureBuiltIns(store, { now })
   const report = { moved: [], stuck: [], settled: settleLeftovers(store, { now }) }
-  const trips = store.rows(`SELECT id FROM trips WHERE status IN (${MOVING.map(() => '?').join(', ')}) ORDER BY parent_trip_id IS NULL, created_at`, ...MOVING)
+  const trips = store.rows(`SELECT id FROM trips WHERE status IN (${MOVING.map(() => '?').join(', ')}) OR (status = 'stuck' AND raw LIKE '%nothing left it%') ORDER BY parent_trip_id IS NULL, created_at`, ...MOVING)
   for (const { id } of trips) {
     try {
       for (let n = 0; n < 12; n++) if (!(await moveTrip(store, id, { dataDir, io, now, stopped }))) break
