@@ -558,9 +558,10 @@ export function valuesOf(store, trip) {
 }
 
 /**
- * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:" or in a
+ * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:", in a
  * sentence with the word "land" ("Land commit 53e702cc", "JOB-1 (9fcf12fa, merged with main as 472eeec1) lands as it
- * is": the first one named). A word counts as a commit only with a digit in it.
+ * is": the first one named), or in the PASS's own opening sentence ("PASS from 9fcf12fa"). A word counts as a commit
+ * only with a digit in it.
  */
 export function rulingCommit(verdict) {
   const text = String(verdict || '').trim().replace(/^\**\s*verdict\s*\**\s*:\s*\**\s*/i, '')
@@ -570,6 +571,15 @@ export function rulingCommit(verdict) {
   for (const sentence of text.split(/[.!?](?:\s|$)|\n/)) {
     if (!/\bland(?:s|ed|ing)?\b/i.test(sentence)) continue
     const sha = shaIn(sentence)
+    if (sha) return sha
+  }
+  // A PASS whose opening sentence names the commit it passed ("PASS from bfab2feb", "PASS on 9f03fcef (NGE-1 tip)",
+  // "PASS: be0960c4 meets the brief") hands that commit on: 18 Dec 2026 a ruling "PASS from bfab2feb. WAIVER: ..." whose
+  // build was cancelled named no "land" sentence, so the trip stuck on "needs commit, report" and the work never landed.
+  // A "land" sentence, when there is one, has won above; a commit in a later sentence is not the one that passed.
+  const opening = text.split(/[.!?](?:\s|$)|\n/)[0]
+  if (/^pass\b/i.test(opening)) {
+    const sha = shaIn(opening)
     if (sha) return sha
   }
   // A PASS that sends the commit to the next review ("NEXT: Karen's scored look round on 17f00f84") hands it on too;
