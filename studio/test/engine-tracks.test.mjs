@@ -1018,6 +1018,12 @@ test('a ruling that says PASS and names the commit hands that commit to the next
   assert.equal(rulingCommit("FAIL. Karen's scored look round on 17f00f84"), '', 'a FAIL hands nothing on')
   assert.equal(rulingCommit("PASS. Karen's scored look round comes next"), '', 'a PASS with no commit names none')
   assert.equal(rulingCommit('PASS. The review of the defaced facade is next'), '', 'a word of letters a to f is not a commit')
+  // The PASS's own opening sentence names the commit that passed (18 Dec 2026: "PASS from bfab2feb. WAIVER: ..." stuck its trip).
+  assert.equal(rulingCommit('PASS from bfab2feb. WAIVER: the check and the scored review, only as far as they read the missing 1.5.0 builds.'), 'bfab2feb')
+  assert.equal(rulingCommit('VERDICT: PASS on 9f03fcef (LH-12 tip)'), '9f03fcef')
+  assert.equal(rulingCommit('PASS: be0960c4 meets the brief'), 'be0960c4')
+  assert.equal(rulingCommit('PASS from 9fcf12fa. Land 53e702cc as it is'), '53e702cc', 'a land sentence wins over the opening one')
+  assert.equal(rulingCommit('FAIL from 9fcf12fa'), '', 'a FAIL hands nothing on')
 })
 
 test('a ruling that sends the work back opens a new budget of tries, so a build cancelled past the cap is not stuck after the ruling', async () => {
