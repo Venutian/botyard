@@ -183,6 +183,7 @@ function on(m) {
     const say = (text) => send({ method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
     if (mode === 'quota') return send({ id: m.id, error: { code: -32000, message: 'Antigravity quota reached on every model: resets at 21:00' } })
     if (mode === 'dies') { say('Starting'); return process.exit(3) }
+    if (mode === 'dies-used') { send({ method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'usage_update', usage: { inputTokens: 900, outputTokens: 60, cachedReadTokens: 7000 } } } }); return setTimeout(() => process.exit(3), 100) }
     if (mode === 'hangs') { say('Starting a long build.'); send({ method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'usage_update', usage: { inputTokens: 900, outputTokens: 60, cachedReadTokens: 7000 } } } }); return }
     say('Let me look ')
     say('at the folder.')
@@ -277,6 +278,13 @@ test('a Gemini run that the tool refuses, or that dies in the middle, is a faile
   const dead = await s.runOn(dies, other)
   assert.equal(dead.status, 'failed')
   assert.match(dead.error, /stopped before the turn ended/)
+
+  // A tool that goes after it reported its usage (as every tool does when the run's own stop reaches it before the client's) still says what it used.
+  const usedBot = await make('Dies After Using', 'dies-used')
+  const used = await s.runOn(usedBot, await s.ok('POST', `/api/companies/${s.id}/issues`, { title: 'Try again', projectId: s.project.id, assigneeAgentId: usedBot.id }))
+  assert.equal(used.status, 'failed')
+  assert.match(used.error, /stopped before the turn ended/)
+  assert.deepEqual([used.usageJson.inputTokens, used.usageJson.cachedInputTokens, used.usageJson.outputTokens], [900, 7000, 60])
 
   const missing = await s.ok('POST', `/api/companies/${s.id}/agents`, { name: 'No Tool', adapterType: 'gemini_local', adapterConfig: { agentCommand: path.join(s.dir, 'not-installed'), timeoutSec: 30, graceSec: 1 } })
   const third = await s.ok('POST', `/api/companies/${s.id}/issues`, { title: 'Try three', projectId: s.project.id, assigneeAgentId: missing.id })
