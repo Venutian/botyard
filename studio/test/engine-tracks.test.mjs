@@ -1163,3 +1163,54 @@ test('a trip stuck for a missing commit goes on by itself once a passing ruling 
   assert.equal(io.ran.at(-1).env.BOTYARD_IN_COMMIT, '17f00f84')
   assert.equal(journalLines(), 1)
 })
+
+/** The real stuck shape: a build sent back (its try stale, a commit left) then failed with none, and a ruling with a verdict. */
+async function staleBuildThenRuling(verdict, { leaveCommit = true } = {}) {
+  const { store, dataDir } = yard()
+  const RULED = {
+    key: 'ruled', title: 'Build, rule, review', inputs: ['brief'],
+    steps: [
+      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit', 'report'] },
+      { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
+      { id: 'review', kind: 'script', command: 'review it', needs: ['commit', 'report'], leaves: ['verdict'] },
+    ],
+    lines: [{ from: 'build', to: 'review', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'review', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 1, then: 'rule' }, { from: 'review', to: 'rule', on: 'fail' }],
+  }
+  saveTrack(store, 'co', RULED, { now: T0, actor: OWNER })
+  const io = fakeIo({ 'review it': () => ({ out: { verdict: 'pass', leaves: { verdict: 'PASS' } } }) })
+  startRequest(store, 'co', { track: 'ruled', title: 'Paint the frames', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const tick = (n) => tickTracks(store, { dataDir, io, now: T0 + n * 1000 })
+  await tick(1)
+  const tripId = store.row('SELECT id FROM trips').id
+  const build = workingJob(store, tripId, 'build')
+  store.put('jobs', { ...store.object('SELECT raw FROM jobs WHERE id = ?', build), status: 'cancelled' })
+  await tick(2)
+  if (leaveCommit) {
+    // An earlier try of the build, sent back since (stale), that did leave a commit.
+    const failed = store.objects("SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = 'build'", tripId)[0]
+    store.put('trip_steps', { ...failed, id: 'stale-try', status: 'stale', try: 0, createdAt: new Date(T0 - 1000).toISOString(), snapshot: { verdict: 'pass', leaves: { commit: '17f00f844045803316b8da1efc2e55b49c8ada0c', report: 'built' }, findings: '' } })
+  }
+  botDoes(store, workingJob(store, tripId, 'rule'), { verdict }, T0)
+  await tick(3)
+  await tick(4)
+  return { store, tripId, io, view: () => tripView(store, tripId) }
+}
+
+test('a passing ruling that names no commit hands on the commit the build left in a stale try', async () => {
+  const { view, io } = await staleBuildThenRuling('PASS. VERDICT: PASS to the scored review. WAIVER: the check.')
+  assert.notEqual(view().status, 'stuck', view().reason)
+  assert.equal(io.ran.at(-1).line, 'review it')
+  assert.equal(io.ran.at(-1).env.BOTYARD_IN_COMMIT, '17f00f844045803316b8da1efc2e55b49c8ada0c')
+})
+
+test('a ruling that does not pass hands no commit on, and a build that never left one stays stuck', async () => {
+  for (const verdict of ['FAIL. Fix the palette.', 'STOP. Not worth it.', 'ASK OWNER. Spend or not?']) {
+    const { io } = await staleBuildThenRuling(verdict)
+    assert.ok(!io.ran.some((r) => r.line === 'review it'), `${verdict} went on`)
+  }
+  const { view, io, store, tripId } = await staleBuildThenRuling('PASS. Good work.', { leaveCommit: false })
+  assert.equal(view().status, 'stuck')
+  assert.match(view().reason, /needs commit, report, and nothing left it/)
+  assert.ok(!io.ran.some((r) => r.line === 'review it'))
+  assert.equal(store.rows("SELECT id FROM step_journal WHERE trip_id = ? AND raw LIKE '%resumed%'", tripId).length, 0)
+})
