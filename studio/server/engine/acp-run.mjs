@@ -252,7 +252,14 @@ if (tool.length) {
       return fail(notStarted(tool[0], err))
     }
     child.on('error', (err) => fail(notStarted(tool[0], err)))
-    child.on('exit', (code, signal) => { if (!done) fail(`The tool stopped before the turn ended (${signal || `code ${code}`})`) })
+    // The tool going before its turn ended (it died, or the whole run was stopped and it went with the rest) still says what the turn used:
+    // when the run's stop reaches the tool before this client's own signal, the usage would otherwise be lost to a bare error.
+    child.on('exit', (code, signal) => {
+      if (done) return
+      flush()
+      print({ type: 'result', sessionId: '', stopReason: 'tool_exited', usage: { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }, text: last, failed: true, why: `The tool stopped before the turn ended (${signal || `code ${code}`})` })
+      end(1)
+    })
     child.stdin.on('error', () => { /* the tool closed its input */ })
     let pending = ''
     child.stdout.setEncoding('utf8')
