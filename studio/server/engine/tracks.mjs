@@ -526,8 +526,10 @@ export function startRequest(store, companyId, body = {}, { now = Date.now(), ac
 /** Every value a trip holds now: what it was given, then each live step's leaves, newest last. */
 export function valuesOf(store, trip) {
   const out = { ...(trip.inputs || {}) }
-  const rulings = new Set((versionOf(store, trip.trackId, trip.version)?.steps || []).filter((s) => s.ruling).map((s) => s.id))
-  for (const row of rowsOf(store, trip.id)) {
+  const steps = versionOf(store, trip.trackId, trip.version)?.steps || []
+  const rulings = new Set(steps.filter((s) => s.ruling).map((s) => s.id))
+  const rows = rowsOf(store, trip.id)
+  for (const [at, row] of rows.entries()) {
     if (row.status !== 'passed' && row.status !== 'failed') continue
     for (const [name, value] of Object.entries(row.snapshot?.leaves || {})) if (value !== undefined && value !== null && value !== '') out[name] = value
     // A ruling that says PASS and names the commit to land ("Land commit 53e702cc") hands that commit on, when its builder
@@ -540,6 +542,15 @@ export function valuesOf(store, trip) {
       if (named) {
         out.commit = named
         if (out.report === undefined) out.report = String(row.snapshot?.leaves?.verdict || '')
+      } else if (verdictOf(row.snapshot?.leaves?.verdict) === 'pass' && !out.commit) {
+        // A PASS that names no commit goes on with the one the newest earlier commit-leaving step left in any of its
+        // tries (a send-back makes its try stale, a cancelled last round leaves none): one lookup for this ruling.
+        const maker = rows.slice(0, at).reverse().find((r) => steps.find((s) => s.id === r.stepId)?.leaves?.includes('commit') && !rulings.has(r.stepId))
+        const left = maker && commitLeft(store, trip.id, maker.stepId)
+        if (left) {
+          out.commit = left
+          if (out.report === undefined) out.report = String(row.snapshot?.leaves?.verdict || '')
+        }
       }
     }
   }
@@ -1251,6 +1262,14 @@ function stopped(store, trip, version, reason, now) {
   return { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
 }
 
+/** The last commit a step's tries left: a passing try first, then a failed or stale one; '' when none left one. */
+function commitLeft(store, tripId, stepId) {
+  const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? ORDER BY created_at DESC, try_number DESC', tripId, stepId)
+  for (const row of tries) if (row.snapshot?.verdict === 'pass' && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
+  for (const row of tries) if (['failed', 'stale'].includes(row.status) && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
+  return ''
+}
+
 /**
  * The commit the next round of a step goes on from: the newest passing try's commit, else the newest commit any
  * try left (a build that reported NOT MET still holds the work its fix round continues; cut from main, the round
@@ -1258,9 +1277,9 @@ function stopped(store, trip, version, reason, now) {
  * main and the bot is told.
  */
 export function baseOf(store, tripId, stepId) {
+  const left = commitLeft(store, tripId, stepId)
+  if (left) return left
   const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? ORDER BY created_at DESC, try_number DESC', tripId, stepId)
-  for (const row of tries) if (row.snapshot?.verdict === 'pass' && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
-  for (const row of tries) if (['failed', 'stale'].includes(row.status) && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
   // A round that stopped before it made a commit leaves none: the next round goes on from the commit that round
   // was itself told to start from, never from the main line.
   for (const row of tries) {
