@@ -365,6 +365,19 @@ export function createCard(store, jobId, body = {}, { now = Date.now(), actor } 
     const before = store.objects('SELECT raw FROM cards WHERE job_id = ?', job.id).find((c) => c.idempotencyKey === body.idempotencyKey)
     if (before) return before
   }
+  // A key is one key, whichever job asks for it: while a card for the same key name waits on any job, a second job's
+  // ask is that card, counted, and the second job is woken too when the owner answers it (four cards for one payment
+  // key reached an owner on the same day).
+  if (body.kind === 'request_secret') {
+    const waiting = store.objects("SELECT raw FROM cards WHERE status = 'pending' AND kind = 'request_secret'")
+      .find((c) => c.companyId === job.companyId && c.issueId !== job.id && c.payload?.name === payload.name)
+    if (waiting) {
+      const alsoFor = [...new Set([...(waiting.alsoFor || []), job.id])]
+      const again = { ...waiting, alsoFor, asked: (waiting.asked || 1) + 1, lastAskedAt: iso(now), updatedAt: iso(now) }
+      store.put('cards', again, { position: store.row('SELECT position FROM cards WHERE id = ?', waiting.id).position })
+      return again
+    }
+  }
   // The same question asked again on a job while it still waits is the card already there, counted, not a second one.
   const asking = askText({ kind: body.kind, title: text(body.title, 500), summary: text(body.summary, 4000), payload })
   const open = asking ? store.objects("SELECT raw FROM cards WHERE job_id = ? AND status = 'pending'", job.id).find((c) => c.kind === body.kind && askText(c) === asking) : null
@@ -422,6 +435,13 @@ export function settleCard(store, jobId, cardId, verb, body = {}, { now = Date.n
   note(store, `issue.interaction_${SETTLED[verb]}`, { type: 'issue', id: job.id }, actor, { kind: card.kind }, now)
   if (!takenBack && card.continuationPolicy !== 'none' && job.assigneeAgentId && !['done', 'cancelled'].includes(job.status)) {
     wake(store, job.assigneeAgentId, { issueId: job.id, source: 'automation', reason: 'card_answered', payload: { interactionId: card.id } }, { now, actor })
+  }
+  // The other jobs that asked for the same key (createCard's alsoFor) hear the answer as well.
+  for (const otherId of takenBack ? [] : card.alsoFor || []) {
+    const other = store.object('SELECT raw FROM jobs WHERE id = ?', otherId)
+    if (other?.assigneeAgentId && !['done', 'cancelled'].includes(other.status)) {
+      wake(store, other.assigneeAgentId, { issueId: other.id, source: 'automation', reason: 'card_answered', payload: { interactionId: card.id } }, { now, actor })
+    }
   }
   if (always) return { ...settled, madeRule: ruleView(store, saveRule(store, always, { now, actor, fromCardId: card.id })) }
   return settled

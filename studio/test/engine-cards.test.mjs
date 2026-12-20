@@ -78,3 +78,27 @@ test('the bots\' own skill shows a card the engine takes', async () => {
   assert.ok(questionsOf(card.payload), 'and that shape is one the engine keeps')
   assert.equal(/questionSet/.test(skill), false, 'the older shape is not taught')
 })
+
+test('a key asked for by a second job while its card waits is the same card, and both jobs hear the answer', async () => {
+  const s = await yard()
+  const id = (await s.call('GET', '/api/companies')).body[0].id
+  const bot = (await s.call('POST', `/api/companies/${id}/agents`, { name: 'Lead', adapterType: 'claude_local' })).body
+  const first = (await s.call('POST', `/api/companies/${id}/issues`, { title: 'LH-12 pay link', assigneeAgentId: bot.id })).body
+  const second = (await s.call('POST', `/api/companies/${id}/issues`, { title: 'LH-13 count payments', assigneeAgentId: bot.id })).body
+  const key = (job, name = 'pay-restricted') => s.call('POST', `/api/issues/${job.id}/interactions`, { kind: 'request_secret', payload: { name, prompt: 'Paste the key.' } })
+  const one = (await key(first)).body
+  const two = (await key(second)).body
+  assert.equal(two.id, one.id)
+  assert.equal(two.asked, 2)
+  assert.deepEqual(two.alsoFor, [second.id])
+  const waiting = s.engine.store.objects("SELECT raw FROM cards WHERE status = 'pending'")
+  assert.equal(waiting.filter((c) => c.kind === 'request_secret').length, 1)
+  // Another key name is its own card.
+  assert.notEqual((await key(second, 'other-key')).body.id, one.id)
+  // The wakes the new jobs queued are run already, so only the answer's own wakes are left to see.
+  for (const w of s.engine.store.objects("SELECT raw FROM wakes WHERE status = 'queued'")) s.engine.store.put('wakes', { ...w, status: 'finished' })
+  const answered = await s.call('POST', `/api/issues/${first.id}/interactions/${one.id}/stored`, {})
+  assert.equal(answered.status, 200)
+  const woken = s.engine.store.objects("SELECT raw FROM wakes WHERE status = 'queued'").filter((w) => w.reason === 'card_answered').map((w) => w.payload?.issueId)
+  assert.ok(woken.includes(first.id) && woken.includes(second.id), JSON.stringify(woken))
+})
