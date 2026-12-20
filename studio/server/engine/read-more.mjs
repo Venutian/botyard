@@ -9,7 +9,7 @@
 import { displayOf } from './codes.mjs'
 import { instructionsBundle, instructionsDiff, instructionsFile, instructionsHistory, instructionsPage } from './bots.mjs'
 import { blockers, inbox, jobContext, products, settings } from './extras.mjs'
-import { jobCounts } from './read.mjs'
+import { SYSTEM_DOCUMENTS, jobCounts } from './read.mjs'
 import { Refused } from './write.mjs'
 import { record } from './record.mjs'
 import { KEPT_CODES } from './names.mjs'
@@ -117,7 +117,12 @@ export function timeline(store, companyId, { now = Date.now() } = {}) {
 const KIND_OF = (type = '') => (type.startsWith('image/') ? 'image' : type.startsWith('audio/') ? 'audio' : type.startsWith('video/') ? 'video' : type === 'application/pdf' || type.includes('document') ? 'document' : type.startsWith('text/') ? 'text' : 'file')
 const PAGE_MAX = 100
 
-/** What the crew made: every file on a job and every job document, newest first, a page at a time. */
+// The records a job's steps leave for the engine and the next step: a ruling's verdict, a build's report and commit, the
+// brief and plan it ran from. They stay on the job's own page; on the library they buried what was made (in one yard,
+// about 1,900 of them against a few hundred pictures, sounds and documents a bot attached on purpose).
+const STEP_RECORDS = new Set([...SYSTEM_DOCUMENTS, 'verdict', 'report', 'commit', 'brief', 'session-brief', 'continuation-brief', 'plan', 'dispatch-report'])
+
+/** What the crew made: every file on a job and every job document but a step's own records, newest first, a page at a time. */
 export function artifacts(store, companyId, query = {}) {
   company(store, companyId)
   const limit = Math.min(PAGE_MAX, Math.max(1, Number(query.limit) || 60))
@@ -134,6 +139,7 @@ export function artifacts(store, companyId, query = {}) {
     all.push({ id: `attachment:${a.id}`, source: 'attachment', mediaKind: KIND_OF(a.contentType), title: a.originalFilename || 'File', previewText: null, contentType: a.contentType, contentPath: place, openPath: place, downloadPath: `${place}?download=1`, issue: job ? { id: job.id, identifier: job.identifier, title: job.title } : null, project: job?.project_id ? { id: job.project_id, name: projects.get(job.project_id) || '' } : null, createdByAgent: a.createdByAgentId ? { id: a.createdByAgentId, name: names.get(a.createdByAgentId) || '' } : null, updatedAt: a.updatedAt || a.createdAt })
   }
   for (const row of store.rows('SELECT d.raw AS raw, jd.job_id AS job_id, jd.key AS key FROM documents d JOIN job_documents jd ON jd.document_id = d.id ORDER BY d.updated_at DESC')) {
+    if (STEP_RECORDS.has(row.key)) continue
     const d = JSON.parse(row.raw)
     const job = jobOf(row.job_id)
     all.push({ id: `document:${d.id}`, source: 'document', mediaKind: 'document', title: d.title || row.key, previewText: String(d.body || d.latestBody || '').slice(0, 240), contentType: 'text/markdown', contentPath: null, openPath: null, downloadPath: null, issue: job ? { id: job.id, identifier: job.identifier, title: job.title } : null, project: job?.project_id ? { id: job.project_id, name: projects.get(job.project_id) || '' } : null, createdByAgent: null, updatedAt: d.updatedAt || d.createdAt })
