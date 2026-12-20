@@ -111,6 +111,18 @@ class WhatARunNeeds(unittest.TestCase):
         state = la.ai_state('claude', week(0.90, NOW + 3 * HOUR, seen=NOW - HOUR), EVERY + since, LEAD_RUNS, NOW)
         self.assertFalse(state['covers'])
 
+    def test_a_run_that_began_before_the_reading_is_not_counted_again(self):
+        # The reading was taken as two big runs ended: they are in its 24 %. Their cost lands seconds after the reading,
+        # which must not read as a whole week used (the bot would wait a week, and no run would refresh the reading).
+        big = [{'createdAt': iso(NOW - 3 * 60), 'finishedAt': iso(NOW - 50), 'status': 'succeeded',
+                'usageJson': {'model': 'claude-sonnet-5-5', 'costUsd': 400.0}} for _ in range(2)]
+        reading = week(0.24, NOW + 3 * HOUR, seen=NOW - 60)
+        self.assertTrue(la.ai_state('claude', reading, EVERY + big, LEAD_RUNS, NOW)['covers'])
+        # The engine's own sums put that cost after the reading too: still not counted twice.
+        def totals(start, end):
+            return sum(la.weight('claude', r) for r in EVERY + big if start <= la.stamp(r['finishedAt']) + 30 <= end)
+        self.assertTrue(la.ai_state('claude', reading, EVERY + big, LEAD_RUNS, NOW, totals=totals)['covers'])
+
     def test_a_window_that_has_reset_covers_again(self):
         self.assertTrue(la.ai_state('claude', week(0.99, NOW - 1), EVERY, LEAD_RUNS, NOW)['covers'])
 
