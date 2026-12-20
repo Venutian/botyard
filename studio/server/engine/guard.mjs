@@ -186,6 +186,9 @@ export function mixRefusal(store, body, who, now, settings = settingsNow(now)) {
     const today = rows.filter((r) => r.createdAt >= day && kind(r) === 'hunt').length
     if (today >= settings.huntPerDay) return `Mix guard: ${today} jobs looking for new work were opened in the last day; the yard allows ${settings.huntPerDay}.`
   }
+  // Upkeep the yard keeps whatever the share (its daily audit, its one digest): still counted as upkeep, never refused
+  // by the share. A refused daily audit read as a success for days and nothing was audited.
+  if (mine === 'upkeep' && (settings.kept || []).some((p) => p.test(String(body.title || '')))) return ''
   if (mine === 'upkeep') {
     const upkeep = rows.filter((r) => kind(r) === 'upkeep').length
     const share = (upkeep + 1) / (rows.length + 1)

@@ -27,7 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { configDir } from './home.mjs'
 
-export const DEFAULTS = Object.freeze({ upkeepShare: 1, days: 7, repeatLimit: 0, huntPerDay: 0, minJobs: 30, upkeep: [], hunt: [], work: [] })
+export const DEFAULTS = Object.freeze({ upkeepShare: 1, days: 7, repeatLimit: 0, huntPerDay: 0, minJobs: 30, upkeep: [], hunt: [], work: [], kept: [] })
 
 /** Titles that are the crew looking after itself, wherever they sit. */
 const UPKEEP = [
@@ -64,6 +64,7 @@ export function mixSettings(file = mixFile()) {
     upkeep: [...UPKEEP, ...patterns(own.upkeep)],
     hunt: patterns(own.hunt),
     work: patterns(own.work),
+    kept: patterns(own.kept),
   }
 }
 
