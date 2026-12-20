@@ -467,7 +467,7 @@ export function comments(store, ref, query = {}) {
 export const cards = (store, ref) => store.objects('SELECT raw FROM cards WHERE job_id = ? ORDER BY position', jobOr404(store, ref).id).map(cardAsRead)
 
 // Documents an engine writes for itself. They are read by name and searched, but not listed unless asked for.
-const SYSTEM_DOCUMENTS = new Set(['continuation-summary', 'pipeline-case-body'])
+export const SYSTEM_DOCUMENTS = new Set(['continuation-summary', 'pipeline-case-body'])
 
 /** GET /issues/:id/documents[?includeSystem=true], in the order of their names. */
 export function documents(store, ref, query = {}) {
