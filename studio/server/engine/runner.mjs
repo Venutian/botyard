@@ -258,6 +258,24 @@ export function botEnv(given = {}, env = process.env) {
   return out
 }
 
+/**
+ * The bot as this job wants it run. A job may name another model, and how hard to think, for its bot: as
+ * `assigneeAdapterOverrides.adapterConfig` (what scripts write) or as a bare `model` there (what a track's step and a
+ * replay write). Only the model and the thinking settings are taken, never a command or a right. A script's choice made for a
+ * bot on another tool is left out: the job was handed on since, and a Claude model named to OpenCode would only fail.
+ */
+export function forJob(agent, job) {
+  const asked = job?.assigneeAdapterOverrides
+  if (!agent || !asked) return agent
+  const want = { ...(asked.adapterConfig || {}), ...(asked.model ? { model: asked.model } : {}) }
+  const model = String(want.model || '')
+  const others = agent.adapterType === 'claude_local' ? /\/|^(gpt|gemini|codex)-/ : agent.adapterType === 'gemini_local' ? /^gpt-/ : /^claude-/
+  if (!asked.model && others.test(model)) return agent
+  const config = { ...(agent.adapterConfig || {}) }
+  for (const key of ['model', 'effort', 'modelReasoningEffort', 'variant']) if (typeof want[key] === 'string' && want[key]) config[key] = want[key]
+  return { ...agent, adapterConfig: config }
+}
+
 /** What a bot can be kept from. `push` covers everything that leaves this computer; `edit` means no commit either. */
 export const MAY_NOT = ['push', 'commit', 'edit']
 export const mayNotOf = (agent) => (Array.isArray(agent?.adapterConfig?.mayNot) ? MAY_NOT.filter((word) => agent.adapterConfig.mayNot.includes(word)) : [])
@@ -466,7 +484,7 @@ function projectFolderMissing(store, job) {
 export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, paceAsked = false } = {}) {
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '')
   // A replay (evals.mjs) runs with the instructions it names and may not push; every other run gets its bot as it is.
-  const agent = forReplay(store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId), job)
+  let agent = forReplay(store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId), job)
   const company = store.object('SELECT raw FROM company LIMIT 1') || {}
   // The session this bot left this job in is looked at before the folder is made: a folder that was removed and is cut again
   // is a new checkout, and the conversation about the old one would talk of files that are not there.
@@ -478,9 +496,10 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
   const wrongBase = workspace ? '' : projectFolderMissing(store, job)
   if (wrongBase) throw new FolderGone(`The project's folder does not exist: ${wrongBase}. The run did not start, so the bot is not left to work in another folder.`)
   if (!fs.existsSync(cwd)) throw new FolderGone(`The folder this run would start in does not exist: ${cwd}.`)
+  // What the job asks for in place of its bot's own settings: its model, and how hard it thinks.
+  agent = forJob(agent, store.object('SELECT raw FROM jobs WHERE id = ?', job.id))
   const config = agent.adapterConfig || {}
-  const override = store.object('SELECT raw FROM jobs WHERE id = ?', job.id).assigneeAdapterOverrides || {}
-  let model = override.model || config.model || ''
+  let model = config.model || ''
   // A free bot on OpenCode itself (no crew launcher, as on Windows): "auto" is the best free model listed now.
   const bareOpenCode = agent.adapterType === 'opencode_local' && /^opencode(\.cmd|\.exe)?$/i.test(path.basename(String(config.command || 'opencode')))
   if (bareOpenCode && (!model || model === 'auto')) model = (await autoFreeModel(config.command || 'opencode', { ...env, ...windowsEnv(env) }).catch(() => null)) || ''

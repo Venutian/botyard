@@ -50,6 +50,8 @@ test('the shipped table reads whole: every row has a model to match, a price or 
 
 test('a model is found by its id as the usage rows name it, and the most exact row wins', () => {
   const price = (model, at) => { const p = priceOf(TABLE, model, at); return p && (p.free ? 'free' : [p.input, p.cachedInput, p.output]) }
+  assert.deepEqual(price('claude-opus-5-6'), [4, 0.2, 20])
+  assert.deepEqual(price('claude-sonnet-5-6'), [2, 0.1, 10])
   assert.deepEqual(price('claude-opus-5-5'), [4, 0.2, 20])
   assert.deepEqual(price('claude-opus-5'), [5, 0.5, 25], 'Opus 5 is not Opus 5.5')
   assert.deepEqual(price('claude-sonnet-5-5'), [2, 0.1, 10])

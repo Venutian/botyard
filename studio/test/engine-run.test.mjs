@@ -13,7 +13,7 @@ import zlib from 'node:zlib'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
 import { wakePrompt } from '../server/engine/prompt.mjs'
-import { FOLDER_SETUP_MS, botEnv, cancelRun, realIo, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
+import { FOLDER_SETUP_MS, botEnv, cancelRun, forJob, realIo, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
 import { Refused, addComment, createCard, createJob, patchJob, putDocument, setPaused, settleCard, wake, openChat } from '../server/engine/write.mjs'
 
 const COMPANY = 'co-1'
@@ -121,6 +121,33 @@ test('a job given to a bot runs in its own worktree, with the names the crew use
   // The log is in the shape the crew's scripts already read.
   const first = JSON.parse(fs.readFileSync(path.join(s.dataDir, 'run-logs', done.logRef), 'utf8').split('\n')[0])
   assert.deepEqual(Object.keys(first).sort(), ['chunk', 'seq', 'stream', 'ts'])
+})
+
+test('a job\'s own model and effort run in place of its bot\'s, written either way', async () => {
+  const s = studio()
+  const bot = s.store.object("SELECT raw FROM agents WHERE id = 'bot-builder'")
+  s.store.put('agents', { ...bot, adapterConfig: { ...bot.adapterConfig, effort: 'medium' } })
+  const flag = (run, name) => { const args = run.contextSnapshot.args; return args[args.indexOf(name) + 1] }
+  const runWith = async (assigneeAdapterOverrides) => {
+    createJob(s.store, COMPANY, { title: 'Plan the harbour', projectId: 'p-game', assigneeAgentId: 'bot-builder', assigneeAdapterOverrides }, { now: Date.now() })
+    const [run] = (await tick(s.store, s.opts())).started
+    await until(s, (r) => r.finished.find((f) => f.id === run.id))
+    return run
+  }
+  const scripts = await runWith({ adapterConfig: { model: 'claude-strong', effort: 'high', command: '/bin/false' } })
+  assert.equal(flag(scripts, '--model'), 'claude-strong', 'the shape every script writes')
+  assert.equal(flag(scripts, '--effort'), 'high')
+  assert.equal(flag(await runWith({ model: 'claude-other' }), '--model'), 'claude-other', 'the shape a track\'s step writes')
+  assert.equal(flag(await runWith(null), '--model'), 'test-model', 'nothing asked: the bot\'s own')
+})
+
+test('a job\'s model for another tool is left out, and a job never changes what a bot may do', () => {
+  const bot = (adapterType) => ({ adapterType, adapterConfig: { model: 'own', mayNot: ['push'], command: 'tool' } })
+  const ask = (model, more = {}) => ({ assigneeAdapterOverrides: { adapterConfig: { model, ...more } } })
+  assert.equal(forJob(bot('opencode_local'), ask('claude-opus-5-5')).adapterConfig.model, 'own')
+  assert.equal(forJob(bot('claude_local'), ask('vendor/free-model')).adapterConfig.model, 'own')
+  assert.equal(forJob(bot('opencode_local'), ask('vendor/free-model')).adapterConfig.model, 'vendor/free-model')
+  assert.deepEqual(forJob(bot('claude_local'), ask('claude-opus-5-5', { mayNot: [], command: 'other' })).adapterConfig, { model: 'claude-opus-5-5', mayNot: ['push'], command: 'tool' })
 })
 
 test('the yard\'s folder in a project repository is kept out of the project: a bot\'s `git add -A` commits no worktree', async () => {
