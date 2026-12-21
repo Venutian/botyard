@@ -183,14 +183,27 @@ def ceilings(settings):
     return week, max(week, share('leadCeiling', LEAD_CEILING))
 
 
+def week_in_force(reading, last, now=None):
+    """The week's share the trip is decided on. Claude's share is read from the newest run logs; while the guard holds
+    the Claude bots paused, few Claude runs write one, so the newest logs can hold none. A missing reading counted as 0%
+    resumed every paused bot at once, a batch of sessions started past the ceiling, and the next reading paused them
+    again: the yard stood idle for an hour between the flaps. With no reading, the last one stands until its week resets."""
+    if (reading or {}).get('week') is not None:
+        return reading['week']
+    resets = (last or {}).get('resets') or 0
+    if isinstance((last or {}).get('week'), (int, float)) and resets > (now or time.time()):
+        return last['week']
+    return 0.0
+
+
 def main():
     settings, state = read(SETTINGS), read(STATE)
     week_ceiling, lead_ceiling = ceilings(settings)
     used = claude_tokens()
     over_tokens = bool(settings.get('enabled')) and settings.get('limit', 0) > 0 and used >= settings['limit']
     reading = claude_reading()
-    week = reading.get('week', 0.0)
     pace(reading, ceiling=week_ceiling, floor=cap_floor(settings))
+    week = week_in_force(reading, read(PACE))
     fable = fable_week()
     # While the crew runs on the owner's Fable allowance, Claude's week is not what limits it.
     over = over_tokens or (week >= week_ceiling and not fable)

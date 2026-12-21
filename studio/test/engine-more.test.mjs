@@ -1,4 +1,5 @@
 /** The rest of what the map reads from the engine: what needs a look, the feed, who made what, a bot's rules. */
+import { putDocument } from '../server/engine/write.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -124,4 +125,14 @@ test('a card still waiting on a job marked done is shown under Needs you; a canc
   const ids = (Array.isArray(items) ? items : []).map((i) => i.subject?.id)
   assert.ok(ids.includes('c-done'), 'the done job\'s waiting card is shown')
   assert.ok(!ids.includes('c-cancelled'), 'the cancelled job\'s card is not')
+})
+
+test('the library leaves out the records a job\'s steps keep for the engine, and keeps what a bot attached', () => {
+  const { store, get } = studio()
+  for (const key of ['verdict', 'report', 'commit', 'continuation-summary']) putDocument(store, 'j1', key, { body: `The ${key}.` }, { now: NOW, actor: { agent: 'builder' } })
+  putDocument(store, 'j1', 'store-copy', { body: 'Lighthouse: a calm puzzle.' }, { now: NOW, actor: { agent: 'builder' } })
+  const titles = get('/api/companies/co/artifacts').body.artifacts.map((a) => a.title)
+  assert.ok(titles.includes('shot.png') && titles.includes('store-copy'), titles.join(', '))
+  for (const key of ['verdict', 'report', 'commit', 'continuation-summary']) assert.ok(!titles.includes(key), `${key} is a step record, not something made`)
+  assert.deepEqual(get('/api/issues/LH-1/documents').body.map((d) => d.key).sort(), ['commit', 'report', 'store-copy', 'verdict'], 'the job page still has them')
 })

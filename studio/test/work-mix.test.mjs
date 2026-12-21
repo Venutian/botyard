@@ -138,6 +138,45 @@ test('the guard refuses the crew\'s upkeep past its share, but never project wor
   } finally { setMixSettings(null) }
 })
 
+test('a listed title is project work wherever it is filed, and a crew title stays upkeep', () => {
+  const own = { upkeepShare: 0.1, minJobs: 10, work: ['^Answer buyer mail \\d{14}-[0-9a-f]{8}$', '^Doctor: listed$'] }
+  setMixSettings(settings(own))
+  try {
+    const s = settings(own)
+    const mail = 'Answer buyer mail 01797534371170-9b72697c'
+    assert.equal(kindOf({ title: mail }, { settings: s }), 'work')
+    assert.equal(kindOf({ title: 'Answer buyer mail to the crew: tidy' }, { settings: s }), 'upkeep')
+    assert.equal(kindOf({ title: 'Doctor: listed' }, { settings: s }), 'upkeep', 'upkeep is tested first')
+    const store = yard()
+    const bot = { actor: { agent: 'b1' } }
+    for (let i = 0; i < 9; i++) createJob(store, 'co', { title: `Lamp: part ${i}`, projectId: 'p1' }, { now: NOW + i * MIN, ...bot })
+    createJob(store, 'co', { title: 'Doctor: Builder, 2026-12-09' }, { now: NOW + 10 * MIN, ...bot })
+    createJob(store, 'co', { title: mail }, { now: NOW + 11 * MIN, ...bot })
+    assert.throws(() => createJob(store, 'co', { title: 'Answer buyer mail to the crew: tidy' }, { now: NOW + 12 * MIN, ...bot }), (err) => err.status === 429)
+    assert.throws(() => createJob(store, 'co', { title: 'Improve: another note' }, { now: NOW + 12 * MIN, ...bot }), (err) => err.status === 429)
+  } finally { setMixSettings(null) }
+})
+
+test('a kept upkeep title is never refused by the share, still counts as upkeep, and other upkeep is still held', () => {
+  const own = { upkeepShare: 0.1, minJobs: 10, repeatLimit: 3, kept: ['^Doctor:', '^Crew digest\\b'] }
+  setMixSettings(settings(own))
+  try {
+    const s = settings(own)
+    assert.equal(kindOf({ title: 'Doctor: Builder, 2026-12-20' }, { settings: s }), 'upkeep')
+    const store = yard()
+    const bot = { actor: { agent: 'b1' } }
+    for (let i = 0; i < 9; i++) createJob(store, 'co', { title: `Lamp: part ${i}`, projectId: 'p1' }, { now: NOW + i * MIN, ...bot })
+    createJob(store, 'co', { title: 'Improve: the logs are long' }, { now: NOW + 10 * MIN, ...bot })
+    assert.throws(() => createJob(store, 'co', { title: 'Improve: another note' }, { now: NOW + 11 * MIN, ...bot }), (err) => err.status === 429)
+    createJob(store, 'co', { title: 'Doctor: Builder, 2026-12-20' }, { now: NOW + 11 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Crew digest 20 Dec 07:10: 4 to act on', description: SIGN('Notice digest') }, { now: NOW + 11 * MIN, actor: { user: 'local-board' } })
+    // The repeat limit still holds for a kept title.
+    createJob(store, 'co', { title: 'Doctor: Builder, 2026-12-21' }, { now: NOW + 12 * MIN, ...bot })
+    createJob(store, 'co', { title: 'Doctor: Builder, 2026-12-22' }, { now: NOW + 13 * MIN, ...bot })
+    assert.throws(() => createJob(store, 'co', { title: 'Doctor: Builder, 2026-12-23' }, { now: NOW + 14 * MIN, ...bot }), (err) => err.status === 429 && /Repeat guard/.test(err.message))
+  } finally { setMixSettings(null) }
+})
+
 test('the same work is not opened a fourth time in the window: a loop stops at the limit', () => {
   setMixSettings(settings({ repeatLimit: 3 }))
   try {

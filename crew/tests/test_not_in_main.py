@@ -1,6 +1,9 @@
-"""Jobs marked done whose code never reached main are listed; notes, open jobs and fresh ones are not."""
+"""Jobs marked done whose code never reached main are listed; notes, open jobs and fresh ones are not.
+Tests cover: multi-commit branch file listing, timeout hang handling, cherry-picked branch detection.
+"""
 import datetime as dt
 import importlib.util
+import json
 import os
 import subprocess
 import tempfile
@@ -134,6 +137,153 @@ class NotInMain(unittest.TestCase):
             self.assertTrue(nim.is_code(path), path)
         for path in ('notes/a.md', 'README.md', 'reports/LH-1/x.json', 'art/shot.PNG', 'docs/notes/x.txt'):
             self.assertFalse(nim.is_code(path), path)
+
+    def test_multi_commit_branch_files_are_found(self):
+        # A branch with 3 commits adding a.py, b.py, c.py - batched lookup must find all files
+        git(self.repo, 'checkout', '-q', '-b', 'LH-9-multi', 'main')
+        self.write('a.py', 'a\n')
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', 'add a')
+        self.write('b.py', 'b\n')
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', 'add b')
+        self.write('c.py', 'c\n')
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', 'add c')
+        git(self.repo, 'checkout', '-q', 'main')
+        found = nim.left_behind(self.repo)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][0], 'LH-9')
+        self.assertEqual(set(found[0][3]), {'a.py', 'b.py', 'c.py'})
+
+    def test_time_box_skips_a_repo_that_times_out_and_keeps_the_others(self):
+        # One repo times out: it is skipped with a printed line naming it, and the other repo's jobs are still
+        # listed, so the run finishes with exit 0 instead of failing whole.
+        import contextlib
+        import io
+        second = tempfile.mkdtemp()
+        git(second, 'init', '-q', '-b', 'main')
+        now = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
+        projects = [{'workspaces': [{'cwd': self.repo}]}, {'workspaces': [{'cwd': second}]}]
+        jobs = [{'identifier': 'LH-1', 'id': 'a', 'status': 'done', 'completedAt': '2026-11-18T01:00:00Z', 'title': 'Old'}]
+
+        def scan(repo):
+            if repo == os.path.realpath(second):
+                raise nim.RepoTimeout(f'{repo}: past its budget')
+            return [('LH-1', 'LH-1-x', 1, ['a.js'])]
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rows = nim.measure(projects, jobs, hours=6, now=now, scan=scan)
+        self.assertEqual([r['job'] for r in rows], ['LH-1'])
+        self.assertIn('skipped', err.getvalue())
+        self.assertIn(os.path.realpath(second), err.getvalue())
+
+    def test_time_box_deadline_stops_a_slow_repo(self):
+        # left_behind checks its deadline between git steps: a repo whose git calls are slow raises RepoTimeout
+        # instead of running on, so the pool skips it rather than stalling.
+        import time as _time
+        real_git = nim.git
+
+        def slow_git(repo, *args, **kwargs):
+            _time.sleep(0.05)
+            return real_git(repo, *args, **kwargs)
+
+        self.branch('LH-1-x', {'a.js': 'a\n'})
+        nim.git = slow_git
+        try:
+            with self.assertRaises(nim.RepoTimeout):
+                nim.left_behind(self.repo, deadline=_time.monotonic() + 0.01)
+        finally:
+            nim.git = real_git
+
+    def test_a_repo_that_fails_for_another_reason_is_skipped_with_its_reason(self):
+        import contextlib
+        import io
+        now = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
+        projects = [{'workspaces': [{'cwd': self.repo}]}]
+
+        def scan(repo):
+            raise RuntimeError('bad repository')
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rows = nim.measure(projects, [], hours=6, now=now, scan=scan)
+        self.assertEqual(rows, [])
+        self.assertIn('bad repository', err.getvalue())
+        self.assertIn(os.path.realpath(self.repo), err.getvalue())
+
+    def test_a_repo_whose_git_hangs_is_skipped_while_another_repo_still_returns_and_exit_is_0(self):
+        # A fake git on PATH sleeps for the hanging repo only. That repo is skipped with "skipped ...: timed out"
+        # on stderr, the other repo's job is still listed, and main() returns 0 (not an exception).
+        import contextlib
+        import io
+        import shutil
+        self.branch('LH-1-left-behind', {'app.js': 'two\n'})
+        hang = tempfile.mkdtemp()
+        git(hang, 'init', '-q', '-b', 'main')
+        with open(os.path.join(hang, 'x.js'), 'w') as f:
+            f.write('x\n')
+        git(hang, 'add', '-A')
+        git(hang, 'commit', '-q', '-m', 'start')
+        real = shutil.which('git')
+        bindir = tempfile.mkdtemp()
+        fake = os.path.join(bindir, 'git')
+        with open(fake, 'w') as f:
+            f.write(f'#!/bin/sh\ncase "$*" in *"{os.path.realpath(hang)}"*) sleep 30;; esac\nexec {real} "$@"\n')
+        os.chmod(fake, 0o755)
+        projects = [{'workspaces': [{'cwd': hang}]}, {'workspaces': [{'cwd': self.repo}]}]
+        jobs = [{'identifier': 'LH-1', 'id': 'a', 'status': 'done', 'completedAt': '2026-11-18T01:00:00Z', 'title': 'Old'}]
+        out = tempfile.mkdtemp()
+        saved = (os.environ['PATH'], nim.GIT_TIMEOUT, nim.CACHE, nim.OUT, nim.call, nim.botyard_home.studio_id)
+        os.environ['PATH'] = bindir + os.pathsep + os.environ['PATH']
+        nim.GIT_TIMEOUT = 1
+        nim.CACHE = os.path.join(out, 'cache.json')
+        nim.OUT = os.path.join(out, 'out.json')
+        nim.botyard_home.studio_id = lambda: 'studio'
+        nim.call = lambda path: jobs if 'issues' in path else (projects if 'projects' in path else [])
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                code = nim.main(['--hours', '0'])
+        finally:
+            os.environ['PATH'], nim.GIT_TIMEOUT, nim.CACHE, nim.OUT, nim.call, nim.botyard_home.studio_id = saved
+        self.assertEqual(code, 0)
+        self.assertIn('timed out', err.getvalue())
+        self.assertIn(os.path.realpath(hang), err.getvalue())
+        with open(os.path.join(out, 'out.json')) as f:
+            self.assertEqual([r['job'] for r in json.load(f)['jobs']], ['LH-1'])
+
+    def test_a_cache_hit_after_main_moves_does_not_keep_a_branch_that_is_now_in_main(self):
+        # First scan lists LH-1 and caches it. Then the same work reaches main as a cherry-pick (another commit
+        # id), so the branch tip is unchanged but main's tip moved: the old answer must not be used.
+        cache = {}
+        self.branch('LH-1-x', {'a.js': 'a\n'})
+        first = nim.left_behind(self.repo, cache=cache)
+        self.assertEqual([c for c, _, _, _ in first], ['LH-1'])
+        again = nim.left_behind(self.repo, cache=cache)  # nothing moved: a hit gives the same list
+        self.assertEqual(again, first)
+        self.write('other.js', 'o\n')  # main moves first, so the pick is a new commit, not the same one
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', 'other')
+        git(self.repo, 'cherry-pick', 'LH-1-x')
+        self.assertNotEqual(subprocess.run(['git', '-C', self.repo, 'rev-parse', 'main'], capture_output=True, text=True).stdout.strip(),
+                            subprocess.run(['git', '-C', self.repo, 'rev-parse', 'LH-1-x'], capture_output=True, text=True).stdout.strip())
+        after = nim.left_behind(self.repo, cache=cache)
+        self.assertEqual(after, [])
+
+    def test_a_cache_hit_when_nothing_moved_skips_the_cherry_step(self):
+        cache = {}
+        self.branch('LH-1-x', {'a.js': 'a\n'})
+        nim.left_behind(self.repo, cache=cache)
+        real = nim.git
+        calls = []
+        nim.git = lambda repo, *a, **k: (calls.append(a[0]), real(repo, *a, **k))[1]
+        try:
+            nim.left_behind(self.repo, cache=cache)
+        finally:
+            nim.git = real
+        self.assertNotIn('cherry', calls)
 
 
 if __name__ == '__main__':

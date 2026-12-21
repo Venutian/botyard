@@ -104,11 +104,15 @@ def window_left(window, ai, runs, bot_runs, now, totals=None):
     start = resets - (window.get('minutes') or WEEK_MINUTES) * 60
     seen = window.get('seen') or now
     booked = [(stamp(r.get('createdAt')), stamp(r.get('finishedAt')), weight(ai, r)) for r in runs]
+    # Only a run that began after the reading was taken is new to it. A run that began before it is in the reading
+    # already, even when it ended (or its cost was written) a few seconds later: counted again, and scaled by what the
+    # reading says per unit, it read as the whole week gone. The bot then waited a week, no run refreshed the reading,
+    # and the wait never cleared (20 Dec 2026: the Codex Artist held until the weekly reset at 24 % of the week used).
+    after = sum(w for made, ended, w in booked if made and made > seen and ended)
     if totals is not None:
-        before, after = totals(start, seen), totals(seen, now)
+        before = max(0.0, totals(start, now) - after)
     else:
-        before = sum(w for made, ended, w in booked if made and made >= start and ended and ended <= seen)
-        after = sum(w for made, ended, w in booked if made and made >= start and ended and ended > seen)
+        before = sum(w for made, ended, w in booked if made and made >= start and made <= seen and ended)
     per = used / before if used >= LEARN_FROM and before > 0 else None
     own = [weight(ai, r) for r in bot_runs[:LAST_RUNS] if r.get('finishedAt')]
     pool = own if len([w for w in own if w > 0]) >= OWN_RUNS else [w for made, ended, w in booked if made and made >= start and ended]

@@ -170,7 +170,7 @@ function withPaceHold(store, found) {
 }
 
 // What a chat, which is the bare job, leaves out on top of what only a job's page shows (store.mjs).
-const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
+const CHAT_LEAVES_OUT = [...JOB_PAGE_ONLY, 'blockedBy', 'externalConversationState', 'labels', 'labelIds', 'watchdog', 'blockerAttention', 'reviewAttention', 'successfulRunHandoff', 'activeRecoveryAction']
 
 /** The shortest shape of a job: what `view=compact` gives. */
 export function compact(issue) {
@@ -467,7 +467,7 @@ export function comments(store, ref, query = {}) {
 export const cards = (store, ref) => store.objects('SELECT raw FROM cards WHERE job_id = ? ORDER BY position', jobOr404(store, ref).id).map(cardAsRead)
 
 // Documents an engine writes for itself. They are read by name and searched, but not listed unless asked for.
-const SYSTEM_DOCUMENTS = new Set(['continuation-summary', 'pipeline-case-body'])
+export const SYSTEM_DOCUMENTS = new Set(['continuation-summary', 'pipeline-case-body'])
 
 /** GET /issues/:id/documents[?includeSystem=true], in the order of their names. */
 export function documents(store, ref, query = {}) {

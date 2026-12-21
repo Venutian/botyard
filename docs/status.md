@@ -88,6 +88,8 @@ A yard can hold the crew to it in `<config>/work-mix.json`:
 - `repeatLimit`: the same work (the same title, whatever date, time, round or job number it carries) is opened at most
   this many times in the window, so a loop that keeps reopening what did not work stops.
 - `huntPerDay` and `hunt`: jobs looking for new work (titles matching `hunt`) are held to this many a day.
+- `work`: titles that are project work wherever they are filed (never refused by the share; the repeat limit still holds). A title that also matches `upkeep` stays upkeep.
+- `kept`: upkeep titles the yard keeps whatever the share, such as its one daily audit or digest. They still count as upkeep in the mix; the share never refuses them, and the repeat limit still holds.
 
 With no file nothing is refused; the page still shows the mix. A helper that stops on one of these refusals is told to
 wait, not counted as failing (docs: the timetable in `server/lib/timetable.mjs`).

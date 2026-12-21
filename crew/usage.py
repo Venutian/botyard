@@ -31,9 +31,18 @@ CLAUDE_WEEK = re.compile(r'seven_day\\*"\s*:\s*\{\\*"utilization\\*"\s*:\s*([0-9
 CODEX_WINDOW = re.compile(r'"used_percent":([0-9.]+),"window_minutes":(\d+),"resets_at":(\d+)')
 
 
+def _mtime(path):
+    """A file's time, or None when it went away after the folder was read (a timer's .pid file does)."""
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
 def newest(folders, pattern):
     files = [f for folder in folders for f in glob.glob(f'{folder}/**/{pattern}', recursive=True) if os.path.isfile(f)]
-    return sorted(files, key=os.path.getmtime, reverse=True)[:NEWEST_FILES]
+    timed = [(when, f) for f in files if (when := _mtime(f)) is not None]
+    return [f for _, f in sorted(timed, reverse=True)][:NEWEST_FILES]
 
 
 def text(path):

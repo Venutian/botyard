@@ -526,8 +526,10 @@ export function startRequest(store, companyId, body = {}, { now = Date.now(), ac
 /** Every value a trip holds now: what it was given, then each live step's leaves, newest last. */
 export function valuesOf(store, trip) {
   const out = { ...(trip.inputs || {}) }
-  const rulings = new Set((versionOf(store, trip.trackId, trip.version)?.steps || []).filter((s) => s.ruling).map((s) => s.id))
-  for (const row of rowsOf(store, trip.id)) {
+  const steps = versionOf(store, trip.trackId, trip.version)?.steps || []
+  const rulings = new Set(steps.filter((s) => s.ruling).map((s) => s.id))
+  const rows = rowsOf(store, trip.id)
+  for (const [at, row] of rows.entries()) {
     if (row.status !== 'passed' && row.status !== 'failed') continue
     for (const [name, value] of Object.entries(row.snapshot?.leaves || {})) if (value !== undefined && value !== null && value !== '') out[name] = value
     // A ruling that says PASS and names the commit to land ("Land commit 53e702cc") hands that commit on, when its builder
@@ -540,6 +542,15 @@ export function valuesOf(store, trip) {
       if (named) {
         out.commit = named
         if (out.report === undefined) out.report = String(row.snapshot?.leaves?.verdict || '')
+      } else if (verdictOf(row.snapshot?.leaves?.verdict) === 'pass' && !out.commit) {
+        // A PASS that names no commit goes on with the one the newest earlier commit-leaving step left in any of its
+        // tries (a send-back makes its try stale, a cancelled last round leaves none): one lookup for this ruling.
+        const maker = rows.slice(0, at).reverse().find((r) => steps.find((s) => s.id === r.stepId)?.leaves?.includes('commit') && !rulings.has(r.stepId))
+        const left = maker && commitLeft(store, trip.id, maker.stepId)
+        if (left) {
+          out.commit = left
+          if (out.report === undefined) out.report = String(row.snapshot?.leaves?.verdict || '')
+        }
       }
     }
   }
@@ -547,9 +558,10 @@ export function valuesOf(store, trip) {
 }
 
 /**
- * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:" or in a
+ * The commit a ruling's verdict says to land, or '' when it names none: only a PASS, only after "COMMIT:", in a
  * sentence with the word "land" ("Land commit 53e702cc", "JOB-1 (9fcf12fa, merged with main as 472eeec1) lands as it
- * is": the first one named). A word counts as a commit only with a digit in it.
+ * is": the first one named), or in the PASS's own opening sentence ("PASS from 9fcf12fa"). A word counts as a commit
+ * only with a digit in it.
  */
 export function rulingCommit(verdict) {
   const text = String(verdict || '').trim().replace(/^\**\s*verdict\s*\**\s*:\s*\**\s*/i, '')
@@ -558,11 +570,29 @@ export function rulingCommit(verdict) {
   if (said) return said
   for (const sentence of text.split(/[.!?](?:\s|$)|\n/)) {
     if (!/\bland(?:s|ed|ing)?\b/i.test(sentence)) continue
-    const sha = [...sentence.matchAll(/\b[0-9a-f]{7,40}\b/gi)].map((m) => m[0]).find((word) => /\d/.test(word))
+    const sha = shaIn(sentence)
+    if (sha) return sha
+  }
+  // A PASS whose opening sentence names the commit it passed ("PASS from bfab2feb", "PASS on 9f03fcef (NGE-1 tip)",
+  // "PASS: be0960c4 meets the brief") hands that commit on: 18 Dec 2026 a ruling "PASS from bfab2feb. WAIVER: ..." whose
+  // build was cancelled named no "land" sentence, so the trip stuck on "needs commit, report" and the work never landed.
+  // A "land" sentence, when there is one, has won above; a commit in a later sentence is not the one that passed.
+  const opening = text.split(/[.!?](?:\s|$)|\n/)[0]
+  if (/^pass\b/i.test(opening)) {
+    const sha = shaIn(opening)
+    if (sha) return sha
+  }
+  // A PASS that sends the commit to the next review ("NEXT: Karen's scored look round on 17f00f84") hands it on too;
+  // a "land" sentence, when there is one, has won above.
+  for (const sentence of text.split(/[.!?](?:\s|$)|\n/)) {
+    if (!/\b(?:review|scored)\b/i.test(sentence)) continue
+    const sha = shaIn(sentence)
     if (sha) return sha
   }
   return ''
 }
+
+const shaIn = (sentence) => [...sentence.matchAll(/\b[0-9a-f]{7,40}\b/gi)].map((m) => m[0]).find((word) => /\d/.test(word))
 
 const latestRow = (store, tripId, stepId) => store.objects(`SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? AND status NOT IN (${NOT_LIVE}) ORDER BY created_at DESC, try_number DESC LIMIT 1`, tripId, stepId)[0] || null
 
@@ -1242,6 +1272,14 @@ function stopped(store, trip, version, reason, now) {
   return { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
 }
 
+/** The last commit a step's tries left: a passing try first, then a failed or stale one; '' when none left one. */
+function commitLeft(store, tripId, stepId) {
+  const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? ORDER BY created_at DESC, try_number DESC', tripId, stepId)
+  for (const row of tries) if (row.snapshot?.verdict === 'pass' && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
+  for (const row of tries) if (['failed', 'stale'].includes(row.status) && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
+  return ''
+}
+
 /**
  * The commit the next round of a step goes on from: the newest passing try's commit, else the newest commit any
  * try left (a build that reported NOT MET still holds the work its fix round continues; cut from main, the round
@@ -1249,9 +1287,9 @@ function stopped(store, trip, version, reason, now) {
  * main and the bot is told.
  */
 export function baseOf(store, tripId, stepId) {
+  const left = commitLeft(store, tripId, stepId)
+  if (left) return left
   const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? ORDER BY created_at DESC, try_number DESC', tripId, stepId)
-  for (const row of tries) if (row.snapshot?.verdict === 'pass' && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
-  for (const row of tries) if (['failed', 'stale'].includes(row.status) && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
   // A round that stopped before it made a commit leaves none: the next round goes on from the commit that round
   // was itself told to start from, never from the main line.
   for (const row of tries) {
@@ -1416,6 +1454,16 @@ async function moveTrip(store, tripId, ctx) {
     putTrip(store, await checkMain(store, trip, requestOr404(store, trip.requestId), version, ctx), now)
     return false
   }
+  if (trip.status === 'stuck' && /\bneeds .* and nothing left it/.test(trip.reason || '')) {
+    // Stuck for a missing need: when a ruling has since named the commit (or anything else it lacked), it goes on by itself.
+    const wanted = version.steps.find((s) => s.id === trip.current)
+    const values = wanted ? valuesOf(store, trip) : {}
+    const row = wanted && latestRow(store, trip.id, wanted.id)
+    if (!wanted || !row || wanted.needs.some((n) => values[n] === undefined && row.inputs?.[n] === undefined)) return false
+    putTrip(store, { ...trip, status: 'running', reason: '', endedAt: null }, now)
+    journal(store, { tripId: trip.id, stepId: wanted.id }, 'resumed', { from: 'stuck', note: 'what the step needed has been left since' }, now)
+    trip = tripOr404(store, tripId)
+  }
   if (trip.status !== 'running') return false
   const request = requestOr404(store, trip.requestId)
   const step = version.steps.find((s) => s.id === trip.current)
@@ -1498,7 +1546,7 @@ async function moveTrip(store, tripId, ctx) {
 export async function tickTracks(store, { dataDir, io = trackIo, now = Date.now(), stopped = false } = {}) {
   ensureBuiltIns(store, { now })
   const report = { moved: [], stuck: [], settled: settleLeftovers(store, { now }) }
-  const trips = store.rows(`SELECT id FROM trips WHERE status IN (${MOVING.map(() => '?').join(', ')}) ORDER BY parent_trip_id IS NULL, created_at`, ...MOVING)
+  const trips = store.rows(`SELECT id FROM trips WHERE status IN (${MOVING.map(() => '?').join(', ')}) OR (status = 'stuck' AND raw LIKE '%nothing left it%') ORDER BY parent_trip_id IS NULL, created_at`, ...MOVING)
   for (const { id } of trips) {
     try {
       for (let n = 0; n < 12; n++) if (!(await moveTrip(store, id, { dataDir, io, now, stopped }))) break

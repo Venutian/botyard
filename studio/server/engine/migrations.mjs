@@ -42,4 +42,19 @@ export const MIGRATIONS = [
     needed: (store) => Boolean(store.row('SELECT 1 AS there FROM runs LIMIT 1')),
     run: (store) => `${convertBookedRuns(store)} runs changed`,
   },
+  {
+    version: 5,
+    name: 'the job list carries the jobs each job waits on',
+    // Only the rows of jobs that wait on another: every other row is the same with or without the field.
+    needed: (store) => Boolean(store.row(WAITING_ROWS_SQL.replace('id, raw, last_activity_at', '1 AS there') + ' LIMIT 1')),
+    run: (store) => {
+      const set = store.db.prepare('UPDATE jobs SET list_raw = ? WHERE id = ?')
+      const rows = store.rows(WAITING_ROWS_SQL)
+      for (const row of rows) set.run(JSON.stringify(listRowOf(JSON.parse(row.raw), row.last_activity_at)), row.id)
+      return `${rows.length} jobs`
+    },
+  },
 ]
+
+const WAITING_ROWS_SQL = "SELECT id, raw, last_activity_at FROM jobs WHERE json_array_length(json_extract(raw, '$.blockedBy')) > 0"
+  + " AND json_extract(list_raw, '$.blockedBy') IS NULL"
