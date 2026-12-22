@@ -15,13 +15,17 @@ goes back at most CHECK_ROUNDS times: then it goes to the lead with the checker'
     send_back.rounds(comments)                     -> how many times this job was sent back
     send_back.send(call, job, kind, why, ...)      -> 'sent', or 'over' when the round trips are used
 """
+import os
 import re
+import subprocess
 
 MOST = 3
 CHECK_ROUNDS = 2
 KINDS = {'check': 'its check failed', 'tests': 'its tests failed', 'merge': 'merging it into main conflicted'}
 MARK = re.compile(r'<!-- botyard-send-back: (\d+) (\w+) -->')
 FINDINGS_CHARS = 6000
+# A report's last line, "COMMIT: <hash> <branch>": the branch its folder was on.
+COMMIT_LINE = re.compile(r'^\W*COMMIT:\W*([0-9a-f]{7,40})\b[ \t]+(?:on[ \t]+)?`?([\w][\w./-]{0,199})', re.I | re.M)
 
 
 def marks(comments):
@@ -57,14 +61,65 @@ def text(kind, why, n, most, commit='', checked_by=''):
             + f"What failed:\n\n{(why or '').strip()[:FINDINGS_CHARS]}\n\n<!-- botyard-send-back: {n} {kind} -->")
 
 
-def send(call, job, kind, why, comments=None, most=MOST, commit='', checked_by='', sign=''):
+def branch_of(comments, commit):
+    """The branch the newest report on the job names beside `commit` on its COMMIT line, else ''."""
+    for comment in sorted(comments or [], key=lambda c: c.get('createdAt') or '', reverse=True):
+        for sha, branch in reversed(COMMIT_LINE.findall(comment.get('body') or '')):
+            if commit and (sha.startswith(commit) or commit.startswith(sha)):
+                return branch
+    return ''
+
+
+def _git(repo, *args):
+    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=60)
+
+
+def project_repos():
+    """The git repositories in the studio's projects folder (each project's own, and the crew's)."""
+    try:
+        import botyard_home
+        top = botyard_home.projects()
+    except Exception:  # noqa: BLE001 - no projects folder: nothing to keep
+        return []
+    try:
+        names = sorted(os.listdir(top))
+    except OSError:
+        return []
+    return [os.path.join(top, n) for n in names if os.path.exists(os.path.join(top, n, '.git'))]
+
+
+def keep_branch(commit, branch, repos=None, git=_git):
+    """Make the job's branch again at `commit` when it is gone: 'made', 'there' (it still exists), or '' (no branch
+    named, or no repository has the commit).
+
+    A landing deletes a job's branch and folder once its commit is in main. A check that fails after that sends the job
+    back, and the engine makes its folder again: with the branch gone it cut a new one from the job's first start
+    commit, so the bot found none of its own work and stopped (NGE-11534, 22 Dec 2026: landed 15:44, sent back 16:29
+    "from commit 4b71695d", folder cut at 3cca246a, the job stood blocked). A branch that is there is left as it is."""
+    if not commit or not branch:
+        return ''
+    for repo in (project_repos() if repos is None else repos):
+        if git(repo, 'cat-file', '-e', f'{commit}^{{commit}}').returncode != 0:
+            continue
+        if git(repo, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}').returncode == 0:
+            return 'there'
+        return 'made' if git(repo, 'branch', branch, commit).returncode == 0 else ''
+    return ''
+
+
+def send(call, job, kind, why, comments=None, most=MOST, commit='', checked_by='', sign='', repos=None):
     """Put the failure on the job and give it back to its bot. 'sent', or 'over' when it was sent back `most`
     times already (nothing is written then: the caller raises it). The engine wakes the job's bot when the job
-    goes back to todo, in the job's own folder, resuming its session where the bot's tool keeps one."""
+    goes back to todo, in the job's own folder, resuming its session where the bot's tool keeps one. A branch a landing
+    deleted is made again at `commit` first (keep_branch), so that folder holds the work it continues."""
     if comments is None:
         comments = call('GET', f"/issues/{job['id']}/comments")
     done = rounds(comments)
     if done >= most:
         return 'over'
+    try:
+        keep_branch(commit, branch_of(comments, commit), repos)
+    except Exception:  # noqa: BLE001 - the send-back itself must still go out
+        pass
     call('PATCH', f"/issues/{job['id']}", {'status': 'todo', 'comment': text(kind, why, done + 1, most, commit, checked_by) + sign})
     return 'sent'
