@@ -205,6 +205,37 @@ test('a run past its time limit is stopped and said to have timed out; a cancell
   assert.equal((await until(c, (r) => r.finished.find((f) => f.id === going.id), 40000)).status, 'cancelled')
 })
 
+test('a job cancelled while a run goes on stops that run, and the run cannot open it again', async () => {
+  // The lead cancelled a free build that plan steps had replaced while its run was still going. The run
+  // closed it with a report 20 minutes later, the proof gate sent it back, and four more free runs built a second version
+  // that clashed with the plan's, until the breaker blocked it and the idle alarm counted it as standing still.
+  const { answer } = await import('../server/engine/api.mjs')
+  const s = studio({ script: 'sleep 30' })
+  const job = createJob(s.store, COMPANY, { title: 'Replaced by the plan', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const going = (await tick(s.store, s.opts())).started[0]
+  await sleep(600)
+  const said = answer(s.store, { method: 'PATCH', url: `/api/issues/${job.id}`, body: { status: 'cancelled' } }, { dataDir: s.dataDir, now: Date.now() })
+  assert.equal(said.status, 200)
+  assert.equal((await until(s, (r) => r.finished.find((f) => f.id === going.id), 15000)).status, 'cancelled', 'the run on it is stopped')
+  const late = answer(s.store, { method: 'PATCH', url: `/api/issues/${job.id}`, body: { status: 'done', comment: 'Built it.' } },
+    { dataDir: s.dataDir, now: Date.now(), actor: { agent: 'bot-builder', run: going.id } })
+  assert.equal(late.status, 409)
+  assert.match(late.body.error, /cancelled .*while this run went on/)
+  assert.equal(s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id).status, 'cancelled', 'the late report does not reopen it')
+  // A person, or a bot from a run on another job, may still open it again on purpose.
+  assert.equal(patchJob(s.store, job.id, { status: 'todo' }, { now: Date.now(), actor: { agent: 'bot-free', run: 'run-on-another-job' } }).status, 'todo')
+  // A bot that cancels its own job from inside its run keeps that run (it ends by itself), and its own run may say done after.
+  const own = createJob(s.store, COMPANY, { title: 'Its own call', projectId: 'p-game', assigneeAgentId: 'bot-free' })
+  const mine = (await tick(s.store, s.opts())).started.find((r) => r.issueId === own.id)
+  assert.ok(mine, 'the second job starts')
+  await sleep(600)
+  answer(s.store, { method: 'PATCH', url: `/api/issues/${own.id}`, body: { status: 'cancelled' } }, { dataDir: s.dataDir, now: Date.now(), actor: { agent: 'bot-free', run: mine.id } })
+  await sleep(400)
+  assert.equal(s.store.object('SELECT raw FROM runs WHERE id = ?', mine.id).status, 'running', 'its own run is not stopped')
+  for (const r of s.store.rows("SELECT id FROM runs WHERE status = 'running'")) cancelRun(s.store, r.id, { dataDir: s.dataDir })
+  await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 15000)
+})
+
 test('a bot runs one job at a time unless it has room, and a paused bot waits', async () => {
   const s = studio({ script: 'sleep 2; echo \'{"type":"result","subtype":"success","usage":{}}\'' })
   createJob(s.store, COMPANY, { title: 'One', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
