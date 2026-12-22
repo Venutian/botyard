@@ -48,6 +48,61 @@ class SendBackTest(unittest.TestCase):
         self.assertEqual(send_back.last_sent_at([]), '')
 
 
+class LandedBranchKept(unittest.TestCase):
+    """NGE-11534: a job landed (branch deleted) and then sent back by a later check had its folder cut again from its
+    first start commit, so the bot found none of its own work. The send-back makes the branch again at its commit."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.repo = tempfile.mkdtemp()
+        self.git = lambda *a: subprocess.run(['git', '-C', self.repo, *a], capture_output=True, text=True, check=True).stdout.strip()
+        self.git('init', '-q', '-b', 'main')
+        self.git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'start')
+        self.start = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', '-b', 'LH-7-held-landings')
+        self.git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'the work')
+        self.work = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'main')
+        self.git('merge', '-q', '--ff-only', 'LH-7-held-landings')   # landed
+        self.git('branch', '-D', 'LH-7-held-landings')                # and its branch deleted by the landing
+        self.report = {'body': f'Done.\n\nOUTCOME: MET\nCHANGE: SMALL\nCOMMIT: {self.work} LH-7-held-landings', 'createdAt': '2026-12-22T14:32:00Z'}
+        self.patched = []
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.repo, ignore_errors=True)
+
+    def call(self, method, path, body=None):
+        if method == 'PATCH':
+            self.patched.append(body)
+        return {}
+
+    def test_a_landed_and_deleted_branch_is_made_again_at_the_sent_back_commit(self):
+        job = {'id': 'j7', 'identifier': 'LH-7'}
+        self.assertEqual(send_back.send(self.call, job, 'check', 'add the test', comments=[self.report], commit=self.work[:8],
+                                        repos=[self.repo]), 'sent')
+        self.assertEqual(self.git('rev-parse', 'refs/heads/LH-7-held-landings'), self.work)
+        self.assertNotEqual(self.work, self.start)
+        self.assertEqual(self.patched[-1]['status'], 'todo')
+
+    def test_a_branch_still_there_is_left_where_it_is(self):
+        self.git('branch', 'LH-7-held-landings', self.start)
+        self.assertEqual(send_back.keep_branch(self.work, 'LH-7-held-landings', [self.repo]), 'there')
+        self.assertEqual(self.git('rev-parse', 'refs/heads/LH-7-held-landings'), self.start)
+
+    def test_no_branch_named_or_no_repo_with_the_commit_changes_nothing(self):
+        self.assertEqual(send_back.branch_of([{'body': f'COMMIT: {self.work}'}], self.work), '')
+        self.assertEqual(send_back.keep_branch(self.work, '', [self.repo]), '')
+        self.assertEqual(send_back.keep_branch('deadbeefcafe', 'LH-7-held-landings', [self.repo]), '')
+        self.assertEqual(self.git('branch', '--list', 'LH-7-held-landings'), '')
+
+    def test_the_branch_is_read_from_the_newest_report_naming_that_commit(self):
+        older = {'body': 'COMMIT: 1111111 LH-7-old-name', 'createdAt': '2026-12-22T10:00:00Z'}
+        self.assertEqual(send_back.branch_of([older, self.report], self.work[:10]), 'LH-7-held-landings')
+        self.assertEqual(send_back.branch_of([{'body': 'COMMIT: abcdef1 on `LH-9-x`'}], 'abcdef1'), 'LH-9-x')
+
+
 class PausedOnTheHealthLine(unittest.TestCase):
     def test_open_jobs_a_budget_holds_are_listed_with_their_reason(self):
         import importlib.util
