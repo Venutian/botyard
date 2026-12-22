@@ -856,6 +856,20 @@ export function cancelRun(store, runId, { dataDir, io = realIo } = {}) {
   return true
 }
 
+/**
+ * Stop the runs still going on a job that was just cancelled: its work is not wanted. The run that cancelled
+ * it, if a bot closed its own job from inside its run, is left to end by itself.
+ */
+export function stopRunsOfCancelled(store, jobId, { dataDir, io = realIo, actor } = {}) {
+  const job = store.object('SELECT raw FROM jobs WHERE id = ?', jobId)
+  if (!job || job.status !== 'cancelled') return []
+  const stopped = []
+  for (const { id } of store.rows("SELECT id FROM runs WHERE job_id = ? AND status = 'running'", job.id)) {
+    if (id !== actor?.run && cancelRun(store, id, { dataDir, io })) stopped.push(id)
+  }
+  return stopped
+}
+
 // ── the tick ────────────────────────────────────────────────────────────────────────
 
 const START_RANK = { critical: 0, high: 1, medium: 2, low: 3 }
