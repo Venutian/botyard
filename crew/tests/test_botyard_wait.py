@@ -319,6 +319,116 @@ class OnlyWhatOutlivesTheRun(unittest.TestCase):
         self.assertEqual(len(json.load(open(wait.FILE))), 1)
 
 
+class DeadWaits(unittest.TestCase):
+    """A wait whose detached job has gone without writing its done file ends in one wake pass, whatever killed it."""
+
+    def setUp(self):
+        import subprocess
+        self.dir = tempfile.mkdtemp()
+        self.folder = os.path.join(self.dir, 'detach')
+        os.mkdir(self.folder)
+        wait.FILE = os.path.join(self.dir, 'waits.json')
+        self.done = os.path.join(self.dir, 'tmp', 'job.done')
+        os.mkdir(os.path.dirname(self.done))
+        self.log = os.path.join(self.dir, 'tmp', 'job.log')
+        self.env = dict(os.environ)
+        os.environ.update({'BOTYARD_JOB_ID': 'j1', 'BOTYARD_BOT_ID': 'a1', 'BOTYARD_DETACH_DIR': self.folder})
+        os.environ.pop('BOTYARD_DETACHED', None)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.env)))
+        # A real process that has ended: its pid is gone, the way a killed job's is.
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        self.gone_pid = gone.pid
+        self.status, self.runs, self.posts = 'in_progress', [{'id': 'r1', 'createdAt': '1', 'status': 'succeeded'}], []
+
+        def api(method, path, body=None):
+            if method == 'POST':
+                self.posts.append((path, body))
+                return {}
+            if path.endswith('/runs'):
+                return self.runs
+            return {'identifier': 'LH-12', 'status': self.status}
+        self.api = api
+
+    def started(self, pid, unit='', base='1700000000000-1'):
+        json.dump({'argv': ['bash', '-c', f'make test > {self.log} 2>&1; touch {self.done}'], 'cwd': self.dir, 'out': '',
+                   'unit': unit, 'pid': pid, 'log': os.path.join(self.dir, 'detached-1.log')},
+                  open(os.path.join(self.folder, f'{base}.started'), 'w'))
+
+    def register(self, *extra):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            wait.main([self.done, *extra])
+
+    def wakes(self):
+        return [body for path, body in self.posts if path == '/agents/a1/wakeup']
+
+    def test_a_wait_whose_job_is_gone_without_its_done_file_is_woken_in_one_pass_and_dropped(self):
+        self.started(self.gone_pid)
+        self.register()
+        wait.wake_pass(api=self.api)
+        wakes = self.wakes()
+        self.assertEqual(len(wakes), 1, 'woken in the first pass, not left for the watch')
+        self.assertEqual(wakes[0]['reason'], 'heavy_job_done')
+        why = wakes[0]['payload']['why']
+        self.assertIn('ended without writing', why)
+        self.assertIn(self.done, why)
+        self.assertIn(os.path.join(self.dir, 'detached-1.log'), why, 'the detached job\'s log path is in the wake')
+        self.assertEqual(wakes[0]['payload']['issueId'], 'j1')
+        self.assertEqual(wait.load(), [], 'the wait is dropped')
+        wait.wake_pass(api=self.api)
+        self.assertEqual(len(self.wakes()), 1, 'woken once')
+
+    def test_a_job_whose_scope_has_ended_counts_as_gone_even_when_its_pid_was_reused(self):
+        import subprocess
+        live = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(lambda: (live.kill(), live.wait()))
+        asked = []
+
+        def systemctl(cmd, **kw):
+            asked.append(cmd)
+            return subprocess.CompletedProcess(cmd, 3, stdout='inactive\n', stderr='')
+        self.assertIs(wait.job_alive({'unit': 'botyard-detached-r-1.scope', 'pid': live.pid}, run=systemctl), False)
+        self.assertEqual(asked[0][-1], 'botyard-detached-r-1.scope')
+        active = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout='active\n', stderr='')
+        self.assertIs(wait.job_alive({'unit': 'botyard-detached-r-1.scope', 'pid': self.gone_pid}, run=active), True)
+
+        def no_bus(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 1, stdout='', stderr='Failed to connect to bus')
+        self.assertIs(wait.job_alive({'unit': 'botyard-detached-r-1.scope', 'pid': live.pid}, run=no_bus), True, 'no bus: the pid decides')
+        self.assertIs(wait.job_alive({'unit': 'botyard-detached-r-1.scope', 'pid': self.gone_pid}, run=no_bus), False)
+        self.assertIsNone(wait.job_alive({'unit': 'botyard-detached-r-1.scope'}, run=no_bus), 'nothing to go by: not known')
+
+    def test_a_wait_whose_job_still_runs_is_kept(self):
+        import subprocess
+        live = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(lambda: (live.kill(), live.wait()))
+        self.started(live.pid)
+        self.register()
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(len(wait.load()), 1)
+
+    def test_a_job_that_wrote_its_done_file_and_ended_wakes_the_ordinary_way(self):
+        self.started(self.gone_pid)
+        self.register()
+        open(self.done, 'w').close()
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [{'source': 'automation', 'reason': 'heavy_job_done', 'payload': {'issueId': 'j1'}}])
+
+    def test_a_dead_wait_is_not_woken_while_the_session_is_still_ending_its_run(self):
+        self.started(self.gone_pid)
+        self.register()
+        self.runs = [{'id': 'r1', 'createdAt': '1', 'status': 'running'}]
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(len(wait.load()), 1)
+        self.runs = [{'id': 'r1', 'createdAt': '1', 'status': 'succeeded'}]
+        wait.wake_pass(api=self.api)
+        self.assertEqual(len(self.wakes()), 1)
+
+
 def wait_jobs(folder):
     import detach
     return detach.started_jobs(folder)
