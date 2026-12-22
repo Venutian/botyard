@@ -195,7 +195,8 @@ def dead_reason(wait, dead):
             if not log:  # the payload names the first job's log and exit code; the text names each
                 log, code = where, c
             how = (f'it ended by itself with exit code {c}' if c is not None
-                   else 'it wrote no exit code, so it was stopped from outside (the 6 hour cap, a kill, a crash or the computer going down)')
+                   else 'no exit code was left, so it was most likely stopped from outside (the 6 hour cap, a kill, a crash or the computer going down), '
+                   'or its run\'s temp folder was cleared before this pass')
             parts.append(f"The detached job ({job.get('unit') or 'pid ' + str(job.get('pid'))}) that was to write {f} "
                          f"ended without writing it: {how}. Its log: {where or 'none was kept'}.")
     others = [f for f in files_of(wait) if f not in dead]

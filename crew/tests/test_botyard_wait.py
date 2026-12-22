@@ -489,7 +489,7 @@ class DeadWaits(unittest.TestCase):
         wait.wake_pass(api=self.api)
         payload = self.wakes()[0]['payload']
         self.assertIsNone(payload['exitCode'])
-        self.assertIn('wrote no exit code', payload['why'])
+        self.assertIn('no exit code was left', payload['why'])
         self.assertEqual(len(open(wait.DEAD_LOG).readlines()), 1)
 
     def test_the_reason_is_said_once_when_the_wake_is_refused_and_tried_again(self):
