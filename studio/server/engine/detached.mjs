@@ -16,6 +16,8 @@
  * by a redirection made inside the sandbox, so the job can only write what the run could.
  *
  * A request is `<name>.json`: { argv: [program, ...args], cwd, out } (`out` '' when the caller's output went nowhere).
+ * A job that ends by itself leaves its exit code in `<name>.exit` beside it, written by a shell inside the sandbox: a wait
+ * whose job has gone without its done file (crew/botyard-wait.py) then says how it ended; no exit file means it was stopped.
  */
 import { spawn as realSpawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -64,8 +66,10 @@ export function wordsIn(words, cwd) {
  * How one detached job is started: the run's sandbox (or its hiding, where there is no sandbox) in a scope of its own
  * with the run's limits and the time cap. `out` is opened by a shell inside the sandbox, never by the keeper.
  */
+const WITH_EXIT = 'x=$0; o=$1; shift; if [ -n "$o" ]; then "$@" >>"$o" 2>&1; else "$@"; fi; c=$?; echo "$c" >"$x.tmp" && mv -f "$x.tmp" "$x"; exit "$c"'
 export function detachedStart(req, { runId, n, plan = null, limits = {}, can = { ok: false }, bwrap = '', runsc = '', hide = [] }) {
-  const argv = req.out ? ['/bin/sh', '-c', 'exec "$@" >>"$0" 2>&1', req.out, ...req.argv] : req.argv
+  const argv = req.exitFile ? ['/bin/sh', '-c', WITH_EXIT, req.exitFile, req.out || '', ...req.argv]
+    : req.out ? ['/bin/sh', '-c', 'exec "$@" >>"$0" 2>&1', req.out, ...req.argv] : req.argv
   const sandbox = plan ? { ...plan, words: wordsIn(plan.words, req.cwd) } : null
   return bounded(argv[0], argv.slice(1), { runId, unit: detachedUnit(runId, n), limits: { ...limits, runtimeMaxSec: DETACHED_MAX_SEC }, can, bwrap, sandbox, runsc, hide })
 }
@@ -111,7 +115,8 @@ export function makeDetacher(ctx) {
       count += 1
       const n = count
       try {
-        const how = start(req, n)
+        const exitFile = path.join(dir, `${base}.exit`)
+        const how = start({ ...req, exitFile }, n)
         const log = path.join(logDir, `detached-${n}.log`)
         const fd = fs.openSync(log, 'a')
         const child = spawn(how.command, how.args, { cwd: exists(req.cwd) ? req.cwd : '/', env: jobEnv, stdio: ['ignore', fd, fd], detached: true })
@@ -119,7 +124,7 @@ export function makeDetacher(ctx) {
         child.on('error', () => { /* said in its log by the spawn; the waiting scan finds the wait dead */ })
         child.unref()
         if (how.unit) units.push(how.unit)
-        answer(dir, base, 'started', { unit: how.unit, pid: child.pid, argv: req.argv, cwd: req.cwd, out: req.out, log, at: new Date().toISOString(), maxSec: DETACHED_MAX_SEC })
+        answer(dir, base, 'started', { unit: how.unit, pid: child.pid, argv: req.argv, cwd: req.cwd, out: req.out, log, exitFile, at: new Date().toISOString(), maxSec: DETACHED_MAX_SEC })
         did.push({ base, unit: how.unit, pid: child.pid })
       } catch (err) {
         refuse(`it could not be started: ${err.message}`)

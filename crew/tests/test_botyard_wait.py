@@ -328,6 +328,7 @@ class DeadWaits(unittest.TestCase):
         self.folder = os.path.join(self.dir, 'detach')
         os.mkdir(self.folder)
         wait.FILE = os.path.join(self.dir, 'waits.json')
+        wait.DEAD_LOG = os.path.join(self.dir, 'dead-waits.jsonl')
         self.done = os.path.join(self.dir, 'tmp', 'job.done')
         os.mkdir(os.path.dirname(self.done))
         self.log = os.path.join(self.dir, 'tmp', 'job.log')
@@ -350,8 +351,11 @@ class DeadWaits(unittest.TestCase):
             return {'identifier': 'LH-12', 'status': self.status}
         self.api = api
 
-    def started(self, pid, unit='', base='1700000000000-1'):
-        json.dump({'argv': ['bash', '-c', f'make test > {self.log} 2>&1; touch {self.done}'], 'cwd': self.dir, 'out': '',
+    def started(self, pid, unit='', base='1700000000000-1', exit_code=None):
+        exit_file = os.path.join(self.folder, f'{base}.exit')
+        if exit_code is not None:
+            open(exit_file, 'w').write(f'{exit_code}\n')
+        json.dump({'exitFile': exit_file, 'argv': ['bash', '-c', f'make test > {self.log} 2>&1; touch {self.done}'], 'cwd': self.dir, 'out': '',
                    'unit': unit, 'pid': pid, 'log': os.path.join(self.dir, 'detached-1.log')},
                   open(os.path.join(self.folder, f'{base}.started'), 'w'))
 
@@ -399,6 +403,16 @@ class DeadWaits(unittest.TestCase):
         self.assertIs(wait.job_alive({'unit': 'botyard-detached-r-1.scope', 'pid': live.pid}, run=no_bus), True, 'no bus: the pid decides')
         self.assertIs(wait.job_alive({'unit': 'botyard-detached-r-1.scope', 'pid': self.gone_pid}, run=no_bus), False)
         self.assertIsNone(wait.job_alive({'unit': 'botyard-detached-r-1.scope'}, run=no_bus), 'nothing to go by: not known')
+
+    def test_a_done_file_belongs_to_the_job_that_names_it_not_every_job_in_its_folder(self):
+        def job(argv):
+            return {'argv': argv, 'cwd': self.dir}
+        sim, suite = job(['bash', '-c', 'run-sim; touch tmp/sim.done']), job(['bash', '-c', 'make; touch tmp/suite.done'])
+        script = job(['./probe.sh'])
+        self.assertEqual(wait.covering(os.path.join(self.dir, 'tmp', 'sim.done'), [sim, suite, script]), [sim])
+        self.assertEqual(wait.covering(os.path.join(self.dir, 'tmp', 'probe.done'), [sim, suite, script]), [sim, suite, script],
+                         'named by none: any job in its folder may write it')
+        self.assertEqual(wait.covering('/elsewhere/tmp/sim.done', [sim, suite, script]), [])
 
     def test_a_wait_whose_job_still_runs_is_kept(self):
         import subprocess
@@ -456,6 +470,50 @@ class DeadWaits(unittest.TestCase):
         wait.wake_pass(api=self.api, alive=lambda job: False)
         self.assertEqual(self.wakes(), [])
         self.assertEqual(len(wait.load()), 1)
+
+    def test_a_job_that_ended_by_itself_gives_its_exit_code_and_each_death_is_counted(self):
+        self.started(self.gone_pid, exit_code=2)
+        self.register()
+        wait.wake_pass(api=self.api)
+        payload = self.wakes()[0]['payload']
+        self.assertEqual(payload['exitCode'], 2)
+        self.assertIn('ended by itself with exit code 2', payload['why'])
+        said = [body for path, body in self.posts if path == '/issues/j1/comments']
+        self.assertEqual(said, [{'body': payload['why'], 'wake': False}], 'said once on the job, without a second wake')
+        lines = [json.loads(x) for x in open(wait.DEAD_LOG)]
+        self.assertEqual([(x['job'], x['files'], x['exitCode']) for x in lines], [('LH-12', [self.done], 2)])
+
+    def test_a_job_stopped_from_outside_says_it_wrote_no_exit_code(self):
+        self.started(self.gone_pid)
+        self.register()
+        wait.wake_pass(api=self.api)
+        payload = self.wakes()[0]['payload']
+        self.assertIsNone(payload['exitCode'])
+        self.assertIn('wrote no exit code', payload['why'])
+        self.assertEqual(len(open(wait.DEAD_LOG).readlines()), 1)
+
+    def test_the_reason_is_said_once_when_the_wake_is_refused_and_tried_again(self):
+        import urllib.error
+        self.started(self.gone_pid)
+        self.register()
+        api = self.api
+
+        def refusing(method, path, body=None):
+            if path.endswith('/wakeup'):
+                raise urllib.error.HTTPError(path, 409, 'busy', {}, None)
+            return api(method, path, body)
+        wait.wake_pass(api=refusing)
+        wait.wake_pass(api=refusing)
+        self.assertEqual(len([p for p, _ in self.posts if p.endswith('/comments')]), 1)
+        self.assertEqual(len(wait.load()), 1, 'kept for the next pass')
+        self.assertFalse(os.path.exists(wait.DEAD_LOG), 'not counted until it is ended')
+
+    def test_a_file_registered_again_with_not_mine_loses_the_job_it_was_covered_by(self):
+        self.started(self.gone_pid)
+        self.register()
+        self.register('--not-mine')
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [])
 
 
 def wait_jobs(folder):

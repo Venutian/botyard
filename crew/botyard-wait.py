@@ -37,6 +37,7 @@ import detach  # noqa: E402
 HOME = os.path.expanduser('~')
 API = os.environ.get('BOTYARD_API') or botyard_home.api()
 FILE = botyard_home.state('waits.json')
+DEAD_LOG = botyard_home.state('dead-waits.jsonl')  # one line per wait ended because its job had gone: the deaths stay countable
 MAX_AGE = 24 * 3600
 CLOSED = ('done', 'cancelled')
 
@@ -60,10 +61,11 @@ def files_of(wait):
     return list(wait.get('doneFiles') or ([wait['doneFile']] if wait.get('doneFile') else []))
 
 
-def register(done_files, note='', env=None, now=None, covers=None):
+def register(done_files, note='', env=None, now=None, covers=None, uncover=False):
     """One wait per job: these done files join any the job's session registered before. `covers` holds, per done file,
     the detached jobs that can write it ({unit, pid, log, exitFile}): the wake pass ends the wait when they have all gone
-    and the file is still missing."""
+    and the file is still missing. `uncover`: these files are written by something else (--not-mine), so no job of
+    an earlier registration is taken to be the one that writes them."""
     env = env or os.environ
     if isinstance(done_files, str):
         done_files = [done_files]
@@ -78,10 +80,12 @@ def register(done_files, note='', env=None, now=None, covers=None):
             files.append(f)
     notes = [w.get('note') for w in before if w.get('note')] + ([note] if note else [])
     joined = {}
+    mine_no_more = {os.path.abspath(d) for d in done_files} if uncover else set()
     for w in before + [{'covers': {os.path.abspath(f): jobs for f, jobs in (covers or {}).items()}}]:
         for f, jobs in (w.get('covers') or {}).items():
             joined.setdefault(f, [])
             joined[f] += [j for j in jobs if j not in joined[f]]
+    joined = {f: jobs for f, jobs in joined.items() if f not in mine_no_more and jobs}
     waits = [w for w in waits if w['issueId'] != issue]
     waits.append({'issueId': issue, 'agentId': agent, 'doneFiles': files, 'doneFile': files[0],
                   'startedAt': min([w['startedAt'] for w in before] + [now or time.time()]), 'note': ' | '.join(notes)})
@@ -188,12 +192,15 @@ def dead_reason(wait, dead):
         for job in (wait.get('covers') or {}).get(f) or []:
             c = exit_code_of(job)
             where = job.get('out') or job.get('log') or ''
-            log = log or where
-            code = c if code is None else code
+            if not log:  # the payload names the first job's log and exit code; the text names each
+                log, code = where, c
             how = (f'it ended by itself with exit code {c}' if c is not None
                    else 'it wrote no exit code, so it was stopped from outside (the 6 hour cap, a kill, a crash or the computer going down)')
             parts.append(f"The detached job ({job.get('unit') or 'pid ' + str(job.get('pid'))}) that was to write {f} "
                          f"ended without writing it: {how}. Its log: {where or 'none was kept'}.")
+    others = [f for f in files_of(wait) if f not in dead]
+    if others:
+        parts.append(f"The wait was also for {', '.join(others)}; it is dropped as a whole, so wait again for any job still running.")
     parts.append('The wait is dropped. Read the log, fix what stopped it, and start the job again if it is still needed.')
     return ' '.join(parts), code, log
 
@@ -207,10 +214,12 @@ def end_dead(wait, dead, job, runs, api, dry=False):
     if dry:
         print('would end the dead wait of', name, json.dumps(body))
         return False
-    try:
-        api('POST', f"/issues/{wait['issueId']}/comments", {'body': why, 'wake': False})
-    except (urllib.error.URLError, OSError) as err:
-        print('could not say why on', name, ':', err)
+    if not wait.get('said'):  # said once, even if the wake fails and is tried again on the next pass
+        try:
+            api('POST', f"/issues/{wait['issueId']}/comments", {'body': why, 'wake': False})
+            wait['said'] = True
+        except (urllib.error.URLError, OSError) as err:
+            print('could not say why on', name, ':', err)
     try:
         api('POST', f"/agents/{wait['agentId']}/wakeup", body)
     except urllib.error.HTTPError as err:
@@ -218,8 +227,22 @@ def end_dead(wait, dead, job, runs, api, dry=False):
             raise
         api('POST', f"/agents/{wait['agentId']}/wakeup",
             {'source': 'automation', 'reason': 'issue_assigned', 'payload': body['payload']})
+    count_death(wait, name, dead, code, log)
     print('ended the dead wait of', name, ':', why)
     return True
+
+
+def count_death(wait, name, dead, code, log, now=None):
+    """One line in DEAD_LOG for a wait ended because its job had gone, so the deaths can be counted after."""
+    now = now or time.time()
+    line = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)), 'job': name, 'issueId': wait['issueId'],
+            'agentId': wait['agentId'], 'files': dead, 'exitCode': code, 'log': log,
+            'waitedSec': int(now - wait.get('startedAt', now))}
+    try:
+        with open(DEAD_LOG, 'a') as fh:
+            fh.write(json.dumps(line) + '\n')
+    except OSError as err:
+        print('could not count the dead wait of', name, ':', err)
 
 
 def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.path.getmtime, alive=job_alive):
@@ -284,16 +307,20 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
 
 
 def covering(done_file, jobs):
-    """The run's detached jobs that can write this done file: each names its full path, or works in a folder that holds
-    the file (a script may touch its own done file). A run's own folder is never '/'."""
+    """The run's detached jobs that can write this done file: those whose command names it (by its full path, or as a
+    path from the job's folder); when none does, each that works in a folder holding the file (a script may touch its
+    own done file). A run's own folder is never '/'."""
     done = os.path.abspath(done_file)
-    out = []
+    named, near = [], []
     for job in jobs:
         text = ' '.join(str(a) for a in job.get('argv') or [])
         cwd = os.path.abspath(job.get('cwd') or '/')
-        if done in text or (cwd != '/' and done.startswith(cwd.rstrip('/') + '/')):
-            out.append(job)
-    return out
+        inside = cwd != '/' and done.startswith(cwd.rstrip('/') + '/')
+        if done in text or (inside and os.path.relpath(done, cwd) in text):
+            named.append(job)
+        elif inside:
+            near.append(job)
+    return named or near
 
 
 def covered(done_file, jobs):
@@ -357,7 +384,7 @@ def main(argv):
             print(f"botyard-wait: refused. Folder {folder} does not exist, so {f} can never be written there "
                   f"(touch makes no folders). Create it first (mkdir -p {folder}), then start the command again.", file=sys.stderr)
             raise SystemExit(2)
-    w = register(args, note, covers=covers)
+    w = register(args, note, covers=covers, uncover='--not-mine' in argv)
     shown = w['doneFiles'][0] if len(w['doneFiles']) == 1 else f"all of {', '.join(w['doneFiles'])}"
     print(f"registered: this session is woken once, when {shown} exist{'s' if len(w['doneFiles']) == 1 else ''}. Now write your state in one comment and end your run; do not wait.")
 
