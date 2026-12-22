@@ -56,7 +56,9 @@ class NoTools(unittest.TestCase):
 class TheRun(unittest.TestCase):
     """free-runner's main() against a fake OpenCode whose starts make the given number of tool calls."""
 
-    def run_main(self, tools, chat=False):
+    def run_main(self, tools, chat=False, job=None):
+        """`job`: the statuses the engine gives the run's own job on each read (None: the run has no job)."""
+        reads = list(job or [])
         with tempfile.TemporaryDirectory() as d:
             fake, counter = os.path.join(d, 'opencode'), os.path.join(d, 'count')
             with open(fake, 'w') as f:
@@ -95,7 +97,13 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
                 def set_free_aside(self, bots, model, why, until=None): self.aside.append((model, why, until))
 
             fb = Fallback()
-            saved = (fred.load, fred.pause, fred.probe, fred.BUSY, fred.note, fred.next_working, fred.pick, sys.argv, sys.stdin)
+            saved = (fred.load, fred.pause, fred.probe, fred.BUSY, fred.note, fred.next_working, fred.pick, sys.argv, sys.stdin, fred.read_job)
+            self.reads = 0
+
+            def read_job(ident):
+                self.reads += 1
+                return {'id': ident, 'status': reads.pop(0) if len(reads) > 1 else reads[0]}
+            fred.read_job = read_job
             fred.load = lambda *a: fb
             fred.pause = lambda s: None
             fred.probe = lambda *a: 'ok'
@@ -105,8 +113,10 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
             fred.next_working = lambda fallback, bots, avoid_family=None, tries=4: ('y/m', bots)
             sys.argv = ['free-runner.py', 'run', '--session', 'ses_old', '-m', 'x/m']
             sys.stdin = open(task)
-            keys = ('BOTYARD_FREE_PACE', 'BOTYARD_FREE_TIER', 'BOTYARD_CHECKER', 'BOTYARD_CHAT')
+            keys = ('BOTYARD_FREE_PACE', 'BOTYARD_FREE_TIER', 'BOTYARD_CHECKER', 'BOTYARD_CHAT', 'BOTYARD_JOB_ID')
             env = {k: os.environ.pop(k, None) for k in keys}
+            if job:
+                os.environ['BOTYARD_JOB_ID'] = 'job-lh-12'
             if chat:
                 os.environ['BOTYARD_CHAT'] = '1'
             try:
@@ -120,8 +130,9 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
                     self.printed = [json.loads(line) for line in sink if line.startswith('{')]
             finally:
                 sys.stdin.close()
-                fred.load, fred.pause, fred.probe, fred.BUSY, fred.note, fred.next_working, fred.pick, sys.argv, sys.stdin = saved
+                fred.load, fred.pause, fred.probe, fred.BUSY, fred.note, fred.next_working, fred.pick, sys.argv, sys.stdin, fred.read_job = saved
                 os.environ.pop('BOTYARD_CHAT', None)
+                os.environ.pop('BOTYARD_JOB_ID', None)
                 for k, v in env.items():
                     if v is not None:
                         os.environ[k] = v
@@ -165,6 +176,51 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
         self.assertEqual(code, 0)
         self.assertEqual(len(calls), 1)
         self.assertEqual(aside, [])
+
+
+    def test_a_run_that_stops_with_its_job_open_is_told_once_to_close_it(self):
+        # The model said it was done and stopped; the job still read in progress, so the same session is told once.
+        code, calls, prompts, _ = self.run_main([2], job=['in_progress', 'done'])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][calls[1].index('--session') + 1], 'ses_old')
+        self.assertEqual(prompts[1], fred.LEFT_OPEN)
+
+    def test_a_job_still_open_after_the_reminder_ends_the_run_with_no_second_one(self):
+        code, calls, _, _ = self.run_main([2], job=['in_progress'])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_job_closed_by_the_run_or_in_review_ends_it_at_once(self):
+        for status in ('done', 'in_review', 'blocked', 'cancelled'):
+            code, calls, _, _ = self.run_main([2], job=[status])
+            self.assertEqual((code, len(calls)), (0, 1), status)
+
+    def test_a_chat_is_never_told_to_close_a_job(self):
+        _, calls, _, _ = self.run_main([2], chat=True, job=['in_progress'])
+        self.assertEqual(len(calls), 1)
+
+
+class LeftOpen(unittest.TestCase):
+    def setUp(self):
+        self.saved = os.environ.pop('BOTYARD_JOB_ID', None)
+        os.environ['BOTYARD_JOB_ID'] = 'job-lh-12'
+
+    def tearDown(self):
+        os.environ.pop('BOTYARD_JOB_ID', None)
+        if self.saved is not None:
+            os.environ['BOTYARD_JOB_ID'] = self.saved
+
+    def test_only_a_clean_end_after_work_with_the_job_open_counts(self):
+        read = lambda job: {'id': job, 'status': 'todo'}
+        self.assertTrue(fred.left_open(0, 3, False, read=read))
+        self.assertFalse(fred.left_open(1, 3, False, read=read))
+        self.assertFalse(fred.left_open(0, 0, False, read=read))
+        self.assertFalse(fred.left_open(0, 3, True, read=read))
+
+    def test_a_job_waiting_on_its_heavy_run_or_unreadable_is_not_left_open(self):
+        self.assertFalse(fred.left_open(0, 3, False, waiting={'job-lh-12'}, read=lambda j: {'status': 'in_progress'}))
+        self.assertFalse(fred.left_open(0, 3, False, read=lambda j: None))
 
 
 if __name__ == '__main__':
