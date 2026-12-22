@@ -428,6 +428,35 @@ class DeadWaits(unittest.TestCase):
         wait.wake_pass(api=self.api)
         self.assertEqual(len(self.wakes()), 1)
 
+    def test_a_not_mine_wait_is_left_to_the_slower_scan_even_when_a_gone_job_names_its_file(self):
+        self.started(self.gone_pid)
+        self.register('--not-mine')
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [], 'something other than this run writes it: no job here can say it never comes')
+        self.assertEqual(len(wait.load()), 1)
+
+    def test_a_wait_with_no_covering_job_is_left_to_the_slower_scan(self):
+        os.environ['BOTYARD_DETACH_DIR'] = ''  # registered outside a keeper's run
+        self.started(self.gone_pid)
+        self.register()
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(len(wait.load()), 1)
+
+    def test_a_covering_job_that_gives_no_unit_or_pid_leaves_the_wait_alone(self):
+        self.started(None)
+        self.register()
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(len(wait.load()), 1)
+
+    def test_a_wait_from_before_covers_were_kept_is_left_alone(self):
+        json.dump([{'issueId': 'j1', 'agentId': 'a1', 'doneFiles': [self.done], 'doneFile': self.done,
+                    'startedAt': time.time(), 'note': ''}], open(wait.FILE, 'w'))
+        wait.wake_pass(api=self.api, alive=lambda job: False)
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(len(wait.load()), 1)
+
 
 def wait_jobs(folder):
     import detach
