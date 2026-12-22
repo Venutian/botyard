@@ -166,3 +166,15 @@ from another project is copied into the tree.
 
 Why: every copied file is somebody else's to licence and ours to keep current. A dependency says
 whose it is and can be updated; a copy cannot.
+
+## A wait ends when its job ends, with or without its done file
+
+A session that waits on a detached job (`botyard-wait`) keeps, in the wait, the scope and pid of each job that can
+write its done file. Once they have all gone and the file is not there, the wake pass ends the wait in its next round:
+it wakes the session with the reason, the exit code if the job wrote one and the job's log, and counts the death in a
+log. It does not try to tell what killed the job.
+
+Why: a job dies before its done file for many reasons (a command that failed before `touch`, a missing folder, a
+`pkill` that matched itself, the time cap, a queue that waited past the cap, a crash). Fixing them one by one left
+the next one to stand a wait still for hours until a scan noticed. Ending the wait when its job is gone covers every
+cause at once, and the exit code and log say which one it was.

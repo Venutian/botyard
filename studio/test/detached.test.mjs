@@ -54,6 +54,37 @@ test('the job is started in the run\'s own sandbox, in its folder, in a scope of
   assert.equal(bounded('x', [], { runId: 'r', can: { ok: true }, bwrap: '' }).unit, 'botyard-run-r.scope', 'a run keeps its own scope name')
 })
 
+test('a job that ends by itself leaves its exit code beside its request; one stopped from outside leaves none', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'detach-exit-'))
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'detach-exit-log-'))
+  const spawned = []
+  const spawn = (cmd, args, opts) => { spawned.push({ cmd, args, opts }); return { pid: 4100, on() {}, unref() {} } }
+  const seen = []
+  const d = makeDetacher({ dir, runId: 'r1', env: { PATH: '/bin' }, logDir, spawn, start: (req, n) => { seen.push(req); return { command: 'run', args: [], unit: `u${n}` } } })
+  fs.writeFileSync(path.join(dir, '1.json'), JSON.stringify({ argv: ['make'], cwd: dir }))
+  d.poll()
+  assert.equal(seen[0].exitFile, path.join(dir, '1.exit'), 'the exit file is beside the request')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '1.started'), 'utf8')).exitFile, path.join(dir, '1.exit'), 'and the answer names it, for the wait')
+  // The words the job is started with, run for real by the shell (without the sandbox around them).
+  const plan = { words: ['--chdir', dir], hidden: [] }
+  const runIt = (req) => {
+    const got = detachedStart(req, { runId: 'r1', n: 1, plan, can: { ok: false }, bwrap: '/usr/bin/bwrap' })
+    const words = got.args.slice(got.args.indexOf('--') + 1)
+    return spawnSync(words[0], words.slice(1), { cwd: dir, encoding: 'utf8' })
+  }
+  const out = path.join(dir, 'job.log')
+  const ran = runIt({ argv: ['sh', '-c', 'echo said; exit 3'], cwd: dir, out, exitFile: path.join(dir, 'a.exit') })
+  assert.equal(ran.status, 3, 'the job\'s own exit code is kept')
+  assert.equal(fs.readFileSync(path.join(dir, 'a.exit'), 'utf8').trim(), '3')
+  assert.equal(fs.readFileSync(out, 'utf8'), 'said\n', 'its output still goes to the caller\'s file')
+  runIt({ argv: ['sh', '-c', 'echo quiet'], cwd: dir, out: '', exitFile: path.join(dir, 'b.exit') })
+  assert.equal(fs.readFileSync(path.join(dir, 'b.exit'), 'utf8').trim(), '0', 'no output file: still an exit code')
+  runIt({ argv: ['sh', '-c', 'kill -9 $PPID'], cwd: dir, out: '', exitFile: path.join(dir, 'c.exit') })
+  assert.equal(fs.existsSync(path.join(dir, 'c.exit')), false, 'killed from outside: no exit code, so the wait says it was stopped')
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.rmSync(logDir, { recursive: true, force: true })
+})
+
 test('the keeper answers each request once: started, or refused with the reason; never more than its share', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'detach-'))
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'detach-log-'))
