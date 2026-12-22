@@ -203,6 +203,9 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   document, a card, another job, a job started to outlive it. After `breaker.runs` (4) runs in a row that
   ended well and left none of these, with no news since, the job is blocked and says why; and a script's
   second note on a job its bot put aside starts no run at all. See [breaker.md](../../docs/breaker.md).
+- **Cancelled jobs.** Cancelling a job stops the runs still going on it, except the run that cancelled it. A
+  run that started before the cancel cannot change the job's status after it (the answer is 409), so a late
+  report never opens work nobody wants. A person, or a bot in a run on another job, can still open it again.
 - **The crew's scripts.** The links in the crew's folder are looked at every ten seconds: one that a run
   pointed at its job's folder, or that points at nothing, is put back on the checkout the service runs from,
   and the helpers that fell over it are tried again at once. See [crew-scripts.md](../../docs/crew-scripts.md).

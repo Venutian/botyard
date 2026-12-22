@@ -90,6 +90,14 @@ LOOPED = ('You were going round in circles: you ran {call} {times} times with no
 CONTINUE = ('The free model you were running on ran out partway through this task, so you are now on another '
             'model in the same session. Carry on from exactly where you stopped: check what is already done in '
             'the worktree (git status, the last files you changed) instead of starting over.')
+# A run that ends as done (exit 0) while its job is still open is woken again and again for nothing: on one build a
+# free model ended seven runs in a row with "the work is already complete" and never closed the job, so it stood still
+# until the lead was told. Such a run is told once, in the same session, to close the job or carry on.
+LEFT_OPEN = ('You stopped, but your job is still open: a job only ends when its status changes, and a run that stops '
+             'with it open is woken again for nothing. If the work is done, close it now with job-update.sh --status done '
+             'and your report, its last lines OUTCOME, CHANGE and COMMIT naming your newest commit. If it is not done, '
+             'carry on. If you cannot finish it, close it with --status blocked and say exactly what you need.')
+OPEN_STATES = ('backlog', 'todo', 'in_progress')
 # A run that ends without one tool call did none of its work: every job is read, done and closed through tools. On
 # Runs of one scout on one free model once wrote only "grant me read access" (the files were readable): the
 # resumed session kept repeating an old refusal. Such a model is set aside for NO_TOOLS_FOR and the job starts again
@@ -1037,6 +1045,31 @@ def pick(bots, avoid_family=None):
     return None
 
 
+def read_job(job):
+    """The run's own job as the engine has it now, or None when it cannot be read."""
+    base = botyard_home.run_var('API_URL')
+    if not (base and job):
+        return None
+    try:
+        req = urllib.request.Request(f"{base.rstrip('/')}/api/issues/{job}",
+                                     headers={'Authorization': f"Bearer {botyard_home.run_var('API_KEY', '')}"})
+        with urllib.request.urlopen(req, timeout=20) as res:
+            return json.load(res)
+    except (OSError, ValueError):
+        return None
+
+
+def left_open(code, tools, chat, waiting=(), read=None):
+    """True when a run ended as done (code 0) after doing work while its own job is still open and waits on no heavy
+    job it registered (botyard-wait): the model stopped without closing it. A chat, a run with no job and a job that
+    cannot be read are never that."""
+    job = botyard_home.run_var('JOB_ID')
+    if chat or code != 0 or not tools or not job or job in waiting:
+        return False
+    found = (read or read_job)(job) or {}
+    return found.get('id', job) not in waiting and found.get('status') in OPEN_STATES
+
+
 def no_tools(code, tools, prompt, chat=False):
     """True when a run ended as if done (code 0) with no tool call at all on a real task: it did none of the work.
     A chat with the owner is only talk: answering in words is its whole job."""
@@ -1275,6 +1308,7 @@ def main():
     size, carried, handed = 0, carries_session(args), None
     # Tool calls over the whole run (every start of it), so a short last step after a notice does not count as none.
     first_prompt, fresh_start, ran_tools = prompt, False, 0
+    reminded = False   # told once that the job is still open (LEFT_OPEN)
     started, minutes, noticed = clock(), run_minutes(), False
     looked = time.time()
     pauses = []
@@ -1490,6 +1524,15 @@ def main():
             args, model, session = with_model(without_session(args), nxt, None), nxt, None
             claim(model)
             prompt, fresh_start, ran_tools = first_prompt, True, 0
+            loops = Loops()
+            continue
+        if (not ran_out and not reminded and session
+                and left_open(code, ran_tools, bool(botyard_home.run_var('CHAT')), getattr(fallback, 'waiting_jobs', set)())):
+            reminded = True
+            note(f"The free builder stopped with {botyard_home.run_var('JOB_ID', '?')[:8]} still open ({model}); told to close it or carry on, same session")
+            sys.stderr.write('The model stopped with its job still open; it is told to close it or carry on, same session.\n')
+            args = with_model(args, model, session)
+            prompt = LEFT_OPEN
             loops = Loops()
             continue
         if not ran_out and (code == 0 or answers(bots.OPENCODE, model)):
