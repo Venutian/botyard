@@ -221,6 +221,15 @@ export function patchJob(store, id, body = {}, { now = Date.now(), actor } = {})
   // A chat with a bot is never closed: a bot that ends its run by closing its job would leave the owner
   // writing to a bot that is never woken again. A chat asked to close stays in progress.
   if (job.conversationAgentId && ['done', 'cancelled'].includes(body.status)) body = { ...body, status: 'in_progress' }
+  // A run on a job that was cancelled while it went on may not open it again (a free build the lead
+  // cancelled as replaced by plan steps was closed by its still-going run, sent back by the proof gate, and run four more
+  // times into a second version that clashed with the plan's). A person, or a bot in a run on another job, still may.
+  if (job.status === 'cancelled' && body.status !== undefined && body.status !== 'cancelled' && actor?.run) {
+    const run = store.object('SELECT raw FROM runs WHERE id = ?', actor.run)
+    if (run?.issueId === job.id && Date.parse(run.startedAt || '') <= Date.parse(job.cancelledAt || '')) {
+      throw new Refused(409, `${job.identifier || 'This job'} was cancelled at ${job.cancelledAt} while this run went on, so its work is not wanted: end the run without changing its status. A person or another bot can open it again.`)
+    }
+  }
   if (body.status !== undefined && body.status !== job.status) {
     if (!STATUSES.has(body.status)) throw new Refused(400, 'Unknown status')
     next.status = body.status
