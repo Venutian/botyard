@@ -19,12 +19,12 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
+import { testLimitMs, testLimitWords } from './test-limit.mjs'
 
 const env = process.env
 const command = String(env.BOTYARD_IN_TEST_COMMAND || '').trim()
 const main = env.BOTYARD_MAIN || 'main'
 const here = process.cwd()
-const LIMIT_MS = 30 * 60_000
 
 function done(out) {
   if (env.BOTYARD_STEP_OUT) fs.writeFileSync(env.BOTYARD_STEP_OUT, JSON.stringify(out))
@@ -33,13 +33,13 @@ function done(out) {
 }
 
 if (!command) done({ verdict: 'pass', summary: 'No test command is set for this project.' })
-const tests = (dir) => spawnSync('/bin/sh', ['-c', command], { cwd: dir, encoding: 'utf8', timeout: LIMIT_MS, maxBuffer: 256 * 1024 * 1024 })
+const tests = (dir) => spawnSync('/bin/sh', ['-c', command], { cwd: dir, encoding: 'utf8', timeout: testLimitMs(env), maxBuffer: 256 * 1024 * 1024 })
 const ran = tests(here)
 const output = `${ran.stdout || ''}\n${ran.stderr || ''}`.trim()
 if (ran.status === 0) done({ verdict: 'pass', summary: output.slice(-2000) || 'The tests passed.' })
 
 const what = `The tests (${command})`
-const failed = `${what} failed${ran.status === null ? ` (stopped: ${ran.error?.code === 'ETIMEDOUT' ? 'its time limit of 30 min' : ran.signal || ran.error?.code || 'no exit code'})` : ''}:\n${output.slice(-3000)}`
+const failed = `${what} failed${ran.status === null ? ` (stopped: ${ran.error?.code === 'ETIMEDOUT' ? testLimitWords(env) : ran.signal || ran.error?.code || 'no exit code'})` : ''}:\n${output.slice(-3000)}`
 // A run that was stopped says nothing about its tests, and a folder that is no repository has no main to ask.
 const top = spawnSync('git', ['-C', here, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout?.trim()
 if (ran.status === null || !top) done({ verdict: 'fail', findings: failed })

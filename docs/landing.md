@@ -126,6 +126,14 @@ none) still runs every suite. Botyard's own floor runs both suites and fails whe
 `tools/test-floor.json` says; in a fresh trial tree it installs the studio's packages first. A failing floor follows
 the table above.
 
+## How long the tests may take
+
+One run of a project's checks (the test command, the release check, the test floor) may take 120 minutes, in the
+tests step and in the landing, on the work and on main. `BOTYARD_TEST_LIMIT_MIN`, set for the service, changes it
+(decimals allowed). A run past it is stopped and the findings name the limit; main stopped that way counts as not
+run, and nothing is kept. The two steps that run the checks get at least two (tests) or four (landing) such runs and
+an hour as their own limit, a day at most, whatever `timeoutSec` their track names.
+
 ## The number to watch
 
 Health has the row **First run to main**: for the requests that reached main in the last seven days, the median and

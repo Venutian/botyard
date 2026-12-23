@@ -127,10 +127,13 @@ export function checkOnMain({ repo, main = 'main', what, run, prepare = () => {}
   } catch { /* nothing kept, or unreadable: run it */ }
   const place = fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-land-main-'))
   let result = null
+  const began = Date.now()
   try {
     if (spawnSync('git', ['-C', repo, 'worktree', 'add', '--detach', place, sha], { stdio: 'ignore' }).status !== 0) return null
     prepare(place)
     const r = run(place)
+    // Stopped at the time limit: nothing is known about main, and nothing is kept.
+    if (r.error?.code === 'ETIMEDOUT') return null
     result = { failed: r.status !== 0, output: plain(`${r.stdout || ''}\n${r.stderr || ''}`, [place]).trim().slice(-20_000) }
   } finally {
     spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', place], { stdio: 'ignore' })
@@ -141,7 +144,7 @@ export function checkOnMain({ repo, main = 'main', what, run, prepare = () => {}
       fs.mkdirSync(dir, { recursive: true })
       // What was kept for commits main has left behind is of no use: a week is plenty.
       for (const old of fs.readdirSync(dir)) { const f = path.join(dir, old); if (now - fs.statSync(f).mtimeMs > 7 * 86_400_000) fs.rmSync(f, { force: true }) }
-      fs.writeFileSync(file, JSON.stringify({ sha, what, at: now, ...result }))
+      fs.writeFileSync(file, JSON.stringify({ sha, what, at: now + (Date.now() - began), ...result }))
     } catch { /* a result that cannot be kept is asked again next time */ }
   }
   return result
