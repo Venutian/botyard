@@ -67,7 +67,7 @@ A bot on Claude Code also loads whatever the owner has set up for their own sess
 all it imports, their helper agents, plugins, hooks and the project's memory folder, and every tool Claude Code has. On
 a well-used computer that is most of what a run holds before it reads its job, and it is held again on every call.
 `"lean": true` in the bot's settings leaves it out: the bot starts on its own instructions, the project's own rules, the
-skills in its list (linked into a folder of its own) and nine tools (`"tools"` names others). The crew's guards and
+skills in its list (linked into a folder of its own) and ten tools (`"tools"` names others). The crew's guards and
 everything a bot may not touch stay as they were. It needs a `"skills"` list; with `"all"` nothing changes.
 
 Try it on past jobs before you leave it on: `node studio/tools/evals.mjs run Builder --lean --paid`, then the same with

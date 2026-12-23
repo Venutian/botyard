@@ -54,9 +54,10 @@ class SkillSets(unittest.TestCase):
         self.assertEqual(lean['enabledPlugins'], {})
         self.assertEqual(lean['skillOverrides']['house-rules'], 'off')
         self.assertNotIn('Workflow', env['BOTYARD_LEAN_TOOLS']['value'])
+        self.assertIn('ToolSearch', env['BOTYARD_LEAN_TOOLS']['value'])   # or a connected service's tools are all sent at the start
         # On, with its own tools, and a skill taken off it is gone the next time.
         env = sets.write_for('Builder', 'claude_local', skills, want=set(), lean=True, tools=['Bash', 'Read'])
-        self.assertEqual((env['BOTYARD_LEAN']['value'], env['BOTYARD_LEAN_TOOLS']['value']), ('1', 'Bash,Read'))
+        self.assertEqual((env['BOTYARD_LEAN']['value'], env['BOTYARD_LEAN_TOOLS']['value']), ('1', 'Bash,Read,ToolSearch'))
         self.assertEqual(os.listdir(f'{top}/.claude/skills'), [])
 
     def test_the_launcher_starts_lean_only_when_it_is_on(self):
