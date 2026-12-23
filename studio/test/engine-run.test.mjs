@@ -253,20 +253,26 @@ test('a bot runs one job at a time unless it has room, and a paused bot waits', 
 
 test('the owner\'s chat with a bot starts beside the bot\'s job, and the chat takes none of its room', async () => {
   const { answer } = await import('../server/engine/api.mjs')
-  const s = studio({ script: 'sleep 2; echo \'{"type":"result","subtype":"success","result":"Here.","usage":{}}\'' })
+  // Each run goes on until the test lets its job go (60s at most), so no run ends between two checks on a slow computer.
+  const held = 'for n in $(seq 600); do [ -e "$(dirname "$0")/go-$BOTYARD_JOB_ID" ] && break; sleep 0.1; done'
+  const s = studio({ script: `${held}; echo '{"type":"result","subtype":"success","result":"Here.","usage":{}}'` })
+  const letGo = (jobId) => fs.writeFileSync(path.join(s.dir, `go-${jobId}`), '')
   const ask = (method, url, body) => answer(s.store, { method, url, body }, { dataDir: s.dataDir, now: NOW })
-  createJob(s.store, COMPANY, { title: 'A long plan', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const plan = createJob(s.store, COMPANY, { title: 'A long plan', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
   assert.equal((await tick(s.store, s.opts())).started.length, 1, 'the job runs')
   const chat = ask('POST', `/api/companies/${COMPANY}/chats/bot-builder`, {}).body
   ask('POST', `/api/issues/${chat.id}/comments`, { body: 'Are you there?' })
   assert.equal((await tick(s.store, s.opts())).started.length, 1, 'the chat starts while the job runs')
   ask('POST', `/api/issues/${chat.id}/comments`, { body: 'And this?' })
   assert.equal((await tick(s.store, s.opts())).started.length, 0, 'one chat run at a time')
+  letGo(plan.id)
   await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running' AND job_id != ?", chat.id).length, 15000)
   // The other way round: a chat run going does not keep the bot's next job waiting.
   await until(s, () => s.store.rows("SELECT id FROM runs WHERE status = 'running' AND job_id = ?", chat.id).length, 15000)
-  createJob(s.store, COMPANY, { title: 'The next job', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
+  const next = createJob(s.store, COMPANY, { title: 'The next job', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
   assert.equal((await tick(s.store, s.opts())).started.length, 1, 'the job starts while the chat runs')
+  letGo(chat.id)
+  letGo(next.id)
   await until(s, () => !s.store.rows("SELECT id FROM runs WHERE status = 'running'").length, 20000)
 })
 
