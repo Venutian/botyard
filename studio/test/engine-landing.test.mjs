@@ -15,6 +15,7 @@ import { TRACK_TOOLS, saveTrack, startRequest, tickTracks } from '../server/engi
 import { failingTests, whoseFailure } from '../server/engine/track-tools/land-cause.mjs'
 import { WAIT_RULE, stepWait, waitOf } from '../server/engine/step-wait.mjs'
 import { LEGS, landingNumbers, legsOf } from '../server/engine/landing-time.mjs'
+import { scriptLimitSec, testLimitMs } from '../server/engine/track-tools/test-limit.mjs'
 import { landingProbe } from '../server/lib/health.mjs'
 
 // Allow git worktree and merge operations for this test (the Python git wrapper at crew/agy-bin/git refuses them by default).
@@ -377,4 +378,61 @@ test('the same failure printed with its paths wrapped another way is one failure
   assert.equal(cause.known, true)
   const other = whoseFailure({ failed: true, output: long }, { output: "Error: Cannot find module 'other'\n" })
   assert.equal(other.whose, 'work')
+})
+
+// ── how long the tests may take (test-limit.mjs) ──────────────────────────────────
+
+/** A test command that takes 20 s: far past the limit the tests below set, and passing when left to end. */
+const SLOW = `node -e "setTimeout(() => {}, 20000)"`
+const TINY = { BOTYARD_TEST_LIMIT_MIN: '0.02' }
+
+test('the tests step stops a run past BOTYARD_TEST_LIMIT_MIN and names that limit; under the default it passes', () => {
+  const dir = repo()
+  const folder = workFolder(dir, 'lamp', { 'lamp.mjs': 'export const lit = true\n' })
+  const stopped = runTests(folder, { ...TINY, BOTYARD_IN_TEST_COMMAND: SLOW })
+  assert.equal(stopped.verdict, 'fail')
+  assert.match(stopped.findings, /stopped: its time limit of 0\.02 min/)
+  assert.equal(runTests(folder, { BOTYARD_TEST_LIMIT_MIN: '' }).verdict, 'pass')
+  assert.equal(testLimitMs({}), 120 * MIN)
+})
+
+test('the landing stops a run past the limit, says so, and does not ask main or merge', () => {
+  const dir = repo()
+  const commit = branchCommit(dir, 'lamp', { 'lamp.mjs': 'export const lit = true\n' })
+  const got = land(dir, commit, { ...TINY, BOTYARD_IN_TEST_COMMAND: SLOW })
+  assert.equal(got.verdict, 'fail')
+  assert.match(got.findings, /failed on the merged tree \(stopped: its time limit of 0\.02 min\)/)
+  assert.equal(inMain(dir, commit), false)
+  assert.equal(fs.existsSync(path.join(dir, '.git', 'botyard-land')), false, 'nothing about main was kept')
+})
+
+test('a step that runs the tests gets room for them whatever its track says, and a stop names that room', async () => {
+  const step = (tool, timeoutSec) => ({ command: `node "$BOTYARD_TRACK_TOOLS/${tool}"`, timeoutSec })
+  assert.equal(scriptLimitSec(step('tests.mjs', 3900), {}), 2 * 7200 + 3600)
+  assert.equal(scriptLimitSec(step('land.mjs', 3600), {}), 4 * 7200 + 3600)
+  assert.equal(scriptLimitSec(step('brief.mjs', 60), {}), 60)
+  assert.equal(scriptLimitSec(step('tests.mjs', 3900), { BOTYARD_TEST_LIMIT_MIN: '100000' }), 24 * 3600)
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-landing-'))
+  const store = openStore(':memory:')
+  store.put('company', { id: 'co', name: 'Lighthouse Works', issuePrefix: 'LH', issueCounter: 0 })
+  store.put('projects', { id: 'p1', companyId: 'co', name: 'Harbour', status: 'in_progress' }, { position: 0 })
+  store.put('project_workspaces', { id: 'w1', projectId: 'p1', name: 'main', cwd: dataDir, isPrimary: true })
+  saveTrack(store, 'co', { key: 'slow', title: 'Slow', steps: [{ id: 'tests', kind: 'script', title: 'Tests', command: 'node "$BOTYARD_TRACK_TOOLS/tests.mjs"', timeoutSec: 60 }, { id: 'ask', kind: 'gate', title: 'Ask', words: 'Look.' }], lines: [{ from: 'tests', to: 'ask', on: 'fail' }] }, { now: T0, actor: OWNER })
+  const specs = []
+  const io = {
+    startKeeper(specFile) {
+      const spec = JSON.parse(fs.readFileSync(specFile, 'utf8'))
+      specs.push(spec)
+      fs.writeFileSync(spec.logFile, '')
+      fs.writeFileSync(spec.resultFile, JSON.stringify({ exitCode: null, timedOut: true }))
+      return 1
+    },
+    alive: () => false, inMain: async () => true, changedFiles: async () => [],
+  }
+  startRequest(store, 'co', { track: 'slow', title: 'Harbour lamp', projectId: 'p1' }, { now: T0, actor: OWNER })
+  for (let i = 1; i <= 3; i++) await tickTracks(store, { dataDir, io, now: T0 + i * 1000 })
+  assert.equal(specs[0].timeoutSec, scriptLimitSec({ ...step('tests.mjs', 60) }))
+  const tried = store.objects('SELECT raw FROM trip_steps')[0]
+  assert.match(tried.snapshot.findings, new RegExp(`Stopped at its time limit of ${specs[0].timeoutSec} s\\.`))
 })

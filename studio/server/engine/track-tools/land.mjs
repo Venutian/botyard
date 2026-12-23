@@ -36,6 +36,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
 import { loweredWords, removedTests, removedWords } from './land-tests.mjs'
+import { testLimitMs, testLimitWords } from './test-limit.mjs'
 
 const env = process.env
 // The commit id, from a value that may say more around it (`1f7431e on its-branch`).
@@ -109,9 +110,11 @@ let broke = null
 try {
   git('worktree', 'add', '--detach', place, trial)
   const run = (command, args, what) => {
-    const r = spawnSync(command, args, { cwd: place, encoding: 'utf8', timeout: 30 * 60_000 })
-    if (r.status !== 0) failed = `${what} failed on the merged tree:\n${`${r.stdout || ''}\n${r.stderr || ''}`.trim().slice(-3000)}`
-    if (r.status !== 0) broke = { what, command, args, output: `${r.stdout || ''}\n${r.stderr || ''}`.slice(-200_000) }
+    const r = spawnSync(command, args, { cwd: place, encoding: 'utf8', timeout: testLimitMs(env) })
+    const stopped = r.error?.code === 'ETIMEDOUT' ? ` (stopped: ${testLimitWords(env)})` : ''
+    if (r.status !== 0) failed = `${what} failed on the merged tree${stopped}:\n${`${r.stdout || ''}\n${r.stderr || ''}`.trim().slice(-3000)}`
+    // A run that was stopped says nothing about its tests: main is not asked.
+    if (r.status !== 0 && !stopped) broke = { what, command, args, output: `${r.stdout || ''}\n${r.stderr || ''}`.slice(-200_000) }
   }
   installDependencies(place)
   if (fs.existsSync(path.join(place, 'tools', 'release-check.mjs'))) run(process.execPath, ['tools/release-check.mjs'], 'The release check')
@@ -123,8 +126,9 @@ try {
 }
 // Whose failure: the same check on main as it stands. What main fails by itself is not the builder's to fix.
 let mainFails = null
+if (failed && !broke) refuse(failed)
 if (failed) {
-  const onMain = checkOnMain({ repo, main, what: [broke.what, ...broke.args].join('\n'), prepare: installDependencies, run: (dir) => spawnSync(broke.command, broke.args, { cwd: dir, encoding: 'utf8', timeout: 30 * 60_000 }) })
+  const onMain = checkOnMain({ repo, main, what: [broke.what, ...broke.args].join('\n'), prepare: installDependencies, run: (dir) => spawnSync(broke.command, broke.args, { cwd: dir, encoding: 'utf8', timeout: testLimitMs(env) }) })
   const cause = whoseFailure(onMain, broke, { strip: [place] })
   const words = causeWords(cause, broke.what, main)
   if (cause.whose !== 'main') refuse([failed, words].filter(Boolean).join('\n\n'))

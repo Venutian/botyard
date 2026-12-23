@@ -28,6 +28,7 @@ import { askForPiece, holdFor } from './claims.mjs'
 import { runSettings } from './boundary.mjs'
 import { traceStep } from './trace.mjs'
 import { addList, listOfRuns } from './prices.mjs'
+import { scriptLimitSec } from './track-tools/test-limit.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -801,7 +802,7 @@ async function startStep(store, trip, request, version, step, row, values, { dat
     }
     for (const [name, value] of Object.entries(inputs)) if (NAME.test(name) && typeof value !== 'object') env[envName(name)] = String(value).slice(0, VALUE_CHARS)
     const { command, args } = shellOf(step.command)
-    const spec = { runId: row.id, command, args, cwd, env, promptFile: '', logFile: path.join(dir, 'log.ndjson'), resultFile: path.join(dir, 'result.json'), pidFile: path.join(dir, 'pid.json'), timeoutSec: step.timeoutSec, graceSec: 10 }
+    const spec = { runId: row.id, command, args, cwd, env, promptFile: '', logFile: path.join(dir, 'log.ndjson'), resultFile: path.join(dir, 'result.json'), pidFile: path.join(dir, 'pid.json'), timeoutSec: scriptLimitSec(step), graceSec: 10 }
     // A script step is the owner's own and runs as it is; a step that asks for a sandbox (a check: `sandbox: { network:
     // "closed" }`) gets one, writing only its folder and the step's own.
     if (step.sandbox && typeof step.sandbox === 'object') spec.sandbox = { ...sandboxSettings({ sandbox: step.sandbox }), dataDir, extraWrite: [dir] }
@@ -813,7 +814,7 @@ async function startStep(store, trip, request, version, step, row, values, { dat
       keepEffect(store, key, { tripId: trip.id, rowId: row.id, kind: 'script', result: { folder: dir } }, now)
       io.startKeeper(path.join(dir, 'spec.json'))
     }
-    return { ...row, status: 'working', folder: dir, cwd, startedAt: iso(now) }
+    return { ...row, status: 'working', folder: dir, cwd, limitSec: spec.timeoutSec, startedAt: iso(now) }
   }
   if (step.kind === 'gate') {
     const order = version.steps.map((s) => s.id)
@@ -1220,7 +1221,7 @@ async function pollStep(store, step, row, { io, now, trip }) {
     }
     const stdout = tailOf(path.join(row.folder, 'log.ndjson'), 'stdout')
     const stderr = tailOf(path.join(row.folder, 'log.ndjson'), 'stderr')
-    const findings = verdict === 'fail' ? words(out.findings || [result.timedOut ? `Stopped at its time limit of ${step.timeoutSec} s.` : `Ended with code ${result.exitCode}.`, stderr, stdout].filter(Boolean).join('\n'), VALUE_CHARS) : ''
+    const findings = verdict === 'fail' ? words(out.findings || [result.timedOut ? `Stopped at its time limit of ${row.limitSec || step.timeoutSec} s.` : `Ended with code ${result.exitCode}.`, stderr, stdout].filter(Boolean).join('\n'), VALUE_CHARS) : ''
     return { verdict, leaves, findings, numbers: out.numbers && typeof out.numbers === 'object' ? out.numbers : {}, summary: words(out.summary || stdout, 2000), costUsd: Number(out.costUsd) || 0, exitCode: result.exitCode, ...(result.timedOut ? { error: 'timeout' } : {}), ...(verdict === 'fail' && waitOf(out.wait) ? { wait: waitOf(out.wait) } : {}) }
   }
   if (step.kind === 'gate') {
