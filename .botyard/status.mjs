@@ -22,10 +22,16 @@
  *      a phone view is a screen the phone app draws (`route.name === '...'` in App.tsx, or a bottom tab). Three
  *      pages go by another name on the phone (PHONE_NAME below); a page with no screen of its name has none.
  *   4. Crew watch 0 critical faults for 7 days. A critical fault is a signal the nightly watch found over its
- *      threshold and wanted fixed: each is a fix record in crew-watch-state.json (topic and date) or, for the last
- *      night, a topic in crew-watch.json `tonight` (fixed or skipped). Any of them in the last 7 days means not
- *      met. Zero is proven only by `nights` in crew-watch-state.json, one { date, critical } record per run: all 7
- *      local dates present and each critical list empty. A missing date or malformed history is not measured.
+ *      threshold and wanted fixed. The nights are recorded in `nights` in crew-watch-state.json, one record per run:
+ *      { date, critical: [topic], over: [topic], weekly: { topic: number } }. A record without `weekly` is an old one.
+ *      For an old night the faults are the fix records in crew-watch-state.json (topic and date), for the last night
+ *      the topics in crew-watch.json `tonight` (fixed or skipped), and the record's `critical` list.
+ *      A night with `weekly` is decided by its record: `tonight` is not read for that date, and a fix record of a topic
+ *      that is in that date's `over` but not in its `critical` was left out by the rule, so it is not counted.
+ *      A topic named in the newest night's `weekly` is judged from that number alone: over 0 is one fault, 0 is none,
+ *      whatever its fix records and earlier nights say.
+ *      Any fault in the last 7 days means not met. Zero is proven only by all 7 local dates present in `nights` and
+ *      no fault counted. A missing date or malformed history is not measured.
  */
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
@@ -233,6 +239,16 @@ function phoneViews() {
   return { part, measured: true, met: false, text: `PC pages with no phone screen: ${missing.join(', ')} (${how})`, number: missing.length }
 }
 
+const isTopics = (list) => Array.isArray(list) && list.every((t) => typeof t === 'string' && t)
+/** One night's record. `over` and `weekly` may be absent; when present they must have their shape, as `critical` must. */
+function isNight(n) {
+  if (!n || typeof n !== 'object' || typeof n.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(n.date) || !isTopics(n.critical)) return false
+  if ('over' in n && !isTopics(n.over)) return false
+  if (!('weekly' in n)) return true
+  const w = n.weekly
+  return !!w && typeof w === 'object' && !Array.isArray(w) && Object.values(w).every((v) => Number.isFinite(v) && v >= 0)
+}
+
 function crewWatch(now) {
   const part = 'Crew watch 0 critical faults for 7 days'
   const state = readJson(join(crewDir(), 'crew-watch-state.json'))
@@ -240,27 +256,45 @@ function crewWatch(now) {
   if (state.missing && watch.missing) return { part, measured: false, why: 'the crew watch state files (crew-watch-state.json, crew-watch.json) are not there' }
   if (state.bad || watch.bad) return { part, measured: false, why: `a crew watch file cannot be read: ${state.bad || watch.bad}` }
   const since = dayOf(now - (WATCH_DAYS - 1) * DAY_MS)
-  const faults = new Map()
-  for (const fix of state.data?.fixes || []) {
-    if (fix.date >= since) faults.set(`${fix.date} ${fix.topic}`, fix.date)
-  }
-  const tonight = watch.data?.tonight
-  const night = watch.data?.date
-  if (tonight && night >= since) {
-    for (const topic of [...(tonight.fixes || []), ...(tonight.skipped || []).map((s) => (Array.isArray(s) ? s[0] : s))]) faults.set(`${night} ${topic}`, night)
-  }
-  // The history job writes one record per run: { date, critical: [topic, ...] }, an empty list for a clean night.
-  const covered = new Set()
+  // The history job writes one record per run. The records come first: they say what the other two sources count.
+  const records = []
   let malformed = 0
   const history = state.data?.nights
   if (state.data && 'nights' in state.data && !Array.isArray(history)) malformed++
   for (const n of Array.isArray(history) ? history : []) {
-    const ok = n && typeof n === 'object' && typeof n.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(n.date) && Array.isArray(n.critical) && n.critical.every((t) => typeof t === 'string' && t)
-    if (!ok) { malformed++; continue }
-    if (n.date < since || n.date > dayOf(now)) continue
-    for (const topic of n.critical) faults.set(`${n.date} ${topic}`, n.date)
+    if (!isNight(n)) { malformed++; continue }
+    if (n.date >= since && n.date <= dayOf(now)) records.push(n)
+  }
+  const keysOf = (list, field) => new Set(list.flatMap((n) => (n[field] || []).map((topic) => `${n.date} ${topic}`)))
+  const decided = new Set(records.filter((n) => n.weekly).map((n) => n.date))
+  const critical = keysOf(records, 'critical')
+  const leftOut = new Set([...keysOf(records.filter((n) => n.weekly), 'over')].filter((key) => !critical.has(key)))
+  // A topic the newest night counts by week is judged from that night's number and nothing else.
+  const newest = records.map((n) => n.date).sort().at(-1)
+  const weekly = new Map()
+  for (const n of records.filter((r) => r.date === newest)) {
+    for (const [topic, count] of Object.entries(n.weekly || {})) weekly.set(topic, Math.max(count, weekly.get(topic) || 0))
+  }
+
+  const faults = new Map()
+  const count = (date, topic) => faults.set(`${date} ${topic}`, date)
+  for (const fix of state.data?.fixes || []) {
+    if (fix.date >= since && !weekly.has(fix.topic) && !leftOut.has(`${fix.date} ${fix.topic}`)) count(fix.date, fix.topic)
+  }
+  const tonight = watch.data?.tonight
+  const night = watch.data?.date
+  if (tonight && night >= since && !decided.has(night)) {
+    for (const topic of [...(tonight.fixes || []), ...(tonight.skipped || []).map((s) => (Array.isArray(s) ? s[0] : s))]) {
+      // A night newer than the newest record has no weekly number yet, so it is still read.
+      if (!weekly.has(topic) || night > newest) count(night, topic)
+    }
+  }
+  const covered = new Set()
+  for (const n of records) {
+    for (const topic of n.critical) if (!weekly.has(topic)) count(n.date, topic)
     covered.add(n.date)
   }
+  for (const [topic, number] of weekly) if (number > 0) count(newest, topic)
   if (faults.size) {
     const nights = new Set(faults.values()).size
     return { part, measured: true, met: false, text: `crew watch critical faults since ${since} (on ${nights} of the last ${WATCH_DAYS} nights)`, number: faults.size }
