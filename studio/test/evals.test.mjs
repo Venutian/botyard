@@ -202,6 +202,29 @@ test('the runner hook changes only a replay: its instructions, and no push', () 
   assert.equal(agent.adapterConfig.instructionsFilePath, '/own.md', 'the bot itself is not changed')
 })
 
+test('a lean replay sets the bot\'s lean start for that run alone, and stands apart on the board', () => {
+  const { store, dataDir, repo, start } = yard()
+  const c = { format: CASE_FORMAT, id: 'lh-7-adds', title: 'Adds', brief: 'Fix add', repo: { path: repo }, start, grader: { kind: 'tests', files: ['lib.test.mjs'], run: ['node', '--test', 'lib.test.mjs'] } }
+  writeCase(dataDir, c, { 'lib.test.mjs': '' })
+  const bob = store.object('SELECT raw FROM agents WHERE id = ?', 'bob')
+  const setup = (lean) => {
+    askReplays(dataDir, { bot: 'bob', cases: [c.id], paid: true, by: 'owner', ...(lean === undefined ? {} : { lean }) }, { now: NOW })
+    const [job] = takeRequests(store, dataDir, { now: NOW })
+    return { job, env: forReplay(bob, job).adapterConfig.env }
+  }
+  const lean = setup(true)
+  const full = setup(false)
+  const own = setup()
+  assert.equal(lean.env.BOTYARD_LEAN.value, '1')
+  assert.equal(full.env.BOTYARD_LEAN.value, '0')
+  assert.equal(own.env, undefined, 'a replay that does not say leaves the bot its own setting')
+  assert.match(lean.job.evalReplay.instructions, /\+lean$/)
+  assert.doesNotMatch(full.job.evalReplay.instructions, /lean/)
+  // A bot whose own setting is lean is measured as lean without being asked.
+  store.put('agents', { ...bob, adapterConfig: { ...bob.adapterConfig, env: { BOTYARD_LEAN: { type: 'plain', value: '1' } } } })
+  assert.match(setup().job.evalReplay.instructions, /\+lean$/)
+})
+
 test('replays are asked for: a paid bot only by the owner, nothing new at Stop, free bots replay when their model changes', async () => {
   const y = yard({ bot: { adapterType: 'opencode_local' } })
   const made = await caseFromJob(y.store, 'LH-7', { now: NOW })

@@ -30,6 +30,7 @@ import { readTrace } from './trace.mjs'
 import { SIGNAL_WRITES, readSignals } from './signals.mjs'
 import { DIGEST_WRITES, readDigest } from './digest.mjs'
 import { MARK_WRITES, readMarks } from './marks.mjs'
+import { CLAIM_WRITES, readClaims } from './claims.mjs'
 import { RULE_WRITES, readRules } from './card-rules.mjs'
 import { Refused, addComment, createCard, createJob, openChat, patchJob, patchProject, putAgent, resetSessions, putDocument, restoreDocument, setPaused, settleCard, snoozeCard, wake } from './write.mjs'
 import { runLogsDir } from './names.mjs'
@@ -126,6 +127,8 @@ const WRITES = [
   ...DIGEST_WRITES,
   // Reviews: the owner's marks on a piece of work, sent as one message (marks.mjs).
   ...MARK_WRITES,
+  // Who holds which piece of a project: one taken or let go for a session outside the board (claims.mjs).
+  ...CLAIM_WRITES,
   // Standing rules for cards: a draft tried on the last 30 days, and a rule removed (card-rules.mjs).
   ...RULE_WRITES,
 ]
@@ -232,6 +235,8 @@ function answerOne(store, { method = 'GET', url = '/', headers = {}, body = {}, 
       if (digested) return digested
       const rules = readRules(store, where)
       if (rules) return rules
+      const claimed = readClaims(store, where, Object.fromEntries(at.searchParams), { now })
+      if (claimed) return claimed
       const marked = readMarks(store, where, Object.fromEntries(at.searchParams))
       if (marked) return marked
       // What bots were refused lately, by bot (refusals.mjs). Read only.

@@ -63,6 +63,16 @@ A tool lists every skill it can see to the bot on every run. `"skills": "all"` i
 means every skill on the computer, which can be hundreds of lines the bot never needs. Give each bot
 a list of what its work uses: `"skills": ["botyard", "store-rules"]`.
 
+A bot on Claude Code also loads whatever the owner has set up for their own sessions: their `~/.claude/CLAUDE.md` and
+all it imports, their helper agents, plugins, hooks and the project's memory folder, and every tool Claude Code has. On
+a well-used computer that is most of what a run holds before it reads its job, and it is held again on every call.
+`"lean": true` in the bot's settings leaves it out: the bot starts on its own instructions, the project's own rules, the
+skills in its list (linked into a folder of its own) and nine tools (`"tools"` names others). The crew's guards and
+everything a bot may not touch stay as they were. It needs a `"skills"` list; with `"all"` nothing changes.
+
+Try it on past jobs before you leave it on: `node studio/tools/evals.mjs run Builder --lean --paid`, then the same with
+`--full`. The scoreboard keeps the two apart and says how many tokens each held at its first call.
+
 ## What each tool reads from a project's folder
 
 A project's own rules (how to run its tests, its conventions) are in a file at the top of its

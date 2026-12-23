@@ -48,9 +48,46 @@ of a big piece is not handed to it.
   of a frame is one piece. For code it can join two unrelated pieces. Hand-check a sample before trusting a share.
 - Only finished jobs with recorded files count. A yard that started recording `changed` recently has a short window.
 
-## Using it
+## Holding a piece: claims
 
-A planner that is about to open a new piece calls `ownerOf(files, jobs, { projectId, goal })` with the files the
-brief names (or `overlap.predict`'s guess). When it returns an owner, the work becomes a new round on the owner's
-job (`job`), for the owner's bot (`bot`), carrying the new goal as findings, the way a back-line sends work back to
-the job it was built on (`docs/tracks.md`). Nothing in the engine does this by itself yet. The measure comes first.
+`studio/server/engine/claims.mjs` turns this into a rule. While somebody holds a piece, new work on it does not start
+beside them: it is written down for the holder instead.
+
+**Who holds one.** A request on a track, or a plain build, whose brief names its piece, until it ends:
+
+```
+PIECE: the look at dusk
+AREA: src/render, data/look
+```
+
+A session outside the board (the owner's own coding session, or a person) holds one too. A worktree of a project's
+repository that is not the yard's own and changed in the last hours is seen by itself, within five minutes. Work in the
+project's main folder is not seen: take it by hand.
+
+```
+python3 crew/claim.py take --project Lighthouse --piece "the look at dusk" --area src/render
+python3 crew/claim.py list
+python3 crew/claim.py release <id>
+```
+
+**What meets a claim.** Work whose brief names the same piece, or whose folders are at least half inside the claim's
+area. The folders are read from `AREA:`, else from the files and folders the brief names. A brief that names none meets
+nothing: a claim never holds work it cannot show to be on the piece.
+
+**What never waits.** Critical work, landings, the holder's own steps and checks, and an ask that says who decided it
+(`"alongside": "The lead: a trial the holder asked for"`, or a line `ALONGSIDE:` in a plain job).
+
+**Small work holds nothing.** Bugs and chores name no piece. On a real yard's record, two requests in the same folders
+at the same time changed the same part of the product in only about four in ten cases, so a claim for every job would
+have held a lot of good work. A named piece is judged as a whole; that is what makes two of them one too many.
+
+| `claims` in `config/runs.json` | |
+|---|---|
+| `"mode": "watch"` | The default. Writes down what it would have held (`claim.would_hold`) and lets it start |
+| `"mode": "block"` | A request for a held piece is refused with the holder's name; a plain build waits, with the reason on it |
+| `"mode": "off"` | Nothing is looked at |
+| `"projects": { "Lighthouse": "block" }` | One project ahead of the rest |
+| `"sessionHours": 12` | How long after its last change a worktree still counts as somebody working |
+
+The Status page lists who holds what, on the PC and the phone. `ownerOf` above is still there for a planner that wants
+to know who worked on a part before, when nobody holds it now.

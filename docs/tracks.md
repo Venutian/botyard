@@ -48,6 +48,8 @@ step's snapshot. A later step reads the newest value of each name.
   leaves a `commit`), the work goes back to the job that step was built on: the same bot, branch and
   folder, with the findings written on it, so a bot whose tool keeps sessions carries on where it was. A
   new job is made only when that job is gone, was cancelled, or the round must start from another commit.
+- A request starts from the commit it is handed (`base`), else the one its job was made with, else the one its brief
+  names ("Start from commit 43a1b9d1"). With none it is cut from the main line.
 - **A check blocks only with proof.** A check step's FAIL holds only when one of its blocking items
   carries a failing test or the command it ran and what that printed (`engine/findings.mjs`, the same rule
   as `crew/findings.py`). A FAIL that proves nothing is read as notes: the step passes, and the notes are

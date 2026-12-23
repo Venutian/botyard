@@ -7,7 +7,7 @@ import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { putDocument } from '../server/engine/write.mjs'
 import {
-  BUILD_TRACK, SAMPLE_TRACK, answerGate, checkTrack, getRequest, pauseTrip, rerunTrip, resumeTrip, saveTrack, startRequest, stopTrip, tickTracks, trackIo, tripView, verdictOf, rulingCommit,
+  BUILD_TRACK, SAMPLE_TRACK, startOf, answerGate, checkTrack, getRequest, pauseTrip, rerunTrip, resumeTrip, saveTrack, startRequest, stopTrip, tickTracks, trackIo, tripView, verdictOf, rulingCommit,
 } from '../server/engine/tracks.mjs'
 
 const OWNER = { user: 'local-board' }
@@ -1219,4 +1219,25 @@ test('a ruling that does not pass hands no commit on, and a build that never lef
   assert.match(view().reason, /needs commit, report, and nothing left it/)
   assert.ok(!io.ran.some((r) => r.line === 'review it'))
   assert.equal(store.rows("SELECT id FROM step_journal WHERE trip_id = ? AND raw LIKE '%resumed%'", tripId).length, 0)
+})
+
+test('a request starts from the commit its job or its brief names, when nobody handed the track one', async () => {
+  const { store, dataDir } = yard()
+  saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })
+  const io = fakeIo({}, {})
+  const buildOf = async (request) => {
+    await tickTracks(store, { dataDir, io, now: T0 })
+    const trip = store.objects('SELECT raw FROM trips WHERE request_id = ?', request.id)[0]
+    return store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, trip.id, 'build'))
+  }
+  const ask = (title, more) => startRequest(store, 'co', { track: 'crew', title, projectId: 'p1', inputs: { brief: 'b', ...(more.inputs || {}) }, ...more.body }, { now: T0, actor: OWNER })
+  // A queued job made with a start commit, put on the track later by a script that did not say it again.
+  store.put('jobs', { id: 'q1', companyId: 'co', identifier: 'LH-90', title: 'Lamp, second round', description: 'Build the lamp.', status: 'todo', projectId: 'p1', startFrom: '43a1b9d1', createdAt: new Date(T0).toISOString() })
+  assert.equal((await buildOf(ask('', { body: { jobId: 'q1' } }))).startFrom, '43a1b9d1')
+  // The brief says it in the middle of a line.
+  assert.equal((await buildOf(ask('Crowns', { body: { words: 'WHERE: render/. Start from commit 4e7d8d84 (the last round), merged with main.' } }))).startFrom, '4e7d8d84')
+  // What the track is handed wins; a brief that names none starts from the main line.
+  assert.equal((await buildOf(ask('Bells', { body: { words: 'Start from commit 4e7d8d84.' }, inputs: { base: 'aaaaaaa1' } }))).startFrom, 'aaaaaaa1')
+  assert.ok(!(await buildOf(ask('Ropes', { body: { words: 'Start from the main line, see commit notes.' } }))).startFrom)
+  assert.equal(startOf(null, 'nothing'), '')
 })

@@ -8,6 +8,17 @@ if [ -s "$token" ]; then
   CLAUDE_CODE_OAUTH_TOKEN=$(cat "$token")
   export CLAUDE_CODE_OAUTH_TOKEN
 fi
+# A lean start (skill_sets.py lean_for; "lean": true in the bot's file, or a replay that asks for one): the bot's own rules,
+# skills and few tools, and nothing of the owner's personal Claude set-up. Its settings are the lean copy of the same file,
+# picked before the studio's own additions below, which add their guards to whichever one it is.
+lean=
+if [ "$BOTYARD_LEAN" = 1 ] && [ -n "$BOTYARD_BOT_SETTINGS" ] && [ -s "$BOTYARD_LEAN_DIR/$(basename "$BOTYARD_BOT_SETTINGS")" ]; then
+  lean=1
+  BOTYARD_BOT_SETTINGS="$BOTYARD_LEAN_DIR/$(basename "$BOTYARD_BOT_SETTINGS")"
+  export BOTYARD_BOT_SETTINGS
+  # The project's memory folder is the owner's sessions' notebook: a bot has the project's rules file and its job.
+  export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+fi
 # A studio's own additions to every Claude bot's start (a browser profile, notes put in the job's folder):
 # its crew/own/claude-bot.sh is read here, in this shell, when there is one.
 [ -r "$BOTYARD_CREW_DIR/own/claude-bot.sh" ] && . "$BOTYARD_CREW_DIR/own/claude-bot.sh"
@@ -31,6 +42,9 @@ if [ -n "$effort" ]; then
     shift; prev=$a
   done
 fi
+# Only the project's own settings and rules are read beside the bot's file, its skills come from its own folder, and it has the
+# tools it uses. A resumed session is started the same way it began.
+[ -n "$lean" ] && set -- --setting-sources project --add-dir "$BOTYARD_LEAN_DIR" --tools "${BOTYARD_LEAN_TOOLS:-Bash,Read,Edit,Write,Skill}" "$@"
 settings="$BOTYARD_SCRIPTS/bot-settings.json"
 [ -n "$BOTYARD_BOT_SETTINGS" ] && [ -s "$BOTYARD_BOT_SETTINGS" ] && settings="$BOTYARD_BOT_SETTINGS"
 # Connectors the owner gave this bot in Botyard (the Connectors page). Botyard writes the list; the bot reaches
