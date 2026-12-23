@@ -2,6 +2,7 @@
 acted on, a stuck job is woken, a ruling reaches the lead. Each thing happens once, and bots are found
 by role. The engine here is a stand-in that keeps jobs, comments and what was asked of it."""
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -90,6 +91,7 @@ class Pipeline(unittest.TestCase):
         pipeline.call = self.engine.call
         pipeline.STATE = os.path.join(self.dir, 'pipeline.json')
         pipeline.PAIRS = os.path.join(self.dir, 'check-pairs.json')
+        pipeline.waits.FILE = os.path.join(self.dir, 'waits.json')
         pipeline.DRY = False
         pipeline.botyard_home.studio_id = lambda env=None: 'studio-1'
         self.addCleanup(setattr, pipeline, 'DRY', False)
@@ -232,6 +234,58 @@ class Pipeline(unittest.TestCase):
         self.engine.job('Lighthouse: just started', 'checker', status='in_progress')
         self.go()
         self.assertEqual(self.engine.wakes, [])
+
+    def later(self, hours=2):
+        state = pipeline.read_state()
+        for woken in state['woken'].values():
+            woken['at'] -= hours * 3600
+        with open(pipeline.STATE, 'w') as f:
+            json.dump(state, f)
+        self.go()
+
+    def quiet_build(self):
+        old = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(time.time() - 3 * 3600))
+        self.build.update(status='in_progress', updatedAt=old)
+
+    def waits_file(self, text):
+        with open(pipeline.waits.FILE, 'w') as f:
+            f.write(text)
+
+    def test_a_job_that_waits_for_its_heavy_job_is_not_woken_or_told_until_the_wait_is_gone(self):
+        self.quiet_build()
+        self.waits_file(json.dumps([{'issueId': self.build['id'], 'agentId': 'builder', 'doneFiles': ['/tmp/x.done']}]))
+        self.go()
+        for _ in range(4):
+            self.later()
+        self.assertEqual((self.engine.wakes, self.engine.said_to_lead()), ([], []))
+        self.waits_file('[]')
+        self.go()
+        self.assertEqual(self.engine.wakes, [('builder', self.build['id'])])
+
+    def test_a_wait_ends_the_count_of_wakes_that_did_not_move_the_job(self):
+        self.quiet_build()
+        self.go()
+        self.later()
+        self.later()
+        self.assertEqual(len(self.engine.wakes), 3)
+        self.waits_file(json.dumps([{'issueId': self.build['id']}]))
+        self.later()
+        self.waits_file('[]')
+        self.later()
+        self.assertEqual((len(self.engine.wakes), self.engine.said_to_lead()), (4, []))
+
+    def test_a_waits_file_that_cannot_be_read_holds_nothing_back(self):
+        self.quiet_build()
+        for text in ('[{"issueId": ', '7', '["x"]'):
+            self.engine.wakes.clear()
+            self.waits_file(text)
+            if os.path.exists(pipeline.STATE):
+                state = pipeline.read_state()
+                state['woken'] = {}
+                with open(pipeline.STATE, 'w') as f:
+                    json.dump(state, f)
+            self.go()
+            self.assertEqual(self.engine.wakes, [('builder', self.build['id'])], text)
 
     def test_a_ruling_reaches_the_lead_with_its_line(self):
         ruling = self.engine.job('Ruling: keep the old date format?', 'ruler')
