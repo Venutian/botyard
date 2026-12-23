@@ -44,7 +44,7 @@ if [ -n "$effort" ]; then
 fi
 # Only the project's own settings and rules are read beside the bot's file, its skills come from its own folder, and it has the
 # tools it uses. A resumed session is started the same way it began.
-[ -n "$lean" ] && set -- --setting-sources project --add-dir "$BOTYARD_LEAN_DIR" --tools "${BOTYARD_LEAN_TOOLS:-Bash,Read,Edit,Write,Skill}" "$@"
+[ -n "$lean" ] && set -- --setting-sources project --add-dir "$BOTYARD_LEAN_DIR" --tools "${BOTYARD_LEAN_TOOLS:-Bash,Read,Edit,Write,Skill,ToolSearch}" "$@"
 settings="$BOTYARD_SCRIPTS/bot-settings.json"
 [ -n "$BOTYARD_BOT_SETTINGS" ] && [ -s "$BOTYARD_BOT_SETTINGS" ] && settings="$BOTYARD_BOT_SETTINGS"
 # Connectors the owner gave this bot in Botyard (the Connectors page). Botyard writes the list; the bot reaches

@@ -320,8 +320,10 @@ def trim_tool():
 
 
 # The tools a lean Claude bot starts with, unless its file lists its own ("tools"). Thirty days of runs used these; the
-# descriptions of the others were half of what a run held before it read its job.
-LEAN_TOOLS = ('Bash', 'Read', 'Edit', 'Write', 'Skill', 'Agent', 'TaskStop', 'WebFetch', 'WebSearch')
+# descriptions of the others were half of what a run held before it read its job. ToolSearch has to be among them: with it the
+# tools of the services the owner connected are found when they are needed; without it every one of their descriptions is sent at
+# the start (34 tools, about 20,000 tokens, on the first lean run measured).
+LEAN_TOOLS = ('Bash', 'Read', 'Edit', 'Write', 'Skill', 'Agent', 'TaskStop', 'WebFetch', 'WebSearch', 'ToolSearch')
 # Claude Code's own skills and helper agents, which no job of a bot's needs: each one's line is held on every call.
 LEAN_NO_SKILLS = ('batch', 'claude-api', 'claude-code-setup', 'claude-in-chrome', 'code-review', 'dataviz', 'debug', 'deep-research', 'design', 'design-login',
                   'design-sync', 'docs', 'explain-usage', 'fewer-permission-prompts', 'init', 'insights', 'keybindings-help', 'loop', 'plugin-authoring', 'review', 'run',
@@ -368,7 +370,10 @@ def lean_for(bot, settings, skills, want, tools=None):
     with open(f'{top}/{slug}.claude.json', 'w') as f:
         json.dump(lean, f, indent=1)
     plain = lambda value: {'type': 'plain', 'value': value}
-    return {'BOTYARD_LEAN_DIR': plain(top), 'BOTYARD_LEAN_TOOLS': plain(','.join(tools or LEAN_TOOLS))}
+    given = list(tools or LEAN_TOOLS)
+    if 'ToolSearch' not in given:
+        given.append('ToolSearch')   # a bot's own list may forget it, and a connected service would then cost more than it saves
+    return {'BOTYARD_LEAN_DIR': plain(top), 'BOTYARD_LEAN_TOOLS': plain(','.join(given))}
 
 
 def write_for(bot, adapter, skills=None, want=None, reads=None, own=None, lean=False, tools=None):
