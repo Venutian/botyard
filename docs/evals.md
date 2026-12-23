@@ -73,6 +73,7 @@ Replays start:
   every six hours a bot; a model swapped away and back asks for nothing)
 
 The cost is capped. A set is the cases marked `default`, at most five. Bots on free models replay on their own;
+A replay whose bot ended its run to wait for its own tests is graded after it has gone on, not before.
 a bot on Claude or another paid engine replays only when the owner asks (the page's confirm, or `--paid`).
 
 ## The scoreboard
