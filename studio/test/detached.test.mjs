@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, unitSweeper } from '../server/engine/boundary.mjs'
-import { DETACHED_MAX_SEC, DETACH_FOLDER, MOST_PER_RUN, detachedStart, detachedUnit, makeDetacher, readRequest, runOfDetached, unanswered, wordsIn } from '../server/engine/detached.mjs'
+import { DETACHED_HARD_MAX_SEC, DETACHED_MAX_SEC, DETACH_FOLDER, MOST_PER_RUN, detachedStart, detachedSweeper, detachedUnit, makeDetacher, readRequest, runOfDetached, runningSeconds, unanswered, wordsIn } from '../server/engine/detached.mjs'
 import { GRACE_MS, inDetachedScope, stopLeftovers } from '../server/engine/leftovers.mjs'
 import { sandboxHealth, sandboxSettings } from '../server/engine/sandbox.mjs'
 import { readAll } from '../server/lib/heavy.mjs'
@@ -42,7 +42,8 @@ test('the job is started in the run\'s own sandbox, in its folder, in a scope of
   assert.equal(got.command, 'systemd-run')
   assert.equal(got.unit, 'botyard-detached-r-1-2.scope')
   assert.ok(got.args.includes('--unit=botyard-detached-r-1-2.scope'))
-  assert.ok(got.args.includes(`RuntimeMaxSec=${DETACHED_MAX_SEC}`))
+  assert.equal(DETACHED_HARD_MAX_SEC, 24 * 3600)
+  assert.ok(got.args.includes(`RuntimeMaxSec=${DETACHED_HARD_MAX_SEC}`), 'systemd holds only the hard cap: the queue is inside the scope')
   assert.ok(got.args.includes('MemoryMax=1024'))
   const rest = got.args.slice(got.args.indexOf('/usr/bin/bwrap'))
   assert.deepEqual(rest.slice(0, 8), ['/usr/bin/bwrap', '--ro-bind', '/', '/', '--unshare-pid', '--chdir', '/w/tree', '--'])
@@ -106,6 +107,7 @@ test('the keeper answers each request once: started, or refused with the reason;
   // The job gets the run's environment, marked as detached, without the way to ask for more.
   assert.equal(spawned[0].opts.env.BOTYARD_DETACHED, '1')
   assert.equal(spawned[0].opts.env.BOTYARD_DETACH_DIR, undefined)
+  assert.equal(spawned[0].opts.env.BOTYARD_DETACH_STATE, path.join(dir, '1.state'), 'where it says whether it waits, beside its answer')
   assert.equal(spawned[0].opts.detached, true)
   for (let i = 0; i < MOST_PER_RUN + 1; i += 1) put(`9${i}`, { argv: ['make'], cwd: dir })
   const more = d.poll()
@@ -256,4 +258,120 @@ python3 ${detachPy} --check
   await endUnit(detachedUnit(runId, 1)).catch(() => 0)
   fs.rmSync(dir, { recursive: true, force: true })
   fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+// ── the time limit counts running, not queueing ─────────────────────────────────────
+
+const H = 3600
+const T0 = 1_800_000_000 // the second the job started
+
+/** A yard with one ended run whose detached job has answered; systemctl is a stand-in that says what it is told. */
+function timed(t, { state = null, since = T0, active = 'active' } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'detach-time-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const dataDir = path.join(tmp, 'data')
+  const scratch = path.join(tmp, 'botyard-run-LH-1-abc')
+  const folder = path.join(scratch, DETACH_FOLDER)
+  fs.mkdirSync(folder, { recursive: true })
+  fs.mkdirSync(path.join(dataDir, 'runs', 'r1'), { recursive: true })
+  fs.writeFileSync(path.join(dataDir, 'runs', 'r1', 'spec.json'), JSON.stringify({ env: { TMPDIR: scratch } }))
+  const unit = detachedUnit('r1', 1)
+  fs.writeFileSync(path.join(folder, '7.started'), JSON.stringify({ unit, at: new Date(T0 * 1000).toISOString() }))
+  const stateFile = path.join(folder, '7.state')
+  if (state !== null) fs.writeFileSync(stateFile, state)
+  const store = openStore(':memory:')
+  store.put('runs', { id: 'r1', companyId: 'co', agentId: 'b', issueId: 'j1', status: 'succeeded', createdAt: new Date(T0 * 1000).toISOString(), updatedAt: new Date(T0 * 1000).toISOString() })
+  const ended = []
+  const run = async (cmd, words) => {
+    assert.equal(cmd, 'systemctl')
+    if (words.includes('list-units')) return { ok: true, out: `${unit} loaded active running A job\nbotyard-detached-other-1.scope loaded active running A job\n` }
+    assert.equal(words.at(-1), unit, 'only a run this yard knows is asked about')
+    return since === null ? { ok: false, out: '' } : { ok: true, out: `ActiveState=${active}\nActiveEnterTimestamp=@${since}\n` }
+  }
+  const sweep = (sweeper, after) => sweeper(store, { dataDir, tmp, now: (T0 + after) * 1000, run, end: async (u) => ended.push(u) })
+  return { sweep, ended, unit, folder, stateFile }
+}
+
+const fresh = () => detachedSweeper({ every: 0, platform: 'linux' })
+
+test('five hours queued and then two running is left alone', async (t) => {
+  const y = timed(t, { state: `queued ${T0}\nrunning ${T0 + 5 * H}\n` })
+  await y.sweep(fresh(), 7 * H)
+  assert.deepEqual(y.ended, [])
+  await y.sweep(fresh(), 11 * H)
+  assert.deepEqual(y.ended, [y.unit], 'and ended once it has run six')
+})
+
+test('six hours of running in two pieces with a queue between is ended, once, also by a restarted engine', async (t) => {
+  const y = timed(t, { state: `running ${T0}\nqueued ${T0 + 3 * H}\nrunning ${T0 + 8 * H}\n` })
+  const sweeper = fresh()
+  await y.sweep(sweeper, 11 * H - 1)
+  assert.deepEqual(y.ended, [], 'a second short of six hours')
+  await y.sweep(sweeper, 11 * H)
+  await y.sweep(sweeper, 11 * H + 60)
+  assert.deepEqual(y.ended, [y.unit], 'by its unit name, once')
+  await y.sweep(fresh(), 11 * H + 120)
+  assert.deepEqual(y.ended, [y.unit, y.unit], 'a new engine reads the same files and reaches the same answer')
+})
+
+test('no state file, or one the job deleted, counts from the start', async (t) => {
+  const y = timed(t)
+  await y.sweep(fresh(), 6 * H - 1)
+  assert.deepEqual(y.ended, [])
+  await y.sweep(fresh(), 6 * H)
+  assert.deepEqual(y.ended, [y.unit])
+  const gone = timed(t, { state: `queued ${T0}\n` })
+  await gone.sweep(fresh(), 8 * H)
+  assert.deepEqual(gone.ended, [])
+  fs.rmSync(gone.folder, { recursive: true })
+  await gone.sweep(fresh(), 8 * H)
+  assert.deepEqual(gone.ended, [gone.unit], 'even with the keeper\'s answer gone: systemd says when it started')
+})
+
+test('the start is what systemd says, else what the keeper answered; a scope that is not running is left alone', async (t) => {
+  const forged = timed(t)
+  fs.writeFileSync(path.join(forged.folder, '7.started'), JSON.stringify({ unit: forged.unit, at: new Date((T0 + 20 * H) * 1000).toISOString() }))
+  await forged.sweep(fresh(), 6 * H)
+  assert.deepEqual(forged.ended, [forged.unit], 'a rewritten answer gains the job nothing')
+  const quiet = timed(t, { since: null })
+  await quiet.sweep(fresh(), 6 * H)
+  assert.deepEqual(quiet.ended, [quiet.unit])
+  const dead = timed(t, { active: 'inactive' })
+  await dead.sweep(fresh(), 30 * H)
+  assert.deepEqual(dead.ended, [])
+})
+
+test('a pipe or a link in place of the state file is not read, and does not hold the engine up', { skip: process.platform === 'win32' }, async (t) => {
+  const piped = timed(t)
+  assert.equal(spawnSync('mkfifo', [piped.stateFile]).status, 0)
+  await piped.sweep(fresh(), 6 * H)
+  assert.deepEqual(piped.ended, [piped.unit])
+  const linked = timed(t)
+  fs.writeFileSync(path.join(linked.folder, 'elsewhere'), `queued ${T0}\n`)
+  fs.symlinkSync(path.join(linked.folder, 'elsewhere'), linked.stateFile)
+  await linked.sweep(fresh(), 6 * H)
+  assert.deepEqual(linked.ended, [linked.unit])
+})
+
+test('lines that cannot be read are skipped, and no time in them adds running time or takes it below nothing', () => {
+  assert.equal(runningSeconds(T0, '', T0 + 100), 100)
+  assert.equal(runningSeconds(T0, `junk\nqueued\nqueued soon\npaused ${T0}\nqueued ${T0 + 40}\nrunn`, T0 + 100), 40)
+  assert.equal(runningSeconds(T0, `queued ${T0 + 40}\r\nrunning ${T0 + 10}\n`, T0 + 100), 100, 'going backwards: counted as the line above')
+  assert.equal(runningSeconds(T0, `queued ${T0 - 500}\nrunning ${T0 + 30}\n`, T0 + 100), 70, 'before the start is the start')
+  assert.equal(runningSeconds(T0, `queued ${T0 + 10}\nrunning ${T0 + 9999}\n`, T0 + 100), 10, 'the future is now')
+  assert.equal(runningSeconds(T0, `queued ${T0 + 9999}\n`, T0 + 100), 100)
+  assert.equal(runningSeconds(T0 + 500, `queued ${T0}\n`, T0 + 100), 0)
+})
+
+test('with no scope, the leftover sweep gives a detached job its running time, and the hard cap whatever it says', (t) => {
+  const y = timed(t, { state: `queued ${T0}\nrunning ${T0 + 5 * H}\n` })
+  const store = openStore(':memory:')
+  store.put('runs', { id: 'r1', companyId: 'co', agentId: 'b', issueId: 'j1', status: 'succeeded', createdAt: new Date(T0 * 1000).toISOString(), updatedAt: new Date(T0 * 1000).toISOString(), finishedAt: new Date(T0 * 1000).toISOString() })
+  const processes = new Map([[2, { pid: 2, cmd: ['make'], env: { BOTYARD_RUN_ID: 'r1', BOTYARD_DETACHED: '1', BOTYARD_DETACH_STATE: y.stateFile } }]])
+  const stopped = (after) => stopLeftovers(store, { processes, now: (T0 + after) * 1000, told: new Map(), kill: () => {}, self: 99, detachedScope: () => false }).length
+  assert.equal(stopped(7 * H), 0, 'two hours of running')
+  assert.equal(stopped(11 * H), 1)
+  fs.writeFileSync(y.stateFile, `queued ${T0}\n`)
+  assert.equal(stopped(23 * H), 0)
+  assert.equal(stopped(25 * H), 1)
 })

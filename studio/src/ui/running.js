@@ -63,7 +63,7 @@ function afterTag(w) {
   if (!w.heavyJob) return ''
   const left = `Botyard stops it in ${esc(age(w.heavyJob.leftS))} at the latest`
   return w.heavyJob.waiting
-    ? `<span class="chip plain" title="Its run ended and left this job to finish. It is waiting for its turn and uses no processor. ${left}">Heavy job, waiting</span>`
+    ? `<span class="chip plain" title="Its run ended and left this job to finish. It is waiting for its turn, and waiting does not count towards its time: it has ${esc(age(w.heavyJob.leftS))} of running left">Heavy job, waiting</span>`
     : `<span class="chip warn plain" title="Its run ended and left this job to finish; its bot is woken when it does. ${left}">Heavy job</span>`
 }
 

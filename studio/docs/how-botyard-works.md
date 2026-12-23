@@ -140,7 +140,11 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   that way is stopped with the run, waiters, block files and done file included. A job that must
   outlive its run is started with `botyard-detach CMD...` (`crew/detach.py`), which moves it into a scope of its own under
   the user manager; a crew's own heavy-job wrapper can do the same. The run then registers `botyard-wait` on the
-  job's done file and ends; the wait wakes it. Before ending, the run must see one unit running, not only queued waiters.
+  job's done file and ends; the wait wakes it.
+  Such a job is ended after six hours of running. Time it waits in a queue does not count: a queue wrapper appends
+  `queued <epoch seconds>` to the file named in `BOTYARD_DETACH_STATE` when it starts to wait and
+  `running <epoch seconds>` when its command starts (no file or no line: running since it started). The engine's turn
+  keeps this time from the files, so a restart changes nothing, and systemd ends any such job after 24 hours. Before ending, the run must see one unit running, not only queued waiters.
   The wait keeps the scope and pid of each detached job that can write its done file. When they have all gone and the
   file is still missing, the next wake pass (every minute) wakes the session with the reason, the job's exit code (a job
   that ends by itself leaves one in `<request>.exit`; none means it was stopped from outside) and its log, drops the

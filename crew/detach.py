@@ -8,7 +8,8 @@ Inside a run: the run is held in a sandbox with a process namespace of its own, 
 with the run, however it was detached; the sandbox also shuts the session bus systemd-run needs. So the command is handed
 to the run's keeper, outside the sandbox (studio/server/engine/detached.mjs): it writes a request into the run's detach
 folder ($BOTYARD_DETACH_DIR), and the keeper starts the command in a sandbox built like the run's own, in a scope of its
-own with the run's limits and a time cap, and answers within seconds. The command's output goes where this one's went (a
+own with the run's limits and a time cap (six hours of running; time waiting in a queue does not count, and
+nothing lives past a day), and answers within seconds. The command's output goes where this one's went (a
 file), or nowhere. The answer is printed: "started outside your run" or why it was refused (exit 1).
 
 Without a keeper (an older engine, a run that is not sandboxed), the earlier way below is used. Why: the engine starts each run's tool in a systemd scope (botyard-run-<run id>.scope, studio/server/engine/boundary.mjs) and,
@@ -252,7 +253,7 @@ def main(argv):
             return 1
         if not out:
             print(f"botyard-detach: started outside your run ({said.get('unit') or 'pid ' + str(said.get('pid'))}); "
-                  f"it keeps running after your run ends, for at most {int(said.get('maxSec', 0)) // 3600} hours.")
+                  f"it keeps running after your run ends, for at most {int(said.get('maxSec', 0)) // 3600} hours of running (waiting in a queue does not count).")
         return 0
     leave_run_scope([sys.executable, os.path.realpath(__file__), *argv])
     try:

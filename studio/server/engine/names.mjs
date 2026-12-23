@@ -28,6 +28,8 @@ export const RUN_VARS = {
   command: `${RUN_PREFIX}RESOLVED_COMMAND`,
   /** Where `botyard-detach` asks the run's keeper to start a job that outlives the run (detached.mjs); set by the keeper. */
   detachDir: `${RUN_PREFIX}DETACH_DIR`,
+  /** Where a detached job says when it waits in a queue and when it runs (detached.mjs); set for each such job. */
+  detachState: `${RUN_PREFIX}DETACH_STATE`,
 }
 
 /** The folder in a run's temp folder where `botyard-detach` leaves its requests for the run's keeper (detached.mjs). */
