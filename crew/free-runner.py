@@ -193,6 +193,13 @@ def load(name, file):
 GONE = ('not available in your region', 'model is unavailable', 'model not found', 'unknown model',
         'no endpoints found', 'not a valid model', 'model does not exist', 'modelnotfound', 'model_not_found')
 GONE_FOR = 30 * 86400
+# The provider refuses this yard's key or its free use as a whole: the key is paused, wrong or missing, or free calls ended.
+# Ten minutes later the answer is the same, and every run asked again (one of its few asks, for a certain no), so all its
+# models rest CLOSED_FOR; then one ask finds out whether the owner has put it right.
+KEY_REFUSED = ('api key is paused', 'access disabled', 'missing api key', 'invalid api key', 'incorrect api key',
+               'authentication token is invalid')
+CLOSED = KEY_REFUSED + ('free requests are off', 'there is no prepaid balance', 'balance is too low')
+CLOSED_FOR = 6 * 3600
 # A provider's own daily cap on free use: every model of that provider is out until its day resets.
 PER_DAY = ('free-models-per-day', 'per day', 'daily limit', 'daily')
 # STANDARDS.md rule 22: "quota" alone may be one model's; with one of these it speaks for the whole provider.
@@ -265,12 +272,18 @@ SAID = {}
 HOW = {}
 
 
+def closed(text):
+    """True when the provider refuses the key or all free use, not this one ask (CLOSED)."""
+    text = (text or '').lower()
+    return any(w in text for w in CLOSED)
+
+
 def said(model, got):
-    """Why a model that was asked and did not answer is out: its words when they name a provider-wide cap."""
+    """Why a model that was asked and did not answer is out: its words when they name a provider-wide cap or refusal."""
     if got == 'gone':
         return 'model is unavailable (asked before the switch)'
     text = SAID.get(model) or ''
-    return text if provider_wide(text, model) or model_quota(text) else None
+    return text if closed(text) or provider_wide(text, model) or model_quota(text) else None
 
 
 # What OpenCode logs when a provider refuses for its allowance. OpenCode then retries for minutes and prints nothing,
@@ -331,9 +344,9 @@ def classify(text, how='', model=''):
         return 'timeout' if how == 'timeout' else 'could not start'
     if any(w in low for w in GONE) or status == '404':
         return 'model not found'
-    if status in ('401', '403') or any(w in low for w in ('unauthorized', 'invalid api key', 'invalid_api_key', 'incorrect api key', 'authentication', 'forbidden')):
+    if status in ('401', '403') or any(w in low for w in KEY_REFUSED) or any(w in low for w in ('unauthorized', 'invalid api key', 'invalid_api_key', 'incorrect api key', 'authentication', 'forbidden')):
         return 'auth'
-    if 'free usage limit' in low or 'insufficient balance' in low or 'insufficient_quota' in low or model_quota(low) or status == '402':
+    if closed(low) or 'free usage limit' in low or 'insufficient balance' in low or 'insufficient_quota' in low or model_quota(low) or status == '402':
         return 'quota'
     if status == '429' or any(w in low for w in ('rate limit', 'rate_limit', 'too many requests')):
         return 'rate limit'
@@ -462,7 +475,7 @@ def probe(opencode, model, timeout=ASK_SECONDS):
                 every.append(line[-600:])
             if 'level=ERROR' in line or 'error' in line.lower():
                 err.append(line[-400:])
-            if any(w in line.lower() for w in REFUSED_NOW):
+            if any(w in line.lower() for w in REFUSED_NOW) or closed(line):
                 refused.append(line)
                 try:
                     os.killpg(child.pid, signal.SIGTERM)
@@ -585,6 +598,10 @@ def set_aside(fallback, bots, model, why):
     text = (why or '').lower()
     if any(w in text for w in GONE):
         fallback.set_free_aside(bots, model, f'never serves this PC: {why}'[:200], until=int(time.time() + GONE_FOR))
+    elif closed(text):
+        provider = model.split('/')[0] + '/'
+        for m in {model, *(m for m, _, _ in bots.free_list() if m.startswith(provider))}:
+            fallback.set_free_aside(bots, m, f'its provider refuses the key or free use: {why}'[:200], until=int(time.time() + CLOSED_FOR))
     elif provider_wide(text, model):
         provider = model.split('/')[0] + '/'
         until = provider_reset(fallback, model)
