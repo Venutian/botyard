@@ -183,7 +183,7 @@
     "graceSec": 15,
     "instructionsFilePath": "{{home}}/.botyard/crew/claude-builder.md",
     "maxTurnsPerRun": 150,
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "timeoutSec": 5400
    },
    "adapterType": "claude_local",
@@ -397,7 +397,7 @@
     "graceSec": 15,
     "instructionsFilePath": "{{home}}/.botyard/crew/reviewer.md",
     "maxTurnsPerRun": 120,
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "timeoutSec": 5400
    },
    "adapterType": "claude_local",
@@ -469,7 +469,7 @@
     "graceSec": 15,
     "instructionsFilePath": "{{home}}/.botyard/crew/ruler.md",
     "maxTurnsPerRun": 60,
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "timeoutSec": 2700
    },
    "adapterType": "claude_local",
@@ -545,7 +545,7 @@
     "graceSec": 15,
     "instructionsFilePath": "{{home}}/.botyard/crew/senior-builder.md",
     "maxTurnsPerRun": 300,
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "timeoutSec": 10800
    },
    "adapterType": "claude_local",

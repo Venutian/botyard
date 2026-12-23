@@ -215,7 +215,7 @@ class EditsInStudioSurvive(Studio):
         self.seed()
         self.assertEqual(self.bob()['adapterConfig']['timeoutSec'], 1200)
         self.assertEqual(self.bob()['adapterConfig']['effort'], 'low')
-        self.assertEqual(self.bob()['adapterConfig']['model'], 'claude-sonnet-5-5')
+        self.assertEqual(self.bob()['adapterConfig']['model'], 'claude-sonnet-5-6')
         checker = read_text(self.engine.agents['id-checker']['adapterConfig']['instructionsFilePath'])
         self.assertTrue(checker.startswith('You are Checker.\n\nBe kind.\n\n## Close the job'))
 

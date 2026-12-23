@@ -59,7 +59,7 @@ export const AIS = {
   free: { type: 'opencode_local', name: 'Free models', about: 'Costs nothing and needs no account. Slower, and each model has a daily limit.', effortKey: 'variant', turns: false, setup: 'opencode',
     models: ['auto'] },
   claude: { type: 'claude_local', name: 'Claude', about: 'Your Claude subscription, through Claude Code.', effortKey: 'effort', turns: true, setup: 'claude',
-    models: ['claude-fable-5-2', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
+    models: ['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
   codex: { type: 'codex_local', name: 'Codex', about: 'Your ChatGPT subscription, through Codex.', effortKey: 'modelReasoningEffort', turns: false, setup: 'codex',
     models: ['gpt-6.1-sol', 'gpt-6-luna'] },
   gemini: { type: 'gemini_local', name: 'Gemini', about: 'Your Google account, through Gemini.', effortKey: '', turns: false, setup: 'gemini',

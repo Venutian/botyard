@@ -6,7 +6,7 @@
   "does": "Builds everyday work that is clear from its brief: small features, fixes, tests, renames, docs. Takes over a free build that failed its check. Off until Claude is signed in.",
   "reportsTo": "lead",
   "ai": "claude",
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "effort": "medium",
   "minutes": 90,
   "turns": 150,
