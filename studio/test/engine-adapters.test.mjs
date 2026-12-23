@@ -358,9 +358,15 @@ test('a free-model bot\'s run is handed the provider keys pasted on the setup pa
   fs.mkdirSync(keys, { recursive: true, mode: 0o700 })
   fs.writeFileSync(path.join(keys, 'openrouter.key'), 'or-pasted-key\n', { mode: 0o600 })
   fs.writeFileSync(path.join(keys, 'nvidia.key'), 'nv-pasted-key\n', { mode: 0o600 })
+  // Every provider the setup page offers, under each name its tools read; a key that is no free provider's stays out.
+  const offered = JSON.parse(fs.readFileSync(new URL('../../crew/free-providers.json', import.meta.url), 'utf8')).providers.filter((p) => p.env && !['openrouter', 'nvidia'].includes(p.id))
+  assert.ok(offered.length > 3)
+  for (const p of offered) fs.writeFileSync(path.join(keys, `${p.id}.key`), `${p.id}-pasted-key\n`, { mode: 0o600 })
+  fs.writeFileSync(path.join(keys, 'shop.key'), 'shop-secret-value\n', { mode: 0o600 })
   const tool = s.script('tool.sh', `#!/bin/sh
 cat > /dev/null
 echo "$1 or=$OPENROUTER_API_KEY nv=$NVIDIA_API_KEY" >> "${s.dir}/keys-seen.txt"
+env > "${s.dir}/env-$1.txt"
 case "$1" in
   run) echo '{"type":"step_finish","sessionID":"ses_1","part":{"tokens":{"input":1,"output":1}}}';;
   *) echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s-1","usage":{"input_tokens":1,"output_tokens":1}}';;
@@ -372,6 +378,10 @@ esac
   await go(await make('Free With Its Own', 'opencode_local', { OPENROUTER_API_KEY: 'or-own-key' }))
   await go(await make('Paid', 'claude_local'))
   assert.deepEqual(s.note('keys-seen.txt').trim().split('\n'), ['run or=or-pasted-key nv=nv-pasted-key', 'run or=or-own-key nv=nv-pasted-key', '--print or= nv='])
+  const free = s.note('env-run.txt').split('\n')
+  for (const p of offered) for (const name of [p.env, ...(p.envAlso || [])]) assert.ok(free.includes(`${name}=${p.id}-pasted-key`), `${name} reaches a free run`)
+  assert.equal(free.some((line) => line.includes('shop-secret-value')), false)
+  assert.equal(s.note('env---print.txt').includes('pasted-key'), false)
   // Nothing the API gives has a pasted key in it.
   assert.equal(JSON.stringify((await s.engine.handle({ url: `/api/companies/${s.id}/agents` })).body).includes('pasted-key'), false)
 })

@@ -28,6 +28,7 @@ import { fileOf } from './files.mjs'
 import { instructionsOf, wakePrompt } from './prompt.mjs'
 import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
+import { crewScripts } from '../lib/home.mjs'
 import { noteRefusedInRun } from './refusals.mjs'
 import { sandboxSettings } from './sandbox.mjs'
 import { openCodePermission, rulesForRun } from './key-rules.mjs'
@@ -363,13 +364,22 @@ export function noPushEnv(env = {}) {
   return out
 }
 
-/** The free-model providers' keys that are in the keys folder, under the names their tools read. */
-export function providerKeys(dataDir) {
+/**
+ * The free-model providers' keys that are in the keys folder, under the names their tools read. The providers are the
+ * ones the setup page offers (crew/free-providers.json), read at each start: a run cannot read the keys folder itself,
+ * so a provider left out here refuses every run while the same key answers outside one. No other key is handed over.
+ */
+export function providerKeys(dataDir, list = path.join(crewScripts(), 'free-providers.json')) {
+  let files = PROVIDER_KEYS
+  try {
+    const named = JSON.parse(fs.readFileSync(list, 'utf8')).providers.filter((p) => /^[a-z0-9-]+$/.test(p?.id || '') && p.env)
+    if (named.length) files = Object.fromEntries(named.map((p) => [`${p.id}.key`, [p.env, ...(Array.isArray(p.envAlso) ? p.envAlso : [])].filter((name) => /^[A-Z][A-Z0-9_]*$/.test(name))]))
+  } catch { /* the list cannot be read: the two providers every yard knows */ }
   const out = {}
-  for (const [file, name] of Object.entries(PROVIDER_KEYS)) {
+  for (const [file, names] of Object.entries(files)) {
     try {
       const key = fs.readFileSync(path.join(keysDir(dataDir), file), 'utf8').split('\n')[0].trim()
-      if (key) out[name] = key
+      if (key) for (const name of names) out[name] = key
     } catch { /* no such key was given */ }
   }
   return out

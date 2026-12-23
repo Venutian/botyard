@@ -90,6 +90,7 @@ export const MAY_NOT_VAR = 'BOTYARD_MAY_NOT'
 
 /**
  * Keys for the free-model providers, pasted on the setup page: one line each in the keys folder.
- * A free-model bot's run is handed the ones that are there, under the name the provider's tools read.
+ * A free-model bot's run is handed the ones that are there, under the names the provider's tools read. Which providers
+ * there are is crew/free-providers.json (runner.mjs `providerKeys`); these two are for a yard where it cannot be read.
  */
-export const PROVIDER_KEYS = { 'openrouter.key': 'OPENROUTER_API_KEY', 'nvidia.key': 'NVIDIA_API_KEY' }
+export const PROVIDER_KEYS = { 'openrouter.key': ['OPENROUTER_API_KEY'], 'nvidia.key': ['NVIDIA_API_KEY'] }
