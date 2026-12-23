@@ -558,13 +558,24 @@ export function takeRequests(store, dataDir, { now = Date.now(), log = () => {} 
   return started
 }
 
-/** The replays whose run has ended (or never can start) and that are not graded yet. */
-export function replaysToGrade(store, now = Date.now()) {
+/** The jobs whose bot ended its run to wait for something it started (crew/botyard-wait.py): it is woken when that is done. */
+function waitingJobs(dataDir) {
+  const kept = dataDir ? readJson(path.join(dataDir, 'crew', 'waits.json'), []) : []
+  return new Set((Array.isArray(kept) ? kept : []).map((w) => w?.issueId).filter(Boolean))
+}
+
+/**
+ * The replays whose run has ended (or never can start) and that are not graded yet. One whose bot waits for its own test
+ * run is not over: graded then, half-done work was marked down as the bot's failure.
+ */
+export function replaysToGrade(store, now = Date.now(), { dataDir = '' } = {}) {
+  const waits = waitingJobs(dataDir)
   // A replay the bot itself marked done is graded too; one cancelled (graded, or stopped by the owner) is not.
   const open = store.objects("SELECT raw FROM jobs WHERE harness_kind = ? AND status <> 'cancelled'", HARNESS)
   return open.filter((job) => {
     if (job.evalReplay?.gradedAt) return false
     if (job.evalReplay?.gradingAt && now - Date.parse(job.evalReplay.gradingAt) < CLAIM_MS) return false
+    if (waits.has(job.id) && now - Date.parse(job.createdAt) < GIVE_UP_MS) return false
     if (store.row("SELECT COUNT(*) AS n FROM runs WHERE job_id = ? AND status IN ('running', 'queued')", job.id).n) return false
     if (store.row("SELECT COUNT(*) AS n FROM wakes WHERE status = 'queued' AND json_extract(raw, '$.payload.issueId') = ?", job.id).n) {
       return now - Date.parse(job.createdAt) > GIVE_UP_MS
@@ -584,7 +595,7 @@ export async function tickEvals(store, { dataDir, stopped = false, now = Date.no
   if (!fs.existsSync(casesDir(dataDir))) return report
   report.asked = noticeChanges(store, dataDir, { now })
   if (!stopped) report.started = takeRequests(store, dataDir, { now, log })
-  for (const job of replaysToGrade(store, now)) {
+  for (const job of replaysToGrade(store, now, { dataDir })) {
     if (grading.has(job.id)) continue
     const work = finishReplay(store, job, { dataDir, io, grade })
       .then((r) => { if (!r) return; report.graded.push(r); log(`[evals] ${r.bot} on ${r.caseId}: ${r.passed ? 'passed' : r.counted ? `failed, ${r.why}` : r.why}`) })

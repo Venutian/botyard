@@ -193,6 +193,20 @@ test('a replay the bot marked done is graded once; one whose run never started i
   assert.equal(board.batches[0].complete, true, 'but it ended, so the set is complete')
 })
 
+test('a replay whose bot waits for its own test run is not graded until it has gone on', () => {
+  const { store, dataDir } = yard()
+  store.put('jobs', { id: 'e1', companyId: 'co', identifier: 'LH-50', title: 'Eval: x', status: 'in_progress', harnessKind: 'eval', projectId: 'p1', assigneeAgentId: 'bob', createdAt: new Date(NOW).toISOString(), evalReplay: { caseId: 'x', batch: 'b' } })
+  store.put('runs', { id: 'r1', companyId: 'co', agentId: 'bob', issueId: 'e1', status: 'succeeded', startedAt: new Date(NOW).toISOString(), finishedAt: new Date(NOW).toISOString(), createdAt: new Date(NOW).toISOString() })
+  const file = path.join(dataDir, 'crew', 'waits.json')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const due = (now = NOW + 60_000) => replaysToGrade(store, now, { dataDir }).map((j) => j.id)
+  fs.writeFileSync(file, JSON.stringify([{ issueId: 'e1', doneFiles: ['tmp/job.done'] }]))
+  assert.deepEqual(due(), [])
+  assert.deepEqual(due(NOW + 4 * 24 * 3600e3), ['e1'], 'a wait that never ends does not hold it for ever')
+  fs.writeFileSync(file, '[]')
+  assert.deepEqual(due(), ['e1'])
+})
+
 test('the runner hook changes only a replay: its instructions, and no push', () => {
   const agent = { id: 'a', adapterConfig: { instructionsFilePath: '/own.md', mayNot: ['edit'] } }
   assert.equal(forReplay(agent, { harnessKind: null }), agent)
