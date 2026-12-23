@@ -24,6 +24,8 @@ import { sandboxSettings } from './sandbox.mjs'
 import { rootOfJob } from './projects.mjs'
 import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
 import { stepWait, waitOf } from './step-wait.mjs'
+import { askForPiece, holdFor } from './claims.mjs'
+import { runSettings } from './boundary.mjs'
 import { traceStep } from './trace.mjs'
 import { addList, listOfRuns } from './prices.mjs'
 
@@ -483,21 +485,37 @@ function makeTrip(store, request, track, version, { parentTripId = null, parentS
 }
 
 /**
+ * The commit a request starts from when nobody handed the track one: the start its job was made with, else the one its
+ * brief names ("Start from commit 43a1b9d1", wherever it stands in the line). A track that did not read them cut the build
+ * from the main line, the builder refused to work on the wrong code, and the track sent it back to the same folder until
+ * a ruling stopped it.
+ */
+export function startOf(job, text = '') {
+  if (job?.startFrom) return String(job.startFrom)
+  const said = /\bstart(?:s|ed|ing)?\s+from\s+(?:the\s+)?commit\s+[`*]*([0-9a-f]{7,40})\b/i.exec(`${job?.description || ''}\n${text || ''}`)
+  return said ? said[1] : ''
+}
+
+/**
  * Ask for work on a track. The request is a job of its own (made here unless `jobId` names one) and its
  * first trip starts on the engine's next turn. A bot may ask (the lead asks for most work); the track and
  * its rules are the owner's.
  */
-export function startRequest(store, companyId, body = {}, { now = Date.now(), actor } = {}) {
+export function startRequest(store, companyId, body = {}, { now = Date.now(), actor, dataDir = '', settings = dataDir ? runSettings(dataDir) : {} } = {}) {
   ensureBuiltIns(store, { now })
   const track = trackOf(store, companyId, String(body.track || ''))
   if (!track || track.status !== 'active') throw new Refused(400, 'Say which saved track this request runs on')
   const version = versionOf(store, track.id, track.version)
   const given = body.inputs && typeof body.inputs === 'object' && !Array.isArray(body.inputs) ? body.inputs : {}
-  const filled = { ...(version.defaults || {}), ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined && v !== null && v !== '')) }
-  const missing = version.inputs.filter((name) => filled[name] === undefined || filled[name] === '')
-  if (missing.length) throw new Refused(400, `This track needs ${missing.join(', ')} from the request`)
   let job = body.jobId ? store.object('SELECT raw FROM jobs WHERE id = ? OR identifier = ?', body.jobId, body.jobId) : null
   if (body.jobId && !job) throw new Refused(400, 'That job does not exist')
+  const filled = { ...(version.defaults || {}), ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined && v !== null && v !== '')) }
+  if (!filled.base) {
+    const from = startOf(job, body.words)
+    if (from) filled.base = from
+  }
+  const missing = version.inputs.filter((name) => filled[name] === undefined || filled[name] === '')
+  if (missing.length) throw new Refused(400, `This track needs ${missing.join(', ')} from the request`)
   // A track's own step is not a request: a track started on it would run the same work twice (a step titled "· Build · Build").
   if (job && String(job.description || '').includes(TRACK_MARK)) throw new Refused(409, `${job.identifier} is a step of a track already: ask for the work on its request instead`)
   if (job && store.row("SELECT id FROM requests WHERE job_id = ? AND status NOT IN ('done', 'stopped')", job.id)) throw new Refused(409, 'That job already has a request moving')
@@ -509,6 +527,8 @@ export function startRequest(store, companyId, body = {}, { now = Date.now(), ac
   const twin = goal && store.objects("SELECT raw FROM requests WHERE company_id = ? AND status IN ('working', 'not-in-main')", companyId)
     .find((r) => (r.projectId || null) === (projectId || null) && r.jobId !== job?.id && goalOf(r.title) === goal)
   if (twin) throw new Refused(409, `${twin.jobCode || 'A request'} already carries this goal on its track: send it the findings or a note instead of asking again`)
+  // One owner a piece: work on a piece somebody holds (another request, a session outside the board) is theirs (claims.mjs).
+  const work = version.delivers === 'change' ? askForPiece(store, { projectId, job, title: job?.title || words(body.title, 500), words: job?.description || words(body.words, 40_000) || String(given.brief || ''), alongside: body.alongside }, { settings, now, actor }) : null
   if (!job) job = createJob(store, companyId, { title: words(body.title, 500) || track.title, description: words(body.words, 40_000), projectId, status: 'in_progress' }, { now, actor })
   const request = {
     id: randomUUID(), companyId, projectId, jobId: job.id, jobCode: job.identifier, trackId: track.id, trackKey: track.key, version: version.version,
@@ -519,6 +539,7 @@ export function startRequest(store, companyId, body = {}, { now = Date.now(), ac
     store.put('requests', request)
     makeTrip(store, request, track, version, { inputs: { title: request.title, words: request.words, ...request.inputs }, now })
     note(store, 'request.started', { type: 'issue', id: job.id }, actor, { track: track.key }, now)
+    holdFor(store, work, { companyId, kind: 'request', holderId: request.id, jobId: job.id, jobCode: job.identifier, who: request.askedBy.user || '' }, { now, actor })
   })
   return request
 }

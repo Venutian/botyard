@@ -24,8 +24,9 @@ import { holdRuns } from './hold-runs.mjs'
 import { throttleState, throttleTool } from '../lib/throttle.mjs'
 import { DEFAULT_PORT, ENGINE_VARS, defaultDataDir, keysDir as keysIn, storeFile } from './names.mjs'
 import { tickRoutines } from './routines.mjs'
-import { tick } from './runner.mjs'
+import { realIo, tick } from './runner.mjs'
 import { tickEvals } from './evals.mjs'
+import { seeSessions } from './claims.mjs'
 import { costOfRow, tickTracks } from './tracks.mjs'
 import { dailyBlockedSweep } from './signals.mjs'
 import { applyDefaults } from './digest.mjs'
@@ -228,6 +229,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
         } catch (err) { log(`[engine] holding runs failed: ${err.message}`) }
         // Bot evals (evals.mjs): replays asked for or owed by a changed bot start (not at Stop), ended ones are graded.
         await tickEvals(store, { dataDir: dir, stopped: held, log })
+        // Work outside the board (the owner's own sessions) holds its piece too: looked for every few minutes (claims.mjs).
+        try { await seeSessions(store, { io: realIo, settings: runSettings(dir), log }) } catch (err) { log(`[engine] looking for sessions failed: ${err.message}`) }
       }
       // Default cards that waited their day are answered first, so a gate answered this way moves on this same turn.
       for (const card of applyDefaults(store)) log(`[engine] applied by default on ${card.job}: "${String(card.title).slice(0, 80)}" → ${card.answer}`)

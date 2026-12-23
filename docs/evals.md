@@ -68,7 +68,7 @@ sandbox fault) is written down as "could not start" and left out of the pass rat
 
 Replays start:
 
-- on demand: **Replay past jobs** on a bot's page, or `node studio/tools/evals.mjs run Builder [--model M] [--instructions FILE] [--cases a,b]`
+- on demand: **Replay past jobs** on a bot's page, or `node studio/tools/evals.mjs run Builder [--model M] [--instructions FILE] [--lean | --full] [--cases a,b]`
 - on their own, when a free bot's model or instructions change and the change has held an hour (at most once
   every six hours a bot; a model swapped away and back asks for nothing)
 

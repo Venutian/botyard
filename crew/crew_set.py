@@ -74,6 +74,9 @@ ROLES = {'lead': 'ceo', 'builder': 'engineer', 'artist': 'engineer', 'checker': 
 INCLUDE = re.compile(r'\{\{shared: ([a-z0-9-]+)\}\}')
 DEFAULTS = {'role': 'general', 'tier': 'strong', 'look': {}, 'title': '', 'does': '', 'reportsTo': None, 'model': 'auto', 'effort': 'medium', 'minutes': 60,
             'turns': None, 'mayNot': ['push'], 'atOnce': 1, 'freshChat': None, 'folder': None, 'skills': 'all',
+            # A Claude bot whose "lean" is true starts on its own rules, skills and tools only, none of the owner's own Claude set-up
+            # (skill_sets.lean_for); "tools" names the tools it then has, when the usual few are not enough.
+            'lean': False, 'tools': None,
             'variables': [], 'on': True}
 
 

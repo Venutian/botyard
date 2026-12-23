@@ -467,7 +467,8 @@ def skills_env(bot):
     may touch closed to every bot."""
     want = bot['spec'].get('skills', 'all')
     return skill_sets.write_for(bot['name'], bot['adapter'], pc_skills() if isinstance(want, list) else [], want=set(want) if isinstance(want, list) else None,
-                                reads=bot['spec'].get('reads'), own=(bot.get('config') or {}).get('cwd'))
+                                reads=bot['spec'].get('reads'), own=(bot.get('config') or {}).get('cwd'),
+                                lean=bot['spec'].get('lean') is True, tools=bot['spec'].get('tools'))
 
 
 def body_for(bot, path, existing, boss, dry=False):

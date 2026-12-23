@@ -301,14 +301,14 @@ export async function checkCase(c, { dataDir = '', io = { git: realGit }, grade 
 
 /**
  * Ask for a set of replays. The engine starts them on its next turn (or later, at Pace Stop).
- * @param request { bot (id or name), model?, instructionsFile?, cases?: [ids], paid?: true when the owner asks for a paid bot, reason?, by? }
+ * @param request { bot (id or name), model?, instructionsFile?, lean?: true or false (a lean or a full start, crew/claude-bot.sh; the bot's own setting when not said), cases?: [ids], paid?: true when the owner asks for a paid bot, reason?, by? }
  */
 export function askReplays(dataDir, request = {}, { now = Date.now() } = {}) {
   if (!request.bot) throw new Error('Say which bot to replay')
   if (request.cases !== undefined && !(Array.isArray(request.cases) && request.cases.every((id) => ID.test(String(id))))) throw new Error('Cases are named by their ids')
   if (request.instructionsFile && !fs.existsSync(request.instructionsFile)) throw new Error(`No instructions file at ${request.instructionsFile}`)
   const id = `${iso(now).replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`
-  const made = { id, bot: String(request.bot), model: request.model ? String(request.model) : '', instructionsFile: request.instructionsFile || '', cases: request.cases || null, paid: request.paid === true, reason: request.reason || 'asked', by: request.by || 'owner', askedAt: iso(now) }
+  const made = { id, bot: String(request.bot), model: request.model ? String(request.model) : '', instructionsFile: request.instructionsFile || '', cases: request.cases || null, ...(typeof request.lean === 'boolean' ? { lean: request.lean } : {}), paid: request.paid === true, reason: request.reason || 'asked', by: request.by || 'owner', askedAt: iso(now) }
   writeJson(path.join(requestsDir(dataDir), `${id}.json`), made)
   return made
 }
@@ -329,6 +329,10 @@ const REPLAY_NOTE = [
   'When the work is done, commit it on this branch, say so on the job in a line or two, and stop.',
 ].join(' ')
 
+/** The variable that gives a Claude bot a lean start (crew/claude-bot.sh). */
+const LEAN_VAR = 'BOTYARD_LEAN'
+const plainOf = (raw) => (raw && typeof raw === 'object' ? raw.value : raw)
+
 /** The project a case's repository belongs to in this yard. */
 function projectOf(store, repoPath) {
   const want = path.resolve(repoPath)
@@ -341,7 +345,7 @@ function projectOf(store, repoPath) {
  * One replay: a hidden job for the bot, cut at the case's commit, on the normal wake queue.
  * @returns the job
  */
-export function startReplay(store, { c, agent, model = '', instructionsFile = '', batch, size = 1, reason = 'asked', now = Date.now() }) {
+export function startReplay(store, { c, agent, model = '', instructionsFile = '', lean = undefined, batch, size = 1, reason = 'asked', now = Date.now() }) {
   const company = store.object('SELECT raw FROM company LIMIT 1')
   const projectId = projectOf(store, c.repo.path)
   if (!projectId) throw new Error(`No project in this yard works in ${c.repo.path}`)
@@ -354,13 +358,15 @@ export function startReplay(store, { c, agent, model = '', instructionsFile = ''
   }, { now, actor: ENGINE })
   const usedModel = model || agent.adapterConfig?.model || ''
   const file = instructionsFile || agent.adapterConfig?.instructionsFilePath || ''
+  // How it starts is part of what is measured: a lean start is another setup on the board, as other instructions are.
+  const isLean = lean ?? String(plainOf(agent.adapterConfig?.env?.[LEAN_VAR])) === '1'
   const job = {
     ...made,
     hiddenAt: iso(now),
     harnessKind: HARNESS,
     assigneeAgentId: agent.id,
     assigneeAdapterOverrides: { ...(model ? { model } : {}), ...(instructionsFile ? { instructionsFilePath: instructionsFile } : {}) },
-    evalReplay: { caseId: c.id, batch, size, reason, model: usedModel, instructions: instructionsHash(file), instructionsFile: instructionsFile || '', askedAt: iso(now) },
+    evalReplay: { caseId: c.id, batch, size, reason, model: usedModel, instructions: `${instructionsHash(file)}${isLean ? '+lean' : ''}`, instructionsFile: instructionsFile || '', ...(lean === undefined ? {} : { lean }), askedAt: iso(now) },
   }
   store.put('jobs', job)
   wake(store, agent.id, { issueId: job.id, source: 'assignment', reason: 'issue_assigned' }, { now, actor: ENGINE })
@@ -376,6 +382,7 @@ export function forReplay(agent, job) {
   const config = { ...(agent.adapterConfig || {}) }
   const file = job.assigneeAdapterOverrides?.instructionsFilePath
   if (file) config.instructionsFilePath = file
+  if (typeof job.evalReplay?.lean === 'boolean') config.env = { ...(config.env || {}), [LEAN_VAR]: { type: 'plain', value: job.evalReplay.lean ? '1' : '0' } }
   config.mayNot = [...new Set([...(Array.isArray(config.mayNot) ? config.mayNot : []), 'push'])]
   return { ...agent, adapterConfig: config }
 }
@@ -390,12 +397,17 @@ function addResult(dataDir, result) {
 }
 
 /** What a replay's run cost and used, from its usage rows. */
-function spendOf(store, runIds) {
-  if (!runIds.length) return { cents: 0, tokens: 0, model: '' }
+function spendOf(store, runs) {
+  const runIds = runs.map((r) => r.id)
+  if (!runIds.length) return { cents: 0, tokens: 0, cached: 0, startTokens: 0, model: '' }
   const marks = runIds.map(() => '?').join(', ')
-  const row = store.row(`SELECT SUM(CAST(cost_cents AS REAL)) AS cents, SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) AS tokens FROM usage WHERE run_id IN (${marks})`, ...runIds) || {}
+  const row = store.row(`SELECT SUM(CAST(cost_cents AS REAL)) AS cents, SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) AS tokens, SUM(COALESCE(cached_input_tokens, 0)) AS cached FROM usage WHERE run_id IN (${marks})`, ...runIds) || {}
   const model = store.row(`SELECT model FROM usage WHERE run_id IN (${marks}) AND model IS NOT NULL ORDER BY occurred_at DESC LIMIT 1`, ...runIds)?.model || ''
-  return { cents: Math.round((Number(row.cents) || 0) * 100) / 100, tokens: Number(row.tokens) || 0, model }
+  // A run paid by a subscription has no bill of its own: then its list price, as its tool printed it, so two setups can be compared.
+  const listed = runs.reduce((n, r) => n + (Number(r.usageJson?.costUsd) || 0), 0) * 100
+  // What it held before it read its job: its first call to the model.
+  const first = store.row(`SELECT COALESCE(input_tokens, 0) + COALESCE(cached_input_tokens, 0) AS n FROM spans WHERE run_id = ? AND kind = 'model' ORDER BY started_at LIMIT 1`, runIds[0])
+  return { cents: Math.round((Number(row.cents) || listed) * 100) / 100, tokens: Number(row.tokens) || 0, cached: Number(row.cached) || 0, startTokens: Number(first?.n) || 0, model }
 }
 
 /** Close a replay's job and throw its worktree and branch away. */
@@ -448,7 +460,7 @@ export async function finishReplay(store, job, { dataDir, io = { git: realGit },
     // not the bot's failure. It is written down but left out of the pass rate.
     graded = { passed: null, why: `The run could not start: ${String(last.error || last.status).slice(0, 200)}`, output: '', seconds: 0 }
   } else graded = await grade(ws.cwd, c, { dataDir })
-  const spend = spendOf(store, runs.map((x) => x.id))
+  const spend = spendOf(store, runs)
   const ran = runs.reduce((s, x) => s + (Date.parse(x.finishedAt || '') - Date.parse(x.startedAt || '') || 0), 0)
   const result = {
     id: job.id, batch: r.batch || job.id, size: r.size || 1, caseId: r.caseId, jobRef: job.identifier,
@@ -457,7 +469,7 @@ export async function finishReplay(store, job, { dataDir, io = { git: realGit },
     model: r.model || spend.model || '', ranOn: spend.model || '', instructions: r.instructions || '', reason: r.reason || 'asked',
     runStatus: last?.status || 'not_run', runs: runs.length,
     passed: Boolean(graded.passed), counted: graded.passed !== null, why: graded.why, output: graded.output,
-    seconds: Math.round(ran / 1000), gradeSeconds: graded.seconds, cents: spend.cents, tokens: spend.tokens,
+    seconds: Math.round(ran / 1000), gradeSeconds: graded.seconds, cents: spend.cents, tokens: spend.tokens, cached: spend.cached, startTokens: spend.startTokens,
     askedAt: r.askedAt || job.createdAt, gradedAt: iso(now()),
   }
   addResult(dataDir, result)
@@ -532,7 +544,7 @@ export function takeRequests(store, dataDir, { now = Date.now(), log = () => {} 
     if (!set.length) { done('No case to replay'); continue }
     const batch = req.id || name.replace(/\.json$/, '')
     try {
-      for (const c of set) started.push(startReplay(store, { c, agent, model: req.model, instructionsFile: req.instructionsFile, batch, size: set.length, reason: req.reason, now }))
+      for (const c of set) started.push(startReplay(store, { c, agent, model: req.model, instructionsFile: req.instructionsFile, lean: typeof req.lean === 'boolean' ? req.lean : undefined, batch, size: set.length, reason: req.reason, now }))
       done('')
     } catch (err) { done(err.message) }
   }

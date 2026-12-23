@@ -43,6 +43,7 @@ import { standingNeeds } from './standing-still.mjs'
 import { KEPT_CODES, NO_FREE_MODEL } from '../engine/names.mjs'
 import { scrub } from './run-feed.mjs'
 import { waitShown } from '../engine/overlap.mjs'
+import { claimWaitShown } from '../engine/claims.mjs'
 import { keptJobs } from './jobs-kept.mjs'
 
 export const MAX_TITLE = 200
@@ -631,7 +632,7 @@ export function runView(runs, live, names) {
 }
 
 /** The wait the overlap rule put on a job, with the other job's code as people read it; null when it does not wait. */
-const waitOf = (issue) => { const wait = waitShown(issue); return wait ? { ...wait, on: withRefs(wait.on), why: withRefs(wait.why) } : null }
+const waitOf = (issue) => { const wait = waitShown(issue) || claimWaitShown(issue); return wait ? { ...wait, on: withRefs(wait.on), why: withRefs(wait.why) } : null }
 
 export async function jobDetail(jobId, options) {
   if (!ID.test(jobId)) throw new EngineError(400, 'That is not a job id')

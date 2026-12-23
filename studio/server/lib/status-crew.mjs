@@ -19,6 +19,7 @@ import { KEPT_CODES_SQL, storeFile } from '../engine/names.mjs'
 import { scoreboard, scoreboardBlock } from './scoreboard.mjs'
 import { evalBlocks, evalBoard, resultsIn } from '../engine/eval-board.mjs'
 import { waitShown } from '../engine/overlap.mjs'
+import { claimRows, holderWords } from '../engine/claims.mjs'
 
 const MIN = 60e3
 const HOUR = 3600e3
@@ -72,7 +73,7 @@ export function startedBy(row = {}) {
 }
 const ACTIONS = {
   'issue.created': 'opened a job', 'issue.interaction_created': 'asked on a card', 'issue.interaction_applied_by_default': 'answered a card with its default',
-  'issue.interaction_answered_by_rule': 'answered a card by your standing rule', 'issue.interaction_withdrawn': 'took a card back', 'run.started': 'started a run',
+  'issue.interaction_answered_by_rule': 'answered a card by your standing rule', 'issue.interaction_withdrawn': 'took a card back', 'run.started': 'started a run', 'claim.held': 'kept new work off a piece somebody holds', 'claim.taken': 'took a piece', 'claim.released': 'let go of a piece',
   'heartbeat.failed': 'a run failed', 'heartbeat.timed_out': 'a run hit its time limit', 'agent.paused': 'paused a bot', 'agent.resumed': 'resumed a bot',
   'blocked.swept': 'swept the blocked jobs', 'trip.land_refused': 'a landing was refused', 'trip.waived': 'a check was waived', mend: 'mended by itself',
   'helper.first_failure': 'a timer failed', 'helper.switched_off': 'a timer was switched off',
@@ -158,6 +159,14 @@ export function overlapBlocks(q, now) {
     title: plain(`${r.ref} ${r.title}`, 110), detail: plain(`Waits for ${r.wait.on}: both change ${r.wait.path}`, 160), right: `${r.wait.minutes} min` })) }]
 }
 
+/** Who holds which piece of a project (engine/claims.mjs): new work on a held piece goes to its holder. Nothing when none is held. */
+export function claimBlocks(q, now) {
+  const held = claimRows(q, now)
+  if (!held.length) return []
+  return [{ kind: 'rows', title: 'Who holds what', wide: true, items: held.slice(0, 14).map((c) => ({
+    title: plain(c.piece || `Changes in ${c.areas.slice(0, 2).join(', ')}`, 90), detail: plain(`${c.project ? `${c.project}: ` : ''}${holderWords(c)}${c.notes?.length ? `, ${plural(c.notes.length, 'ask')} handed to it` : ''}`, 160), right: `since ${ago(ms(c.createdAt), now)}` })) }]
+}
+
 /**
  * The crew sections, in page order. `q` is a store query (openStore), `health` the checklist's answer,
  * `timers` the timetable's state file, `own` the blocks the owner's own pages add.
@@ -199,6 +208,7 @@ export function crewBlocks({ q, health, timers, own = [], evals = [], now }) {
   if (live.length) blocks.push({ kind: 'rows', title: 'Running now', wide: true, items: live.slice(0, 12).map((r) => ({ title: plain(r.name, 40), detail: plain(`${r.ref || ''} ${r.title || ''}`, 110), right: waited(ms(r.started_at || r.created_at) || t, t) })) })
   else blocks.push({ kind: 'text', text: 'Nothing is running.', quiet: true })
   blocks.push(...overlapBlocks(q, t))
+  try { blocks.push(...claimBlocks(q, t)) } catch { /* a store from before claims has no such table until the service has started once */ }
   const since = new Date(t - DAY).toISOString()
   const bots = q(`select a.id, a.name, a.status,
       (select max(coalesce(r.finished_at, r.started_at)) from runs r where r.agent_id = a.id) last,

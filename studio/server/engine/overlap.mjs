@@ -5,7 +5,7 @@
  *
  * What a job will change is guessed before it starts, with no model:
  *
- *   likely   its brief names the file: a path in backticks, or on a FILES / AREA / TOUCHES line. A file the brief
+ *   likely   its brief names the file: a path in backticks, or on a FILES / AREA / TOUCHES / CHANGE EXPECTED line. A file the brief
  *            says to leave alone ("do not change `x`") is not counted.
  *   maybe    at least half of the finished jobs of its kind in the repository changed the file (its kind is its
  *            title with the codes and numbers taken out: "Check LH-12: ..." and "Check LH-40: ..." are one kind).
@@ -93,7 +93,7 @@ export function kindOfJob(title) {
 
 const SCRATCH = new Set(['tmp', 'temp', 'node_modules', '.git', YARD_FOLDER])
 const LEAVE = /\b(?:do not|don't|never|must not|may not|without|not to|no need to)\s+(?:\w+\s+){0,3}?(?:chang|touch|edit|modif|alter|rewrit|mov|delet|remov|regenerat)/i
-const NAMED_LINE = /^[ \t]*(?:[-*][ \t]*)?(?:FILES?|AREA|TOUCHES)[ \t]*:[ \t]*(.+)$/gim
+const NAMED_LINE = /^[ \t]*(?:[-*][ \t]*)?(?:FILES?|AREA|TOUCHES|CHANGE EXPECTED)[ \t]*:[ \t]*(.+)$/gim
 
 /** A word from a brief as a file of the repository, or '' when it is not one. */
 function fileIn(word, root, exists) {
@@ -122,7 +122,7 @@ const onDisk = (p) => { try { const s = fs.statSync(p); return s.isFile() ? 'fil
 
 /**
  * The files a brief names, in the order it names them: paths in backticks (a span that is one path, not a command),
- * and the paths on a FILES / AREA / TOUCHES line. A file named in a clause that says to leave it alone is left out.
+ * and the paths on a FILES / AREA / TOUCHES / CHANGE EXPECTED line. A file named in a clause that says to leave it alone is left out.
  */
 export function filesNamed(text, { root = '', exists = onDisk } = {}) {
   const words = String(text || '')

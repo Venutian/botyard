@@ -37,6 +37,7 @@ import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
 import { breakerHold, measureRun, noteBreaker } from './breaker.mjs'
 import { forReplay } from './evals.mjs'
+import { claimHold } from './claims.mjs'
 import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MOST_NO_MODEL_RETRIES, noModelInARow } from './model-wait.mjs'
 import { limitWaitOf } from './limit-wait.mjs'
@@ -958,6 +959,8 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
     if (memory && !job?.conversationAgentId) { report.memoryWaiting = (report.memoryWaiting || 0) + 1; continue }
     // A job that will change the same files as one under way waits for that one to be in main (overlap.mjs): a wait, not a run.
     if (await overlapHold(store, wake, job, { settings, io, now, report })) continue
+    // A build of a piece somebody else holds waits until they are done with it (claims.mjs).
+    if (claimHold(store, wake, store.object('SELECT raw FROM jobs WHERE id = ?', job?.id || ''), agent, { settings, now, report })) continue
     // After a run failed for want of the network, no run on that kind of tool starts until a name answers again:
     // it would fail the same way within the minute. The wake stays queued and starts by itself (reach.mjs).
     if (kindWasOffline(store, agent.adapterType) && !(await online())) { report.offline = (report.offline || 0) + 1; continue }

@@ -46,6 +46,8 @@ export function evalBoard(results = []) {
       botId: s.botId, bot: s.bot, model: s.model, instructions: s.instructions, free: s.free,
       passed, total: list.length, rate: list.length ? passed / list.length : 0,
       cents: list.reduce((n, r) => n + (Number(r.cents) || 0), 0), seconds: list.reduce((n, r) => n + (Number(r.seconds) || 0), 0),
+      // The middle one of what its replays held at their first call, 0 when none was measured.
+      start: list.map((r) => Number(r.startTokens) || 0).filter(Boolean).sort((a, b) => a - b).at(Math.floor(list.filter((r) => Number(r.startTokens)).length / 2)) || 0,
       last: s.last, results: list,
     }
   }).sort((a, b) => a.bot.localeCompare(b.bot) || b.last - a.last)

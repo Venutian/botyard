@@ -16,6 +16,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { TRACK_TABLES, TRACK_WHOLE_NUMBERS } from './track-tables.mjs'
 import { MARK_TABLES } from './mark-tables.mjs'
+import { CLAIM_TABLES } from './claim-tables.mjs'
 import { RULE_TABLES } from './rule-tables.mjs'
 import { HOOK_TABLES } from './hook-tables.mjs'
 import { DURABLE_TABLES, DURABLE_WHOLE_NUMBERS } from './durable-tables.mjs'
@@ -251,6 +252,7 @@ export const TABLES = {
   ...TRACK_TABLES,
   // Reviews: the owner's marks on a bot's work, each sent as one message (marks.mjs).
   ...MARK_TABLES,
+  ...CLAIM_TABLES,
   // Standing rules: an answer the owner gave once for every later card of one kind (card-rules.mjs).
   ...RULE_TABLES,
   // Webhooks: each one's token hash and signing secret, apart from the trigger rows a read answers with (hooks.mjs).

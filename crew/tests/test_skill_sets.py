@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 
@@ -37,6 +38,47 @@ class SkillSets(unittest.TestCase):
         self.assertIn('PreToolUse', settings['hooks'])
         self.assertEqual(settings['skillOverrides'], {'roblox-ui': 'off'})
         self.assertEqual(settings['enabledPlugins'], {'claude-seo@m': False, 'frontend-design@o': True})
+
+    def test_a_lean_start_has_only_the_bots_own_skills_and_tools(self):
+        skill = os.path.join(self.tmp.name, 'pc', 'qa')
+        os.makedirs(skill)
+        skills = [{**SKILLS[0], 'dir': skill}, *SKILLS[1:], {'name': 'house-rules', 'kind': 'project', 'dir': '/r/house-rules', 'plugin': None}]
+        env = sets.write_for('Builder', 'claude_local', skills, want={'qa'})
+        self.assertNotIn('BOTYARD_LEAN', env)   # made for every bot, switched on by its file
+        top = env['BOTYARD_LEAN_DIR']['value']
+        self.assertEqual(os.listdir(f'{top}/.claude/skills'), ['qa'])
+        full, lean = json.load(open(env['BOTYARD_BOT_SETTINGS']['value'])), json.load(open(f'{top}/builder.claude.json'))
+        self.assertEqual(lean['hooks'], full['hooks'])   # the same guards
+        self.assertLessEqual(set((full.get('permissions') or {}).get('deny') or []), set(lean['permissions']['deny']))
+        self.assertEqual(lean['attribution'], {'commit': '', 'pr': ''})   # the owner's own file said so; this start does not read it
+        self.assertEqual(lean['enabledPlugins'], {})
+        self.assertEqual(lean['skillOverrides']['house-rules'], 'off')
+        self.assertNotIn('Workflow', env['BOTYARD_LEAN_TOOLS']['value'])
+        # On, with its own tools, and a skill taken off it is gone the next time.
+        env = sets.write_for('Builder', 'claude_local', skills, want=set(), lean=True, tools=['Bash', 'Read'])
+        self.assertEqual((env['BOTYARD_LEAN']['value'], env['BOTYARD_LEAN_TOOLS']['value']), ('1', 'Bash,Read'))
+        self.assertEqual(os.listdir(f'{top}/.claude/skills'), [])
+
+    def test_the_launcher_starts_lean_only_when_it_is_on(self):
+        env = sets.write_for('Builder', 'claude_local', SKILLS, want={'botyard'}, lean=True)
+        home = os.path.join(self.tmp.name, 'home')
+        os.makedirs(home)
+        shown = os.path.join(self.tmp.name, 'claude')
+        with open(shown, 'w') as f:
+            f.write('#!/bin/sh\nfor a in "$@"; do echo "$a"; done; echo "MEMORY=$CLAUDE_CODE_DISABLE_AUTO_MEMORY"\n')
+        os.chmod(shown, 0o755)
+        base = {'PATH': os.environ['PATH'], 'HOME': home, 'BOTYARD_HOME': home, 'BOTYARD_CLAUDE': shown, 'BOTYARD_CONNECTORS': 'off',
+                **{k: v['value'] for k, v in env.items()}}
+        run = lambda more: subprocess.run(['sh', os.path.join(CREW, 'claude-bot.sh'), '--print'], env={**base, **more}, capture_output=True, text=True).stdout.split('\n')
+        on, off = run({}), run({'BOTYARD_LEAN': '0'})
+        top = env['BOTYARD_LEAN_DIR']['value']
+        self.assertEqual(on[on.index('--setting-sources') + 1], 'project')
+        self.assertEqual(on[on.index('--add-dir') + 1], top)
+        self.assertEqual(on[on.index('--settings') + 1], f'{top}/builder.claude.json')
+        self.assertIn('MEMORY=1', on)
+        self.assertIn('--print', on)
+        self.assertNotIn('--setting-sources', off)
+        self.assertEqual(off[off.index('--settings') + 1], env['BOTYARD_BOT_SETTINGS']['value'])
 
     def test_with_rtk_installed_a_claude_bot_gets_the_trim_hook_after_its_guards(self):
         was = sets.trim_tool
