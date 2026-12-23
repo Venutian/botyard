@@ -29,7 +29,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { bounded, canBound, hiddenFor, limitsOf, runSettings } from './boundary.mjs'
 import { createJob, wake } from './write.mjs'
-import { readResultsAt } from './eval-board.mjs'
+import { evalBoard, readResultsAt } from './eval-board.mjs'
 
 export const CASE_FORMAT = 'botyard-eval/1'
 export const HARNESS = 'eval'
@@ -344,6 +344,16 @@ function projectOf(store, repoPath) {
 }
 
 /**
+ * The instructions part of a bot's setup on the board: the fingerprint of the file it reads, and "+lean" for a lean
+ * start. How it starts is part of what is measured: a lean start is another setup, as other instructions are.
+ */
+export function setupInstructions(agent, { instructionsFile = '', lean = undefined } = {}) {
+  const file = instructionsFile || agent?.adapterConfig?.instructionsFilePath || ''
+  const isLean = lean ?? String(plainOf(agent?.adapterConfig?.env?.[LEAN_VAR])) === '1'
+  return `${instructionsHash(file)}${isLean ? '+lean' : ''}`
+}
+
+/**
  * One replay: a hidden job for the bot, cut at the case's commit, on the normal wake queue.
  * @returns the job
  */
@@ -361,15 +371,13 @@ export function startReplay(store, { c, agent, model = '', instructionsFile = ''
   }, { now, actor: ENGINE })
   const usedModel = model || agent.adapterConfig?.model || ''
   const file = instructionsFile || agent.adapterConfig?.instructionsFilePath || ''
-  // How it starts is part of what is measured: a lean start is another setup on the board, as other instructions are.
-  const isLean = lean ?? String(plainOf(agent.adapterConfig?.env?.[LEAN_VAR])) === '1'
   const job = {
     ...made,
     hiddenAt: iso(now),
     harnessKind: HARNESS,
     assigneeAgentId: agent.id,
     assigneeAdapterOverrides: { ...(model ? { model } : {}), ...(instructionsFile ? { instructionsFilePath: instructionsFile } : {}) },
-    evalReplay: { caseId: c.id, batch, size, reason, model: usedModel, instructions: `${instructionsHash(file)}${isLean ? '+lean' : ''}`, instructionsFile: instructionsFile || '', ...(lean === undefined ? {} : { lean }), askedAt: iso(now) },
+    evalReplay: { caseId: c.id, batch, size, reason, model: usedModel, instructions: setupInstructions(agent, { instructionsFile: file, lean }), instructionsFile: instructionsFile || '', ...(lean === undefined ? {} : { lean }), askedAt: iso(now) },
   }
   store.put('jobs', job)
   wake(store, agent.id, { issueId: job.id, source: 'assignment', reason: 'issue_assigned' }, { now, actor: ENGINE })
@@ -522,6 +530,42 @@ export function noticeChanges(store, dataDir, { now = Date.now(), settings = rea
   return asked
 }
 
+/** Whether results.jsonl changed since this was last asked, so the board is read again only after a new result. */
+const lastResults = new Map()
+function resultsChanged(dataDir) {
+  let mark = ''
+  try { const st = fs.statSync(resultsFile(dataDir)); mark = `${st.mtimeMs}:${st.size}` } catch { return false }
+  if (lastResults.get(dataDir) === mark) return false
+  lastResults.set(dataDir, mark)
+  return true
+}
+
+/**
+ * A bot that replays on its own and whose newest set looks worse only because of cases that failed once gets
+ * those cases replayed once more, on the same setup, so one bad run is not taken for a worse bot. Asked once
+ * per bot, setup and cases; never for a paid bot, nor when the bot has moved to another setup since.
+ */
+export function askRechecks(store, dataDir, { now = Date.now(), settings = readJson(settingsFile(dataDir), {}), results = readResults(dataDir) } = {}) {
+  const unsure = evalBoard(results).unsure || []
+  if (!unsure.length) return []
+  const seen = readJson(seenFile(dataDir), {})
+  const asked = []
+  for (const agent of autoBots(store, settings)) {
+    const w = unsure.find((x) => x.botId === agent.id)
+    if (!w?.recheck?.length) continue
+    if ((agent.adapterConfig?.model || '') !== (w.model || '') || setupInstructions(agent) !== (w.instructions || '')) continue
+    const key = `${w.model || ''}\u0000${w.instructions || ''}\u0000${[...w.recheck].sort().join(',')}`
+    // noticeChanges writes every such bot down first; one not written down yet waits a turn.
+    const s = seen[agent.id]
+    if (!s) continue
+    if ((s.rechecked || []).includes(key)) continue
+    asked.push(askReplays(dataDir, { bot: agent.id, cases: w.recheck, reason: 'recheck', by: 'engine' }, { now }))
+    seen[agent.id] = { ...s, rechecked: [...(s.rechecked || []), key].slice(-20) }
+  }
+  if (asked.length) writeJson(seenFile(dataDir), seen)
+  return asked
+}
+
 /** Turn the asked-for sets into replays. Paid bots need the owner's own ask. At Pace Stop the asks wait. */
 export function takeRequests(store, dataDir, { now = Date.now(), log = () => {} } = {}) {
   const dir = requestsDir(dataDir)
@@ -594,6 +638,7 @@ export async function tickEvals(store, { dataDir, stopped = false, now = Date.no
   const report = { asked: [], started: [], graded: [] }
   if (!fs.existsSync(casesDir(dataDir))) return report
   report.asked = noticeChanges(store, dataDir, { now })
+  try { if (resultsChanged(dataDir)) report.asked.push(...askRechecks(store, dataDir, { now })) } catch (err) { log(`[evals] asking for a second run failed: ${err.message}`) }
   if (!stopped) report.started = takeRequests(store, dataDir, { now, log })
   for (const job of replaysToGrade(store, now, { dataDir })) {
     if (grading.has(job.id)) continue
