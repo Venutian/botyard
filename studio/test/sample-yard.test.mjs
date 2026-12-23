@@ -158,10 +158,10 @@ test('the tree\'s default crew plays the sample\'s parts when all eight of its f
   fs.writeFileSync(path.join(dir, 'shared', 'report-end.md'), 'End every report with OUTCOME.\n')
   const files = {
     lead: { name: 'Lead', role: 'lead', ai: 'free', model: 'auto', reportsTo: null, look: { colour: '#1d1e22', hat: 'crown' } },
-    ruler: { name: 'Ruler', role: 'ruler', ai: 'claude', model: 'claude-opus-5-5', reportsTo: 'lead', on: false, needs: 'claude' },
-    reviewer: { name: 'Reviewer', role: 'reviewer', ai: 'claude', model: 'claude-opus-5-5', reportsTo: 'lead' },
-    'senior-builder': { name: 'Senior Builder', role: 'builder', tier: 'strong', ai: 'claude', model: 'claude-opus-5-5', reportsTo: 'lead', atOnce: 2 },
-    'claude-builder': { name: 'Claude Builder', role: 'builder', tier: 'light', ai: 'claude', model: 'claude-sonnet-5-5', reportsTo: 'lead' },
+    ruler: { name: 'Ruler', role: 'ruler', ai: 'claude', model: 'claude-opus-5-6', reportsTo: 'lead', on: false, needs: 'claude' },
+    reviewer: { name: 'Reviewer', role: 'reviewer', ai: 'claude', model: 'claude-opus-5-6', reportsTo: 'lead' },
+    'senior-builder': { name: 'Senior Builder', role: 'builder', tier: 'strong', ai: 'claude', model: 'claude-opus-5-6', reportsTo: 'lead', atOnce: 2 },
+    'claude-builder': { name: 'Claude Builder', role: 'builder', tier: 'light', ai: 'claude', model: 'claude-sonnet-5-6', reportsTo: 'lead' },
     builder: { name: 'Builder', role: 'builder', ai: 'free', model: 'auto', reportsTo: 'lead', mayNot: ['push'] },
     checker: { name: 'Checker', role: 'checker', ai: 'free', model: 'auto', reportsTo: 'lead', mayNot: ['push', 'commit'], look: { colour: '#f06fae', hat: 'feelers' } },
     researcher: { name: 'Researcher', role: 'researcher', ai: 'free', model: 'auto', reportsTo: 'lead' },
