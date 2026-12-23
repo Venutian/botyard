@@ -157,6 +157,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const address = apiUrl || (server ? `http://127.0.0.1:${server.address().port}` : '')
 
   let ticking = false
+  let looking = false
   const sweepState = {}
   const sweepLeftovers = leftoverSweeper()
   const sweepUnits = unitSweeper()
@@ -230,7 +231,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
         // Bot evals (evals.mjs): replays asked for or owed by a changed bot start (not at Stop), ended ones are graded.
         await tickEvals(store, { dataDir: dir, stopped: held, log })
         // Work outside the board (the owner's own sessions) holds its piece too: looked for every few minutes (claims.mjs).
-        try { await seeSessions(store, { io: realIo, settings: runSettings(dir), log }) } catch (err) { log(`[engine] looking for sessions failed: ${err.message}`) }
+        // It asks git about many folders, so the turn does not wait for it.
+        if (!looking) { looking = true; seeSessions(store, { io: realIo, settings: runSettings(dir), log }).catch((err) => log(`[engine] looking for sessions failed: ${err.message}`)).finally(() => { looking = false }) }
       }
       // Default cards that waited their day are answered first, so a gate answered this way moves on this same turn.
       for (const card of applyDefaults(store)) log(`[engine] applied by default on ${card.job}: "${String(card.title).slice(0, 80)}" → ${card.answer}`)

@@ -269,6 +269,10 @@ const looked = new WeakMap()
  * owner's own coding session shows nowhere on the board, so nothing knew the piece was taken. The claim follows the
  * worktree: it is renewed while the work goes on, and ends some hours after the last change. The main checkout is
  * left out (files there are changed by the yard's own scripts all day); a session in it takes its claim by hand.
+ *
+ * A yard can have a hundred old worktrees, so one git has not touched within the hours (its own index and log say when) is
+ * passed over without asking git anything, and so is a detached checkout with nothing changed (a trial of a commit, not work).
+ * A top folder alone ("src") is too wide to be a piece: only folders below one count.
  */
 export async function seeSessions(store, { io, settings = {}, now = Date.now(), log = () => {} } = {}) {
   const last = looked.get(store) ?? -Infinity
@@ -286,10 +290,11 @@ export async function seeSessions(store, { io, settings = {}, now = Date.now(), 
       const cwd = /^worktree (.+)$/m.exec(block)?.[1]
       if (!cwd || /^prunable\b/m.test(block) || path.resolve(cwd) === root || path.resolve(cwd).includes(`${path.sep}${YARD_FOLDER}${path.sep}`) || !fs.existsSync(cwd)) continue
       const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] || ''
+      if (touchedAt(cwd) < now - hours * HOUR) continue
       try {
-        const work = await workIn(io, root, cwd, now - hours * HOUR)
+        const work = await workIn(io, root, cwd, now - hours * HOUR, { detached: !branch })
         if (!work) continue
-        const areas = areasOf(work.files)
+        const areas = areasOf(work.files).filter((a) => a.includes('/'))
         if (!areas.length) continue
         seen.push(holdClaim(store, { companyId: project.co, projectId: project.id, kind: 'session', holderId: `worktree:${cwd}`, who: `a session in ${path.basename(cwd)}${branch ? ` (${branch})` : ''}`, areas, hours: Math.max(0.1, (work.at + hours * HOUR - now) / HOUR), auto: true, folder: cwd }, { now }))
       } catch (err) { log(`[claims] ${cwd}: ${err.message}`) }
@@ -298,14 +303,23 @@ export async function seeSessions(store, { io, settings = {}, now = Date.now(), 
   return seen
 }
 
+/** When git last wrote in a worktree (its index, its log of commits): an old one is not worth asking about. */
+function touchedAt(cwd) {
+  try {
+    const dir = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(path.join(cwd, '.git'), 'utf8'))?.[1].trim()
+    const own = path.resolve(cwd, dir || '.git')
+    return Math.max(...['index', 'HEAD', 'logs/HEAD'].map((f) => { try { return fs.statSync(path.join(own, f)).mtimeMs } catch { return 0 } }))
+  } catch { return Infinity }
+}
+
 /** What a worktree has changed against the main line and when it last changed, or null when nothing newer than `since` or all of it is in main. */
-async function workIn(io, root, cwd, since) {
+async function workIn(io, root, cwd, since, { detached = false } = {}) {
   const main = await io.git(root, ['rev-parse', 'HEAD'])
   const base = await io.git(cwd, ['merge-base', 'HEAD', main]).catch(() => '')
   if (!base) return null
   const committed = lines(await io.git(cwd, ['diff', '--name-only', base, 'HEAD']))
   const open = lines(await io.git(cwd, ['diff', '--name-only', 'HEAD']))
-  if (!committed.length && !open.length) return null
+  if (!open.length && (detached || !committed.length)) return null
   let at = committed.length ? Number(await io.git(cwd, ['log', '-1', '--format=%ct', 'HEAD'])) * 1000 || 0 : 0
   for (const file of open.slice(0, 200)) { try { at = Math.max(at, fs.statSync(path.join(cwd, file)).mtimeMs) } catch { /* removed */ } }
   return at >= since ? { files: [...new Set([...committed, ...open])], at } : null

@@ -116,6 +116,10 @@ test('a session outside the board is seen by its worktree, keeps the crew off it
   assert.equal(claimsHeld(store, { projectId: 'p1', now }).length, 1, 'the yard\'s own worktree is a job\'s, not a session\'s')
   assert.throws(() => startRequest(store, 'co', { track: 'crew', title: 'Light at Far', words: 'Change `src/render/light.ts`.', projectId: 'p1' }, { now, actor: OWNER, settings: BLOCK }), /a session in my-look \(look\) already holds/)
   assert.equal(claimsHeld(store, { now })[0].notes[0].title, 'Light at Far')
+  // A checkout of a commit with nothing changed in it is a trial, not somebody at work.
+  git(mine, 'commit', '-qam', 'light')
+  git(repo, 'worktree', 'add', '-q', '--detach', path.join(root, 'trial'), 'look')
+  assert.equal((await seeSessions(store, { io, now: now + 12 * 60_000 })).length, 1)
   // Quiet for longer than the hours: nobody is there any more.
   assert.equal(claimsHeld(store, { projectId: 'p1', now: now + 13 * 3_600_000 }).length, 0)
   assert.ok(ask('Bells', 'Change `src/audio/bells.ts`.'))
