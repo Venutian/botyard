@@ -9,7 +9,7 @@ import { tick } from '../server/engine/runner.mjs'
 import { jobs as listJobs } from '../server/engine/read.mjs'
 import {
   CASE_FORMAT, finishReplay, askReplays, caseFromJob, caseProblem, checkCase, defaultSet, forReplay, listCases, noticeChanges, readResults,
-  replaysToGrade, requestsDir, startReplay, takeRequests, testCommand, tickEvals, writeCase,
+  replaysToGrade, requestsDir, askRechecks, setupInstructions, startReplay, takeRequests, testCommand, tickEvals, writeCase,
 } from '../server/engine/evals.mjs'
 import { botEvals, evalBlocks, evalBoard } from '../server/engine/eval-board.mjs'
 import { crewBlocks, evalStatus } from '../server/lib/status-crew.mjs'
@@ -307,19 +307,37 @@ test('the board gives each bot and model a pass rate, cost and time, and says wh
     result({ caseId: 'c2', batch: 'b2', model: 'free/b', gradedAt: '2026-12-02T10:05:00Z' }),
     result({ botId: 'bob', bot: 'Cy', model: 'claude', batch: 'b3', size: 1, cents: 120, gradedAt: '2026-12-02T11:00:00Z' }),
   ]
+  // One failed run is not proof: the drop is "not sure yet", with the case to run again, and no warning.
+  const first = evalBoard(rows)
+  assert.equal(first.warnings.length, 0)
+  assert.equal(first.unsure.length, 1)
+  assert.deepEqual(first.unsure[0].recheck, ['c1'])
+  assert.match(first.unsure[0].text, /Ada may be worse: 1 of 2 passed, 2 before \(model free\/a → free\/b\), but the case it lost failed only once/)
+  assert.match(evalBlocks(first).find((b) => b.title === 'Not sure yet').items[0].detail, /Failed once: c1/)
+  assert.match(botEvals(first, 'fred').unsure, /may be worse/)
+  // Its second run passes: that was noise, and nothing is said.
+  const passedAgain = evalBoard([...rows, result({ caseId: 'c1', batch: 'b4', size: 1, model: 'free/b', reason: 'recheck', gradedAt: '2026-12-02T12:00:00Z' })])
+  assert.equal(passedAgain.warnings.length + passedAgain.unsure.length, 0)
+  assert.deepEqual(passedAgain.flips, { mixed: 1, of: 1 })
+  // Its second run fails too: now it is worse than before, counted on every case the new setup ran.
+  rows.push(result({ caseId: 'c1', batch: 'b4', size: 1, model: 'free/b', passed: false, reason: 'recheck', gradedAt: '2026-12-02T11:30:00Z' }))
   const board = evalBoard(rows)
   const fredB = board.setups.find((s) => s.botId === 'fred' && s.model === 'free/b')
   assert.equal(fredB.passed, 1)
   assert.equal(fredB.total, 2)
   assert.equal(board.setups.find((s) => s.botId === 'bob').cents, 120)
+  assert.equal(board.unsure.length, 0)
   assert.equal(board.warnings.length, 1)
   assert.match(board.warnings[0].text, /Ada is worse than before: 1 of 2 passed, 2 before \(model free\/a → free\/b\)/)
   assert.deepEqual(board.warnings[0].lost, ['c1'])
   // A set still running is not compared yet.
-  assert.equal(evalBoard(rows.slice(0, 3)).warnings.length, 0)
+  assert.equal(evalBoard(rows.slice(0, 3)).warnings.length + evalBoard(rows.slice(0, 3)).unsure.length, 0)
   // New instructions are named too.
-  const instr = evalBoard([result({}), result({ caseId: 'c2' }), result({ batch: 'b2', instructions: 'i2', passed: false, gradedAt: '2026-12-02T10:00:00Z' }), result({ caseId: 'c2', batch: 'b2', instructions: 'i2', gradedAt: '2026-12-02T10:00:00Z' })])
+  const instr = evalBoard([result({}), result({ caseId: 'c2' }), result({ batch: 'b2', instructions: 'i2', passed: false, gradedAt: '2026-12-02T10:00:00Z' }), result({ caseId: 'c2', batch: 'b2', instructions: 'i2', gradedAt: '2026-12-02T10:00:00Z' }), result({ batch: 'b5', size: 1, instructions: 'i2', passed: false, gradedAt: '2026-12-02T11:00:00Z' })])
   assert.match(instr.warnings[0].text, /new instructions/)
+  // A case that failed and then passed on the new setup, newest a fail, is not lost either.
+  const mixed = evalBoard([result({}), result({ batch: 'b2', model: 'free/b', size: 1, passed: true, gradedAt: '2026-12-02T10:00:00Z' }), result({ batch: 'b6', model: 'free/b', size: 1, passed: false, gradedAt: '2026-12-02T11:00:00Z' })])
+  assert.equal(mixed.warnings.length + mixed.unsure.length, 0)
 
   const blocks = evalBlocks(board, { now: Date.parse('2026-12-02T12:00:00Z') })
   assert.equal(blocks[0].text, 'Bot evals')
@@ -332,8 +350,40 @@ test('the board gives each bot and model a pass rate, cost and time, and says wh
   const line = botEvals(board, 'fred', Date.parse('2026-12-02T12:00:00Z'))
   assert.match(line.text, /^1 of 2 passed on b/)
   assert.match(line.worse, /worse than before/)
+  assert.equal(line.unsure, '')
   assert.equal(botEvals(board, 'nobody'), null)
   assert.match(evalBlocks(evalBoard([]), { cases: 3 })[1].text, /3 replay cases, not run yet/)
+})
+
+test('a free bot whose new setup failed a case once gets that case run once more, on the same setup only', () => {
+  const y = yard({ bot: { adapterType: 'opencode_local' } })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-recheck-'))
+  fs.mkdirSync(path.join(dir, 'crew', 'evals', 'cases'), { recursive: true })
+  const fred = y.store.object("SELECT raw FROM agents WHERE id = 'fred'")
+  const mine = setupInstructions(fred)
+  const rows = [
+    result({ botId: 'fred', model: 'free/old', instructions: mine }), result({ botId: 'fred', caseId: 'c2', model: 'free/old', instructions: mine }),
+    result({ botId: 'fred', batch: 'b2', model: 'free/one', instructions: mine, passed: false, gradedAt: '2026-12-02T10:00:00Z' }),
+    result({ botId: 'fred', caseId: 'c2', batch: 'b2', model: 'free/one', instructions: mine, gradedAt: '2026-12-02T10:05:00Z' }),
+    result({ botId: 'bob', bot: 'Cy', batch: 'p1', model: 'claude-old', instructions: 'x' }), result({ botId: 'bob', bot: 'Cy', caseId: 'c2', batch: 'p1', model: 'claude-old', instructions: 'x' }),
+    result({ botId: 'bob', bot: 'Cy', batch: 'p2', model: 'claude-sonnet', instructions: 'x', passed: false, gradedAt: '2026-12-02T10:00:00Z' }),
+    result({ botId: 'bob', bot: 'Cy', caseId: 'c2', batch: 'p2', model: 'claude-sonnet', instructions: 'x', gradedAt: '2026-12-02T10:00:00Z' }),
+  ]
+  // A bot not written down yet by noticeChanges waits a turn.
+  assert.equal(askRechecks(y.store, dir, { now: NOW, results: rows }).length, 0)
+  noticeChanges(y.store, dir, { now: NOW })
+  const asked = askRechecks(y.store, dir, { now: NOW, results: rows })
+  assert.equal(asked.length, 1, 'the paid bot is never run again on its own')
+  assert.equal(asked[0].bot, 'fred')
+  assert.deepEqual(asked[0].cases, ['c1'])
+  assert.equal(asked[0].reason, 'recheck')
+  assert.equal(askRechecks(y.store, dir, { now: NOW + 1000, results: rows }).length, 0, 'asked once')
+  // A bot that has moved to another setup since is not run again on the old one.
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-recheck-'))
+  fs.mkdirSync(path.join(other, 'crew', 'evals', 'cases'), { recursive: true })
+  y.store.put('agents', { ...fred, adapterConfig: { ...fred.adapterConfig, model: 'free/two' } })
+  noticeChanges(y.store, other, { now: NOW })
+  assert.equal(askRechecks(y.store, other, { now: NOW, results: rows }).length, 0)
 })
 
 test('the Status page carries the evals section on the PC and the phone', () => {
