@@ -16,7 +16,8 @@ plain things, each at most once per job:
    trips it goes to the lead, who gives it to a stronger builder or puts it to the owner. Each verdict
    is counted per pairing of builder and checker family, with the blocks later overturned.
 3. A job left in progress with no run for half an hour is woken again (at most three times, an hour
-   apart), then the lead is told. A job the engine gave up on is told to the lead at once.
+   apart), then the lead is told. A job that waits for its own heavy job (botyard-wait) is left alone.
+   A job the engine gave up on is told to the lead at once.
 4. A finished ruling goes to the lead, with its RULING line.
 
 "Telling the lead" is a comment on the job the work belongs to when that job is the lead's, else in
@@ -27,6 +28,7 @@ never by name. What was done is kept in <crew folder>/pipeline.json, so nothing 
     python3 pipeline.py --dry    say what a pass would do, change nothing
 """
 import argparse
+import importlib.util
 import importlib.util
 import json
 import os
@@ -42,6 +44,11 @@ sys.path.insert(0, HERE)
 import botyard_home  # noqa: E402
 import findings  # noqa: E402
 import send_back  # noqa: E402
+
+# botyard-wait.py owns waits.json and reads it (its name has a dash, so it is loaded by path).
+_spec = importlib.util.spec_from_file_location('botyard_wait', os.path.join(HERE, 'botyard-wait.py'))
+waits = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(waits)
 
 API = botyard_home.api()
 STATE = botyard_home.state('pipeline.json')
@@ -329,6 +336,8 @@ def seconds_since(stamp):
 def stuck(crew, company, jobs, by_id, state):
     """Step 3: wake a job that is in progress with no run; tell the lead of one that cannot move."""
     busy = {}
+    rows = waits.load()
+    waiting = {w.get('issueId') for w in rows if isinstance(w, dict)} if isinstance(rows, list) else set()
     for job in jobs:
         who = job.get('assigneeAgentId')
         attention = job.get('blockerAttention') or {}
@@ -341,6 +350,9 @@ def stuck(crew, company, jobs, by_id, state):
                 state['stuck'][job['id']] = key
             continue
         if job['status'] != 'in_progress' or job.get('executionRunId') or not crew.on(who) or seconds_since(job.get('updatedAt')) < QUIET:
+            continue
+        if job['id'] in waiting:
+            state['woken'].pop(job['id'], None)  # it registered a wait, so it did move: the count starts again
             continue
         woken = state['woken'].get(job['id']) or {'times': 0, 'at': 0}
         if time.time() - woken['at'] < WAKE_EVERY:

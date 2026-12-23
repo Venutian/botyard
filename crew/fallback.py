@@ -710,7 +710,8 @@ WOKEN = botyard_home.state('free-woken.json')
 
 def pick_up_stranded():
     """A free bot's job left in progress with no run is woken again, at most every half hour per job, so
-    one that ends at once does not loop. Nothing else wakes it."""
+    one that ends at once does not loop. Nothing else wakes it. One that waits for its own heavy job
+    (botyard-wait) is left to that wait."""
     bots = setup()
     if not bots.free_model('any'):
         return
@@ -718,12 +719,13 @@ def pick_up_stranded():
         woken = json.load(open(WOKEN))
     except (OSError, ValueError):
         woken = {}
+    waiting = waiting_jobs()
     for agent in call('GET', f'/companies/{COMPANY}/agents'):
         # Every free-model bot, not a list of names: a researcher's job would otherwise wait for ever.
         if agent.get('adapterType') != 'opencode_local' or agent.get('status') == 'paused' or live_runs(agent):
             continue
         jobs = call('GET', f"/companies/{COMPANY}/issues?assigneeAgentId={agent['id']}&status=in_progress")
-        stranded = [j for j in jobs if not j.get('executionRunId') and time.time() - woken.get(j['id'], 0) > 1800]
+        stranded = [j for j in jobs if not j.get('executionRunId') and j['id'] not in waiting and time.time() - woken.get(j['id'], 0) > 1800]
         if stranded:
             job = min(stranded, key=lambda j: j['updatedAt'])
             # A check names its own model: one set aside since would fail the new run at once.
