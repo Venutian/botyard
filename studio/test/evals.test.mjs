@@ -225,6 +225,22 @@ test('a lean replay sets the bot\'s lean start for that run alone, and stands ap
   assert.match(setup().job.evalReplay.instructions, /\+lean$/)
 })
 
+test('a case in a project\'s second folder is worked there, never in a project that was put away, and a case that cannot start leaves the others', () => {
+  const { root, store, dataDir, repo, start } = yard()
+  const second = path.join(root, 'second')
+  fs.mkdirSync(second)
+  store.put('projects', { id: 'old', companyId: 'co', name: 'Old', status: 'done', archivedAt: new Date(NOW).toISOString(), primaryWorkspace: { cwd: second } })
+  store.put('project_workspaces', { id: 'w0', projectId: 'old', name: 'main', cwd: second, isPrimary: true })
+  store.put('project_workspaces', { id: 'w2', projectId: 'p1', name: 'second', cwd: second, isPrimary: false })
+  const c = (id, at) => ({ format: CASE_FORMAT, id, title: id, brief: 'Fix', repo: { path: at }, start, grader: { kind: 'script', run: ['true'] } })
+  for (const [id, at] of [['a', repo], ['b', second], ['c', path.join(root, 'nowhere')]]) writeCase(dataDir, c(id, at))
+  askReplays(dataDir, { bot: 'bob', cases: ['a', 'b', 'c'], paid: true, by: 'owner' }, { now: NOW })
+  const made = takeRequests(store, dataDir, { now: NOW })
+  assert.deepEqual(made.map((j) => [j.evalReplay.caseId, j.projectId, j.projectWorkspaceId || null]), [['a', 'p1', null], ['b', 'p1', 'w2']])
+  const kept = fs.readdirSync(path.join(requestsDir(dataDir), 'done'))[0]
+  assert.match(JSON.parse(fs.readFileSync(path.join(requestsDir(dataDir), 'done', kept), 'utf8')).why, /^c: No project in this yard/)
+})
+
 test('replays are asked for: a paid bot only by the owner, nothing new at Stop, free bots replay when their model changes', async () => {
   const y = yard({ bot: { adapterType: 'opencode_local' } })
   const made = await caseFromJob(y.store, 'LH-7', { now: NOW })
