@@ -333,12 +333,14 @@ const REPLAY_NOTE = [
 const LEAN_VAR = 'BOTYARD_LEAN'
 const plainOf = (raw) => (raw && typeof raw === 'object' ? raw.value : raw)
 
-/** The project a case's repository belongs to in this yard. */
+/** The project a case's repository belongs to in this yard, and which of its folders it is; never one that was put away. */
 function projectOf(store, repoPath) {
   const want = path.resolve(repoPath)
-  const row = store.rows('SELECT project_id, cwd FROM project_workspaces ORDER BY is_primary DESC').find((r) => r.cwd && path.resolve(r.cwd) === want)
-  if (row) return row.project_id
-  return store.objects('SELECT raw FROM projects').find((p) => [p.primaryWorkspace, ...(p.workspaces || [])].some((w) => w?.cwd && path.resolve(w.cwd) === want))?.id || null
+  const open = store.objects('SELECT raw FROM projects').filter((p) => !p.archivedAt)
+  const row = store.rows('SELECT id, project_id, cwd FROM project_workspaces ORDER BY is_primary DESC').find((r) => r.cwd && path.resolve(r.cwd) === want && open.some((p) => p.id === r.project_id))
+  if (row) return { projectId: row.project_id, folder: row.id }
+  const found = open.find((p) => [p.primaryWorkspace, ...(p.workspaces || [])].some((w) => w?.cwd && path.resolve(w.cwd) === want))
+  return found ? { projectId: found.id, folder: '' } : null
 }
 
 /**
@@ -347,12 +349,13 @@ function projectOf(store, repoPath) {
  */
 export function startReplay(store, { c, agent, model = '', instructionsFile = '', lean = undefined, batch, size = 1, reason = 'asked', now = Date.now() }) {
   const company = store.object('SELECT raw FROM company LIMIT 1')
-  const projectId = projectOf(store, c.repo.path)
-  if (!projectId) throw new Error(`No project in this yard works in ${c.repo.path}`)
+  const at = projectOf(store, c.repo.path)
+  if (!at) throw new Error(`No project in this yard works in ${c.repo.path}`)
   const made = createJob(store, company.id, {
     title: `Eval: ${c.title}`.slice(0, 300),
     description: `${REPLAY_NOTE}\n\n---\n\n${c.brief}`,
-    projectId,
+    projectId: at.projectId,
+    ...(at.folder ? { projectWorkspaceId: at.folder } : {}),
     baseRef: c.start,
     status: 'todo',
   }, { now, actor: ENGINE })
@@ -544,8 +547,12 @@ export function takeRequests(store, dataDir, { now = Date.now(), log = () => {} 
     if (!set.length) { done('No case to replay'); continue }
     const batch = req.id || name.replace(/\.json$/, '')
     try {
-      for (const c of set) started.push(startReplay(store, { c, agent, model: req.model, instructionsFile: req.instructionsFile, lean: typeof req.lean === 'boolean' ? req.lean : undefined, batch, size: set.length, reason: req.reason, now }))
-      done('')
+      // One case that cannot be started leaves the others: its reason is kept with the request.
+      const not = []
+      for (const c of set) {
+        try { started.push(startReplay(store, { c, agent, model: req.model, instructionsFile: req.instructionsFile, lean: typeof req.lean === 'boolean' ? req.lean : undefined, batch, size: set.length, reason: req.reason, now })) } catch (err) { not.push(`${c.id}: ${err.message}`) }
+      }
+      done(not.join('; '))
     } catch (err) { done(err.message) }
   }
   return started
