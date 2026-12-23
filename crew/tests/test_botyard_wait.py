@@ -3,6 +3,7 @@ file appears."""
 import importlib.util
 import json
 import os
+import shutil
 import tempfile
 import time
 import sys
@@ -514,6 +515,81 @@ class DeadWaits(unittest.TestCase):
         self.register('--not-mine')
         wait.wake_pass(api=self.api)
         self.assertEqual(self.wakes(), [])
+
+
+class GoneFolder(unittest.TestCase):
+    """A done file whose folder was removed (a merged job's worktree) cannot come, even while its job is still queued."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        wait.FILE = os.path.join(self.dir, 'waits.json')
+        wait.DEAD_LOG = os.path.join(self.dir, 'dead-waits.jsonl')
+        self.tree = os.path.join(self.dir, 'tree', 'tmp')
+        self.other = os.path.join(self.dir, 'other')
+        os.makedirs(self.tree)
+        os.makedirs(self.other)
+        self.done = os.path.join(self.tree, 'chain.done')
+        self.posts = []
+
+        def api(method, path, body=None):
+            if method == 'POST':
+                self.posts.append((path, body))
+                return {}
+            if path.endswith('/runs'):
+                return [{'id': 'r1', 'createdAt': '1', 'status': 'succeeded'}]
+            return {'identifier': 'LH-12', 'status': 'in_progress'}
+        self.api = api
+
+    def register(self, files, live=True):
+        # This test's own process stands for the queued job: it is certainly alive.
+        covers = {f: [{'pid': os.getpid()}] for f in files} if live else None
+        wait.register(files, env=ENV, covers=covers)
+
+    def wakes(self):
+        return [body for path, body in self.posts if path == '/agents/a1/wakeup']
+
+    def test_a_live_job_keeps_the_wait_while_the_folder_is_there_and_it_ends_once_when_the_folder_goes(self):
+        self.register([self.done])
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [], 'the folder is there and the job lives: the file may still come')
+        self.assertEqual(len(wait.load()), 1)
+        shutil.rmtree(os.path.dirname(self.tree))
+        wait.wake_pass(api=self.api)
+        wait.wake_pass(api=self.api)
+        self.assertEqual(len(self.wakes()), 1)
+        why = self.wakes()[0]['payload']['why']
+        self.assertIn(f'The folder {self.tree} is gone', why)
+        self.assertIn('check main for your commit', why)
+        self.assertIn('Never start the job again blindly', why)
+        self.assertNotIn('ended without writing', why, 'the job has not ended')
+        self.assertNotIn('start the job again if', why)
+        self.assertEqual(wait.load(), [])
+
+    def test_a_wait_with_no_covering_job_ends_too_when_its_folder_is_gone(self):
+        self.register([self.done], live=False)
+        shutil.rmtree(self.tree)
+        wait.wake_pass(api=self.api)
+        self.assertEqual(len(self.wakes()), 1)
+        self.assertEqual(wait.load(), [])
+
+    def test_a_wait_for_two_files_with_one_folder_gone_ends_as_a_whole(self):
+        second = os.path.join(self.other, 'sim.done')
+        self.register([self.done, second])
+        shutil.rmtree(self.tree)
+        wait.wake_pass(api=self.api)
+        self.assertEqual(len(self.wakes()), 1)
+        self.assertIn(f'The wait was also for {second}', self.wakes()[0]['payload']['why'])
+        self.assertEqual(wait.load(), [])
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() != 0, 'needs a folder this user cannot look into')
+    def test_a_folder_that_cannot_be_looked_at_is_not_taken_for_gone(self):
+        self.register([self.done])
+        locked = os.path.dirname(self.tree)
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o700)
+        wait.wake_pass(api=self.api)
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(len(wait.load()), 1)
 
 
 def wait_jobs(folder):

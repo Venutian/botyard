@@ -161,11 +161,26 @@ def job_alive(job, run=subprocess.run):
     return True
 
 
+def folder_gone(done_file):
+    """True when the folder a done file goes in does not exist. A folder that only cannot be looked at is not gone."""
+    try:
+        os.stat(os.path.dirname(done_file) or '.')
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def dead_files(wait, exists=os.path.exists, alive=job_alive):
-    """The done files of a wait that can never come: each detached job that could write it has gone, and it is not there.
-    The jobs are asked before the file is looked at again, so a job that touched it as it ended is not taken for dead."""
+    """The done files of a wait that can never come: its folder is gone (whatever the job is doing, covering job or not),
+    or each detached job that could write it has gone and it is not there. The jobs are asked before
+    the file is looked at again, so a job that touched it as it ended is not taken for dead."""
     out = []
     for f in files_of(wait):
+        if folder_gone(f):
+            out.append(f)
+            continue
         jobs = (wait.get('covers') or {}).get(f) or []
         if not jobs or exists(f):
             continue
@@ -186,9 +201,16 @@ def exit_code_of(job):
 
 
 def dead_reason(wait, dead):
-    """What the session is told: which file never came, how its job ended, and where its log is. (text, exit code, log)."""
-    parts, code, log = [], None, ''
+    """What the session is told: which file never came, how its job ended (or that its folder is gone), and where its log
+    is. (text, exit code, log)."""
+    parts, code, log, gone = [], None, '', False
     for f in dead:
+        if folder_gone(f):
+            gone = True
+            parts.append(f"The folder {os.path.dirname(f)} is gone, so {f} cannot come. Most often its worktree was removed "
+                         f"because the work was merged (a temporary folder that was cleared looks the same). A job queued or "
+                         f"started for it may still be running; the wait did not stop it.")
+            continue
         for job in (wait.get('covers') or {}).get(f) or []:
             c = exit_code_of(job)
             where = job.get('out') or job.get('log') or ''
@@ -202,7 +224,11 @@ def dead_reason(wait, dead):
     others = [f for f in files_of(wait) if f not in dead]
     if others:
         parts.append(f"The wait was also for {', '.join(others)}; it is dropped as a whole, so wait again for any job still running.")
-    parts.append('The wait is dropped. Read the log, fix what stopped it, and start the job again if it is still needed.')
+    if gone:
+        parts.append('The wait is dropped. Before you do anything else, check main for your commit: work that is merged '
+                     'needs no second run. Never start the job again blindly.')
+    else:
+        parts.append('The wait is dropped. Read the log, fix what stopped it, and start the job again if it is still needed.')
     return ' '.join(parts), code, log
 
 
@@ -248,7 +274,7 @@ def count_death(wait, name, dead, code, log, now=None):
 
 def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.path.getmtime, alive=job_alive):
     """Wakes each registered session whose done files all exist, once; ends a wait whose detached jobs have gone
-    without writing a done file; and drops stale or closed ones."""
+    without writing a done file, or whose done file's folder has gone; and drops stale or closed ones."""
     api = api or call
     now = now or time.time()
     keep = []
