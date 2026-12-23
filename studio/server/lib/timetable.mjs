@@ -31,7 +31,9 @@
  *
  * A yard adds helpers of its own without touching the tree: scripts in `crewDir()/own/`, listed in
  * `crewDir()/own/timetable.json` in the same shape (`{own}` in a command is that folder). An own
- * job with the name of one of the tree's replaces it.
+ * job with the name of one of the tree's replaces it. An own job with a mistake in it is left out and said (in the
+ * state's `why`, under "Needs you", and red on the health page); every other own job runs. One time written wrong
+ * must not switch off all of a yard's helpers, the one that reloads the service among them.
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -144,13 +146,16 @@ export function findCommand(name, env = process.env) {
   return null
 }
 
-/** The data file, checked: a mistake in it is said in plain words with the job's name. */
-export function readTimetable(file) {
+/**
+ * The data file, checked: a mistake in it is said in plain words with the job's name. With a `wrong` list a job that
+ * has a mistake is left out, with its words put on the list, and the others are read; without one the mistake throws.
+ */
+export function readTimetable(file, wrong = null) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
   const list = Array.isArray(raw) ? raw : raw.jobs
   if (!Array.isArray(list)) throw new Error('The timetable file needs a "jobs" list')
   const seen = new Set()
-  return list.map((entry, index) => {
+  const readOne = (entry, index) => {
     const name = String(entry?.name || '')
     const fail = (why) => { throw new Error(`Timetable job ${name || `number ${index + 1}`}: ${why}`) }
     if (!NAME.test(name)) fail('its name must be lower-case letters, digits and dashes')
@@ -187,6 +192,10 @@ export function readTimetable(file) {
       fail(err.message)
     }
     return job
+  }
+  if (!wrong) return list.map(readOne)
+  return list.flatMap((entry, index) => {
+    try { return [readOne(entry, index)] } catch (err) { wrong.push(err.message); return [] }
   })
 }
 
@@ -263,7 +272,11 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   // A mistake in a yard's own file is said, and never stops the helpers that came with Botyard.
   let ownProblem = ''
   if (ownFile && !problem) {
-    try { jobs = withOwn(jobs, readTimetable(ownFile)) } catch (err) {
+    try {
+      const wrong = []
+      jobs = withOwn(jobs, readTimetable(ownFile, wrong))
+      if (wrong.length) ownProblem = `${wrong.length} helper${wrong.length === 1 ? '' : 's'} of your own timetable (${ownFile}) ${wrong.length === 1 ? 'is' : 'are'} left out until the mistake is put right and Botyard starts again; the others run. ${wrong.join('. ')}`
+    } catch (err) {
       if (err.code !== 'ENOENT') ownProblem = `Your own timetable (${ownFile}) could not be read, so only the helpers that came with Botyard are listed: ${err.message}`
       jobs = withOwn(jobs, [])
     }
@@ -524,7 +537,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
   function view() {
     const { state, why } = master()
     return {
-      state, why, tickedAt, tickMs, locked: Boolean(locked),
+      state, why, ownProblem, tickedAt, tickMs, locked: Boolean(locked),
       jobs: jobs.map((job) => {
         const s = live.get(job.name)
         const missing = notReady(job)
@@ -574,7 +587,7 @@ export function createTimetable({ file, ownFile = '', stateFile, logDir, vars = 
     },
     tick,
     state: view,
-    needs: () => needsOf(saved),
+    needs: () => [...(ownProblem ? [{ kind: 'failed', id: '', title: 'Your own helpers\' timetable has a mistake', detail: ownProblem }] : []), ...needsOf(saved)],
     /**
      * Try now every timer its failures switched off, and every keeper that waits after falling: for when what broke
      * them all at once has just been put right (lib/crew-links.mjs). → the names. A good try turns a timer back on.
