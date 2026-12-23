@@ -110,6 +110,9 @@ test('the timetable is ticking when its last tick is recent and it is on', async
   assert.equal((await at({ state: 'off', why: 'Turned off here.', tickedAt: now - 1000, jobs: [] })).state, 'needs_setup')
   assert.equal((await at({ state: 'off', why: 'Helpers are off in this copy.', jobs: [] })).state, 'needs_setup')
   assert.equal((await at({ state: 'off', locked: true, why: 'The sample yard.', tickedAt: now, jobs: [] })).state, 'not_checked')
+  const mistake = await at({ state: 'on', ownProblem: '1 helper of your own timetable is left out.', tickedAt: now, jobs: [] })
+  assert.equal(mistake.state, 'needs_setup')
+  assert.match(mistake.detail, /not every helper of your own runs\. 1 helper/)
   assert.match((await at({ state: 'on', tickedAt: now, jobs: [{ name: 'backup', offBy: 'failures' }] })).detail, /Switched off after failures: backup/)
 })
 

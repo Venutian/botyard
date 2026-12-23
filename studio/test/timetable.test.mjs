@@ -204,13 +204,26 @@ test('own helpers run from the yard\'s own folder, and are shown as its own', as
   assert.equal(job('mine').notReady, 'mine.mjs is not there')
 })
 
-test('a mistake in a yard\'s own timetable is said, and the helpers that came with Botyard still run', () => {
+test('one mistake in a yard\'s own timetable leaves out that helper alone, and it is said where the owner looks', () => {
   const dir = temp()
   const ownFile = path.join(dir, 'own.json')
-  fs.writeFileSync(ownFile, JSON.stringify({ jobs: [{ name: 'Bad Name', command: ['x'], every: '1m' }] }))
+  const command = ['{node}', '-e', '0']
+  fs.writeFileSync(ownFile, JSON.stringify({ jobs: [{ name: 'before', command, every: '1h' }, { name: 'restore', command, at: ':20' }, { name: 'after', command, at: '*:20' }] }))
+  const { table } = make([{ name: 'plain', command, every: '1h' }], { dir, ownFile })
+  const state = table.state()
+  assert.equal(state.state, 'on')
+  assert.deepEqual(state.jobs.map((j) => j.name), ['plain', 'before', 'after'])
+  assert.match(state.ownProblem, /^1 helper of your own timetable .* is left out .* the others run\. Timetable job restore: ":20" is not a time/)
+  assert.deepEqual(table.needs().map((n) => n.title), ['Your own helpers\' timetable has a mistake'])
+})
+
+test('an own timetable that cannot be read at all is said, and the helpers that came with Botyard still run', () => {
+  const dir = temp()
+  const ownFile = path.join(dir, 'own.json')
+  fs.writeFileSync(ownFile, '{ "jobs": [')
   const { table } = make([{ name: 'plain', command: ['{node}', '-e', '0'], every: '1h' }], { dir, ownFile })
   assert.equal(table.state().state, 'on')
-  assert.match(table.state().why, /Your own timetable .* could not be read, so only the helpers that came with Botyard are listed: .*name must be lower-case/)
+  assert.match(table.state().why, /Your own timetable .* could not be read, so only the helpers that came with Botyard are listed: /)
   assert.deepEqual(table.state().jobs.map((j) => j.name), ['plain'])
   // No own file at all is the usual case and nothing to say.
   assert.equal(make([{ name: 'plain', command: ['{node}', '-e', '0'], every: '1h' }], { dir: temp(), ownFile: path.join(dir, 'none.json') }).table.state().why, '')

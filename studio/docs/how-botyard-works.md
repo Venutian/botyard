@@ -122,8 +122,9 @@ that is kept running. For every job the service guarantees:
 
 A yard adds helpers of its own without touching the tree: scripts in `$BOTYARD_HOME/crew/own/`,
 listed in `$BOTYARD_HOME/crew/own/timetable.json` in the same shape, where `{own}` in a command is
-that folder. An own job with the name of one of the tree's replaces it. A mistake in the own file is
-said on the timetable page and never stops the helpers that came with Botyard. A helper is told
+that folder. An own job with the name of one of the tree's replaces it. An own job with a mistake
+in it is left out, and said on the timetable page, on the health page and under "Needs you"; every
+other helper runs. A helper is told
 `BOTYARD_API_URL`, and uses no AI.
 
 ## A run's boundary

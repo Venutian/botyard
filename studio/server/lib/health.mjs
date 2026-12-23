@@ -117,6 +117,7 @@ export const timetableProbe = ({ state = async () => (await import('./timetable.
     const switched = off.length ? ` Switched off after failures: ${off.join(', ')}.` : ''
     if (age > Math.max(3 * (t.tickMs || 5000), 30_000)) return row('timetable', title, 'needs_setup', `Its last tick was ${ago(age)}.`, 'Restart Botyard: the timetable stopped looking at its clock.')
     if (t.state !== 'on') return row('timetable', title, 'needs_setup', `It ticks (${ago(age)}), but it is turned off: no helper runs on its times. ${flat(t.why, 200)}`.trim(), 'Turn the timetable on under Routines, Helpers.')
+    if (t.ownProblem) return row('timetable', title, 'needs_setup', `It ticks (${ago(age)}), but not every helper of your own runs. ${flat(t.ownProblem, 300)}${switched}`, 'Put the mistake right in own/timetable.json in Botyard\'s crew folder, then restart Botyard.')
     return row('timetable', title, 'ready', `It ticks: the last ${ago(age)}.${switched}`)
   },
 })
