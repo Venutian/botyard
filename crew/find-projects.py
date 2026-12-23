@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -88,12 +89,26 @@ def short_name(raw, rule=None):
 
 # ── what there is: GitHub and the local folders ──────────────────────────────────
 
+class TooManyRequests(Exception):
+    """GitHub or the engine said wait (HTTP 429, or a rate limit). It is a deferral, not a crash: the next run goes on."""
+
+    def __init__(self, who, wait=''):
+        self.who, self.wait = who, wait
+        super().__init__(f"{who} said too many requests" + (f", retry after {wait}" if wait else ''))
+
+
+def rate_limited(text):
+    return bool(re.search(r'\b429\b|too many requests|rate limit exceeded|secondary rate limit', text or '', re.I))
+
+
 def gh(*args):
-    """Run gh and return its stdout; '' on any failure. Its token stays inside gh."""
+    """Run gh and return its stdout; '' on any failure. Its token stays inside gh. A rate limit raises TooManyRequests."""
     try:
         done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=120, env={**os.environ, 'GH_PROMPT_DISABLED': '1'})
     except (OSError, subprocess.TimeoutExpired):
         return ''
+    if done.returncode != 0 and rate_limited(done.stderr):
+        raise TooManyRequests('GitHub')
     return done.stdout if done.returncode == 0 else ''
 
 
@@ -418,8 +433,13 @@ API = botyard_home.api()
 def call(method, path, body=None):
     req = urllib.request.Request(API + path, method=method, data=None if body is None else json.dumps(body).encode(),
                                  headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=30) as res:
-        raw = res.read()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            raw = res.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise TooManyRequests('the engine', str((e.headers or {}).get('Retry-After') or '')) from None
+        raise
     return json.loads(raw) if raw else {}
 
 
@@ -644,6 +664,17 @@ def main(argv=None):
         mode = 'card'
     try:
         result = run(mode, keys)
+    except TooManyRequests as e:
+        # Told to wait: say so once, in the log too, and end clean so the timer is not counted as broken.
+        line = f"{time.strftime('%Y-%m-%d %H:%M')} find-projects: deferred, {e}; it runs again on its next time"
+        print(line)
+        if mode != 'dry':
+            try:
+                with open(LOG, 'a', encoding='utf8') as f:
+                    f.write(line + '\n')
+            except OSError:
+                pass
+        return 0
     except (OSError, ValueError) as e:
         print('find-projects: could not run:', getattr(e, 'reason', e))
         return 1

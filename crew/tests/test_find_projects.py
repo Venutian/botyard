@@ -262,6 +262,80 @@ class Run(unittest.TestCase):
         self.assertNotIn('token', blob.lower())
 
 
+class RateLimit(unittest.TestCase):
+    """A 429 defers the run: exit 0, one honest line, never a crash."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.real = (fp.run, fp.LOG)
+        fp.LOG = os.path.join(self.tmp, 'l.log')
+
+    def tearDown(self):
+        fp.run, fp.LOG = self.real
+
+    def main_with(self, boom):
+        def run(*a, **k):
+            raise boom
+        fp.run = run
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = fp.main(['--card'])
+        return code, out.getvalue(), (open(fp.LOG).read() if os.path.exists(fp.LOG) else '')
+
+    def engine_429(self, headers):
+        import email.message
+        import urllib.error
+        import urllib.request
+        h = email.message.Message()
+        for k, v in headers.items():
+            h[k] = v
+        err = urllib.error.HTTPError('http://x/y', 429, 'Too Many Requests', h, None)
+        real = urllib.request.urlopen
+        urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(err)
+        try:
+            with self.assertRaises(fp.TooManyRequests) as c:
+                fp.call('GET', '/x')
+        finally:
+            urllib.request.urlopen = real
+        return c.exception
+
+    def test_engine_429_with_retry_after_defers(self):
+        e = self.engine_429({'Retry-After': '120'})
+        self.assertEqual(e.wait, '120')
+        code, out, log = self.main_with(e)
+        self.assertEqual(code, 0)
+        self.assertIn('deferred', out)
+        self.assertIn('retry after 120', log)
+
+    def test_engine_429_without_retry_after_defers(self):
+        e = self.engine_429({})
+        self.assertEqual(e.wait, '')
+        code, _out, log = self.main_with(e)
+        self.assertEqual(code, 0)
+        self.assertIn('deferred', log)
+        self.assertNotIn('retry after', log)
+
+    def test_gh_rate_limit_defers_and_other_failures_stay_quiet(self):
+        real = subprocess.run
+        def fake(stderr):
+            return lambda *a, **k: subprocess.CompletedProcess(a, 1, '', stderr)
+        try:
+            subprocess.run = fake('gh: API rate limit exceeded (HTTP 403)')
+            with self.assertRaises(fp.TooManyRequests):
+                fp.gh('api', 'x')
+            subprocess.run = fake('HTTP 429: Too Many Requests')
+            with self.assertRaises(fp.TooManyRequests):
+                fp.gh('api', 'x')
+            subprocess.run = fake('not found')
+            self.assertEqual(fp.gh('api', 'x'), '')
+        finally:
+            subprocess.run = real
+
+    def test_real_errors_still_fail(self):
+        code, _out, _log = self.main_with(ValueError('bad'))
+        self.assertEqual(code, 1)
+
+
 class OwnerFile(unittest.TestCase):
     def test_owner_file_merges_over_defaults_and_init_never_overwrites(self):
         with tempfile.TemporaryDirectory() as d:
