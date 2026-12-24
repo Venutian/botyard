@@ -8,6 +8,7 @@
  * has checked for this. A test (test/safe-git.test.mjs) fails on a git call that goes round it.
  */
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 
 const PINNED = [
@@ -38,24 +39,74 @@ const COMMANDS = {
 const WORKTREE = new Set(['add', 'remove', 'prune', 'list'])
 const OVERRIDES = /^--(ignore-submodules|submodule|recurse-submodules)(=|$)/
 
-/**
- * The names of the filters that a folder's own settings define: programs git runs on the folder's files. Yours in the
- * settings of your account (git-lfs as usually installed) are not listed.
- */
-export function ownFilterNames(cwd) {
-  const got = spawnSync('git', ['-C', cwd, '-c', PINNED[0], 'config', '--show-scope', '--name-only', '-z', '--get-regexp', '^filter\\.'], { encoding: 'utf8', timeout: 10_000 })
+const ask = (cwd, args) => spawnSync('git', ['-C', cwd, '-c', PINNED[0], ...args], { encoding: 'utf8', timeout: 10_000 })
+const listed = (got) => {
   if (got.status === 1) return [] // none is set
   if (got.status !== 0) throw new Error(`Botyard does not run git here: the folder's settings could not be read. ${String(got.stderr || got.error?.message || '').trim()}`)
-  const words = String(got.stdout).split('\0')
-  const names = words.filter((key, i) => i % 2 && ['local', 'worktree'].includes(words[i - 1])).map((key) => key.slice('filter.'.length, key.lastIndexOf('.')))
-  return [...new Set(names.filter(Boolean))]
+  return String(got.stdout).split('\0').filter(Boolean)
+}
+
+/**
+ * The repository's settings files and every file they can include, whatever the condition of an `includeIf` says: a
+ * condition can match the folder git is about to make and not this one.
+ */
+function settingsFiles(cwd) {
+  const got = ask(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'])
+  if (got.status !== 0) return [] // no repository, so git has nothing to make a folder from
+  const [common, gitDir] = String(got.stdout).split('\n')
+  // A new folder gets a copy of config.worktree, in a folder of its own under worktrees/.
+  const copy = path.join(common, 'worktrees', '_')
+  const todo = [[path.join(common, 'config'), [common]], [path.join(gitDir, 'config.worktree'), [gitDir, copy]]]
+  const seen = new Set()
+  while (todo.length) {
+    const [file, froms] = todo.pop()
+    if (seen.has(file) || !fs.existsSync(file)) continue
+    seen.add(file)
+    for (const entry of listed(ask(cwd, ['config', '--file', file, '--no-includes', '--type=path', '-z', '--get-regexp', '^include(if)?\\.']))) {
+      const value = entry.slice(entry.indexOf('\n') + 1)
+      for (const from of froms) todo.push([path.resolve(from, value), [path.dirname(path.resolve(from, value))]])
+    }
+  }
+  return [...seen]
+}
+
+/** The `<name>`s of the `<section>.<name>.<key>` settings in `entries`, the empty name among them. */
+const namesIn = (section, keys) => keys.filter((key) => key.lastIndexOf('.') > section.length).map((key) => key.slice(section.length + 1, key.lastIndexOf('.')))
+
+/**
+ * The names of the filters that a folder's own settings define: programs git runs on the folder's files. Yours in the
+ * settings of your account (git-lfs as usually installed) are not listed. `anyCondition` counts the files an
+ * `includeIf` names too, whether or not it matches this folder.
+ */
+export function ownFilterNames(cwd, { anyCondition = false } = {}) {
+  const words = listed(ask(cwd, ['config', '--show-scope', '--name-only', '-z', '--get-regexp', '^filter\\.']))
+  const keys = words.filter((key, i) => i % 2 && ['local', 'worktree'].includes(words[i - 1]))
+  if (anyCondition) for (const file of settingsFiles(cwd)) keys.push(...listed(ask(cwd, ['config', '--file', file, '--no-includes', '--name-only', '-z', '--get-regexp', '^filter\\.'])))
+  return [...new Set(namesIn('filter', keys))]
 }
 
 /** The pins that switch those off. An empty program is none. */
-function noOwnFilters(cwd) {
-  return ownFilterNames(cwd).flatMap((name) => {
+function noOwnFilters(cwd, how) {
+  return ownFilterNames(cwd, how).flatMap((name) => {
     if (name.includes('=')) throw new Error(`Botyard does not run git here: the filter name "${name}" in the folder's settings holds "=", so it cannot be switched off. Rename it.`)
     return ['clean=', 'smudge=', 'process=', 'required=false'].map((pin) => `filter.${name}.${pin}`)
+  })
+}
+
+/**
+ * Git 2.54 and later take hooks from settings too (`hook.<name>.command`), which `core.hooksPath` does not stop. Each
+ * one is switched off by its name, wherever it is set. A folder git cannot read is left to the command itself to refuse.
+ */
+function noSetHooks(cwd, { anyCondition = false } = {}) {
+  if (!fs.existsSync(cwd)) return []
+  const list = ['--name-only', '-z', '--get-regexp', '^hook\\.']
+  const got = ask(cwd, ['config', ...list])
+  if (got.status !== 0 && got.status !== 1) return []
+  const keys = listed(got)
+  if (anyCondition) for (const file of settingsFiles(cwd)) keys.push(...listed(ask(cwd, ['config', '--file', file, '--no-includes', ...list])))
+  return [...new Set(namesIn('hook', keys))].map((name) => {
+    if (name.includes('=')) throw new Error(`Botyard does not run git here: the hook name "${name}" in the settings holds "=", so it cannot be switched off. Rename it.`)
+    return `hook.${name}.enabled=false`
   })
 }
 
@@ -95,7 +146,9 @@ export function gitArgs(args, { cwd = process.cwd(), ownerHooks = false, ownFilt
   }
   const pins = [...PINNED, ...(ownerHooks ? [] : [NO_HOOKS])]
   // A project folder that was no repository can have been made into one by a run, filter and all.
-  if (!ownFilters || (command === 'worktree' && rest[0] === 'add')) pins.push(...noOwnFilters(dir))
+  const adds = command === 'worktree' && rest[0] === 'add'
+  if (!ownFilters || adds) pins.push(...noOwnFilters(dir, { anyCondition: adds }))
+  if (!ownerHooks && command !== '--version') pins.push(...noSetHooks(dir, { anyCondition: adds }))
   if (command === 'merge' || command === 'switch') {
     const targets = rest.filter((word) => word === '-' || !word.startsWith('-')).map((word) => (word === '-' ? '@{-1}' : word))
     for (const name of submoduleNames(dir, targets)) {
@@ -113,7 +166,7 @@ export function gitArgs(args, { cwd = process.cwd(), ownerHooks = false, ownFilt
  * The same pins for a program that runs git itself (gh): git reads them from the environment of whatever starts it.
  */
 export function gitEnv(cwd = process.cwd(), env = process.env) {
-  const pins = [...PINNED, NO_HOOKS, ...submoduleNames(cwd).map((name) => `submodule.${name}.ignore=dirty`)]
+  const pins = [...PINNED, NO_HOOKS, ...noSetHooks(cwd), ...submoduleNames(cwd).map((name) => `submodule.${name}.ignore=dirty`)]
   let n = Number(env.GIT_CONFIG_COUNT) || 0
   const out = {}
   for (const pin of pins) {

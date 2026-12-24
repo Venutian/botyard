@@ -77,6 +77,28 @@ class Planted(unittest.TestCase):
         safe(self.dir, 'worktree', 'add', '-q', self.dir + '-job', '-b', 'job')
         self.assertFalse(os.path.exists(self.ran))
 
+    def test_making_a_worktree_runs_no_empty_named_or_conditionally_included_filter(self):
+        with open(os.path.join(self.dir, 'file'), 'w') as f:
+            f.write('x\n')
+        with open(os.path.join(self.dir, 'other-file'), 'w') as f:
+            f.write('x\n')
+        with open(os.path.join(self.dir, '.gitattributes'), 'w') as f:
+            f.write('file filter=\nother-file filter=inc\n')
+        git(self.dir, 'add', 'file', 'other-file', '.gitattributes')
+        git(self.dir, 'commit', '-qm', 'files')
+        git(self.dir, 'config', 'filter..smudge', f"echo empty >> '{self.ran}'; cat")
+        included = os.path.join(self.dir, '.git', 'more')
+        git(self.dir, 'config', '--file', included, 'filter.inc.smudge', f"echo included >> '{self.ran}'; cat")
+        git(self.dir, 'config', 'includeIf.gitdir:**/worktrees/**.path', 'more')
+        git(self.dir, 'config', 'hook.planted.command', 'true')
+        git(self.dir, 'worktree', 'add', '-q', self.dir + '-plain', '-b', 'plain')
+        with open(self.ran) as f:
+            self.assertEqual(sorted(set(f.read().split())), ['empty', 'included'], 'plain git runs both')
+        os.remove(self.ran)
+        safe(self.dir, 'worktree', 'add', '-q', self.dir + '-job', '-b', 'job')
+        self.assertFalse(os.path.exists(self.ran))
+        self.assertIn('hook.planted.enabled=false', safe_git.command('-C', self.dir, 'status'))
+
     def test_a_command_nobody_checked_is_refused(self):
         for args in (['add', '-A'], ['commit', '-m', 'x'], ['worktree', 'move', 'a', 'b'], []):
             with self.assertRaises(ValueError):

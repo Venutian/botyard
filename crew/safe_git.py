@@ -16,17 +16,76 @@ COMMANDS = {'status': STAY_OUT, 'diff': STAY_OUT, 'log': STAY_OUT, 'show': STAY_
 WORKTREE = ('add', 'list', 'prune', 'remove')
 
 
-def own_filter_names(folder):
-    """The filters the folder's own settings define: programs git runs on its files. Your account's are not listed."""
-    done = subprocess.run(['git', '-C', folder, '-c', PINNED[0], 'config', '--show-scope', '--name-only', '-z',
-                           '--get-regexp', r'^filter\.'], capture_output=True, text=True, timeout=10)
+def _ask(folder, *args):
+    return subprocess.run(['git', '-C', folder, '-c', PINNED[0], *args], capture_output=True, text=True, timeout=10)
+
+
+def _listed(done):
     if done.returncode == 1:  # none is set
         return []
     if done.returncode != 0:
         raise ValueError(f"not running git here: the folder's settings could not be read. {done.stderr.strip()}")
-    words = done.stdout.split('\0')
-    return sorted({key[len('filter.'):key.rfind('.')] for scope, key in zip(words[::2], words[1::2])
-                   if scope in ('local', 'worktree')})
+    return [word for word in done.stdout.split('\0') if word]
+
+
+def settings_files(folder):
+    """The repository's settings files and all they can include, whatever an includeIf's condition says."""
+    done = _ask(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir')
+    if done.returncode != 0:  # no repository
+        return []
+    common, git_dir = done.stdout.split('\n')[:2]
+    # A new folder gets a copy of config.worktree, in a folder of its own under worktrees/.
+    todo = [(os.path.join(common, 'config'), [common]),
+            (os.path.join(git_dir, 'config.worktree'), [git_dir, os.path.join(common, 'worktrees', '_')])]
+    seen = []
+    while todo:
+        file, froms = todo.pop()
+        if file in seen or not os.path.exists(file):
+            continue
+        seen.append(file)
+        for entry in _listed(_ask(folder, 'config', '--file', file, '--no-includes', '--type=path', '-z',
+                                  '--get-regexp', r'^include(if)?\.')):
+            value = entry[entry.find('\n') + 1:]
+            for start in froms:
+                found = os.path.normpath(os.path.join(start, value))
+                todo.append((found, [os.path.dirname(found)]))
+    return seen
+
+
+def _names(section, keys):
+    """The <name>s of the <section>.<name>.<key> settings, the empty name among them."""
+    return sorted({key[len(section) + 1:key.rfind('.')] for key in keys if key.rfind('.') > len(section)})
+
+
+def own_filter_names(folder, any_condition=False):
+    """The filters the folder's own settings define: programs git runs on its files. Your account's are not listed."""
+    words = _listed(_ask(folder, 'config', '--show-scope', '--name-only', '-z', '--get-regexp', r'^filter\.'))
+    keys = [key for scope, key in zip(words[::2], words[1::2]) if scope in ('local', 'worktree')]
+    if any_condition:
+        for file in settings_files(folder):
+            keys += _listed(_ask(folder, 'config', '--file', file, '--no-includes', '--name-only', '-z',
+                                 '--get-regexp', r'^filter\.'))
+    return _names('filter', keys)
+
+
+def _no_set_hooks(folder, any_condition=False):
+    """Git 2.54 and later take hooks from settings, which core.hooksPath does not stop: each is off by its name."""
+    if not os.path.isdir(folder):
+        return []
+    listing = ['--name-only', '-z', '--get-regexp', r'^hook\.']
+    done = _ask(folder, 'config', *listing)
+    if done.returncode not in (0, 1):  # the command itself will refuse
+        return []
+    keys = _listed(done)
+    if any_condition:
+        for file in settings_files(folder):
+            keys += _listed(_ask(folder, 'config', '--file', file, '--no-includes', *listing))
+    pins = []
+    for name in _names('hook', keys):
+        if '=' in name:
+            raise ValueError(f'not running git: the hook name "{name}" holds "=". Rename it.')
+        pins.append(f'hook.{name}.enabled=false')
+    return pins
 
 
 def submodule_names(folder, targets=()):
@@ -59,8 +118,10 @@ def command(*args, folder=None):
         raise ValueError(f'the crew does not run "git {name}": it is not checked to stay out of a repository a bot '
                          'made in the folder (crew/safe_git.py)')
     pins = list(PINNED)
-    if name == 'worktree' and rest[0] == 'add':  # a run can have made a folder that was no repository into one
-        for filt in own_filter_names(folder):
+    adds = name == 'worktree' and rest[0] == 'add'
+    pins += _no_set_hooks(folder, adds)
+    if adds:  # a run can have made a folder that was no repository into one
+        for filt in own_filter_names(folder, any_condition=True):
             if '=' in filt:
                 raise ValueError(f'not running "git worktree add": the filter name "{filt}" holds "=". Rename it.')
             pins += [f'filter.{filt}.{pin}' for pin in ('clean=', 'smudge=', 'process=', 'required=false')]

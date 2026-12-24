@@ -277,12 +277,16 @@ submodule's setting; `fetch` and `push` do not recurse; `gh` gets the same pins 
 the list (`add`, `commit`, `stash`, `checkout` among them) is refused until someone has tried it. Hooks are off too, since
 a relative `core.hooksPath` leads into the folder a bot writes, except in the landing's merge and push, which run the
 project's own checks. The price: a `post-checkout` hook no longer runs when Botyard makes a job's folder.
+Git 2.54 and later also take hooks from settings (`hook.<name>.command`), which `core.hooksPath` does not stop, so each
+one set anywhere is switched off by its name (`hook.<name>.enabled=false`), in the same places. That follows git's
+documentation; it was tried only with git 2.43, which has no such hooks, so no test has seen one stopped.
 
 A filter needs no nested repository: the folder's own settings name it. So two more places switch off the filters those
 settings define (a filter of your account, git-lfs as usually installed, still runs). **Making a job's folder**
 (`worktree add`): a project folder that was no repository can have been made into one by a run. The price: a filter set
 in a project's own settings (git-crypt, git-lfs installed for that one project) does not run there, so the job's folder
-holds those files as git stores them. **The "Uncommitted changes" tool** on the Tools page, whose folder can be any one
+holds those files as git stores them. An `includeIf` can match the new folder and not the old one, so the filters of every
+file the settings can include are switched off, whatever its condition. **The "Uncommitted changes" tool** on the Tools page, whose folder can be any one
 you pick, a repository a run made among them: it runs git through the same place (`crew/tools/git-changes/changes.mjs`),
 with no transport allowed, names the filters it left out, and may show their files as changed.
 
