@@ -156,10 +156,11 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
 - **Its sandbox** (`engine/sandbox.mjs`). With bubblewrap installed (Linux; free, in every distribution), every
   bot run is held in a sandbox, scope or not. The system is read-only. Your home is hidden: the run sees an empty,
   read-only home with only what it needs put back: its tool's program (read-only) and its tool's own settings and
-  cache (`~/.claude` and `~/.claude.json` for Claude, `~/.codex` or `$CODEX_HOME` for Codex, `~/.local/share/opencode`
+  cache (`~/.claude` and `~/.claude.json` for Claude, `$CODEX_HOME` for Codex and `~/.codex` only as below, `~/.local/share/opencode`
   and `~/.cache/opencode` for OpenCode, `~/.gemini` for Gemini), the folders on its PATH, the files its settings name,
   the crew folder, its own run folder and the scripts' key. It writes only the job's worktree, the repository's `.git`
-  (so it can commit) except its shared `config`, which stays read-only, its own temp folder, its tool's folders and
+  (so it can commit) except its shared `config` and its `hooks` folder, which stay read-only in every git folder the run can
+  write (a hook would run outside the sandbox), its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).
   Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
   profiles, the key ring; the ssh agent and the desktop session bus are not passed in. The keys folder (all but the
@@ -176,7 +177,12 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   A Codex bot with `ownSandbox: "engine"` (so it can commit in a worktree) is held by this sandbox alone. Its runs get
   the crew folder read-only, so the guards and the links to them cannot be changed or replaced; `crew/bot-writes` (where
   `botyard-wait` keeps its list of waits) and the folders its Codex settings name in `writable_roots` stay writable, and `config.toml` and the git settings in its Codex home are
-  read-only. Its Codex sign-in stays writable, or Codex could not renew it; the folder check says so.
+  read-only. The folder that holds its sign-in stays writable, or Codex could not renew it.
+  A Codex run gets `~/.codex`, your own Codex folder, only when its `CODEX_HOME` is that folder or is not set, or the
+  `auth.json` there is a link into it. With a shared sign-in like that, your `~/.codex/config.toml` is read-only in the
+  run and the folder check names the sign-in as a fault (and `config.toml` too when it is missing or a link, since it
+  cannot be held then). With a sign-in of the bot's own the run does not see `~/.codex`, and the folder check lists that
+  sign-in only with `--gaps`.
 - **Who its commits are signed as** (`engine/git-identity.mjs`). Every run gets its identity through its
   environment only: `GIT_AUTHOR_NAME`/`EMAIL` and `GIT_COMMITTER_NAME`/`EMAIL` are its bot's first name and the yard's
   address (`BOTYARD_GIT_NOREPLY`, else your own global `user.email`; a bot's own settings may name another). Git reads

@@ -179,14 +179,15 @@ Why: a job dies before its done file for many reasons (a command that failed bef
 the next one to stand a wait still for hours until a scan noticed. Ending the wait when its job is gone covers every
 cause at once, and the exit code and log say which one it was.
 
-## A Codex bot can write its own sign-in, and no one else's
+## A Codex bot can write the sign-in it uses, so that Codex can renew it
 
 (2026-12-24) A Codex bot that Botyard's sandbox holds in place of Codex's own (`ownSandbox: "engine"`) can write the
-sign-in in its `CODEX_HOME`. The folder check names that as a gap (`--gaps`), not as a fault, only for a bot held this
-way and only when that sign-in is a file of its own. A sign-in that is a link into `~/.codex` stays a fault: the run
-then needs the person's own Codex folder open. With a sign-in of its own, a run does not get `~/.codex` at all.
+folder that holds the sign-in it uses. A sign-in of its own, a file in its `CODEX_HOME`, is named by the folder check as
+a gap (`--gaps`), not as a fault, and the run does not get `~/.codex` at all. A person may instead keep one shared
+sign-in, a link into `~/.codex`: the run then gets that folder, with the person's `config.toml` read-only, so renewal
+still works, and the folder check keeps naming the shared sign-in as a fault, because the bot can damage it.
 
 Why: Codex renews its sign-in by writing a new file beside the old one and swapping it in. With the file read-only, or
 with only that one file open in a read-only folder, the renewal is used up at the server and never saved (tried with
-Codex 0.169.0 against a stand-in server). So the folder that holds the sign-in must be writable, and it should be the
-bot's, not the person's. The guards are not part of this: a bot can never write those.
+Codex 0.169.0 against a stand-in server). So the folder that holds the sign-in must be writable, and it is better the
+bot's than the person's. The guards are not part of this: a bot can never write those.

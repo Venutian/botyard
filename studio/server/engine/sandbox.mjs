@@ -229,7 +229,8 @@ export function sandboxPlan(input, deps = {}) {
   if (scratch) addW(scratch)
   // Its tool, and what every run needs.
   const tool = TOOL_PLACES[adapterType] || { write: [], read: [] }
-  for (const p of [...tool.write, ...COMMON.write]) addW(at(p))
+  // The owner's own Codex folder only when this run's sign-in is in it (needsOwnerCodex).
+  for (const p of [...tool.write.filter((w) => w !== '~/.codex' || ownerCodex), ...COMMON.write]) addW(at(p))
   for (const p of [...tool.read, ...COMMON.read]) addR(at(p))
   // Its program, the folders on its PATH, and the places its settings name (a gitconfig, a settings file).
   // (a program in a folder too wide to show, one that also holds the home, is shown by itself)

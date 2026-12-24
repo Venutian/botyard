@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, shownTo } from '../server/engine/boundary.mjs'
-import { canHold, gitFolderOf, layoutKey, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { canHold, gitFolderOf, layoutKey, needsOwnerCodex, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
 import { jobFolders, othersFolder, refusedWrites, sandboxProbe, writesThatCount } from '../server/lib/health.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -569,4 +569,42 @@ try remove-owner-config 'rm -f "$T/config.toml" && test ! -e "$T/config.toml"'
   assert.equal(fs.readFileSync(path.join(w.theirs, 'config.toml'), 'utf8'), 'owner settings\n')
   fs.rmSync(w.dir, { recursive: true, force: true })
   fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+test('a held Codex run with a sign-in of its own renews it there and does not see the owner\'s Codex folder', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = codexWorld('own')
+  const { out, scratch } = await w.held('own', `${RENEW}try see-owner-folder 'test -e "$T"'
+try read-owner-sign-in 'cat "$T/auth.json"'
+try write-owner-folder 'mkdir -p "$T" && echo x > "$T/config.toml"'
+`)
+  assert.deepEqual(outcomes(out), { renew: 'yes', 'see-owner-folder': 'no', 'read-owner-sign-in': 'no', 'write-owner-folder': 'no' })
+  assert.equal(fs.readFileSync(path.join(w.mine, 'auth.json'), 'utf8'), 'renewed\n')
+  assert.equal(fs.readFileSync(path.join(w.theirs, 'config.toml'), 'utf8'), 'owner settings\n')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+test('~/.codex is for a run whose CODEX_HOME is that folder or unset, or whose sign-in is a link into it', () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')))
+  const [theirs, mine, else_] = ['.codex', 'bot', 'else'].map((n) => path.join(home, n))
+  for (const d of [theirs, mine, else_]) fs.mkdirSync(d)
+  const needs = (codexHome) => needsOwnerCodex({ home, env: codexHome === undefined ? {} : { CODEX_HOME: codexHome } })
+  assert.equal(needs(undefined), true)
+  assert.equal(needs(theirs), true)
+  assert.equal(needs(mine), false, 'no sign-in at all')
+  const auth = path.join(mine, 'auth.json')
+  fs.writeFileSync(auth, 'own')
+  assert.equal(needs(mine), false, 'its own file')
+  fs.rmSync(auth)
+  fs.symlinkSync(path.join(else_, 'auth.json'), auth)
+  assert.equal(needs(mine), false, 'a link to somewhere else')
+  // The owner's sign-in may itself be a link out of the folder, and need not be there at all.
+  fs.rmSync(auth)
+  fs.symlinkSync(path.join(theirs, 'auth.json'), auth)
+  assert.equal(needs(mine), true, 'a link into it, even to a file that is gone')
+  fs.symlinkSync(path.join(else_, 'auth.json'), path.join(theirs, 'auth.json'))
+  assert.equal(needs(mine), true, 'a link through it')
+  fs.symlinkSync(theirs, path.join(home, 'alias'))
+  assert.equal(needs(path.join(home, 'alias')), true, 'the folder by another name')
+  fs.rmSync(home, { recursive: true, force: true })
 })
