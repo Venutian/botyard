@@ -247,6 +247,57 @@ test('crew watch: malformed history is not used and is not clean', () => {
   }
 })
 
+
+/** Nights in the newer shape; `by` changes single nights, keyed by days back. */
+const weeklyNights = (by = {}) => SEVEN.map((d) => ({ date: today(d), critical: [], over: [], weekly: { tides: 0 }, ...by[d] }))
+const watchPart = (state, last = watch()) => {
+  const r = read(yard({ crew: { 'crew-watch-state.json': state, 'crew-watch.json': last } }))
+  const met = r.json.done.find((d) => /7 nights in a row.*0 critical faults/.test(d))
+  return { met: !!met, left: partOf(r.json, 'rew watch')?.what, number: partOf(r.json, 'crew watch critical faults')?.number }
+}
+
+test('crew watch: seven clean nights with a weekly number read met', () => {
+  assert.equal(watchPart({ nights: weeklyNights() }).met, true)
+})
+
+test('crew watch: a night with a weekly number is decided by its record, not by tonight\'s lists', () => {
+  const last = watch({ tonight: { fixes: ['lamps'], skipped: [['buoys', 'left out']] } })
+  assert.equal(watchPart({ nights: weeklyNights() }, last).met, true)
+})
+
+test('crew watch: a weekly topic is judged from the newest night only, so an earlier number does not count', () => {
+  const state = { fixes: [{ date: today(4), topic: 'tides' }, { date: today(0), topic: 'tides' }], nights: weeklyNights({ 4: { critical: ['tides'], over: ['tides'], weekly: { tides: 3 } } }) }
+  assert.equal(watchPart(state).met, true)
+})
+
+test('crew watch: a weekly number over 0 on the newest night is one fault', () => {
+  const state = { fixes: [{ date: today(1), topic: 'tides' }], nights: weeklyNights({ 0: { critical: ['tides'], weekly: { tides: 4 } }, 3: { critical: ['tides'], weekly: { tides: 2 } } }) }
+  const part = watchPart(state)
+  assert.equal(part.met, false)
+  assert.equal(part.number, 1)
+})
+
+test('crew watch: a daytime fix of a counted topic counts, one the rule left out that date does not', () => {
+  const state = (over, critical) => ({ fixes: [{ date: today(2), topic: 'lamps' }], nights: weeklyNights({ 2: { over, critical } }) })
+  assert.equal(watchPart(state([], [])).number, 1)
+  assert.equal(watchPart(state(['lamps'], ['lamps'])).number, 1)
+  assert.equal(watchPart(state(['lamps'], [])).met, true)
+})
+
+test('crew watch: old records are read as before, tonight\'s lists and fix records included', () => {
+  assert.equal(watchPart({ nights: nights(SEVEN) }).met, true)
+  const last = watch({ tonight: { fixes: [], skipped: [['buoys', 'cap']] } })
+  assert.equal(watchPart({ nights: nights(SEVEN) }, last).number, 1)
+  assert.equal(watchPart({ fixes: [{ date: today(3), topic: 'lamps' }], nights: nights(SEVEN) }).number, 1)
+})
+
+test('crew watch: a malformed weekly or over makes the record unusable, so seven nights are not proven', () => {
+  for (const bad of [{ weekly: null }, { weekly: [0] }, { weekly: { tides: '0' } }, { weekly: { tides: -1 } }, { over: 'lamps' }, { over: [''] }]) {
+    const part = watchPart({ nights: weeklyNights({ 3: bad }) })
+    assert.equal(part.met, false, JSON.stringify(bad))
+    assert.match(part.left, /only 6 of the last 7 nights.*1 history record\(s\) are malformed/, JSON.stringify(bad))
+  }
+})
 test('a broken state file is not measured with the reason, and the read still finishes', () => {
   const r = read(yard({ crew: { 'crew-watch-state.json': '{not json', 'crew-watch.json': '{"date":' } }))
   assert.equal(r.code, 0)
