@@ -179,6 +179,27 @@ Why: a job dies before its done file for many reasons (a command that failed bef
 the next one to stand a wait still for hours until a scan noticed. Ending the wait when its job is gone covers every
 cause at once, and the exit code and log say which one it was.
 
+## Git that a run made in a project folder is not used until the owner accepts it
+
+(2026-12-24) The one place Botyard's own git goes through is merged with one case open, and the goal "no command Botyard runs
+itself on a folder a run can write starts a planted program" is waived for that case until the next change closes it: a
+project folder that was no repository, which a run made into one. Tried there: Botyard's `status` and `diff` run a filter the
+run set, and `worktree add`, though it runs no filter or hook, can still start a planted transport command when an object is
+missing and git fetches it. Without the merge, a run in any job's folder can do the like with a repository inside it, so
+waiting protects nobody.
+
+The next change does not look for settings that name programs. It goes by where the git folder came from:
+
+- Botyard keeps, for each project folder, which git folder it uses, or that it has none. It writes this down when the folder is
+  added, or when the owner has Botyard start git there. A run cannot write that record.
+- Before any git of its own, Botyard finds the git folder by reading files, without starting git. If it is not the one written
+  down (a new one, or one in a folder above), Botyard runs no git there, and says so.
+- Jobs in such a folder go on in place, as in a folder without git. Making job folders, landing, fetch and push wait.
+- Only the owner accepts the new repository, once, after seeing which programs its settings name, and not while a run works there.
+
+Why: a list of dangerous settings was tried, and each round found one more: a filter without a name, one behind an `includeIf`,
+hooks in settings, a fetch for a missing object. Git adds new ones. Who made the repository is one question with one answer.
+
 ## A Codex bot can write the sign-in it uses, so that Codex can renew it
 
 (2026-12-24) A Codex bot that Botyard's sandbox holds in place of Codex's own (`ownSandbox: "engine"`) can write the
