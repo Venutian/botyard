@@ -7,7 +7,9 @@ through the engine's API.
 - A studio's own copies win over the repository's, a studio that lists its own bots has exactly those,
   and --dry writes nothing.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -68,6 +70,10 @@ class Studio(unittest.TestCase):
         chosen = os.environ.pop('BOTYARD_HOME', None)
         if chosen is not None:
             self.addCleanup(os.environ.__setitem__, 'BOTYARD_HOME', chosen)
+        # A seed from a bot's run leaves on and off alone: these studios are seeded by their owner, wherever the tests run.
+        run = os.environ.pop(botyard_home.var_name('RUN_ID'), None)
+        if run is not None:
+            self.addCleanup(os.environ.__setitem__, botyard_home.var_name('RUN_ID'), run)
         os.makedirs(self.crew)
         self.places = crew_set.Places(env={'HOME': self.home, 'PATH': ''}, home=self.home, crew=self.crew, projects=f'{self.home}/work',
                                       codex='/usr/lib/chatgpt/resources/codex')
@@ -278,6 +284,41 @@ class EditsInStudioSurvive(Studio):
         self.seed()
         self.assertEqual(self.bob()['status'], 'paused', 'a seed does not wake a bot something else paused')
         json.dump({'on': False}, open(f'{self.crew}/bots/checker.json', 'w'))
+        self.seed()
+        self.assertEqual(self.engine.agents['id-checker']['status'], 'paused')
+
+    def said(self, **kw):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.seed(**kw)
+        return out.getvalue()
+
+    def test_the_dry_run_names_both_working_folders_when_they_differ(self):
+        self.seed()
+        wanted = self.bob()['adapterConfig'].get('cwd')
+        self.assertIn('no change', self.said(dry=True, only='claude-builder'))
+        self.bob()['adapterConfig']['cwd'] = '/somewhere/else'
+        said = self.said(dry=True, only='claude-builder')
+        self.assertIn(f"working folder: '/somewhere/else' to {wanted!r}", said)
+        self.assertNotIn('no change', said)
+        self.seed()
+        self.assertEqual(self.bob()['adapterConfig'].get('cwd'), wanted, "the folder is the seeder's to set, never kept from the engine")
+
+    def test_a_seed_from_a_bots_run_never_pauses_or_resumes_a_bot(self):
+        self.seed()
+        json.dump({'on': False}, open(f'{self.crew}/bots/checker.json', 'w'))
+        state = read_json(self.m.seeded_file())
+        os.environ[botyard_home.var_name('RUN_ID')] = 'run-1'
+        self.addCleanup(os.environ.pop, botyard_home.var_name('RUN_ID'), None)
+        self.engine.sent.clear()
+        said = self.said()
+        self.assertEqual([p for _, p, _ in self.engine.sent if p.endswith(('/pause', '/resume'))], [])
+        self.assertNotEqual(self.engine.agents['id-checker']['status'], 'paused')
+        self.assertEqual(said.count('no bot is paused or resumed'), 1)
+        self.assertEqual(read_json(self.m.seeded_file())['checker'].get('on'), state['checker'].get('on'), 'nothing recorded')
+        self.assertNotIn('would be paused', self.said(dry=True))
+        # The owner's own seed afterwards still does what the file asks.
+        del os.environ[botyard_home.var_name('RUN_ID')]
         self.seed()
         self.assertEqual(self.engine.agents['id-checker']['status'], 'paused')
 
