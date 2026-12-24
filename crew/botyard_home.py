@@ -4,6 +4,7 @@ The same answers as the server's `studio/server/lib/home.mjs`, and as `botyard-h
 scripts. A studio's home is `$BOTYARD_HOME`, by default `~/.botyard`:
 
     studio.db, runs/, files/   the store and what runs leave behind    data_dir()
+    repositories.json          whose git each project folder uses      repositories.py
     run-logs/                  every run's log                          run_logs()
     crew/                      bots, instructions, the crew's state     crew_dir()
     keys/                      pasted keys, readable by you alone       keys_dir()

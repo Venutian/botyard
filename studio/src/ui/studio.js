@@ -45,7 +45,7 @@ import { launchMethods } from './studio-launch.js'
 import { statusMethods } from './studio-status.js'
 import { toolsMethods } from './studio-tools.js'
 import { mountTrace, traceMethods } from './trace-view.js'
-import { readWhen } from './studio-shape.js'
+import { readWhen, repositoriesHtml } from './studio-shape.js'
 import { mountThrottle } from './throttle.js'
 import { busyWords, copyTag, jobsTitle } from './copies-view.js'
 import { prioMark } from './start-line.js'
@@ -711,6 +711,7 @@ export class Studio {
       if (opened && !opened.read && (el.dataset.line || el.dataset.bot)) this._markCards([opened], { read: true })
       if (el.dataset.routine) return this.openRoutine(el.dataset.routine)
       if (el.dataset.act === 'open-bot') return this.openBot(el.dataset.id)
+      if (el.dataset.act === 'repository') return this.openRepository(el.dataset.pid, el.dataset.folder, el.dataset.name)
       if (el.dataset.act === 'work-tab') return this._workPick({ tab: el.dataset.workTab })
       if (el.dataset.act === 'work-period') return this._workPick({ period: el.dataset.period })
       if (el.dataset.act === 'work-more') return this._workPick({ limit: this._work.limit + 40 }, { keep: true })
@@ -1109,9 +1110,10 @@ export class Studio {
       // A question asked in a chat is answered in that chat; one on a job, on the job's page.
       // A bot that stopped on an error opens its page, where it can start fresh or be paused.
       const stopped = !a.id && !a.botId && a.kind === 'failed' ? this.view?.manager.bots.find((b) => b.name === a.title) : null
-      const open = a.botId ? `data-bot="${esc(a.botId)}"` : stopped ? `data-act="open-bot" data-id="${esc(stopped.id)}"` : a.id ? `data-line="${esc(a.id)}"` : ''
+      const open = a.botId ? `data-bot="${esc(a.botId)}"` : stopped ? `data-act="open-bot" data-id="${esc(stopped.id)}"` : a.repository ? this._repositoryOpen(a) : a.id ? `data-line="${esc(a.id)}"` : ''
       const go = a.botId ? 'Open the chat to answer'
         : stopped ? `Open ${stopped.name.split(' ')[0]}'s page`
+        : a.repository ? 'Look at the repository'
         : a.kind === 'question' ? 'Open the job to answer'
         : a.kind === 'blocked' ? 'See what blocks it'
         : a.kind === 'failed' ? 'See why it failed'
@@ -1129,7 +1131,7 @@ export class Studio {
     this._alsoHtml = other.map((a) => {
       const n = all.indexOf(a)
       const stopped = !a.id && !a.botId && a.kind === 'failed' ? this.view?.manager.bots.find((b) => b.name === a.title) : null
-      const open = a.kind !== 'question' && a.botId && !a.id ? `data-bot="${esc(a.botId)}"` : stopped ? `data-act="open-bot" data-id="${esc(stopped.id)}"` : a.id ? `data-line="${esc(a.id)}"` : ''
+      const open = a.kind !== 'question' && a.botId && !a.id ? `data-bot="${esc(a.botId)}"` : stopped ? `data-act="open-bot" data-id="${esc(stopped.id)}"` : a.repository ? this._repositoryOpen(a) : a.id ? `data-line="${esc(a.id)}"` : ''
       const tone = { review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
       const words = `<span class="chip ${tone}">${esc(KIND[a.kind] || a.kind)}</span><span>${esc(plainWords(a.title))}${a.times > 1 ? ` (${a.times} times)` : ''}</span>`
       return open ? `<button type="button" class="also" data-card="${n}" ${open}>${words}</button>` : `<p class="also" data-card="${n}">${words}</p>`
@@ -1139,6 +1141,11 @@ export class Studio {
     return '<div class="tray-slot" data-part="tray"></div>' + cards + digestHtml(rest)
       + (archived.length ? `<details class="archived-cards"><summary>Archived (${archived.length})</summary>${archived.map(card).join('')}</details>` : '')
       + rulesHtml(this._rules)
+  }
+
+  /** A card about a repository opens the page where the owner looks at it (studio-shape-acts.js). */
+  _repositoryOpen(a) {
+    return `data-act="repository" data-pid="${esc(a.repository.projectId)}" data-folder="${esc(a.repository.folderId)}" data-name="${esc(a.project || '')}"`
   }
 
   /** Mark cards read or archived, here and on the phone, and redraw at once. */
@@ -1667,7 +1674,7 @@ setView(view) {
     const at = live.findIndex((x) => x.name === name)
     const bots = m.bots.filter((b) => p.bots.includes(b.name))
     col.el.querySelector('.col-head p').innerHTML = `${shelved ? 'On the shelf' : `Rank ${at + 1} of ${live.length}`}<span class="dot-sep"></span>${this._counts(p).replace(/<span>Nothing going<\/span>/, 'Nothing going')}`
-    const html = projectGoal(info?.page?.goal || (info && !info.loading ? { goal: '', about: '' } : null), { standing: this._standing(name) })
+    const html = repositoriesHtml(info?.page) + projectGoal(info?.page?.goal || (info && !info.loading ? { goal: '', about: '' } : null), { standing: this._standing(name) })
       + (p.unpushed ? `<p class="trouble info"><i></i>${p.unpushed} merged piece${p.unpushed === 1 ? ' is' : 's are'} not pushed yet</p>` : '')
       + `<h3>Going on now</h3>${this._lines(m.lines.filter((l) => l.project === name), shelved ? 'On the shelf: nothing is given out here.' : 'Nothing is running or queued here.')}`
       + (bots.length ? `<h3>Here now</h3>${bots.map((b) => `<button class="bot ${esc(b.status)}" data-bot="${esc(b.id)}"><span class="who">${this._face(b)}<i class="light"></i></span><span class="name">${esc(b.name)}</span><span class="model">${esc(b.model || '')}</span><span class="doing">${esc(botDoing(b).line)}</span></button>`).join('')}` : '')

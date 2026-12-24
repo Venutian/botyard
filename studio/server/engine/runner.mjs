@@ -47,6 +47,7 @@ import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelR
 import { listCost, readPrices } from './prices.mjs'
 import { gitArgs } from '../lib/safe-git.mjs'
 import { enter, workingIn } from './repositories.mjs'
+import { whyNoGit } from '../lib/repositories.mjs'
 
 const run = promisify(execFile)
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -551,7 +552,7 @@ async function startHeld(store, wake, { dataDir, apiUrl, io = realIo, now = Date
   const names = new Map(store.rows('SELECT id, name FROM agents').map((a) => [a.id, a.name]))
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `botyard-run-${job.identifier.toLowerCase()}-`))
   const files = filesForRun(store, job, agent, comments, since, path.join(scratch, 'files'), { dataDir })
-  const prompt = wakePrompt({ agent, company, job, wake, branch: workspace?.branchName || '', startFrom: workspace?.startFrom || '', startMissing: workspace?.startFromMissing || '', comments, cards, files, resumed: Boolean(session), sessionFolderGone: freshBecauseGone, inline: inlinesInstructions(agent), names, folder: workspace ? cwd : '', projectFolder: workspace ? rootOfJob(store, job) || '' : '' })
+  const prompt = wakePrompt({ agent, company, job, wake, branch: workspace?.branchName || '', startFrom: workspace?.startFrom || '', startMissing: workspace?.startFromMissing || '', noGit: workspace?.mode === 'shared_workspace' ? whyNoGit(cwd) : '', comments, cards, files, resumed: Boolean(session), sessionFolderGone: freshBecauseGone, inline: inlinesInstructions(agent), names, folder: workspace ? cwd : '', projectFolder: workspace ? rootOfJob(store, job) || '' : '' })
   const promptFile = path.join(runDir, 'prompt.txt')
   fs.writeFileSync(promptFile, prompt)
   const mcpConfig = path.join(runDir, 'mcp.json')

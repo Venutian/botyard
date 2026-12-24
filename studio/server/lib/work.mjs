@@ -27,6 +27,7 @@ import { jobSummary } from './job-summary.mjs'
 import { rulesOfProject } from '../engine/project-rules.mjs'
 import { PILES as PILE_KINDS, PILE_ORDER, pilesOf, startOfToday } from './piles.mjs'
 import { addList, listView } from '../engine/prices.mjs'
+import { waitingRepositories } from './repository-yes.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** The engine's own job number, LH-580: what links in the crew's messages carry. */
@@ -322,7 +323,7 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
   if (!ID.test(projectId || '')) throw new EngineError(400, 'That is not a project id')
   const id = await companyId(options)
   const from = encodeURIComponent(new Date(now - WEEK_MS).toISOString())
-  const [project, budgets, routines, spend, done, n, plans] = await Promise.all([
+  const [project, budgets, routines, spend, done, n, plans, repositories] = await Promise.all([
     call(`/projects/${projectId}`, options),
     cached(`budgets:${id}`, READ_TTL_MS, options, () => orElse(call(`/companies/${id}/budgets/overview`, options), { policies: [] })),
     cached(`routines:${id}`, READ_TTL_MS, options, () => orElse(call(`/companies/${id}/routines`, options), [])),
@@ -330,6 +331,7 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     orElse(call(`/companies/${id}/issues?view=compact&projectId=${projectId}&status=done&limit=${SHOWN_DONE}`, options), []),
     names(id, options),
     orElse(call(`/companies/${id}/issues?projectId=${projectId}&q=${encodeURIComponent('Plan:')}&limit=40`, options), []),
+    orElse(waitingRepositories(options), []),
   ])
   if (project.companyId && project.companyId !== id) throw new EngineError(404, 'That project is not in this studio')
   // The lead's newest plan for it, with his report of the steps: the background of what is going on.
@@ -351,6 +353,8 @@ export async function projectPage(projectId, { now = Date.now(), ...options } = 
     done: done.filter((i) => !n.chats.has(i.id)).map((i) => jobRow(i, n)),
     goal: goalView(project.description, project.status),
     plan: plan ? { ...plan, ref: refOf(newest) } : null,
+    // Folders Botyard runs no git in yet, in words (docs/projects.md): the owner looks and accepts from here.
+    repositories: repositories.filter((r) => r.projectId === projectId).map(({ folderId, state, words }) => ({ folderId, state, words })),
     rules: rulesView(project, options.crewFolder),
   }
 }

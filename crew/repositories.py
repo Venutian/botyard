@@ -18,6 +18,8 @@ NONE = 'none'
 DATA = {'objects', 'refs', 'logs', 'info', 'lfs', 'rr-cache', 'reftable'}
 DOUBTS = {
     'jobs': 'is in a folder that jobs have worked in directly, so a run may have made it',
+    'gone': 'was missing or damaged when a job worked in the folder, so a run may have made it',
+    'away': 'was not there when Botyard wrote its folder down, so you have not seen it yet',
     'added': 'is in a folder a bot or a script put on the project, so you have not seen it yet',
 }
 

@@ -38,7 +38,7 @@ export function instructionsOf(agent) {
  *   run starts and `projectFolder` the project's own: the project's rules this bot's tool would not load from
  *   them by itself are given here (project-rules.mjs), once per session.
  */
-export function wakePrompt({ agent, company = {}, job, wake = {}, branch = '', startFrom = '', startMissing = '', comments = [], cards = [], files = [], resumed = false, sessionFolderGone = '', inline = false, names = new Map(), folder = '', projectFolder = '' }) {
+export function wakePrompt({ agent, company = {}, job, wake = {}, branch = '', startFrom = '', startMissing = '', noGit = '', comments = [], cards = [], files = [], resumed = false, sessionFolderGone = '', inline = false, names = new Map(), folder = '', projectFolder = '' }) {
   const rules = instructionsOf(agent)
   const head = []
   if (inline) {
@@ -60,6 +60,7 @@ export function wakePrompt({ agent, company = {}, job, wake = {}, branch = '', s
     ...(branch ? [`- branch: you are in this job's own worktree, on branch \`${branch}\`. Keep every commit on it; do not switch, rename or re-point it.`] : []),
     ...(startFrom && !startMissing ? [`- start: this job's branch was cut from ${startFrom}, as its brief asks. Build on that; do not go back to the main line.`] : []),
     ...(startMissing ? [`- start: the brief says to start from ${startMissing}, but this repository has no such commit, so the branch was cut from the project's main line. Find the commit (git fetch, or the branch its brief names) before you build, and say in your report where you started from.`] : []),
+    ...(noGit ? [`- repository: ${noGit} So you work in the project's folder itself, with no branch of your own. Carry on with the job there and say in your report that the repository waits for the owner; no bot can accept it.`] : []),
     '- the engine has already taken this job for this run: do not check it out again.',
     ...(sessionFolderGone ? [`- session: your last session on this job was in ${sessionFolderGone}, which is gone, so this run starts a fresh session in the folder you are in. Read the job's comments and its branch for what was done before; do not assume you remember it.`] : []),
     ...(resumed ? ['- this is the same session as your last run on this job: carry on from where you stopped.'] : []),

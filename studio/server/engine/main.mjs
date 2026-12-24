@@ -81,7 +81,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
 
   // Which git folder each project folder uses, written down before any git is run (repositories.mjs, DECISIONS.md).
   serveYard(dir)
-  const repos = writeAllDown(store)
+  let repos = { written: 0, waiting: [] }
+  // A record that cannot be read stops git, not the engine: the owner needs the map to be told.
+  try { repos = writeAllDown(store) } catch (err) { log(`[engine] ${err.message}. No git is run until then`) }
   if (repos.written) log(`[engine] wrote down which repository ${repos.written} project folder(s) use${repos.waiting.length ? `. Waiting for the owner, because jobs worked in the folder itself: ${repos.waiting.join(', ')}` : ''}`)
 
   /**

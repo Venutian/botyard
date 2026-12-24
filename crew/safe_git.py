@@ -14,6 +14,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from repositories import Waits, why_no_git  # noqa: E402
 
+# Which repository git uses follows from the folder, and that is what is checked: these would lead it to another one.
+for _name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE'):
+    os.environ.pop(_name, None)
+
 PINNED = ['core.fsmonitor=false', 'submodule.recurse=false', 'diff.submodule=short', 'status.submoduleSummary=false',
           'diff.ignoreSubmodules=dirty', 'log.showSignature=false', 'core.hooksPath=/dev/null']
 STAY_OUT = ['--ignore-submodules=dirty']

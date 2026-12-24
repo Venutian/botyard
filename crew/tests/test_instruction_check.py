@@ -104,7 +104,10 @@ class Clean(YardCase):
         self.assertEqual(self.found(), [])
 
     def test_the_crew_the_repository_ships_has_no_fault(self):
-        found = check.run(check.Yard(starter=True, now=time.time(), commands={'botyard-detach', 'botyard-wait', 'git'}))
+        # Read as in anybody's yard: the texts name folders under the home folder, and this computer's own path may be long
+        # or hold a job number (a test home inside a job's folder), which is not the texts' fault.
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith('BOTYARD_')}, 'HOME': '/home/you'}
+        found = check.run(check.Yard(env, starter=True, now=time.time(), commands={'botyard-detach', 'botyard-wait', 'git'}))
         self.assertEqual([str(f) for f in found['faults']], [])
         self.assertEqual(len(found['sizes']), 8)
 

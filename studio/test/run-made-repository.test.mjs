@@ -10,90 +10,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { startEngine } from '../server/engine/main.mjs'
 import { workingIn, writeAllDown } from '../server/engine/repositories.mjs'
 import { realIo, workspaceFor } from '../server/engine/runner.mjs'
 import { changeCounts } from '../server/lib/changes.mjs'
-import { findGit, readRecord, recordFile, whyNoGit } from '../server/lib/repositories.mjs'
+import { findGit, recordFile, whyNoGit } from '../server/lib/repositories.mjs'
 import { gitArgs, gitEnv, gitSpawnSync, ownFilterNames } from '../server/lib/safe-git.mjs'
 import { createTools } from '../server/lib/tools.mjs'
+import { env, git, jobIn, plain, plant, ran, repository, runMade, scratch, yard } from './fixtures/run-made.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_TERMINAL_PROMPT: '0' }
-const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-const plain = (cwd, ...a) => spawnSync('git', ['-C', cwd, ...a], { env, encoding: 'utf8', timeout: 20_000 })
-
-function scratch(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-run-made-')))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
-  return dir
-}
-const ran = (mark) => { const got = fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8').trim().split('\n') : []; fs.rmSync(mark, { force: true }); return [...new Set(got)].sort() }
-
-/** An engine on a home of its own that starts no run, and the owner's calls to it. */
-async function yard(t, { home = scratch(t) } = {}) {
-  const engine = await startEngine({ dataDir: home, runs: false, tracks: false, log: () => {} })
-  t.after(() => engine.stop())
-  const company = engine.store.row('SELECT id FROM company').id
-  const call = async (method, url, body = {}, caller = null) => engine.handle({ method, url, body }, caller)
-  const add = async (name, folder, caller) => {
-    const got = await call('POST', `/companies/${company}/projects`, { name, workspace: { cwd: folder } }, caller)
-    assert.equal(got.status, 201, JSON.stringify(got.body))
-    return got.body
-  }
-  return { ...engine, home, company, call, add, git: (folder) => readRecord(home).folders[fs.realpathSync(folder)]?.git }
-}
-
-/** A repository as the owner has one: two commits on main. */
-function repository(dir) {
-  fs.mkdirSync(dir, { recursive: true })
-  git(dir, 'init', '-q', '-b', 'main')
-  fs.writeFileSync(path.join(dir, 'file'), 'one\n')
-  git(dir, 'add', '.')
-  git(dir, 'commit', '-qm', 'one')
-  return dir
-}
-
-/** What a run in `dir` can leave there: a repository whose settings name a program for every kind of call. */
-function plant(dir, mark, { missing = false } = {}) {
-  const word = (w) => `echo ${w} >> '${mark.replaceAll('\\', '/')}'`
-  fs.writeFileSync(path.join(dir, 'file'), 'one\n')
-  fs.writeFileSync(path.join(dir, '.gitattributes'), 'file filter=planted merge=planted\n')
-  git(dir, 'init', '-q', '-b', 'main')
-  git(dir, 'add', '.')
-  git(dir, 'commit', '-qm', 'one')
-  git(dir, 'switch', '-qc', 'work')
-  fs.writeFileSync(path.join(dir, 'file'), 'two\n')
-  git(dir, 'commit', '-qam', 'two')
-  const work = git(dir, 'rev-parse', 'HEAD')
-  git(dir, 'switch', '-q', 'main')
-  fs.writeFileSync(path.join(dir, 'file'), 'three\n')
-  git(dir, 'commit', '-qam', 'three')
-  if (missing) {
-    const blob = git(dir, 'rev-parse', 'main:file')
-    fs.rmSync(path.join(dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), { force: true })
-    for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true']]) git(dir, 'config', key, value)
-  }
-  for (const [key, value] of [
-    ['filter.planted.clean', `${word('filter')}; cat`], ['filter.planted.smudge', `${word('filter')}; cat`],
-    ['merge.planted.driver', `${word('merge')}; exit 0`],
-    ['remote.origin.url', `ext::sh -c ${word('transport').replaceAll(' ', '% ')}`], ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
-    ['protocol.ext.allow', 'always'],
-  ]) git(dir, 'config', key, value)
-  fs.utimesSync(path.join(dir, 'file'), new Date(2001, 0, 1), new Date(2001, 0, 1)) // so git reads it again
-  return { work }
-}
-
-/** A project folder that was no repository when it was added, and then a run made one in it. */
-async function runMade(t, options) {
-  const y = await yard(t)
-  const dir = scratch(t)
-  const project = await y.add('Lighthouse', dir)
-  assert.equal(y.git(dir), 'none')
-  const mark = path.join(scratch(t), 'mark')
-  return { ...y, dir, project, mark, ...plant(dir, mark, options) }
-}
-const jobIn = (y, title = 'Fix the lamp') => y.call('POST', `/companies/${y.company}/issues`, { title, projectId: y.project.id }).then((r) => y.store.object('SELECT raw FROM jobs WHERE id = ?', r.body.id))
 
 test('status and diff in a run-made repository: plain git runs its filter, no call of Botyard\'s starts git there', async (t) => {
   const { dir, mark, home } = await runMade(t)
@@ -326,13 +251,71 @@ test('a repository that is gone when a job works in the folder is not expected b
   const space = await workspaceFor(y.store, await jobIn({ ...y, project }))
   assert.equal(space.mode, 'shared_workspace')
   repository(own)
-  assert.match(whyNoGit(own), /a run may have made it/, 'the path is the same, the repository is not')
+  assert.match(whyNoGit(own), /was missing or damaged when a job worked in the folder/, 'the path is the same, the repository may not be')
   // And on a later run of the same job, which keeps working there.
   fs.rmSync(recordFile(y.home))
   writeAllDown(y.store)
   assert.match(whyNoGit(own), /jobs have worked in directly/)
+})
+
+test('a repository that is put back before any job works in the folder goes on; one worked in without a job\'s folder does not', async (t) => {
+  const y = await yard(t)
+  const own = repository(path.join(scratch(t), 'own'))
+  await y.add('Harbour', own)
+  const head = path.join(own, '.git', 'HEAD')
+  fs.renameSync(head, `${head}.away`)
+  assert.match(whyNoGit(own), /is damaged. Repair it, and git goes on; once a job has worked in the folder meanwhile, it waits for your yes/)
+  fs.renameSync(`${head}.away`, head)
+  assert.equal(whyNoGit(own), '')
+  fs.renameSync(head, `${head}.away`)
   workingIn(y.store, own)
+  fs.renameSync(`${head}.away`, head)
+  assert.match(whyNoGit(own), /was missing or damaged/)
+  // A bot with a folder of its own works there with no workspace of a job.
+  const direct = repository(path.join(scratch(t), 'direct'))
+  const bot = (await y.call('POST', `/companies/${y.company}/agents`, { name: 'Builder', adapterType: 'claude_local', adapterConfig: { cwd: direct } })).body
+  y.store.put('runs', { id: randomUUID(), companyId: y.company, agentId: bot.id, status: 'succeeded', createdAt: new Date().toISOString() })
+  await y.add('Pier', direct)
+  assert.match(whyNoGit(direct), /jobs have worked in directly/)
+})
+
+test('a folder that was not on the disk when it was written down: a repository there later waits for the owner', async (t) => {
+  const home = scratch(t)
+  const own = repository(path.join(scratch(t), 'own'))
+  const old = await yard(t, { home })
+  await old.add('Harbour', own)
+  await old.stop()
+  fs.rmSync(recordFile(home))
+  fs.renameSync(own, `${own}-away`)
+  const y = await yard(t, { home })
+  fs.renameSync(`${own}-away`, own)
+  assert.match(whyNoGit(own), /was not there when Botyard wrote its folder down, so you have not seen it yet/)
   assert.equal(y.git(own), 'none')
+})
+
+test('a record that cannot be read stops git, not the engine', async (t) => {
+  const home = scratch(t)
+  const own = repository(path.join(scratch(t), 'own'))
+  const old = await yard(t, { home })
+  await old.add('Harbour', own)
+  await old.stop()
+  fs.writeFileSync(recordFile(home), 'not a record')
+  const y = await yard(t, { home })
+  assert.equal((await y.call('GET', `/companies/${y.company}/projects`)).status, 200)
+  assert.match(whyNoGit(own), /cannot be read/)
+  assert.equal(fs.readFileSync(recordFile(home), 'utf8'), 'not a record', 'it is not written over')
+})
+
+test('a GIT_DIR the service was started with leads no git elsewhere', async (t) => {
+  const y = await yard(t)
+  const own = repository(path.join(scratch(t), 'own'))
+  await y.add('Harbour', own)
+  const other = path.join(scratch(t), 'other')
+  repository(other)
+  git(other, 'commit', '-q', '--allow-empty', '-m', 'elsewhere')
+  const ask = `import('${new URL('../server/lib/safe-git.mjs', import.meta.url).href}').then(({ gitSpawnSync }) => process.stdout.write(gitSpawnSync(['log', '-1', '--format=%s'], { cwd: process.argv[1], encoding: 'utf8' }).stdout))`
+  const got = spawnSync(process.execPath, ['-e', ask, own], { env: { ...env, BOTYARD_HOME: y.home, GIT_DIR: path.join(other, '.git') }, encoding: 'utf8' })
+  assert.equal(got.stdout.trim(), 'one', got.stderr)
 })
 
 test('a record that cannot be read, or that the service has not written yet, lets no git through', async (t) => {

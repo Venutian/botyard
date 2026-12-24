@@ -15,6 +15,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { GitWaits, findGit, mustBeKnown } from './repositories.mjs'
 
+// Which repository git uses follows from the folder, and that is what is checked. These would lead it to another one: git
+// sets them for a hook, and a shell may have left one.
+for (const name of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE']) delete process.env[name]
+
 const PINNED = [
   'core.fsmonitor=false', // a program named by the repository, run by any command that reads the index
   'submodule.recurse=false',

@@ -40,6 +40,7 @@ import { createReach } from '../engine/reach.mjs'
 import { overlapNumbers, overlapSettings } from '../engine/overlap.mjs'
 import { landingNumbers, spanWords } from '../engine/landing-time.mjs'
 import { issuesHealth } from './github-issues.mjs'
+import { waitingRepositories } from './repository-yes.mjs'
 
 export const STATES = ['ready', 'needs_setup', 'not_checked']
 /** The rows `ready` is made of: without these three nothing in Botyard moves. */
@@ -936,13 +937,14 @@ export const landingProbe = ({ seen = () => landingSeen(storeFile(dataDir())) } 
     const landings = tries ? ` The landing step was tried ${many(tries, 'time')}: ${n.tries.landed} merged, ${n.tries.sentBack} went back to the builder, ${n.tries.waited} waited for a reason not in the work.` : ''
     const held = n.waiting.filter((w) => w.minutes >= 60)
     const late = n.notInMain.count && n.notInMain.oldestMinutes >= 1440
-    const waits = n.waiting.length ? ` ${many(n.waiting.length, 'landing waits', 'landings wait')} now: ${n.waiting.slice(0, 4).map((w) => `${w.job || w.title}${w.project ? ` (${w.project})` : ''}, ${spanWords(w.minutes)}, ${w.why === 'main' ? 'main fails its own check' : `the project's folder is in the way${w.files.length ? `: ${w.files.slice(0, 3).join(', ')}` : ''}`}`).join('; ')}.` : ''
+    const waits = n.waiting.length ? ` ${many(n.waiting.length, 'landing waits', 'landings wait')} now: ${n.waiting.slice(0, 4).map((w) => `${w.job || w.title}${w.project ? ` (${w.project})` : ''}, ${spanWords(w.minutes)}, ${w.why === 'main' ? 'main fails its own check' : w.why === 'repository' ? 'Botyard runs no git in the project\'s folder yet' : `the project's folder is in the way${w.files.length ? `: ${w.files.slice(0, 3).join(', ')}` : ''}`}`).join('; ')}.` : ''
     const red = n.redMain.length ? ` Main fails its own tests in ${n.redMain.map((r) => r.project || 'a project').join(', ')}: work that adds no failure still lands there.` : ''
     const open = n.notInMain.count ? ` ${many(n.notInMain.count, 'request is', 'requests are')} done and not in main, the oldest for ${spanWords(n.notInMain.oldestMinutes)}.` : ''
     const words = `${took}${landings}${waits}${red}${open}`
     if (!held.length && !n.redMain.length && !late) return row('landing', title, 'ready', words)
     const fix = [
-      held.some((w) => w.why !== 'main') ? `Commit or discard the changes named above in the project's folder (git status there shows them); the landing goes on by itself at its next try.` : '',
+      held.some((w) => w.why === 'repository') ? 'The project\'s page says why no git runs there. A repository that waits for your yes is accepted there; the landing goes on by itself at its next try.' : '',
+      held.some((w) => !['main', 'repository'].includes(w.why)) ? `Commit or discard the changes named above in the project's folder (git status there shows them); the landing goes on by itself at its next try.` : '',
       n.redMain.length || held.some((w) => w.why === 'main') ? `Fix main's own tests: ${n.redMain.map((r) => r.summary.split('Not pushed. ')[1] || r.summary).join(' ').slice(0, 500) || 'the waiting landing names them'}` : '',
       late ? 'Open Work, "Done, not in main": each one says which commit is missing from main.' : '',
     ].filter(Boolean).join(' ')
@@ -986,6 +988,19 @@ export const githubIssuesProbe = ({ read = () => issuesHealth() } = {}) => ({
   run: async () => read(),
 })
 
+/** Project folders Botyard runs no git in: a repository there waits for the owner's yes, or is damaged or gone (docs/projects.md). */
+export const repositoriesProbe = ({ list = () => waitingRepositories() } = {}) => ({
+  id: 'repositories', title: 'Whose repositories the projects use',
+  run: async () => {
+    const title = 'Whose repositories the projects use'
+    const held = await list()
+    if (!held.length) return row('repositories', title, 'ready', 'Every project repository is one you brought or accepted. Botyard runs no git in one a run may have made.')
+    return { lines: held.slice(0, 5).map((r) => `${r.project}: ${r.folder}`), ...row('repositories', title, 'needs_setup',
+      `Botyard runs no git in ${held.length} project folder${held.length === 1 ? '' : 's'}. ${held[0].words}`,
+      held.some((r) => r.state === 'waiting') ? 'Open the project named here, on the PC or the phone, look at what the repository would run, and accept it if it is yours.' : 'Put the repository back or repair it. Git goes on by itself.') }
+  },
+})
+
 /** Every probe, in the order the checklist shows them. */
 /**
  * The yard as a whole is working: the last hour's runs against the jobs in bots' hands (lib/standing-still.mjs).
@@ -996,7 +1011,7 @@ export const movingProbe = ({ seen = () => standingHealth() } = {}) => ({
   run: async () => { const n = seen(); return row('moving', 'The crew is working', n.state, n.detail, n.fix) },
 })
 
-export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), movingProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), chatProbe(), landingProbe(), githubIssuesProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
+export const defaultProbes = () => [engineProbe(), storeProbe(), timetableProbe(), movingProbe(), networkProbe(), paceProbe(), doorProbe(), edgeProbe(), awayProbe(), aiProbe(), freeProbe(), keysProbe(), sandboxProbe(), crewLinksProbe(), ownerKeyProbe(), gitIdentityProbe(), repositoriesProbe(), chatProbe(), landingProbe(), githubIssuesProbe(), overlapProbe(), instructionsProbe(), breakerProbe(), diskProbe(), storageProbe(), loadProbe(), memoryProbe()]
 
 // ── running them ────────────────────────────────────────────────────────────────────
 

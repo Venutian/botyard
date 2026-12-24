@@ -78,6 +78,7 @@ One folder, `$BOTYARD_HOME`, by default `~/.botyard`. Its name comes from one pl
 | | |
 |---|---|
 | `studio.db` | The store (SQLite) |
+| `repositories.json` | Which git folder each project folder uses, or that it has none. Botyard runs git only where this says so (see [projects.md](projects.md)) |
 | `run-logs/` | Every run's output; the helpers' logs in `run-logs/timetable/` |
 | `runs/`, `files/` | What runs leave behind; files attached to jobs |
 | `crew/` | The yard's own copies of its bots' files, and the helpers' state |
@@ -173,7 +174,9 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   settings name**), one in a subfolder (it runs when git is used inside that subfolder), one deeper in a place you
   opened or made above a plain checkout there, hooks kept in the
   project's own files, `exec` lines in a rebase a run left unfinished (`git rebase --continue` runs them), and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
-  `DECISIONS.md` ("What a sandboxed run cannot leave for git outside to run, and what it still can"). It also writes its own temp folder, its tool's folders and
+  `DECISIONS.md` ("What a sandboxed run cannot leave for git outside to run, and what it still can"). A whole repository a run
+  makes in a project folder that had none gets no git from Botyard until you accept it on the project's page
+  (`server/engine/repositories.mjs`, [projects.md](projects.md)); your own git there runs what it names. It also writes its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).
   Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
   profiles, the key ring; the ssh agent and the desktop session bus are not passed in. The keys folder (all but the

@@ -185,7 +185,7 @@ step is told the request's values as `BOTYARD_IN_<NAME>`, and `BOTYARD_PROJECT_F
 A script that fails for a reason not in the work leaves `"wait": { "why": "folder", "files": [...] }` beside
 `"verdict": "fail"`. The engine then tries the step again later as the same round and takes no fail line; when its
 waits are used up, the failure goes to the ruling step, not the builder. `land.mjs` does this when the project's
-folder is in the way, and it does not send work back for tests that main fails by itself ([landing](landing.md)).
+folder is in the way or its repository waits for your yes, and it does not send work back for tests that main fails by itself ([landing](landing.md)).
 
 ## How today's crew maps onto a track
 

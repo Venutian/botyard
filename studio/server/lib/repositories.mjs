@@ -143,13 +143,15 @@ export class GitWaits extends Error {
 /** Why a repository that is there was not written down as the folder's own: the `why` of its record. */
 const DOUBTS = {
   jobs: 'is in a folder that jobs have worked in directly, so a run may have made it',
+  gone: 'was missing or damaged when a job worked in the folder, so a run may have made it',
+  away: 'was not there when Botyard wrote its folder down, so you have not seen it yet',
   added: 'is in a folder a bot or a script put on the project, so you have not seen it yet',
 }
 
 /** The words for a project folder whose repository is not the one written down. */
 export function waitingWords({ folder, git, why = '' }, found) {
   if (!found) return git === NONE ? `${folder} is not a git repository.` : `${folder} has no git repository any more: ${git} is gone.`
-  if (sameRepository({ ...found, whole: true }, git)) return `Botyard runs no git in ${folder}: its repository (${git}) is damaged. Repair it, and git goes on.`
+  if (sameRepository({ ...found, whole: true }, git)) return `Botyard runs no git in ${folder}: its repository (${git}) is damaged. Repair it, and git goes on; once a job has worked in the folder meanwhile, it waits for your yes.`
   const was = git !== NONE ? `is not the one Botyard has written down (${git}), so a run may have made it` : DOUBTS[why] || 'was not there when Botyard last looked, so a run may have made it'
   return `Botyard runs no git in ${folder} yet: the repository at ${found.common} ${was}. Making job folders, landing, fetch and push wait until you accept it on the project's page, on the PC or the phone. Jobs go on in the folder itself.`
 }

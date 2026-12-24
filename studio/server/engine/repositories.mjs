@@ -16,7 +16,7 @@ import path from 'node:path'
 import { readAll } from '../lib/heavy.mjs'
 import { NONE, findGit, plainFile, readRecord, recordFile, recordedFor, sameRepository, waitingWords } from '../lib/repositories.mjs'
 import { gitSpawnSync } from '../lib/safe-git.mjs'
-import { RUN_VARS } from './names.mjs'
+import { GIT_WORKTREES, RUN_VARS } from './names.mjs'
 import { Refused, note } from './write.mjs'
 
 const iso = (now) => new Date(now).toISOString()
@@ -40,11 +40,19 @@ function save(dir, next) {
   fs.renameSync(tmp, file)
 }
 
-/** The folders jobs have been worked in directly, not in a job's folder of their own. */
-const workedIn = (store) => store.objects('SELECT raw FROM workspaces').filter((w) => w.mode === 'shared_workspace' && w.cwd).map((w) => real(w.cwd))
+/** The folders runs work in directly, not in a job's folder of their own: as a job's workspace, or as the bot's own folder. */
+function workedIn(store) {
+  const spaces = store.objects('SELECT raw FROM workspaces').filter((w) => w.mode === 'shared_workspace' && w.cwd).map((w) => real(w.cwd))
+  // A job in no project, and a chat, run in the folder its bot is given. The home folder itself is not given to write.
+  const bots = store.objects('SELECT raw FROM agents WHERE id IN (SELECT agent_id FROM runs)').map((a) => a.adapterConfig?.cwd)
+    .filter((cwd) => typeof cwd === 'string' && path.isAbsolute(cwd)).map(real).filter((cwd) => !inside(real(os.homedir()), cwd))
+  return [...new Set([...spaces, ...bots])]
+}
 
 /** What to write down for a folder that has no entry yet. */
 function entryFor(store, folder, { trusted = true, now }) {
+  // Not on the disk now (a drive that is not in): what is there later was not seen.
+  if (!fs.existsSync(folder)) return { git: NONE, why: 'away', at: iso(now) }
   const found = findGit(folder)
   if (!found) return { git: NONE, at: iso(now) }
   if (!trusted) return { git: NONE, why: 'added', at: iso(now) }
@@ -86,7 +94,7 @@ export function projectFolders(store) {
 
 /**
  * At the engine's start: each project folder with no entry yet gets one, as it is now. For a yard from before the record
- * that is all of them, once. A folder that is not on the disk is left, and waits for the owner when it is back.
+ * that is all of them, once. A repository in a folder that is not on the disk now waits for the owner when it is back.
  * @returns {{ first: boolean, written: number, waiting: string[] }}
  */
 export function writeAllDown(store, { now = Date.now() } = {}) {
@@ -94,10 +102,10 @@ export function writeAllDown(store, { now = Date.now() } = {}) {
   if (!dir) return { first: false, written: 0, waiting: [] }
   const first = readRecord(dir).state !== 'written'
   const all = folders(dir)
-  const missing = projectFolders(store).filter((f) => !Object.hasOwn(all, f) && fs.existsSync(f))
+  const missing = projectFolders(store).filter((f) => !Object.hasOwn(all, f))
   const made = Object.fromEntries(missing.map((f) => [f, entryFor(store, f, { now })]))
   if (first || missing.length) save(dir, { ...all, ...made })
-  return { first, written: missing.length, waiting: missing.filter((f) => made[f].why) }
+  return { first, written: missing.length, waiting: missing.filter((f) => made[f].why && made[f].why !== 'away') }
 }
 
 /**
@@ -109,7 +117,7 @@ export function workingIn(store, cwd, { now = Date.now() } = {}) {
   if (!dir || !cwd) return
   const all = folders(dir)
   const near = recordedFor(cwd, all)
-  if (near && near.git !== NONE && !sameRepository(findGit(cwd), near.git)) save(dir, { ...all, [near.folder]: { git: NONE, at: iso(now) } })
+  if (near && near.git !== NONE && !sameRepository(findGit(cwd), near.git)) save(dir, { ...all, [near.folder]: { git: NONE, why: 'gone', at: iso(now) } })
 }
 
 // ── who works there ─────────────────────────────────────────────────────────────────
@@ -179,6 +187,11 @@ const runs = (key, value) => {
   return value ? PROGRAMS.find(([pattern]) => pattern.test(k))?.[1] || '' : ''
 }
 
+/** A sign-in kept in a setting is not shown: the part before an address's @, and a header, token or password. */
+const PRIVATE = /(extraheader|token|password|passwd|secret|cookie)/i
+const noSignIn = (text) => text.replace(/(:\/\/)[^/@\s'"]+@/g, '$1(hidden)@')
+const shown = (key, value) => (PRIVATE.test(key) ? '(hidden)' : noSignIn(value).slice(0, 300))
+
 const names = (dir) => { try { return fs.readdirSync(dir).sort() } catch { return [] } }
 const isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } }
 
@@ -193,8 +206,8 @@ function gitFolders(common) {
     }
   }
   modules(path.join(common, 'modules'), 0)
-  for (const name of names(path.join(common, 'worktrees'))) {
-    const at = path.join(common, 'worktrees', name)
+  for (const name of names(path.join(common, GIT_WORKTREES))) {
+    const at = path.join(common, GIT_WORKTREES, name)
     if (plainFile(path.join(at, 'config.worktree'))?.length !== 0) out.push(at) // an empty one says nothing
     modules(path.join(at, 'modules'), 0)
   }
@@ -234,11 +247,11 @@ export function lookAt(common) {
     if (!entries) { out.unread.push(file); return }
     for (const [key, value] of entries) {
       const when = runs(key, value)
-      const row = { name: key.slice(0, 200), value: value.slice(0, 300), file, ...(when ? { when } : {}) }
+      const row = { name: noSignIn(key).slice(0, 200), value: when ? noSignIn(value).slice(0, 300) : shown(key, value), file, ...(when ? { when } : {}) }
       if (when) add(out.programs, row)
       else if (PLAIN.test(key.toLowerCase())) out.plain += 1
       else add(out.others, row)
-      if (key === 'remote.origin.url' && !out.origin) out.origin = value.replace(/\/\/[^/@]*@/, '//').slice(0, 300)
+      if (key === 'remote.origin.url' && !out.origin) out.origin = noSignIn(value).replace('(hidden)@', '').slice(0, 300)
       if (/^include(if\..*)?\.path$/i.test(key) && value) settings(path.resolve(from, value.replace(/^~(?=\/)/, os.homedir())), path.dirname(path.resolve(from, value)))
     }
   }
@@ -268,15 +281,19 @@ function folderOf(store, projectId, folderId) {
   return real(folder.cwd)
 }
 
-/** How a folder's repository stands: `{ folder, state: 'known' | 'none' | 'waiting', found, words }`. */
+/**
+ * How a folder's repository stands: `{ folder, state, found, git, words }`. `known`: git runs there; `none`: there is none
+ * and none is expected; `waiting`: for the owner's yes; `damaged`, `gone`: the one written down is broken or not there.
+ */
 function standing(dir, folder) {
   const near = recordedFor(folder, folders(dir)) || { folder, git: NONE, why: '' }
   const found = findGit(folder)
   if (sameRepository(found, near.git)) return { folder, state: 'known', found, git: near.git, words: '' }
-  return { folder, state: found ? 'waiting' : 'none', found, git: near.git, words: found ? waitingWords({ ...near, folder }, found) : '' }
+  const state = found ? (sameRepository({ ...found, whole: true }, near.git) || !found.whole ? 'damaged' : 'waiting') : near.git === NONE ? 'none' : 'gone'
+  return { folder, state, found, git: near.git, words: state === 'none' ? '' : waitingWords({ ...near, folder }, found) }
 }
 
-/** The project folders whose repository waits for the owner: `[{ projectId, project, folderId, folder, git, words }]`. */
+/** The project folders Botyard runs no git in though it should: `[{ projectId, project, folderId, folder, state, git, words }]`. */
 export function waitingRepositories(store) {
   const dir = yardOf(store)
   if (!dir) return []
@@ -287,20 +304,21 @@ export function waitingRepositories(store) {
     for (const f of list.length ? list : [project.primaryWorkspace].filter(Boolean)) {
       if (!f?.cwd || !fs.existsSync(f.cwd)) continue
       const now = standing(dir, real(f.cwd))
-      if (now.state === 'waiting') out.push({ projectId: project.id, project: project.name, folderId: f.id, folder: now.folder, git: now.found.common, words: now.words })
+      if (!['known', 'none'].includes(now.state)) out.push({ projectId: project.id, project: project.name, folderId: f.id, folder: now.folder, state: now.state, git: now.found?.common || now.git, words: now.words })
     }
   }
   return out
 }
 
-/** GET /projects/:id/workspaces/:wid/repository: how it stands, and for one that waits what its settings name. */
-export function repositoryPage(store, projectId, folderId) {
+/** GET /projects/:id/workspaces/:wid/repository: how it stands, and for one that waits what its settings name. The owner's alone. */
+export function repositoryPage(store, projectId, folderId, { actor } = {}) {
+  if (!isOwner(actor)) throw new Refused(403, 'Only the owner looks through a repository that waits for a yes')
   const folder = folderOf(store, projectId, folderId)
   const dir = yardOf(store)
   if (!dir) return { folder, state: 'none' }
   const now = standing(dir, folder)
-  if (now.state !== 'waiting') return { folder, state: now.state, ...(now.state === 'known' ? { git: now.git } : {}) }
-  return { folder, state: 'waiting', git: now.found.common, whole: now.found.whole, above: !inside(now.found.at, folder), words: now.words, works: whoWorks(store, folder), ...lookAt(now.found.common) }
+  if (now.state !== 'waiting') return { folder, state: now.state, words: now.words, ...(now.state === 'none' ? {} : { git: now.found?.common || now.git }) }
+  return { folder, state: 'waiting', git: now.found.common, above: !inside(now.found.at, folder), words: now.words, works: whoWorks(store, folder), ...lookAt(now.found.common) }
 }
 
 /**
@@ -313,8 +331,7 @@ export function acceptRepository(store, projectId, folderId, body = {}, { actor,
   const dir = yardOf(store)
   const at = dir ? standing(dir, folder) : null
   if (body.accept !== true) throw new Refused(400, 'Say accept: true')
-  if (at?.state !== 'waiting') throw new Refused(409, 'No repository waits for you in that folder')
-  if (!at.found.whole) throw new Refused(409, `The repository at ${at.found.common} is damaged. Repair it first, then accept it`)
+  if (at?.state !== 'waiting') throw new Refused(409, at?.words || 'No repository waits for you in that folder')
   const works = whoWorks(store, folder)
   if (works) throw new Refused(409, `Not while ${works} is in that folder: it could still change the repository. Accept it when that is over`)
   const look = lookAt(at.found.common)
@@ -324,3 +341,18 @@ export function acceptRepository(store, projectId, folderId, body = {}, { actor,
   note(store, 'project.repository_accepted', { type: 'project', id: projectId }, actor, { workspaceId: folderId, git: at.found.common }, now)
   return { ok: true, folder, git: at.found.common }
 }
+
+const one = '([^/]+)'
+const PAGE = new RegExp(`^/projects/${one}/workspaces/${one}/repository$`)
+const WAITING = new RegExp(`^/companies/${one}/waiting-repositories$`)
+
+/** The reads of this file, `{ status, body }`, or null for a path that is not one of them. */
+export function readRepositories(store, where, { actor } = {}) {
+  const page = PAGE.exec(where)
+  if (page) return { status: 200, body: repositoryPage(store, page[1], page[2], { actor }) }
+  return WAITING.test(where) ? { status: 200, body: waitingRepositories(store) } : null
+}
+
+export const REPOSITORY_WRITES = [
+  ['POST', PAGE, (store, parts, body, ctx) => [200, acceptRepository(store, parts[0], parts[1], body, ctx)]],
+]
