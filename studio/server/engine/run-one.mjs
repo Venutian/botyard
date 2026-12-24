@@ -59,6 +59,8 @@ let held = ''
 let heldBy = null
 /** Folders the sandbox made in a git folder that must not stay behind empty (sandbox.mjs, clearHeld). */
 let holding = []
+/** The run's own copies of files (sandbox.mjs, `drop`), taken away with it. */
+let dropping = []
 let exitedAt = 0
 let sweeping = null
 /** The run's broker for jobs that outlive it (detached.mjs): null where there is no temp folder to hold its requests. */
@@ -85,6 +87,7 @@ function finish(exitCode, signal, error = '') {
     if (cancelled) for (const u of detacher.units) endUnit(u).catch(() => 0)
   }
   clearHeld(holding)
+  for (const file of dropping) { try { fs.rmSync(file, { force: true }) } catch { /* its folder went away */ } }
   if (gitIdentity) {
     try {
       const back = putBack(gitConfig, gitIdentity)
@@ -143,6 +146,7 @@ try {
         held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null,
       })
       holding = plan.clear
+      dropping = plan.drop
       claimHeld(holding)
       const unmade = makeHeld(plan.make)
       if (unmade.length) write('stderr', `Not held read-only in this run, because it could not be made: ${unmade.join(', ')}.\n`)

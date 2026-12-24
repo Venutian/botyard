@@ -5,7 +5,8 @@
  *
  * - The system is read-only.
  * - The owner's home is hidden: the run sees an empty, read-only home with only the places it needs put back. Those
- *   are the run's tool (its program, read-only; its own settings and cache folders, writable), the folders on its
+ *   are the run's tool (its program, read-only; its own settings and cache folders, writable but for what changes
+ *   what the person's own tool does: codexHolds, claudeHolds), the folders on its
  *   PATH, the files its settings point at, and what the owner lists. `home: "read"` in the settings shows the whole
  *   home read-only instead, still with the secret places hidden.
  * - It can write only its own folder (the job's worktree), what a commit needs in the repository's git folder (gitHolds),
@@ -68,6 +69,24 @@ export const CODEX_FOLDERS = ['rules', 'skills', 'prompts', 'agents', 'plugins',
 export const CODEX_PRIVATE = ['tmp', 'shell_snapshots']
 /** What Codex itself writes there as it works: sign-ins, sessions, history, databases. Whatever else is there is held. */
 const CODEX_STATE = /^(auth\..*|\.credentials\.json|installation_id|(archived_)?sessions|history\.jsonl|session_index\.jsonl|log|generated_images|thread-writer-locks|.*\.sqlite(-\w+)?|.*\.lock)$/
+
+/**
+ * What in a person's `~/.claude` changes what their own Claude Code does or runs (its documentation, "Explore the
+ * .claude directory", and the program, 2.1.354): settings and the hooks in them, what their organisation sends and what
+ * they approved of it, instructions, key bindings, and the older global file `.config.json`, which Claude reads instead of
+ * `~/.claude.json` when it is there and not empty (so an empty one says nothing). The text is what stands in for a file
+ * that is not there, so that a run cannot make it.
+ */
+export const CLAUDE_FILES = { 'settings.json': '{}\n', 'settings.local.json': '{}\n', 'remote-settings.json': '{}\n', 'remote-settings-consent.json': '{}\n', 'keybindings.json': '{"bindings": []}\n', 'CLAUDE.md': '', 'AGENTS.md': '', 'daemon.json': '{}\n', '.config.json': '' }
+/** Folders of the same kind: programs, prompts, plugins, timed and background work, the browser's and the editor's links. */
+export const CLAUDE_FOLDERS = ['hooks', 'commands', 'agents', 'skills', 'plugins', 'output-styles', 'rules', 'workflows', 'themes', 'local', 'downloads', 'chrome', 'ide', 'jobs', 'daemon', 'scheduled-tasks', 'dev-mods']
+/**
+ * Claude writes what it then runs into these as it works (shell lines, a program that stands in for `rm`), and `backups`
+ * holds copies of `~/.claude.json`.
+ */
+export const CLAUDE_PRIVATE = ['shell-snapshots', 'session-env', 'rm-guard', 'backups']
+/** What Claude Code itself writes there as it works: the sign-in, sessions, projects and their memory, history, caches. */
+const CLAUDE_STATE = /^(\.credentials\.json|projects|sessions|agent-memory|teams|history\.jsonl|todos|tasks|plans|file-history|paste-cache|image-cache|uploads|debug|logs|statsig|telemetry|cache|stats-cache\.json|usage-data|feedback|feedback-bundles|mcp-needs-auth-cache\.json|\.last-[\w.-]+|.*\.lock)$/
 
 /** What every run gets: shared package caches (written, so installs work) and the browsers a check opens. */
 export const COMMON = { write: ['~/.npm', '~/.cache/node-gyp', '~/.cache/pip'], read: ['~/.cache/ms-playwright', '~/.gitconfig', '~/.config/git', '~/.local/lib', '~/.nvm', '~/.volta', '~/.bun', '~/.deno', '~/.cargo/bin', '~/.rustup', '~/.pyenv', '~/go/bin'] }
@@ -431,16 +450,28 @@ function codexHolds(holds, { mine, theirs }, { list = (d) => { try { return fs.r
 }
 
 /**
+ * The person's own Claude Code folder, in a run that writes it for the sign-in and its sessions: held but for what Claude
+ * writes there (CLAUDE_STATE), with an empty folder of the run's own for each it runs things from (CLAUDE_PRIVATE). The top
+ * of the folder stays writable, as Codex's does, so a name nobody has listed could still be made there.
+ */
+function claudeHolds(holds, dir, { list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
+  for (const [name, text] of Object.entries(CLAUDE_FILES)) holds.file(path.join(dir, name), text)
+  for (const name of CLAUDE_FOLDERS) holds.folder(path.join(dir, name))
+  for (const name of CLAUDE_PRIVATE) holds.own(path.join(dir, name))
+  for (const name of list(dir)) if (!CLAUDE_PRIVATE.includes(name) && !CLAUDE_STATE.test(name)) holds.ro(path.join(dir, name))
+}
+
+/**
  * The files a plan holds that were not there, made before the start: each appears whole, so git outside never reads half
  * of one, and one made meanwhile is left as it is. Returns the paths that could not be made.
  */
 export function makeHeld(files = []) {
   const failed = []
-  for (const { path: p, text, folder } of files) {
+  for (const { path: p, text, folder, mode = 0o666 } of files) {
     const next = `${p}.new-${process.pid}`
     try {
       if (folder) fs.mkdirSync(path.dirname(p), { recursive: true })
-      fs.writeFileSync(next, text, { flag: 'wx' })
+      fs.writeFileSync(next, text, { flag: 'wx', mode })
       fs.linkSync(next, p)
     } catch (err) { if (err.code !== 'EEXIST' || !fs.existsSync(p)) failed.push(p) }
     try { fs.unlinkSync(next) } catch { /* never made */ }
@@ -479,7 +510,8 @@ export function clearHeld(folders = []) {
  * @param input.extraRead / input.extraWrite places the engine knows the run needs (its instructions file)
  * @param input.hide the places boundary.hiddenFor lists (keys, the owner's hidden places)
  * @param input.held set for a tool whose own sandbox is left to this one (`{ write }`, the folders that sandbox let it write)
- * @returns {{ words: string[], write: string[], read: string[], hidden: string[], make: object[], clear: string[], network: string, home: string, env: object }}
+ * @returns {{ words: string[], write: string[], read: string[], hidden: string[], make: object[], clear: string[], drop: string[], network: string, home: string, env: object }}
+ *   `drop`: the run's own copies of Claude's global files, taken away when the run ends
  */
 export function sandboxPlan(input, deps = {}) {
   const { cwd, env = {}, command = '', adapterType = '', dataDir = '', runDir = '', scratch = '', extraRead = [], extraWrite = [], hide = [], held = null, settings = sandboxSettings() } = input
@@ -567,6 +599,26 @@ export function sandboxPlan(input, deps = {}) {
   for (const p of settings.write) addW(at(p), true)
   for (const p of write) read.delete(p)
 
+  // Claude Code's folders: the person's `~/.claude`, and the one CLAUDE_CONFIG_DIR names. Their global files hold the MCP
+  // servers Claude starts, and Claude rewrites them all the time: a run that may write one gets a copy of its own, made
+  // beside its temp folder (which it cannot reach there), and what it writes is dropped with the copy.
+  const readText = deps.readFile || ((f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } })
+  const writes = (p) => [...write].some((w) => inside(p, w))
+  const theirClaude = path.join(home, '.claude')
+  const claudeDirs = [...new Set([theirClaude, at(env.CLAUDE_CONFIG_DIR)].filter((d) => d && isDir(d)).map(canon))]
+  const globals = [path.join(home, '.claude.json'), path.join(theirClaude, '.config.json'), ...(env.CLAUDE_CONFIG_DIR ? ['.claude.json', '.config.json'].map((n) => path.join(at(env.CLAUDE_CONFIG_DIR), n)) : [])]
+  const copies = []
+  for (const file of new Set(globals)) {
+    if (!exists(file) || !writes(canon(file))) continue
+    const text = readText(file)
+    if (!text) continue
+    const copy = scratch ? `${path.resolve(scratch)}.claude-${copies.length}.json` : ''
+    if (!copy || writes(copy)) { copies.push({ file }); continue }
+    copies.push({ file, copy, text })
+  }
+  // The file itself is not mounted to be written: the copy goes where it would be. With nowhere for a copy, it is read.
+  for (const { file, copy } of copies) { write.delete(canon(file)); if (!copy) read.add(canon(file)) }
+
   // Nothing secret is shown by being under a shown place, and nothing in the system's own folders is "shown" (it is there).
   // By their real paths too: a hidden place inside a linked folder (a notes vault that is a link) is hidden where it really is.
   const secrets = [...SECRETS.map(at), ...hide].filter((p) => p && exists(p)).flatMap((p) => [...new Set([p, canon(p)])])
@@ -619,7 +671,13 @@ export function sandboxPlan(input, deps = {}) {
   gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write] }, { exists, isDir, isLink, canon, list: deps.list })
   const shared = git ? path.join(canon(git), 'config') : ''
   if (held) codexHolds(keeps, { mine: env.CODEX_HOME ? canon(env.CODEX_HOME) : '', theirs: ownerCodex ? canon(path.join(home, '.codex')) : '' }, { list: deps.list })
+  for (const dir of claudeDirs) claudeHolds(keeps, dir, { list: deps.list })
+  keeps.own(path.join(home, '.cache', 'claude'))
+  // Inside a folder the run writes, the file is held read-only under its copy: replaced outside, the copy's mount goes.
+  for (const { file } of copies) keeps.ro(file)
   words.push(...keeps.words())
+  // A home shown read-only has the file at its place: the copy goes over what it leads to.
+  for (const { file, copy } of copies) if (copy) words.push('--bind-try', copy, settings.home === 'read' || writes(canon(path.dirname(file))) ? canon(file) : file)
   for (const p of hidden) way(p)
   for (const p of hidden) words.push(...(isDir(p) ? ['--perms', '0555', '--tmpfs', p] : ['--ro-bind', '/dev/null', p]))
   // The session bus, when opened: only its socket is put back, not the rest of the session's folder.
@@ -632,7 +690,7 @@ export function sandboxPlan(input, deps = {}) {
   // The ways out of the run through the desktop session are not passed in.
   const outEnv = { ...env }
   for (const key of ['SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'GNOME_KEYRING_CONTROL', ...(settings.sessionBus ? [] : ['DBUS_SESSION_BUS_ADDRESS'])]) delete outEnv[key]
-  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', gitOwn: own, make: keeps.make, clear: keeps.clear, network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
+  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', gitOwn: own, make: [...keeps.make, ...copies.filter((c) => c.copy).map((c) => ({ path: c.copy, text: c.text, mode: 0o600 }))], clear: keeps.clear, drop: copies.flatMap((c) => (c.copy ? [c.copy] : [])), network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
 }
 
 /** The one line a run's record carries about how it was held. */

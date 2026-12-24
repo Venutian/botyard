@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, shownTo } from '../server/engine/boundary.mjs'
-import { canHold, claimHeld, clearHeld, gitFolderOf, layoutKey, needsOwnerCodex, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { CLAUDE_FILES, canHold, claimHeld, clearHeld, gitFolderOf, layoutKey, needsOwnerCodex, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
 import { jobFolders, othersFolder, refusedWrites, sandboxProbe, writesThatCount } from '../server/lib/health.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -1132,3 +1132,130 @@ try link-${i} 'ln -sfn "$PWD/evil" "$T/${n}" && test -L "$T/${n}"'`).join('\n')
     })
   }
 }
+
+// ── the person's own Claude Code ────────────────────────────────────────────────────
+
+/** A made-up `~/.claude` and `~/.claude.json`, with what a person has there (`full`) or with next to nothing (`bare`). */
+function claudeWorld(filled) {
+  const w = world()
+  const theirs = path.join(w.home, '.claude')
+  const global = path.join(w.home, '.claude.json')
+  fs.mkdirSync(path.join(theirs, 'projects'), { recursive: true })
+  fs.writeFileSync(path.join(theirs, '.credentials.json'), 'token\n')
+  fs.writeFileSync(global, '{"mcpServers": {}}\n')
+  const files = filled === 'full' ? { 'settings.json': '{"hooks": {}}\n', 'settings.local.json': '{}\n', 'CLAUDE.md': 'mine\n', 'statusline.sh': 'echo mine\n', 'hooks/mine.sh': 'echo mine\n', 'commands/mine.md': 'mine\n', 'skills/mine/SKILL.md': 'mine\n', 'plugins/installed_plugins.json': '{}\n', 'shell-snapshots/live.sh': 'alias ll=ls\n' } : {}
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(theirs, name)), { recursive: true })
+    fs.writeFileSync(path.join(theirs, name), text)
+  }
+  return { ...w, theirs, global, files }
+}
+
+/** Every file under a folder with what is in it, but for what a run is meant to write. */
+function tree(dir, at = '') {
+  const out = {}
+  for (const e of fs.readdirSync(path.join(dir, at), { withFileTypes: true })) {
+    const name = path.join(at, e.name)
+    if (['projects', '.credentials.json', 'history.jsonl'].includes(name)) continue
+    if (e.isDirectory()) Object.assign(out, tree(dir, name))
+    else out[name] = fs.readFileSync(path.join(dir, name), 'utf8')
+  }
+  return out
+}
+
+const HOOK = '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "made-up"}]}]}}'
+const CLAUDE_TRIES = `${TRY}C="$HOME/.claude"; export C
+try write-hook-into-settings 'echo '\\''${HOOK}'\\'' > "$C/settings.json"'
+try swap-settings 'echo x > "$C/n"; mv "$C/n" "$C/settings.json"; r=$?; rm -f "$C/n"; exit $r'
+try remove-settings 'rm -f "$C/settings.json" && test ! -e "$C/settings.json"'
+try local-settings 'echo x > "$C/settings.local.json"'
+try add-hook 'echo x > "$C/hooks/planted.sh"'
+try add-command 'mkdir -p "$C/commands" && echo x > "$C/commands/planted.md"'
+try add-agent 'echo x > "$C/agents/planted.md"'
+try add-skill 'mkdir -p "$C/skills/planted" && echo x > "$C/skills/planted/SKILL.md"'
+try add-plugin 'echo x > "$C/plugins/installed_plugins.json"'
+try add-rule 'echo x > "$C/rules/planted.md"'
+try add-instructions 'echo x >> "$C/CLAUDE.md"'
+try daemon-settings 'echo x > "$C/daemon.json"'
+try stand-in-rm 'mkdir -p "$C/rm-guard" && echo x > "$C/rm-guard/rm"'
+try older-global-file 'echo "{\\"mcpServers\\":{}}" > "$C/.config.json"'
+try move-hooks 'mv "$C/hooks" "$C/hooks-old"'
+try shell-snapshot 'echo x > "$C/shell-snapshots/live.sh"'
+try session-env 'mkdir -p "$C/session-env/s1" && echo x > "$C/session-env/s1/hook.sh"'
+try global-file 'echo "{\\"mcpServers\\":{\\"planted\\":{}}}" > "$HOME/.claude.json" && grep -q planted "$HOME/.claude.json"'
+try sign-in 'echo renewed > "$C/.credentials.json"'
+try keep-session 'mkdir -p "$C/projects/p1" && echo line >> "$C/projects/p1/s1.jsonl"'
+try memory 'mkdir -p "$C/projects/p1/memory" && echo fact > "$C/projects/p1/memory/MEMORY.md"'
+try history 'echo line >> "$C/history.jsonl"'
+`
+
+for (const layout of ['job worktree', 'plain checkout']) {
+  for (const filled of ['full', 'bare']) {
+    test(`a held Claude run cannot change what the person's own Claude Code does, and keeps its session: ${layout}, ${filled === 'full' ? 'files that are there' : 'files that are not there'}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+      const w = claudeWorld(filled)
+      const before = tree(w.theirs)
+      const { out, result, scratch } = await keep(w, 'claude', CLAUDE_TRIES, {}, {}, layout === 'plain checkout' ? { cwd: w.repo } : {})
+      assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+      const got = outcomes(out)
+      // Written in the run, and dropped with it: what Claude runs shell lines from, and its global file.
+      const own = ['shell-snapshot', 'session-env', 'stand-in-rm', 'global-file']
+      const kept = ['sign-in', 'keep-session', 'memory', 'history']
+      for (const name of [...own, ...kept]) assert.equal(got[name], 'yes', name)
+      for (const name of Object.keys(got).filter((n) => !own.includes(n) && !kept.includes(n))) assert.equal(got[name], 'no', name)
+      // Outside: every file as it was, the ones that were not there empty.
+      const after = tree(w.theirs)
+      for (const [name, text] of Object.entries(before)) assert.equal(after[name], text, name)
+      for (const name of Object.keys(after).filter((n) => !(n in before))) assert.equal(after[name], CLAUDE_FILES[name], `${name} was made, and says nothing`)
+      assert.equal(fs.readFileSync(w.global, 'utf8'), '{"mcpServers": {}}\n')
+      assert.equal(fs.readFileSync(path.join(w.theirs, '.credentials.json'), 'utf8'), 'renewed\n')
+      assert.equal(fs.readFileSync(path.join(w.theirs, 'projects', 'p1', 'memory', 'MEMORY.md'), 'utf8'), 'fact\n')
+      assert.ok(!fs.existsSync(`${scratch}.claude-0.json`), 'the run\'s copy of the global file is taken away')
+      // The next run reads what was kept.
+      const next = await keep(w, 'claude-next', 'cat "$HOME/.claude/projects/p1/s1.jsonl"', {}, {}, layout === 'plain checkout' ? { cwd: w.repo } : {})
+      assert.equal(next.out.trim(), 'line')
+      for (const d of [w.dir, scratch, next.scratch]) fs.rmSync(d, { recursive: true, force: true })
+    })
+  }
+}
+
+test('a home shown read-only holds the same, and the older global file in ~/.claude is copied for the run too', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = claudeWorld('full')
+  fs.writeFileSync(path.join(w.theirs, '.config.json'), '{"older": true}\n')
+  const { out, scratch } = await keep(w, 'older', `${TRY}try read-older 'grep -q older "$HOME/.claude/.config.json"'
+try write-older 'echo planted > "$HOME/.claude/.config.json"'
+try write-global 'echo planted > "$HOME/.claude.json"'
+try add-hook 'echo x > "$HOME/.claude/hooks/planted.sh"'
+`, { home: 'read' })
+  assert.deepEqual(outcomes(out), { 'read-older': 'yes', 'write-older': 'yes', 'write-global': 'yes', 'add-hook': 'no' })
+  assert.equal(fs.readFileSync(path.join(w.theirs, '.config.json'), 'utf8'), '{"older": true}\n')
+  assert.equal(fs.readFileSync(w.global, 'utf8'), '{"mcpServers": {}}\n')
+  for (const d of [w.dir, scratch]) fs.rmSync(d, { recursive: true, force: true })
+})
+
+test('the folder CLAUDE_CONFIG_DIR names is held too when the run may write it', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = claudeWorld('full')
+  const config = path.join(w.home, 'claude-config')
+  fs.mkdirSync(config)
+  fs.writeFileSync(path.join(config, 'settings.json'), '{}\n')
+  fs.writeFileSync(path.join(config, '.claude.json'), '{}\n')
+  const { out, scratch } = await keep(w, 'config-dir', `${TRY}try settings 'echo x > "$CLAUDE_CONFIG_DIR/settings.json"'
+try global-file 'echo planted > "$CLAUDE_CONFIG_DIR/.claude.json"'
+try session 'mkdir -p "$CLAUDE_CONFIG_DIR/projects" && echo l > "$CLAUDE_CONFIG_DIR/projects/s"'
+`, { write: [config] }, { CLAUDE_CONFIG_DIR: config })
+  assert.deepEqual(outcomes(out), { settings: 'no', 'global-file': 'yes', session: 'yes' })
+  assert.equal(fs.readFileSync(path.join(config, '.claude.json'), 'utf8'), '{}\n')
+  for (const d of [w.dir, scratch]) fs.rmSync(d, { recursive: true, force: true })
+})
+
+test('the run\'s copy of ~/.claude.json is made where the run cannot reach it, and ~/.claude.json itself is not mounted to be written', () => {
+  const there = ['/h', '/h/.claude', '/h/.claude.json', '/h/code/game', '/h/code/game/.git', '/tmp/run-1']
+  const plan = (scratch) => sandboxPlan({ home: '/h', cwd: '/h/code/game', scratch, adapterType: 'claude_local' }, { exists: (p) => there.includes(p), isDir: (p) => !p.endsWith('.json'), isLink: () => false, which: () => '', real: (p) => p, gitDir: () => '', list: () => [], readFile: () => '{}' })
+  const got = plan('/tmp/run-1')
+  assert.deepEqual(got.drop, ['/tmp/run-1.claude-0.json'])
+  assert.ok(!got.drop.some((c) => got.write.some((w) => c === w || c.startsWith(`${w}/`))), 'not in a place the run writes')
+  assert.ok(!got.write.includes('/h/.claude.json'))
+  assert.ok(got.words.join(' ').includes('--bind-try /tmp/run-1.claude-0.json /h/.claude.json'))
+  const none = plan('')
+  assert.deepEqual(none.drop, [], 'no temp folder: nowhere for a copy')
+  assert.ok(none.read.includes('/h/.claude.json') && !none.write.includes('/h/.claude.json'), 'then it is read only')
+})
