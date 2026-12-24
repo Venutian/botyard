@@ -722,6 +722,30 @@ def others_folder(path, own, all_folders):
     return ''
 
 
+def is_here(place):
+    """Is this place on this computer? (One small seam: a test answers it for its made-up places.)"""
+    return os.path.exists(place)
+
+
+def top_folder(path):
+    """The folder a path starts in: /srv/x is in /srv; under /home and /Users it is the person's folder (/home/<name>)."""
+    parts = path.split('/')
+    return '/'.join(parts[:3 if parts[1] in ('home', 'Users') else 2])
+
+
+def sandbox_tests_own(path, own, identifier):
+    """A path below the run's own job folder's tmp/, or below its own scratch folder (botyard-run-<job>-<random> under a temporary
+    folder). The run writes there freely, so a refusal there is from a sandbox the run started itself."""
+    path = os.path.normpath(path)
+    if own and path.startswith(os.path.join(os.path.normpath(own), 'tmp') + os.sep):
+        return True
+    base = tempfile.gettempdir()
+    if os.path.basename(base).startswith('botyard-run-'):
+        base = os.path.dirname(base)
+    roots = '|'.join(re.escape(r) for r in ('/tmp', '/var/tmp', base))
+    return bool(identifier) and bool(re.match(rf'(?:{roots})/botyard-run-{re.escape(identifier.lower())}-[^/-]+/.', path))
+
+
 def refusals(db, env=None, hours=6, now=None, everything=False):
     """Every refusal in the runs of the last `hours`: [{agent, adapter, run, job, kind, path, silent, started, others}]. A run that ended with exit 0,
     no report and no comment of its own, whose last tool call was refused, is `silent`: a success that did nothing.
@@ -729,7 +753,10 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
     `others` is the folder of another job, or a project's main folder, that a refused write was in. Such a folder is closed to the run on
     purpose (a checker reads the build it checks and never changes it; work reaches main by landing), so a run that was refused there and went
     on to finish with a report lost nothing: it is left out, unless `everything`. A run that ended there (failed, or silent) is still a
-    refusal: its job has to be told."""
+    refusal: its job has to be told.
+
+    Also left out, unless `everything`, are two refusals this computer never made: a refused write in a place it does not have (a test's
+    sandbox had that place), and one below the own job folder's tmp/ or the own scratch folder by a run that went on."""
     now = now or time.time()
     cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now - hours * 3600))
     logs = botyard_home.places(env)['run_logs']
@@ -748,18 +775,20 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
         went_on = (status == 'succeeded' and not silent) or status in STILL_RUNNING   # a run still working has not ended there yet
         if folders_known is None:
             folders_known = job_folders(db)
-        own = None
+        own, identifier = None, ''
         for kind, path in sorted(set(found)):
             # "Writable roots" are a sandbox's own words: in the log of a bot that has none, they are a document it read.
             if kind == 'writable-roots' and adapters.get(agent) not in SANDBOXED:
                 continue
-            others = ''
-            if kind in WRITES and folders_known:
+            others, not_this_computers = '', False
+            if kind in WRITES:
                 if own is None:
-                    row = db.execute('SELECT w.cwd FROM jobs j JOIN workspaces w ON w.id = j.execution_workspace_id WHERE j.id = ?', (job,)).fetchone() if job else None
-                    own = (row[0] if row and row[0] else '')
+                    row = db.execute('SELECT w.cwd, j.identifier FROM jobs j LEFT JOIN workspaces w ON w.id = j.execution_workspace_id WHERE j.id = ?',
+                                     (job,)).fetchone() if job else None
+                    own, identifier = (row[0] or '', row[1] or '') if row else ('', '')
                 others = others_folder(path, own, folders_known)
-            if others and went_on and not everything:
+                not_this_computers = not is_here(top_folder(path)) or (went_on and sandbox_tests_own(path, own, identifier))
+            if (not_this_computers or (others and went_on)) and not everything:
                 continue
             out.append({'agent': names.get(agent, agent), 'adapter': adapters.get(agent, ''), 'run': rid, 'job': job, 'kind': kind, 'path': path, 'silent': silent,
                         'started': started, 'others': others})
