@@ -31,7 +31,7 @@ import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary
 import { crewScripts } from '../lib/home.mjs'
 import { noteRefusedInRun } from './refusals.mjs'
 import { sandboxSettings } from './sandbox.mjs'
-import { openCodePermission, rulesForRun } from './key-rules.mjs'
+import { codexWritableRoots, openCodePermission, rulesForRun } from './key-rules.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
 import { budgetHold, quietRuns, quietStopsOn } from './watch.mjs'
 import { careHold, guardRun } from './guard.mjs'
@@ -589,7 +589,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
     // The run's boundary (boundary.mjs): what it may take, and what it must not see.
     limits: limitsOf(settings, config.limits), hide: hiddenFor({ dataDir, adapterType: agent.adapterType, agentName: agent.name, settings, home: runEnv.HOME }), bounded: settings.bounded !== false,
     // Its sandbox (sandbox.mjs): the owner's settings, the bot's own, and this run's network ("closed" for a check).
-    sandbox: { ...sandboxSettings(settings, config.sandbox, agent.adapterType), ...(wake.payload?.network === 'closed' ? { network: 'closed' } : {}), adapterType: agent.adapterType, dataDir, extraRead: [instructionsOf(agent).file, ...shownTo({ settings, agentName: agent.name, home: runEnv.HOME })].filter(Boolean) },
+    sandbox: { ...sandboxSettings(settings, config.sandbox, agent.adapterType), ...(wake.payload?.network === 'closed' ? { network: 'closed' } : {}), adapterType: agent.adapterType, dataDir, extraRead: [instructionsOf(agent).file, ...shownTo({ settings, agentName: agent.name, home: runEnv.HOME })].filter(Boolean), ...(heldArgs ? { heldWrite: codexWritableRoots(config, { env }) } : {}) },
     ...(bareOpenCode ? { refuseOn: FREE_REFUSED, refuseWhy: FREE_REFUSED_WHY } : {}),
   }
   const specFile = path.join(runDir, 'spec.json')

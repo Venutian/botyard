@@ -125,6 +125,7 @@ try {
       plan = sandboxPlan({
         cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
         runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
+        held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null,
       })
       // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
       const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), id: String(spec.runId || '') }) })

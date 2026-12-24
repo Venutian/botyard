@@ -169,6 +169,10 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   was held ("Sandboxed by bubblewrap: …", or "Not sandboxed: …" with why), and the health checklist has a **Run
   sandbox** row that says plainly when runs are not sandboxed. This is the system refusing, not a rule the bot is
   asked to follow.
+  A Codex bot with `ownSandbox: "engine"` (so it can commit in a worktree) is held by this sandbox alone. Its runs get
+  the crew folder read-only, so the guards and the links to them cannot be changed or replaced; the folders its Codex
+  settings name in `writable_roots` stay writable, and `config.toml` and the git settings in its Codex home are
+  read-only. Its Codex sign-in stays writable, or Codex could not renew it; the folder check says so.
 - **Who its commits are signed as** (`engine/git-identity.mjs`). Every run gets its identity through its
   environment only: `GIT_AUTHOR_NAME`/`EMAIL` and `GIT_COMMITTER_NAME`/`EMAIL` are its bot's first name and the yard's
   address (`BOTYARD_GIT_NOREPLY`, else your own global `user.email`; a bot's own settings may name another). Git reads

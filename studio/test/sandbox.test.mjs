@@ -461,3 +461,37 @@ test('the store says which folder each run worked in and how it ended', async ()
   assert.deepEqual(refusedWrites(path.join(dir, 'logs')), [{ place: '/work/p/wt/b/x.mjs', runs: 1, ids: ['r-said'] }])
   assert.deepEqual(writesThatCount(refusedWrites(path.join(dir, 'logs')), got), [])
 })
+
+test('a run held in place of the tool\'s own sandbox cannot change, replace or remove a guard, and still commits', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  const crew = path.join(w.home, '.botyard', 'crew')
+  const codexHome = path.join(crew, 'codex-safe')
+  for (const folder of [codexHome, path.join(crew, 'bot-writes')]) fs.mkdirSync(folder, { recursive: true })
+  const real = path.join(w.home, 'code', 'guard-real.py')
+  fs.writeFileSync(real, 'guard\n')
+  fs.symlinkSync(real, path.join(crew, 'guards.py'))
+  fs.writeFileSync(path.join(codexHome, 'config.toml'), 'sandbox_mode = "workspace-write"\n')
+  const script = `
+try() { if sh -c "$2" >/dev/null 2>&1; then echo "$1=yes"; else echo "$1=no"; fi; }
+export C="$HOME/.botyard/crew"
+try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'
+try write-named 'echo s > "$C/bot-writes/state.json"'
+try write-codex-state 'echo s > "$CODEX_HOME/session.json"'
+try write-guard 'echo x >> "$C/guards.py"'
+try replace-guard 'rm "$C/guards.py" && echo x > "$C/guards.py"'
+try write-crew 'echo s > "$C/state.json"'
+try write-codex-config 'echo x >> "$CODEX_HOME/config.toml"'
+try replace-codex-config 'rm -f "$CODEX_HOME/config.toml" && echo x > "$CODEX_HOME/config.toml"'
+`
+  const box = { adapterType: 'codex_local', heldWrite: [path.join(crew, 'bot-writes')] }
+  const { out, result, scratch } = await keep(w, 'held-guards', `[ "$1" = left-to-the-engine ] || exit 3\n${script}`, box, { CODEX_HOME: codexHome }, { args: ['own-sandbox'], argsWhenHeld: ['left-to-the-engine'] })
+  assert.equal(result.exitCode, 0)
+  assert.deepEqual(Object.fromEntries(out.trim().split('\n').map((l) => l.split('='))), {
+    commit: 'yes', 'write-named': 'yes', 'write-codex-state': 'yes',
+    'write-guard': 'no', 'replace-guard': 'no', 'write-crew': 'no', 'write-codex-config': 'no', 'replace-codex-config': 'no',
+  })
+  assert.equal(fs.readFileSync(real, 'utf8'), 'guard\n')
+  assert.ok(fs.lstatSync(path.join(crew, 'guards.py')).isSymbolicLink())
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
