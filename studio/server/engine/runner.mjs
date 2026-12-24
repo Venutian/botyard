@@ -46,6 +46,7 @@ import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS,
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
 import { gitArgs } from '../lib/safe-git.mjs'
+import { enter, workingIn } from './repositories.mjs'
 
 const run = promisify(execFile)
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -93,7 +94,8 @@ export const realIo = {
   },
   // Windows has no signals: the keeper and its tool are ended as one tree.
   stop(pid) { if (process.platform === 'win32') stopTree(pid); else try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ } },
-  git: (cwd, args, { timeout = 60_000 } = {}) => run('git', gitArgs(['-C', cwd, ...args]), { timeout }).then((r) => r.stdout.trim()),
+  // async, so a git that waits for the owner (lib/repositories.mjs) is a refusal like any other, never a throw.
+  git: async (cwd, args, { timeout = 60_000 } = {}) => run('git', gitArgs(['-C', cwd, ...args]), { timeout }).then((r) => r.stdout.trim()),
   /** Is this computer on the internet (reach.mjs)? Asked only after a run failed with a sign that it is not. */
   online: createReach(),
   /** May a free run of this kind start now (free-pace.mjs)? '' to go, else why the pace holds it. */
@@ -145,7 +147,8 @@ export function projectRepos(store) {
 
 /**
  * The folder a job is worked in: its own git worktree on its own branch, cut from the project's
- * main line, kept between runs. A project that is not a git repository is worked in place.
+ * main line, kept between runs. A project that is not a git repository is worked in place, and so is one whose
+ * repository a run may have made, until the owner accepts it (repositories.mjs).
  */
 /** How long a job's folder may take to be checked out: a project of some gigabytes, on a computer that is busy. */
 export const FOLDER_SETUP_MS = 15 * 60_000
@@ -160,7 +163,10 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
     const under = (place, top) => path.resolve(place) === path.resolve(top) || path.resolve(place).startsWith(`${path.resolve(top)}${path.sep}`)
     if (!under(known.cwd, root)) known = null
   }
-  if (known && fs.existsSync(known.cwd)) return known
+  if (known && fs.existsSync(known.cwd)) {
+    if (known.mode === 'shared_workspace') workingIn(store, known.cwd, { now })
+    return known
+  }
   if (!root || !fs.existsSync(root)) return null
   const name = `${job.identifier}-${slugOf(job.title)}`
   let cwd = root
@@ -214,6 +220,8 @@ export async function workspaceFor(store, job, { io = realIo, now = Date.now() }
       }
     }
   }
+  // Not a repository Botyard runs git in: worked in place, and one that turns up from now on waits for the owner.
+  if (!isRepo) workingIn(store, root, { now })
   const workspace = {
     id: known?.id || randomUUID(), companyId: job.companyId, projectId: job.projectId || null, sourceIssueId: job.id,
     mode: isRepo ? 'isolated_workspace' : 'shared_workspace', strategyType: isRepo ? 'git_worktree' : 'project_primary', name, status: 'active',
@@ -493,7 +501,13 @@ function projectFolderMissing(store, job) {
 
 /** Everything a run needs on disk, and its row in the store. @returns the run */
 /** `paceAsked`: the free pace was asked for this start (or does not hold it), so the run does not ask it again. */
-export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, paceAsked = false } = {}) {
+export async function startRun(store, wake, options = {}) {
+  const held = []
+  try { return await startHeld(store, wake, options, (cwd) => held.push(enter(cwd))) } finally { for (const leave of held) leave() }
+}
+
+/** `hold` keeps the owner from accepting a repository in the folder until this run's row says it works there. */
+async function startHeld(store, wake, { dataDir, apiUrl, io = realIo, now = Date.now(), env = process.env, paceAsked = false }, hold) {
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', wake.payload?.issueId || '')
   // A replay (evals.mjs) runs with the instructions it names and may not push; every other run gets its bot as it is.
   let agent = forReplay(store.object('SELECT raw FROM agents WHERE id = ?', wake.agentId), job)
@@ -505,6 +519,7 @@ export async function startRun(store, wake, { dataDir, apiUrl, io = realIo, now 
   const sessionFolderGone = Boolean(keptFolder) && !fs.existsSync(keptFolder)
   const workspace = await workspaceFor(store, job, { io, now })
   const cwd = workspace?.cwd || agent.adapterConfig?.cwd || os.homedir()
+  hold(cwd)
   const wrongBase = workspace ? '' : projectFolderMissing(store, job)
   if (wrongBase) throw new FolderGone(`The project's folder does not exist: ${wrongBase}. The run did not start, so the bot is not left to work in another folder.`)
   if (!fs.existsSync(cwd)) throw new FolderGone(`The folder this run would start in does not exist: ${cwd}.`)

@@ -27,6 +27,7 @@ import { devicesFile, readDevices } from './devices.mjs'
 import { modelLabel } from './models.mjs'
 import { pcSkills } from './pc-skills.mjs'
 import { fillHello, gallery, galleryTemplate, renderTemplate } from './bot-templates.mjs'
+import { findGit, whyNoGit } from './repositories.mjs'
 import { gitExecFile } from './safe-git.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -614,8 +615,8 @@ export async function addStarterCrew(options = {}) {
 const GIT_TIME_MS = 20_000
 const CLONE_TIME_MS = 5 * 60_000
 /** Run git with a list of arguments (never a shell line), asking nothing at a prompt. */
-const runGit = (args, { cwd, timeout = GIT_TIME_MS } = {}) => new Promise((resolve) => {
-  gitExecFile(args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true' }, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+const runGit = (args, { cwd, outside = false, timeout = GIT_TIME_MS } = {}) => new Promise((resolve) => {
+  gitExecFile(args, { cwd, outside, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true' }, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
     resolve({ ok: !err, out: String(stdout || '').trim(), err: String(stderr || err?.message || '').trim(), missing: err?.code === 'ENOENT' })
   })
 })
@@ -642,28 +643,33 @@ async function checkedFolder(folder, { init = false, git = runGit } = {}) {
   let stat = null
   try { stat = fs.statSync(dir) } catch { /* not there */ }
   if (!stat?.isDirectory()) throw new Refusal(400, `There is no folder at ${tidy(dir)} on this computer`)
-  const inside = await git(['rev-parse', '--show-toplevel'], { cwd: dir })
+  // A folder of a project whose repository waits for the owner is no place for another one (lib/repositories.mjs).
+  const waits = findGit(dir) ? whyNoGit(dir, { outside: true }) : ''
+  if (waits) throw new Refusal(409, waits)
+  const inside = await git(['rev-parse', '--show-toplevel'], { cwd: dir, outside: true })
   if (inside.missing) throw new Refusal(409, 'git is not installed on this computer. Setup shows how to add it')
   if (!inside.ok) {
     if (!init) throw Object.assign(new Refusal(409, `${tidy(dir)} is not a git repository yet. The crew works in branches, so a project needs one`), { canInit: true })
     const made = await git(['init'], { cwd: dir })
     if (!made.ok) throw new Refusal(409, `git could not be started in ${tidy(dir)}: ${made.err.slice(0, 200)}`)
-    return dir
+    return { dir, started: true }
   }
-  return dir
+  return { dir, started: false }
 }
 
 /** Copy a repository from its address into the projects folder, after asking the address whether it is one. */
 async function cloned(address, name, { git = runGit, projects = projectsFolder() } = {}) {
   const url = text(address, 500)
   if (!REPO_ADDRESS.test(url) || url.includes('..')) throw new Refusal(400, 'Give the repository\'s address, like https://github.com/you/shop')
-  const there = await git(['ls-remote', '--heads', url])
+  // From the top of the disk: the folder this service was started in may be a repository, with settings of its own.
+  const nowhere = path.parse(path.resolve(projects)).root
+  const there = await git(['ls-remote', '--heads', url], { cwd: nowhere })
   if (there.missing) throw new Refusal(409, 'git is not installed on this computer. Setup shows how to add it')
   if (!there.ok) throw new Refusal(400, 'That address did not answer as a git repository. If it is private, sign in to GitHub in Setup first')
   fs.mkdirSync(projects, { recursive: true })
   const dir = path.join(projects, repoName(name || url))
   if (fs.existsSync(dir)) throw new Refusal(409, `There is already a folder at ${tidy(dir)}. Add that folder instead, or give the project another name`)
-  const copy = await git(['clone', url, dir], { timeout: CLONE_TIME_MS })
+  const copy = await git(['clone', url, dir], { cwd: nowhere, timeout: CLONE_TIME_MS })
   if (!copy.ok) {
     fs.rmSync(dir, { recursive: true, force: true })
     throw new Refusal(502, `The repository could not be copied: ${copy.err.split('\n').pop().slice(0, 200)}`)
@@ -697,9 +703,9 @@ export async function addProject({ name, folder, repo, init = false } = {}, opti
     const copy = await cloned(repo, text(name, MAX_NAME + 1), options)
     workspace = { cwd: copy.dir, repoUrl: copy.url }
   } else {
-    const dir = await checkedFolder(folder, { init, git: options.git })
-    const origin = await (options.git || runGit)(['remote', 'get-url', 'origin'], { cwd: dir })
-    workspace = { cwd: dir, ...(origin.ok && /^https:\/\//.test(origin.out) ? { repoUrl: origin.out } : {}) }
+    const { dir, started } = await checkedFolder(folder, { init, git: options.git })
+    const origin = await (options.git || runGit)(['remote', 'get-url', 'origin'], { cwd: dir, outside: true })
+    workspace = { cwd: dir, ...(started ? { started } : {}), ...(origin.ok && /^https:\/\//.test(origin.out) ? { repoUrl: origin.out } : {}) }
   }
   const made = await call(`/companies/${id}/projects`, { ...options, method: 'POST', body: { name: title, workspace } })
   forgetReads()
@@ -733,11 +739,12 @@ export function renameInRanking(from, to, folder) {
 /** Point a project at another folder on this computer: its main folder, where new jobs branch from. */
 export async function moveProject(projectId, folder, { init = false, ...options } = {}) {
   const where = projectPath(projectId)
-  const dir = await checkedFolder(folder, { init, git: options.git })
+  const { dir, started } = await checkedFolder(folder, { init, git: options.git })
+  const at = { cwd: dir, ...(started ? { started } : {}) }
   const project = await call(where, options)
   const main = (project.workspaces || []).find((w) => w.isPrimary) || (project.workspaces || [])[0] || project.primaryWorkspace
-  if (main?.id) await call(`${where}/workspaces/${main.id}`, { ...options, method: 'PATCH', body: { cwd: dir } })
-  else await call(`${where}/workspaces`, { ...options, method: 'POST', body: { cwd: dir, isPrimary: true } })
+  if (main?.id) await call(`${where}/workspaces/${main.id}`, { ...options, method: 'PATCH', body: at })
+  else await call(`${where}/workspaces`, { ...options, method: 'POST', body: { ...at, isPrimary: true } })
   forgetReads()
   return { ok: true, folder: dir }
 }

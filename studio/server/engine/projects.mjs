@@ -15,6 +15,7 @@ import { Refused, note } from './write.mjs'
 import { creatorOf, keepCare } from './guard.mjs'
 import { nameProblem } from './project-names.mjs'
 import { notYardFolder, shaperOnly } from './project-shape.mjs'
+import { writeDown } from './repositories.mjs'
 
 const iso = (now) => new Date(now).toISOString()
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -107,6 +108,8 @@ function addFolder(store, project, body, now, ctx) {
     visibility: 'default', metadata: null, ...fields, isPrimary: first, createdAt: iso(now), updatedAt: iso(now),
   }
   store.put('project_workspaces', folder)
+  // Whose repository it is, as it is now (repositories.mjs): a `.git` that turns up later waits for the owner.
+  writeDown(store, folder.cwd, { actor: ctx.actor, started: body.started === true, now })
   return folder
 }
 
@@ -204,6 +207,7 @@ export function patchWorkspace(store, projectId, folderId, body = {}, { now = Da
     if (body.isPrimary === true && !before.isPrimary) for (const f of foldersOf(store, projectId)) if (f.isPrimary) store.put('project_workspaces', { ...f, isPrimary: false, updatedAt: iso(now) })
     const next = { ...before, ...fields, isPrimary: body.isPrimary === true ? true : before.isPrimary, updatedAt: iso(now) }
     store.put('project_workspaces', next)
+    if (fields.cwd) writeDown(store, next.cwd, { actor, started: body.started === true, now })
     save(store, project, now)
     note(store, 'project.workspace_updated', { type: 'project', id: projectId }, actor, { workspaceId: folderId }, now)
     return next

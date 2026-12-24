@@ -7,6 +7,7 @@ import unittest
 CREW = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, CREW)
 import send_back  # noqa: E402
+from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class SendBackTest(unittest.TestCase):

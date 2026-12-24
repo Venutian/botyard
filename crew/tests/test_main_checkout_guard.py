@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WRAP = os.path.join(HERE, '..', 'agy-bin', 'git')

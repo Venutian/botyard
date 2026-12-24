@@ -312,7 +312,7 @@ test('a project is added from a folder only when the folder is there and is a gi
   const made = await addProject({ name: 'New', folder: dir, init: true }, { ...e, git })
   assert.ok(git.ran.includes('init'))
   assert.equal(made.folder, dir)
-  assert.deepEqual(e.writes()[0].body, { name: 'New', workspace: { cwd: dir } })
+  assert.deepEqual(e.writes()[0].body, { name: 'New', workspace: { cwd: dir, started: true } }, 'the engine is told who made the repository')
   await assert.rejects(addProject({ folder: dir, name: 'x'.repeat(90) }, { ...e, git }), /1 or 2 words, 14 characters at most/)
 })
 

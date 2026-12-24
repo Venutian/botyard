@@ -3,9 +3,16 @@
 A bot can write its job's folder. A repository it makes there and adds like a submodule is entered by a plain
 `git status` or `git switch`, which then runs the programs that repository's settings name. `command` pins off what leads
 to a program, keeps git out of nested repositories and refuses a command nobody has checked for this.
+
+Before that it asks whose repository this is (repositories.py): one a run may have made gets no git at all until the owner
+accepts it. `run` is subprocess.run with that answer as a failed git; `command` raises repositories.Waits.
 """
 import os
 import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from repositories import Waits, why_no_git  # noqa: E402
 
 PINNED = ['core.fsmonitor=false', 'submodule.recurse=false', 'diff.submodule=short', 'status.submoduleSummary=false',
           'diff.ignoreSubmodules=dirty', 'log.showSignature=false', 'core.hooksPath=/dev/null']
@@ -14,9 +21,19 @@ COMMANDS = {'status': STAY_OUT, 'diff': STAY_OUT, 'log': STAY_OUT, 'show': STAY_
             'rev-parse': [], 'rev-list': [], 'merge-base': [], 'merge-tree': [], 'cat-file': [], 'symbolic-ref': [],
             'for-each-ref': [], 'ls-files': [], 'branch': [], 'cherry': [], 'config': [], 'remote': [], 'worktree': []}
 WORKTREE = ('add', 'list', 'prune', 'remove')
+# What may be asked of a repository in no project (one that is only looked at). `log` could fetch a missing commit with a
+# program the repository names, so `run` allows it no transport.
+LOOKS = ('rev-parse', 'remote', 'config', 'log')
+
+
+def must_be_known(folder, outside=False):
+    why = why_no_git(folder, outside)
+    if why:
+        raise Waits(why)
 
 
 def _ask(folder, *args):
+    must_be_known(folder)
     return subprocess.run(['git', '-C', folder, '-c', PINNED[0], *args], capture_output=True, text=True, timeout=10)
 
 
@@ -91,7 +108,7 @@ def _no_set_hooks(folder, any_condition=False):
 def submodule_names(folder, targets=()):
     """The names every .gitmodules of the folder gives (the file, the index, the last commit) and each target's."""
     def read(*args):
-        done = subprocess.run(['git', '-C', folder, '-c', PINNED[0], *args], capture_output=True, text=True, timeout=10)
+        done = _ask(folder, *args)
         return done.stdout if done.returncode == 0 else ''
     top = read('rev-parse', '--show-toplevel').strip()
     if not top:
@@ -104,8 +121,21 @@ def submodule_names(folder, targets=()):
     return sorted({name for name in found if name})
 
 
-def command(*args, folder=None):
-    """The whole command line for `git ARGS`. `folder` is where it runs when ARGS does not say with -C."""
+def run(*args, folder=None, outside=False, **options):
+    """subprocess.run of `git ARGS`. A git that waits for the owner ends like one that failed, with the words for it."""
+    try:
+        words = command(*args, folder=folder or options.get('cwd'), outside=outside)
+    except Waits as why:
+        text = options.get('text')
+        return subprocess.CompletedProcess(list(args), 128, '' if text else b'', str(why) if text else str(why).encode())
+    if outside:
+        options['env'] = dict(options.get('env') or os.environ, GIT_ALLOW_PROTOCOL='')
+    return subprocess.run(words, **options)
+
+
+def command(*args, folder=None, outside=False):
+    """The whole command line for `git ARGS`. `folder` is where it runs when ARGS does not say with -C. `outside`: it may
+    look (LOOKS) at a repository that is in no project. Raises Waits where the repository is not known to be the owner's."""
     args = list(args)
     folder = folder or os.getcwd()
     at = 0
@@ -117,10 +147,16 @@ def command(*args, folder=None):
     if name not in COMMANDS or (name == 'worktree' and (not rest or rest[0] not in WORKTREE)):
         raise ValueError(f'the crew does not run "git {name}": it is not checked to stay out of a repository a bot '
                          'made in the folder (crew/safe_git.py)')
+    # Settings in a file it names, or in your account, are read from no repository.
+    alone = name == 'config' and bool({'--global', '--system', '-f', '--file'}.intersection(rest))
+    looks = outside and (name in LOOKS or (name == 'worktree' and rest[0] == 'list'))
+    if not alone:
+        must_be_known(folder, looks)
     pins = list(PINNED)
     adds = name == 'worktree' and rest[0] == 'add'
-    pins += _no_set_hooks(folder, adds)
-    if adds:  # a run can have made a folder that was no repository into one
+    if not alone and not looks:
+        pins += _no_set_hooks(folder, adds)
+    if adds:
         for filt in own_filter_names(folder, any_condition=True):
             if '=' in filt:
                 raise ValueError(f'not running "git worktree add": the filter name "{filt}" holds "=". Rename it.')

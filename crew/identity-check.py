@@ -27,7 +27,7 @@ def good(mail, env=None):
 
 
 def config_value(args, key, cwd=None):
-    done = subprocess.run(safe_git.command(*(['-C', cwd] if cwd else []), 'config', *args, key), capture_output=True, text=True)
+    done = safe_git.run(*(['-C', cwd] if cwd else []), 'config', *args, key, outside=True, capture_output=True, text=True)
     return done.stdout.strip()
 
 
@@ -39,7 +39,7 @@ def sandbox_path(env):
 
 
 def worktrees(repo):
-    done = subprocess.run(safe_git.command('-C', repo, 'worktree', 'list', '--porcelain'), capture_output=True, text=True)
+    done = safe_git.run('-C', repo, 'worktree', 'list', '--porcelain', outside=True, capture_output=True, text=True)
     paths = [line[9:] for line in done.stdout.splitlines() if line.startswith('worktree ')]
     return paths or [repo]
 

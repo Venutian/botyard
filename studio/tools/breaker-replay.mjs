@@ -25,6 +25,7 @@ import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import { BREAKER, judge, latestNews, progressOf } from '../server/engine/breaker.mjs'
 import { firstName } from '../server/engine/git-identity.mjs'
+import { mustBeKnown } from '../server/lib/repositories.mjs'
 
 const args = process.argv.slice(2)
 const opt = (name, fallback = '') => { const i = args.indexOf(`--${name}`); return i >= 0 ? String(args[i + 1] || '') : fallback }
@@ -52,7 +53,8 @@ const botNames = new Set([...bots.values()].map(firstName))
 
 // ── commits ─────────────────────────────────────────────────────────────────────────
 
-const git = (cwd, a, input) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1 << 28, timeout: 300_000 })
+// Only in a repository that is known to be yours (lib/repositories.mjs): this reads the folders runs work in.
+const git = (cwd, a, input) => mustBeKnown(cwd) || execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1 << 28, timeout: 300_000 })
 const repoOfFolder = new Map()
 /** The repository a run's folder belongs to; a worktree that is gone is looked for from the nearest folder still there. */
 function repoOf(cwd) {

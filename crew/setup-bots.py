@@ -677,7 +677,7 @@ def gitconfig_ok_text(text, mail=None):
 def gitconfig_ok(path):
     """True when the file's own user.email is the studio address (BOTYARD_GIT_NOREPLY, else the owner's global
     user.email). Another no-reply, such as a test's t@users.noreply.github.com, is not ok."""
-    done = subprocess.run(safe_git.command('config', '-f', path, 'user.email'), capture_output=True, text=True)
+    done = safe_git.run('config', '-f', path, 'user.email', capture_output=True, text=True)
     return git_identity.is_studio(done.stdout.strip())
 
 

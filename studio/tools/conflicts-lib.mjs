@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
+import { mustBeKnown } from '../server/lib/repositories.mjs'
 
 /** The command line's options: `--name value`, and the bare flags. */
 export function options(argv = process.argv.slice(2)) {
@@ -39,7 +40,8 @@ export function conflictsIn({ file, from, until, cacheFile = '', progress = fals
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'conflicts-'))
   process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }))
-  const git = (cwd, a, env) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28, timeout: 120_000, env: env ? { ...process.env, ...env } : process.env })
+  // Only in a repository that is known to be yours (lib/repositories.mjs): this reads the folders runs work in.
+  const git = (cwd, a, env) => mustBeKnown(cwd) || execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28, timeout: 120_000, env: env ? { ...process.env, ...env } : process.env })
   const tryGit = (cwd, a, env) => { try { return git(cwd, a, env).trim() } catch (err) { return err.stdout ? { failed: String(err.stdout) } : null } }
   const repos = new Map()   // folder -> { root, main }
   function repoAt(cwd) {

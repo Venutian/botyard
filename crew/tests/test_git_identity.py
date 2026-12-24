@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 CREW = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 NO_REPLY = '12345+example@users.noreply.github.com'

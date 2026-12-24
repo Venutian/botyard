@@ -12,7 +12,6 @@ checked out as it is; a worktree already there is reused. Nothing is ever remove
 import argparse
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -40,9 +39,9 @@ def make(repo, name, branch=None, base='main', root=None, dry=False):
     branch = branch or name
     if not SAFE.match(branch):
         raise ValueError(f'"{branch}" is not a plain branch name')
-    exists = subprocess.run(safe_git.command('-C', folder, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}'), capture_output=True).returncode == 0
+    exists = safe_git.run('-C', folder, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', capture_output=True).returncode == 0
     args = ['worktree', 'add', path, branch] if exists else ['worktree', 'add', '-b', branch, path, base]
-    done = subprocess.run(safe_git.command('-C', folder, *args), capture_output=True, text=True)
+    done = safe_git.run('-C', folder, *args, capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(done.stderr.strip() or 'git worktree add failed')
     return path

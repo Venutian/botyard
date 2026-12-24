@@ -37,6 +37,7 @@ import path from 'node:path'
 import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
 import { loweredWords, removedTests, removedWords } from './land-tests.mjs'
 import { testLimitMs, testLimitWords } from './test-limit.mjs'
+import { whyNoGit } from '../../lib/repositories.mjs'
 import { gitEnv, gitExecSync, gitSpawnSync } from '../../lib/safe-git.mjs'
 
 const env = process.env
@@ -70,6 +71,9 @@ const ok = (...args) => gitSpawnSync(['-C', repo, ...args], { stdio: 'ignore' })
 
 if (!/^[0-9a-f]{7,40}$/i.test(commit)) refuse(`No commit to land: "${commit.slice(0, 60)}" is not one.`)
 if (!repo || !fs.existsSync(repo)) refuse('The project has no folder to land in.')
+// Whose repository it is comes first: one a run may have made waits for the owner, and nothing is the builder's to fix.
+const waits = whyNoGit(repo)
+if (waits) hold('repository', `${waits} Nothing was merged.`)
 if (!ok('cat-file', '-e', `${commit}^{commit}`)) refuse(`Commit ${commit.slice(0, 12)} is not in the project's repository.`)
 if (ok('merge-base', '--is-ancestor', commit, main)) done({ verdict: 'pass', leaves: { commit: git('rev-parse', commit) }, summary: `${commit.slice(0, 12)} is already in ${main}.` })
 
