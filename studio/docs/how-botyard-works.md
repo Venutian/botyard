@@ -164,11 +164,14 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   can name other hooks. So in a run git cannot delete a branch, pack or collect garbage, add a worktree, or check out a
   submodule for the first time. A run whose own folder is a plain checkout can
   write the top of `.git`, or it could not commit; there each of those names is held by itself, and an empty
-  `config.worktree`, a `commondir` that says `.` and an empty `modules` are made in it and stay (git does the same with them). The same holds for every
+  `config.worktree`, a `commondir` that says `.` and an empty `modules` are made in it and stay (git does the same with them).
+  A small folder `commondir` that ignores itself is made at the top of the project too: when a run damages `.git/HEAD`, git
+  outside stops there with an error, and does not take the project for a git folder and run what is in it. The same holds for every
   place the run may write that is a repository or its `.git` folder, for submodules, and for a worktree's `.git` file. None
   can be renamed aside and made anew. Not covered: a repository the run makes itself and adds to the index (Botyard's
-  own git is kept out of it, `server/lib/safe-git.mjs`; **your own plain `git status` there goes in and runs what its
-  settings name**), one deeper in a place you opened, hooks kept in the
+  own git, the Tools page's list too, is kept out of it, `server/lib/safe-git.mjs`; **your own plain `git status` there goes in and runs what its
+  settings name**), one in a subfolder (it runs when git is used inside that subfolder), one deeper in a place you
+  opened or made above a plain checkout there, hooks kept in the
   project's own files, `exec` lines in a rebase a run left unfinished (`git rebase --continue` runs them), and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
   `DECISIONS.md` ("What a sandboxed run cannot leave for git outside to run, and what it still can"). It also writes its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).

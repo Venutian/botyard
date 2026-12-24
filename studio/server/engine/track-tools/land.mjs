@@ -153,7 +153,7 @@ done({
 
 /** gh, with the owner's sign-in kept inside it. */
 function gh(...args) {
-  const r = spawnSync(GH, args, { encoding: 'utf8', timeout: 120_000, env: { ...env, GH_PROMPT_DISABLED: '1', ...gitEnv(process.cwd(), env) } })
+  const r = spawnSync(GH, args, { encoding: 'utf8', timeout: 120_000, cwd: repo || undefined, env: { ...env, GH_PROMPT_DISABLED: '1', ...gitEnv(repo || process.cwd(), env) } })
   return { ok: r.status === 0, out: String(r.stdout || '').trim(), err: String(r.stderr || r.error?.message || '').trim() }
 }
 const sleep = (sec) => new Promise((resolve) => setTimeout(resolve, sec * 1000))

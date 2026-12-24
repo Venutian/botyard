@@ -2,7 +2,8 @@
   "name": "Uncommitted changes",
   "does": "Lists the files in a project folder that were changed and not committed, and the branch it is on.",
   "kind": "checks",
-  "command": ["git", "-C", "{folder}", "status", "--short", "--branch"],
+  "command": ["{node}", "{tool}/changes.mjs", "{folder}"],
+  "needs": ["git"],
   "inputs": [
     { "name": "folder", "label": "Project folder", "type": "file", "folder": true, "required": true }
   ],

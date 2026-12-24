@@ -38,8 +38,32 @@ const COMMANDS = {
 const WORKTREE = new Set(['add', 'remove', 'prune', 'list'])
 const OVERRIDES = /^--(ignore-submodules|submodule|recurse-submodules)(=|$)/
 
-/** The names every .gitmodules of a folder gives (the file, the index and the last commit: git reads the first there is). */
-export function submoduleNames(cwd) {
+/**
+ * The names of the filters that a folder's own settings define: programs git runs on the folder's files. Yours in the
+ * settings of your account (git-lfs as usually installed) are not listed.
+ */
+export function ownFilterNames(cwd) {
+  const got = spawnSync('git', ['-C', cwd, '-c', PINNED[0], 'config', '--show-scope', '--name-only', '-z', '--get-regexp', '^filter\\.'], { encoding: 'utf8', timeout: 10_000 })
+  if (got.status === 1) return [] // none is set
+  if (got.status !== 0) throw new Error(`Botyard does not run git here: the folder's settings could not be read. ${String(got.stderr || got.error?.message || '').trim()}`)
+  const words = String(got.stdout).split('\0')
+  const names = words.filter((key, i) => i % 2 && ['local', 'worktree'].includes(words[i - 1])).map((key) => key.slice('filter.'.length, key.lastIndexOf('.')))
+  return [...new Set(names.filter(Boolean))]
+}
+
+/** The pins that switch those off. An empty program is none. */
+function noOwnFilters(cwd) {
+  return ownFilterNames(cwd).flatMap((name) => {
+    if (name.includes('=')) throw new Error(`Botyard does not run git here: the filter name "${name}" in the folder's settings holds "=", so it cannot be switched off. Rename it.`)
+    return ['clean=', 'smudge=', 'process=', 'required=false'].map((pin) => `filter.${name}.${pin}`)
+  })
+}
+
+/**
+ * The names every .gitmodules of a folder gives (the file, the index and the last commit: git reads the first there is),
+ * and those of each commit in `targets`, whose file is the one there after a switch or a merge to it.
+ */
+export function submoduleNames(cwd, targets = []) {
   const read = (args) => {
     const got = spawnSync('git', ['-C', cwd, '-c', PINNED[0], ...args], { encoding: 'utf8', timeout: 10_000 })
     return got.status === 0 ? String(got.stdout) : ''
@@ -47,7 +71,7 @@ export function submoduleNames(cwd) {
   const top = read(['rev-parse', '--show-toplevel']).trim()
   if (!top) return []
   const list = ['--name-only', '-z', '--get-regexp', '^submodule\\.']
-  const found = [['--file', path.join(top, '.gitmodules')], ['--blob', ':.gitmodules'], ['--blob', 'HEAD:.gitmodules']]
+  const found = [['--file', path.join(top, '.gitmodules')], ['--blob', ':.gitmodules'], ['--blob', 'HEAD:.gitmodules'], ...targets.map((target) => ['--blob', `${target}:.gitmodules`])]
     .flatMap((from) => read(['config', ...from, ...list]).split('\0'))
     .map((key) => key.slice('submodule.'.length, key.lastIndexOf('.')))
   return [...new Set(found.filter(Boolean))]
@@ -55,9 +79,10 @@ export function submoduleNames(cwd) {
 
 /**
  * `args` as git is to be given them. `cwd` is where the command runs when `args` does not say with -C. `ownerHooks` is
- * for the landing's merge and push alone, which run the project's own checks. Throws on a command not listed above.
+ * for the landing's merge and push alone, which run the project's own checks. `ownFilters: false` switches off the
+ * filters the folder's own settings name; `worktree add` has them off always. Throws on a command not listed above.
  */
-export function gitArgs(args, { cwd = process.cwd(), ownerHooks = false } = {}) {
+export function gitArgs(args, { cwd = process.cwd(), ownerHooks = false, ownFilters = true } = {}) {
   let at = 0
   let dir = cwd
   while (at < args.length && ['-C', '-c', '--no-pager'].includes(args[at])) {
@@ -69,8 +94,11 @@ export function gitArgs(args, { cwd = process.cwd(), ownerHooks = false } = {}) 
     throw new Error(`Botyard does not run "git ${command === 'worktree' ? `worktree ${rest[0]}` : command}": it is not checked to stay out of a repository a bot made in the folder (studio/server/lib/safe-git.mjs).`)
   }
   const pins = [...PINNED, ...(ownerHooks ? [] : [NO_HOOKS])]
+  // A project folder that was no repository can have been made into one by a run, filter and all.
+  if (!ownFilters || (command === 'worktree' && rest[0] === 'add')) pins.push(...noOwnFilters(dir))
   if (command === 'merge' || command === 'switch') {
-    for (const name of submoduleNames(dir)) {
+    const targets = rest.filter((word) => word === '-' || !word.startsWith('-')).map((word) => (word === '-' ? '@{-1}' : word))
+    for (const name of submoduleNames(dir, targets)) {
       if (name.includes('=')) throw new Error(`Botyard does not run "git ${command}" here: the submodule name "${name}" in .gitmodules holds "=", so it cannot be kept out of. Rename it.`)
       pins.push(`submodule.${name}.ignore=dirty`)
     }
@@ -97,7 +125,7 @@ export function gitEnv(cwd = process.cwd(), env = process.env) {
   return { ...out, GIT_CONFIG_COUNT: String(n) }
 }
 
-const split = ({ ownerHooks, ...options } = {}) => [{ cwd: options.cwd, ownerHooks }, options]
+const split = ({ ownerHooks, ownFilters, ...options } = {}) => [{ cwd: options.cwd, ownerHooks, ownFilters }, options]
 /** spawnSync, execFileSync and execFile of git, through gitArgs. */
 export function gitSpawnSync(args, options) {
   const [how, rest] = split(options)

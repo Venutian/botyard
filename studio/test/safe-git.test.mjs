@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitArgs, gitEnv, gitSpawnSync, submoduleNames } from '../server/lib/safe-git.mjs'
+import { createTools } from '../server/lib/tools.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
@@ -71,6 +72,78 @@ test('a program that runs git itself is given the same pins in its environment',
   assert.equal(child.stdout.trim(), 'dirty')
 })
 
+/** A temp folder, gone after the test. */
+function scratch(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-safe-git-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+/** A command git's shell runs, which leaves a line in `mark` and passes a file through. */
+const marking = (mark, word) => `echo ${word} >> '${mark.replaceAll('\\', '/')}'; cat`
+const ran = (mark) => (fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8').trim().split('\n') : [])
+
+/** What a run can leave in its folder: a repository with programs in its settings, recorded like a submodule. */
+function plant(dir, mark) {
+  const sub = path.join(dir, 'sub')
+  fs.mkdirSync(sub)
+  git(sub, 'init', '-q')
+  fs.writeFileSync(path.join(sub, 'file'), 'x\n')
+  fs.writeFileSync(path.join(sub, '.gitattributes'), '* filter=planted\n')
+  git(sub, 'add', '.')
+  git(dir, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},sub`)
+  git(sub, 'config', 'core.fsmonitor', marking(mark, 'fsmonitor'))
+  git(sub, 'config', 'filter.planted.clean', marking(mark, 'filter'))
+  fs.utimesSync(path.join(sub, 'file'), new Date(2001, 0, 1), new Date(2001, 0, 1)) // so git reads it again
+  return sub
+}
+
+test('the shipped "Uncommitted changes" tool starts nothing planted in the project folder, or in the folder picked inside it', async (t) => {
+  const dir = scratch(t)
+  const home = scratch(t)
+  const mark = path.join(scratch(t), 'mark')
+  git(dir, 'init', '-q', '-b', 'main')
+  const sub = plant(dir, mark)
+  const yard = createTools({ env: { ...env, BOTYARD_HOME: home }, folders: async () => [{ name: 'Lighthouse', folder: dir }] })
+  for (const folder of [dir, sub]) {
+    const { run } = await yard.run('git-changes', { folder })
+    let view = yard.runView(run)
+    for (const end = Date.now() + 30_000; view.run.state === 'running' && Date.now() < end; view = yard.runView(run)) await new Promise((resolve) => setTimeout(resolve, 25))
+    assert.equal(view.run.state, 'done', view.text)
+    assert.match(view.text, folder === dir ? /sub/ : /file/, 'the changes are still listed')
+    assert.deepEqual(ran(mark), [], `picked ${path.relative(dir, folder) || 'the project'}`)
+  }
+})
+
+test('making a job\'s folder runs no filter of a repository a run made of the project folder', (t) => {
+  const dir = scratch(t)
+  const mark = path.join(scratch(t), 'mark')
+  git(dir, 'init', '-q', '-b', 'main')
+  fs.writeFileSync(path.join(dir, 'file'), 'x\n')
+  fs.writeFileSync(path.join(dir, '.gitattributes'), 'file filter=planted\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'one')
+  git(dir, 'config', 'filter.planted.smudge', marking(mark, 'smudge'))
+  git(dir, 'config', 'filter.planted.required', 'true')
+  git(dir, 'worktree', 'add', '-q', path.join(scratch(t), 'plain'), '-b', 'plain')
+  assert.deepEqual(ran(mark), ['smudge'], 'plain git runs it, so the trap is set')
+  fs.rmSync(mark)
+  const place = path.join(scratch(t), 'job')
+  const got = gitSpawnSync(['-C', dir, 'worktree', 'add', '-q', place, '-b', 'job'], { env, encoding: 'utf8' })
+  assert.equal(got.status, 0, got.stderr)
+  assert.equal(fs.readFileSync(path.join(place, 'file'), 'utf8').trim(), 'x')
+  assert.deepEqual(ran(mark), [])
+})
+
+test('a switch pins the submodules that only the target branch\'s .gitmodules names', (t) => {
+  const { dir } = project(t)
+  git(dir, 'switch', '-qc', 'bare')
+  git(dir, 'rm', '-qf', '--cached', '.gitmodules')
+  git(dir, 'commit', '-qm', 'no names here')
+  fs.rmSync(path.join(dir, '.gitmodules'))
+  assert.deepEqual(submoduleNames(dir), [])
+  for (const target of ['main', '-']) assert.ok(gitArgs(['-C', dir, 'switch', target]).includes('submodule.lib.ignore=dirty'), target)
+})
+
 test('no git call of the service or the crew goes round the one place', () => {
   const files = (dir, ext) => fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith(ext) && !/(^|[\\/])(node_modules|tests)[\\/]/.test(f)).map((f) => path.join(dir, f))
   const round = []
@@ -82,5 +155,12 @@ test('no git call of the service or the crew goes round the one place', () => {
   look(files(path.join(here, '..', 'server'), '.mjs'), /(?<!\bitem)\(\s*(['"`])git\1\s*,(?!\s*gitArgs\()/, ['safe-git.mjs'])
   // commit-line.py is copied to a bot on its own and only reads commits (rev-parse, cat-file).
   look(files(path.join(here, '..', '..', 'crew'), '.py'), /\[\s*(['"])git\1\s*,/, ['safe_git.py', 'commit-line.py'])
+  // The shipped tools are commands Botyard runs itself: their scripts, and what each tool.json starts.
+  const tools = path.join(here, '..', '..', 'crew', 'tools')
+  look(files(tools, '.mjs'), /(?<!\bitem)\(\s*(['"`])git\1\s*,(?!\s*gitArgs\()/, [])
+  for (const file of files(tools, 'tool.json')) {
+    const parts = JSON.parse(fs.readFileSync(file, 'utf8')).command.flatMap((part) => part.args || part)
+    if (parts.some((part) => /(^|[\s\\/;&|])git(\.exe)?($|\s)/.test(part))) round.push(path.relative(path.join(here, '..', '..'), file))
+  }
   assert.deepEqual(round, [], 'use gitArgs or gitSpawnSync (studio/server/lib/safe-git.mjs), or safe_git.command (crew/safe_git.py)')
 })

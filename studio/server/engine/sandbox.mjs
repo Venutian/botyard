@@ -217,7 +217,7 @@ const packageRoot = (dir) => {
  * on itself. `make` lists the files that must be there before the start, because a file that is not there cannot be
  * mounted on (makeHeld); `clear` the folders that must not stay behind empty (clearHeld).
  */
-function newHolds({ exists, isLink, canon, written, outer }) {
+function newHolds({ exists, isDir, isLink, canon, written, outer }) {
   const at = new Map()
   const make = []
   const clear = []
@@ -244,6 +244,22 @@ function newHolds({ exists, isLink, canon, written, outer }) {
     own: (p) => { if (exists(p)) there(p, 'own'); else if (!isLink(p) && written(p)) at.set(p, 'own') },
     file: (p, text) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, text }); at.set(p, 'ro') } },
     folder: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) at.set(p, 'cover') },
+    // A folder with one file in it, made where there is none, read-only. One the project fills itself stays open, but in
+    // its place. A file or a link of that name is the project's and is left alone.
+    kept: (p, name, text) => {
+      if (isLink(p) || !written(p) || (exists(p) && !isDir(p))) return
+      const file = path.join(p, name)
+      let names = []
+      let mine = true
+      try {
+        names = exists(p) ? fs.readdirSync(p) : []
+        mine = !names.length || (names.length === 1 && names[0] === name && fs.readFileSync(file, 'utf8') === text)
+      } catch { mine = false /* not readable: somebody's */ }
+      if (!mine) { way(p); return }
+      if (!names.length) make.push({ path: file, text, folder: true })
+      way(path.dirname(p))
+      at.set(p, 'ro')
+    },
     // Outermost first: a mount covers what was mounted under it before. A place gone by the start is left out ("try").
     words: () => [...at].sort((a, b) => a[0].split('/').length - b[0].split('/').length).flatMap(([p, kind]) => {
       if (Array.isArray(kind)) return kind
@@ -257,6 +273,12 @@ function newHolds({ exists, isLink, canon, written, outer }) {
 const COMMON_WRITES = ['objects', 'refs', 'logs', 'reftable', 'lfs', 'rr-cache']
 /** Folders in a git folder that lead git to programs or to another repository, held also where there is none. */
 const LEADS = ['hooks', 'remotes', 'branches', GIT_WORKTREES, 'modules']
+/**
+ * What keeps git from taking a checkout's own folder for a git folder. When `.git` is not usable (a run can remove `HEAD`
+ * from it) git tries the folder around it, and reads `commondir` there before any settings: a folder of that name ends git
+ * with an error. It ignores itself, so `status`, `add`, `stash -u` and `clean -fd` pass it by.
+ */
+const STOP = { name: 'commondir', file: '.gitignore', text: '# Kept by Botyard: with this folder here, git never takes the project folder for a git folder and runs what is in it.\n*\n' }
 /** Where a run finds the shared git folder as it is, read-only, inside its own view of it. */
 const REAL = 'held'
 
@@ -300,7 +322,8 @@ function sharedView(holds, g, { exists, isDir, isLink, canon, list }) {
  *   under `worktrees` are open, and the rest is out of reach (sharedView). A mount on a single file is gone once git
  *   outside replaces that file; this stays.
  * - A git folder whose own working tree the run writes (a plain checkout, a submodule): git makes its index, HEAD and
- *   lock files at the top of it, so it stays writable, and each name that leads to code is held by itself.
+ *   lock files at the top of it, so it stays writable, and each name that leads to code is held by itself. A run can
+ *   still make it unusable, so the folder around it is kept from being taken in its place (STOP).
  */
 function gitHolds(holds, { git, own, write }, { exists, isDir, isLink, canon, list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
   const written = (p) => write.some((w) => inside(p, w))
@@ -319,7 +342,8 @@ function gitHolds(holds, { git, own, write }, { exists, isDir, isLink, canon, li
   const trees = []
   for (const w of write) {
     const g = path.basename(w) === '.git' ? w : path.join(w, '.git')
-    if (exists(path.join(g, 'HEAD'))) sort(canon(g))
+    // Also one an earlier run left without its HEAD: the next could write its settings, and then put HEAD back.
+    if (isDir(g) && ['HEAD', 'config', 'objects'].some((n) => exists(path.join(g, n)))) sort(canon(g))
     else if (exists(g) && !isDir(g)) {
       trees.push(path.dirname(g))
       const at = gitFoldersOf(path.dirname(g))
@@ -374,6 +398,7 @@ function gitHolds(holds, { git, own, write }, { exists, isDir, isLink, canon, li
   for (const g of direct) {
     if (!written(g)) continue
     holds.way(g)
+    if (path.basename(g) === '.git') holds.kept(path.join(path.dirname(g), STOP.name), STOP.file, STOP.text)
     each(g, false)
     worktrees(g)
   }
@@ -412,9 +437,10 @@ function codexHolds(holds, { mine, theirs }, { list = (d) => { try { return fs.r
  */
 export function makeHeld(files = []) {
   const failed = []
-  for (const { path: p, text } of files) {
+  for (const { path: p, text, folder } of files) {
     const next = `${p}.new-${process.pid}`
     try {
+      if (folder) fs.mkdirSync(path.dirname(p), { recursive: true })
       fs.writeFileSync(next, text, { flag: 'wx' })
       fs.linkSync(next, p)
     } catch (err) { if (err.code !== 'EEXIST' || !fs.existsSync(p)) failed.push(p) }
@@ -589,7 +615,7 @@ export function sandboxPlan(input, deps = {}) {
   const written = (p) => [...write].some((w) => inside(p, w))
   // What host git would run code from stays as it is (gitHolds), and so do the files that say what the tool may do.
   const outer = (p) => done.filter(([k, d]) => k === 'w' && inside(p, d)).map(([, d]) => d).sort((a, b) => a.length - b.length)[0]
-  const keeps = newHolds({ exists, isLink, canon, written: (p) => written(p) && !veiled(p), outer })
+  const keeps = newHolds({ exists, isDir, isLink, canon, written: (p) => written(p) && !veiled(p), outer })
   const own = cwd && !deps.gitDir ? gitFoldersOf(cwd).own : ''
   gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write] }, { exists, isDir, isLink, canon, list: deps.list })
   const shared = git ? path.join(canon(git), 'config') : ''

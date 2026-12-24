@@ -16,8 +16,21 @@ COMMANDS = {'status': STAY_OUT, 'diff': STAY_OUT, 'log': STAY_OUT, 'show': STAY_
 WORKTREE = ('add', 'list', 'prune', 'remove')
 
 
-def submodule_names(folder):
-    """The names every .gitmodules of the folder gives: the file, the index and the last commit."""
+def own_filter_names(folder):
+    """The filters the folder's own settings define: programs git runs on its files. Your account's are not listed."""
+    done = subprocess.run(['git', '-C', folder, '-c', PINNED[0], 'config', '--show-scope', '--name-only', '-z',
+                           '--get-regexp', r'^filter\.'], capture_output=True, text=True, timeout=10)
+    if done.returncode == 1:  # none is set
+        return []
+    if done.returncode != 0:
+        raise ValueError(f"not running git here: the folder's settings could not be read. {done.stderr.strip()}")
+    words = done.stdout.split('\0')
+    return sorted({key[len('filter.'):key.rfind('.')] for scope, key in zip(words[::2], words[1::2])
+                   if scope in ('local', 'worktree')})
+
+
+def submodule_names(folder, targets=()):
+    """The names every .gitmodules of the folder gives (the file, the index, the last commit) and each target's."""
     def read(*args):
         done = subprocess.run(['git', '-C', folder, '-c', PINNED[0], *args], capture_output=True, text=True, timeout=10)
         return done.stdout if done.returncode == 0 else ''
@@ -25,7 +38,8 @@ def submodule_names(folder):
     if not top:
         return []
     found = []
-    for source in (['--file', os.path.join(top, '.gitmodules')], ['--blob', ':.gitmodules'], ['--blob', 'HEAD:.gitmodules']):
+    for source in (['--file', os.path.join(top, '.gitmodules')], ['--blob', ':.gitmodules'], ['--blob', 'HEAD:.gitmodules'],
+                   *(['--blob', f'{target}:.gitmodules'] for target in targets)):
         keys = read('config', *source, '--name-only', '-z', '--get-regexp', r'^submodule\.').split('\0')
         found += [key[len('submodule.'):key.rfind('.')] for key in keys if key]
     return sorted({name for name in found if name})
@@ -45,8 +59,14 @@ def command(*args, folder=None):
         raise ValueError(f'the crew does not run "git {name}": it is not checked to stay out of a repository a bot '
                          'made in the folder (crew/safe_git.py)')
     pins = list(PINNED)
+    if name == 'worktree' and rest[0] == 'add':  # a run can have made a folder that was no repository into one
+        for filt in own_filter_names(folder):
+            if '=' in filt:
+                raise ValueError(f'not running "git worktree add": the filter name "{filt}" holds "=". Rename it.')
+            pins += [f'filter.{filt}.{pin}' for pin in ('clean=', 'smudge=', 'process=', 'required=false')]
     if name == 'switch':  # no flag keeps it out, only each submodule's own setting
-        for sub in submodule_names(folder):
+        targets = ['@{-1}' if word == '-' else word for word in rest if word == '-' or not word.startswith('-')]
+        for sub in submodule_names(folder, targets):
             if '=' in sub:
                 raise ValueError(f'not running "git switch": the submodule name "{sub}" holds "=". Rename it.')
             pins.append(f'submodule.{sub}.ignore=dirty')

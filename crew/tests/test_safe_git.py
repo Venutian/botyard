@@ -53,6 +53,30 @@ class Planted(unittest.TestCase):
         git(self.dir, 'diff', '--ignore-submodules=none', 'HEAD')
         self.assertTrue(os.path.exists(self.ran), 'the plant works when git goes in')
 
+    def test_a_switch_reads_the_target_branch_for_submodule_names(self):
+        self.assertIn('sub', safe_git.submodule_names(self.dir, ['other']))
+        git(self.dir, 'switch', '-qc', 'bare')
+        git(self.dir, 'rm', '-qf', '--cached', '.gitmodules')
+        git(self.dir, 'commit', '-qm', 'no names here')
+        os.remove(os.path.join(self.dir, '.gitmodules'))
+        self.assertEqual(safe_git.submodule_names(self.dir), [])
+        self.assertIn('submodule.sub.ignore=dirty', safe_git.command('-C', self.dir, 'switch', 'main'))
+        self.assertIn('submodule.sub.ignore=dirty', safe_git.command('-C', self.dir, 'switch', '-'))
+
+    def test_making_a_worktree_runs_no_filter_of_the_folder_itself(self):
+        with open(os.path.join(self.dir, 'file'), 'w') as f:
+            f.write('x\n')
+        with open(os.path.join(self.dir, '.gitattributes'), 'w') as f:
+            f.write('file filter=own\n')
+        git(self.dir, 'add', 'file', '.gitattributes')
+        git(self.dir, 'commit', '-qm', 'file')
+        git(self.dir, 'config', 'filter.own.smudge', f"echo smudge >> '{self.ran}'; cat")
+        git(self.dir, 'worktree', 'add', '-q', self.dir + '-plain', '-b', 'plain')
+        self.assertTrue(os.path.exists(self.ran), 'plain git runs it, so the trap is set')
+        os.remove(self.ran)
+        safe(self.dir, 'worktree', 'add', '-q', self.dir + '-job', '-b', 'job')
+        self.assertFalse(os.path.exists(self.ran))
+
     def test_a_command_nobody_checked_is_refused(self):
         for args in (['add', '-A'], ['commit', '-m', 'x'], ['worktree', 'move', 'a', 'b'], []):
             with self.assertRaises(ValueError):
