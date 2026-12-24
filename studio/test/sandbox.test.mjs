@@ -977,6 +977,17 @@ try head 'echo "ref: refs/heads/main" > "$G/HEAD"'
   for (const d of [w.dir, scratch, first.scratch]) fs.rmSync(d, { recursive: true, force: true })
 })
 
+test('a commondir folder a run made unreadable does not stop the next run, which is held the same', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = checkoutWorld(['commondir'])
+  const first = await keep(w, 'shut', `chmod 0 '${w.repo}/commondir'`, {}, {}, { cwd: w.repo })
+  assert.equal(fs.statSync(path.join(w.repo, 'commondir')).mode & 0o777, 0)
+  const { out, result, scratch } = await keep(w, 'next', `${TRY}try move 'mv commondir aside'\n`, {}, {}, { cwd: w.repo })
+  assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+  assert.deepEqual(outcomes(out), { move: 'no' })
+  fs.chmodSync(path.join(w.repo, 'commondir'), 0o755)
+  for (const d of [w.dir, scratch, first.scratch]) fs.rmSync(d, { recursive: true, force: true })
+})
+
 for (const [has, own] of Object.entries(OWN_FOLDERS)) {
   test(`after a run in a plain checkout the person's everyday git works as before: a project with ${has}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
     const w = checkoutWorld(own)

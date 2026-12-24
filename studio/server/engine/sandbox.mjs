@@ -249,8 +249,13 @@ function newHolds({ exists, isDir, isLink, canon, written, outer }) {
     kept: (p, name, text) => {
       if (isLink(p) || !written(p) || (exists(p) && !isDir(p))) return
       const file = path.join(p, name)
-      const names = exists(p) ? fs.readdirSync(p) : []
-      if (names.length && !(names.length === 1 && names[0] === name && fs.readFileSync(file, 'utf8') === text)) { way(p); return }
+      let names = []
+      let mine = true
+      try {
+        names = exists(p) ? fs.readdirSync(p) : []
+        mine = !names.length || (names.length === 1 && names[0] === name && fs.readFileSync(file, 'utf8') === text)
+      } catch { mine = false /* not readable: somebody's */ }
+      if (!mine) { way(p); return }
       if (!names.length) make.push({ path: file, text, folder: true })
       way(path.dirname(p))
       at.set(p, 'ro')
