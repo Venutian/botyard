@@ -114,6 +114,33 @@ test('the shipped "Uncommitted changes" tool starts nothing planted in the proje
   }
 })
 
+test('the "Uncommitted changes" tool starts no program a repository names to fetch a missing object with', async (t) => {
+  const dir = scratch(t)
+  const mark = path.join(scratch(t), 'mark')
+  git(dir, 'init', '-q', '-b', 'main')
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')
+  fs.writeFileSync(path.join(dir, 'old'), `${lines}\n`)
+  git(dir, 'add', 'old')
+  git(dir, 'commit', '-qm', 'one')
+  const gone = git(dir, 'rev-parse', 'HEAD:old')
+  // A renamed and edited file: to say it was renamed, status reads the old content, which is not there any more.
+  fs.rmSync(path.join(dir, 'old'))
+  fs.writeFileSync(path.join(dir, 'new'), `${lines}\nmore\n`)
+  git(dir, 'add', '-A')
+  fs.rmSync(path.join(dir, '.git', 'objects', gone.slice(0, 2), gone.slice(2)), { force: true })
+  for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'],
+    ['remote.origin.url', `ext::sh -c ${marking(mark, 'fetch').replace('; cat', '').replaceAll(' ', '% ')}`], ['protocol.ext.allow', 'always']]) git(dir, 'config', key, value)
+  spawnSync('git', ['-C', dir, 'status', '--porcelain'], { env, timeout: 20_000 })
+  assert.ok(ran(mark).includes('fetch'), 'plain git runs it, so the trap is set')
+  fs.rmSync(mark)
+  const yard = createTools({ env: { ...env, BOTYARD_HOME: scratch(t) }, folders: async () => [{ name: 'Lighthouse', folder: dir }] })
+  const { run } = await yard.run('git-changes', { folder: dir })
+  let view = yard.runView(run)
+  for (const end = Date.now() + 30_000; view.run.state === 'running' && Date.now() < end; view = yard.runView(run)) await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.notEqual(view.run.state, 'running')
+  assert.deepEqual(ran(mark), [])
+})
+
 test('making a job\'s folder runs no filter of a repository a run made of the project folder', (t) => {
   const dir = scratch(t)
   const mark = path.join(scratch(t), 'mark')
