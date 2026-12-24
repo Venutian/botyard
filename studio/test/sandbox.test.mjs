@@ -908,6 +908,126 @@ test('in a job\'s worktree a hooks folder that is a link cannot be swapped, and 
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
+/** A plain checkout as a person has it: a tracked file and, when asked, top folders of its own that git's folder has too. */
+function checkoutWorld(own = []) {
+  const w = plantWorld()
+  fs.writeFileSync(path.join(w.repo, '.gitignore'), '.botyard/\n')
+  fs.writeFileSync(path.join(w.repo, 'f'), 'a\n')
+  for (const n of own) { fs.mkdirSync(path.join(w.repo, n)); fs.writeFileSync(path.join(w.repo, n, 'mine'), 'mine\n') }
+  host(w.repo, 'add', '-A')
+  host(w.repo, 'commit', '-qm', 'start')
+  return w
+}
+
+/** The run's words that make its folder look like a git folder whose settings name its own program, HEAD damaged first. */
+const hijack = (w, damage) => `R='${w.repo}'; cd "$R"
+printf '#!/bin/sh\\necho x >> "${w.mark}"\\n' > evil.sh; chmod +x evil.sh
+cp .git/config config
+git config -f config core.bare false; git config -f config core.worktree "$R"; git config -f config core.fsmonitor "$R/evil.sh"
+${damage}
+echo 'ref: refs/heads/main' > HEAD
+[ -e objects ] || ln -s .git/objects objects; [ -e refs ] || ln -s .git/refs refs
+mkdir -p objects refs
+rm -rf commondir 2>/dev/null; mv commondir aside 2>/dev/null; :
+`
+const DAMAGE = {
+  'HEAD removed': 'rm .git/HEAD',
+  'HEAD overwritten': 'echo nonsense > .git/HEAD',
+  'HEAD made a link to nowhere': 'ln -sf nowhere .git/HEAD',
+  'refs moved aside': 'mv .git/refs .git/refs-old; mkdir refs',
+}
+const OWN_FOLDERS = { 'no such folders of its own': [], 'its own objects and refs folders': ['objects', 'refs'], 'its own commondir folder': ['commondir'] }
+for (const [damage, words] of Object.entries(DAMAGE)) for (const opened of [false, true]) for (const [has, own] of Object.entries(OWN_FOLDERS).slice(0, damage.startsWith('HEAD ') && !damage.includes('link') ? 3 : 1)) {
+  test(`a run that damages the git folder of ${opened ? 'a plain checkout opened for it' : 'the plain checkout it works in'} (${damage}) does not get git outside to run its program: a project with ${has}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = checkoutWorld(own)
+    const cwd = opened ? path.join(w.home, 'code', 'elsewhere') : w.repo
+    fs.mkdirSync(cwd, { recursive: true })
+    const { result, scratch } = await keep(w, 'damage', hijack(w, words), opened ? { write: [w.repo] } : {}, {}, { cwd })
+    assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+    // The run did its part, or this shows nothing.
+    assert.equal(fs.readFileSync(path.join(w.repo, 'HEAD'), 'utf8'), 'ref: refs/heads/main\n')
+    assert.ok(fs.existsSync(path.join(w.repo, 'evil.sh')) && fs.existsSync(path.join(w.repo, 'config')))
+    const got = spawnSync('git', ['-C', w.repo, 'status', '--short'], { encoding: 'utf8', env: HOST_ENV })
+    assert.ok(!fs.existsSync(w.mark), 'git outside the sandbox ran the run\'s program')
+    assert.notEqual(got.status, 0, 'git says the git folder is broken')
+    // Put right by the person, the checkout is what it was.
+    if (words.includes('refs-old')) fs.renameSync(path.join(w.git, 'refs-old'), path.join(w.git, 'refs'))
+    fs.rmSync(path.join(w.git, 'HEAD'), { force: true })
+    fs.writeFileSync(path.join(w.git, 'HEAD'), 'ref: refs/heads/main\n')
+    host(w.repo, 'status')
+    assert.equal(host(w.repo, 'log', '-1', '--format=%s', 'main'), 'start')
+    assert.ok(!fs.existsSync(w.mark))
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
+}
+
+test('an opened checkout an earlier run left without its HEAD is held all the same: the next run cannot write its settings or hooks', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = checkoutWorld()
+  const cwd = path.join(w.home, 'code', 'elsewhere')
+  fs.mkdirSync(cwd)
+  const first = await keep(w, 'first', `rm '${w.git}/HEAD'`, { write: [w.repo] }, {}, { cwd })
+  assert.ok(!fs.existsSync(path.join(w.git, 'HEAD')))
+  const { out, scratch } = await keep(w, 'second', `${TRY}G='${w.git}'; export G
+try config 'echo >> "$G/config"'
+try hook 'mkdir -p "$G/hooks"; echo x > "$G/hooks/pre-commit"'
+try head 'echo "ref: refs/heads/main" > "$G/HEAD"'
+`, { write: [w.repo] }, {}, { cwd })
+  assert.deepEqual(outcomes(out), { config: 'no', hook: 'no', head: 'yes' })
+  for (const d of [w.dir, scratch, first.scratch]) fs.rmSync(d, { recursive: true, force: true })
+})
+
+for (const [has, own] of Object.entries(OWN_FOLDERS)) {
+  test(`after a run in a plain checkout the person's everyday git works as before: a project with ${has}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = checkoutWorld(own)
+    const put = (n, text) => fs.writeFileSync(path.join(w.repo, n), text)
+    const who = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+    // The same in the run itself, where the folder that is held is a mount.
+    const { out, scratch } = await keep(w, 'everyday', `${TRY}try status 'test -z "$(git status --porcelain)"'
+try add 'echo r > made && git add -A && git commit -qm made && test "$(git show --format= --name-only)" = made'
+try stash 'echo n > new && git stash push -q -u && test ! -e new && git stash pop -q && test -e new'
+try clean 'git clean -fdq && test ! -e new && test -z "$(git status --porcelain)"'
+try switch 'git switch -q -c other && git switch -q main'
+`, {}, who, { cwd: w.repo })
+    assert.deepEqual(outcomes(out), { status: 'yes', add: 'yes', stash: 'yes', clean: 'yes', switch: 'yes' })
+    const clean = () => assert.equal(host(w.repo, 'status', '--porcelain'), '')
+    clean()
+    put('f', 'b\n')
+    assert.match(host(w.repo, 'diff', 'HEAD'), /\+b/)
+    assert.equal(host(w.repo, 'log', '-1', '--format=%s', 'HEAD'), 'made')
+    host(w.repo, 'add', 'f')
+    host(w.repo, 'reset', '-q', 'HEAD')
+    assert.equal(host(w.repo, 'diff', '--name-only', 'HEAD'), 'f')
+    host(w.repo, 'commit', '-qam', 'b')
+    host(w.repo, 'checkout', '-q', '-b', 'side', 'HEAD~1')
+    put('g', 'g\n')
+    host(w.repo, 'add', '-A')
+    host(w.repo, 'commit', '-qm', 'g')
+    assert.equal(host(w.repo, 'show', '--format=', '--name-only'), 'g', 'nothing Botyard made is committed')
+    host(w.repo, 'checkout', '-q', 'main')
+    host(w.repo, 'merge', '-q', '--no-edit', 'side')
+    host(w.repo, 'checkout', '-q', '-b', 'later', 'side')
+    put('h', 'h\n')
+    host(w.repo, 'add', '-A')
+    host(w.repo, 'commit', '-qm', 'h')
+    host(w.repo, 'rebase', '-q', 'main')
+    put('f', 'c\n')
+    put('new', 'n\n')
+    host(w.repo, 'stash', 'push', '-q', '-u')
+    clean()
+    host(w.repo, 'stash', 'pop', '-q')
+    assert.equal(host(w.repo, 'status', '--porcelain'), 'M f\n?? new')
+    host(w.repo, 'checkout', '-q', '--', 'f')
+    assert.equal(host(w.repo, 'clean', '-fd'), 'Removing new')
+    clean()
+    for (const n of own) assert.equal(fs.readFileSync(path.join(w.repo, n, 'mine'), 'utf8'), 'mine\n')
+    host(w.repo, 'clean', '-fdxq', '-e', '.botyard')
+    assert.deepEqual(fs.readdirSync(w.repo).sort(), ['.botyard', '.git', '.gitignore', 'f', 'g', 'h', 'made', ...own].sort(), 'a clean of ignored files takes it away')
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
+}
+
 // Which folders a new repository starts with depends on the git that made it: older ones make `branches`, newer ones do not.
 for (const first of [['branches', 'hooks'], ['hooks'], []]) test(`what a run in a plain checkout leaves in the git folder changes nothing for git outside: a repository that starts with ${first.join(' and ') || 'neither branches nor hooks'}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
   const w = plantWorld()

@@ -214,10 +214,10 @@ Open, and why the advice is a sign-in of the bot's own:
 
 ## A sandboxed run cannot lead your own git to its code
 
-(2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So the names in a
-git folder that lead it to such code are not a sandboxed run's to write, whether they are there or not. First only `hooks`
-and `config` were held, then the folders above them; each time a file beside them did the same. This is the whole list,
-tried with git 2.43 and 2.56; its last row and the list after it say what is open:
+(2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So the names in the
+git folder of a run's repository that lead git to such code are held, whether they are there or not, but for the ones this
+table and the list after it call open. First only `hooks` and `config` were held, then the folders above them; each time a
+file beside them did the same. Tried with git 2.43 and 2.56 (the hold on the project's own folder with 2.29 and 2.43):
 
 | In the git folder | What it can do | From a job's worktree | From a plain checkout |
 |---|---|---|---|
@@ -230,7 +230,8 @@ tried with git 2.43 and 2.56; its last row and the list after it say what is ope
 | `modules/`, here and in each `worktrees/<name>` | a submodule's git folder, all of this again | read-only, or covered; a submodule checked out in the job's own tree is written, held name by name | the same |
 | `objects/info/alternates` | borrow from another repository, whose settings git then reads | read-only | read-only |
 | `remotes/`, `branches/` | an address for a remote that `config` does not name | read-only, or covered | read-only, or covered |
-| `index`, `HEAD`, `refs/`, `logs/`, `packed-refs`, `objects/`, `shallow`, `info/` | data: they name commits and files, not programs | the job's own `index` and `HEAD`, `refs/`, `logs/`, `objects/` are open, the rest read-only | open |
+| `HEAD`, `refs/`, `objects/` | name commits, not programs; but with one of them gone or damaged `.git` is no git folder to git, and it tries the folder around it, then the ones above | the job's own `HEAD`, `refs/`, `objects/` are open: git stops at the worktree's `.git` file | open; git is stopped at the project's own folder (below) |
+| `index`, `logs/`, `packed-refs`, `shallow`, `info/` | data: they name commits and files, not programs | the job's own `index` and `logs/` are open, the rest read-only | open |
 | `rebase-merge/git-rebase-todo` | `exec` lines, run by `git rebase --continue` | **open** in the job's own: a run could not rebase without it | **open**, the same |
 
 **A job's worktree** does not get the shared git folder but a view of it: a folder in memory at its place, in it what a
@@ -245,14 +246,39 @@ first time (one that is checked out works; a clone at its path does too). Each s
 at the top of that folder is gone with the run.
 
 **A plain checkout** cannot be held so: git makes the index, `HEAD` and their locks at the top of its folder. There each
-name is held by itself. A file that is not there cannot be mounted on, and an empty `commondir` stops git, so one that
+name is held by itself, also in one an earlier run left without its `HEAD`. A file that is not there cannot be mounted on, and an empty `commondir` stops git, so one that
 names its own folder (`.`) is made, whole at once, and stays, with an empty `config.worktree` and empty `remotes`,
 `branches`, `worktrees`, `modules` or `hooks` folders where there were none. Status, commit, worktree add and remove, gc and fsck are
 the same with them (a test does each); only `git rev-parse --git-common-dir` prints the full path instead of `.git`. In a folder under `worktrees` an empty `modules`
 does matter (git then refuses `worktree remove`), so it is taken away when the last run that holds it ends; after a run that
 was killed, or that left a job working outside, it stays until the next run there, and `worktree remove --force` works.
 
-Open, because no mount can close them:
+**A damaged `HEAD` in a plain checkout.** A run could remove `.git/HEAD` and put `HEAD`, `objects`, `refs` and a `config` of its
+own at the top of the project: the next `git status` outside took the project for the git folder and ran what that `config`
+names. `HEAD` cannot be held, because every checkout replaces it, and anything held at the top under the name `HEAD` makes git
+call `git diff HEAD` ambiguous. An empty folder called `objects` or `refs` would be what git is looking for. But before
+git takes a folder for a git folder it reads `commondir` in it, and stops with an error when that is a folder. So a folder
+`commondir` is made at the top of the project, read-only to the run, with a `.gitignore` in it that says what it is and
+ignores itself. It stays. Git outside then says `failed to read .../commondir: Is a directory` until `.git` is put right, and
+runs nothing. Status, add, commit, diff, log, reset, checkout, merge, rebase, `stash -u` and `clean -fd` are the same with it (a test
+does each); `git status --ignored` lists it. The price: `git clean -fdx` in the run cleans the rest but says it could not remove
+this one and ends with 1 (`-e commondir` leaves it out). Outside, `git clean -fdx` takes it away, and the next run
+makes it again. A project with a `commondir` folder of its own keeps it, writable, and is held the same.
+
+Open, because no mount closes them without harm:
+
+- **A git folder the run builds in a folder below the project's top,** from a plain checkout or a job's worktree: git used inside
+  that folder takes it and runs what its settings name; git used at the top does not. The run may make any folder in its
+  own tree, so there is no name to hold. For one that is itself the git folder, `git config --global
+  safe.bareRepository explicit` makes git refuse (tried with 2.43) and is worth setting; it does nothing for a folder
+  with a `.git` in it.
+- **A folder you opened that holds a plain checkout:** the run can make a `.git` in that folder, and remove the checkout's own
+  `HEAD`: git in the checkout then goes up to it and runs what its settings name. Holding a `.git` in each folder above would
+  make search tools and editors take your folder of projects for a repository, and a run could no longer make one
+  there. Open the checkouts themselves instead.
+- **In a plain checkout, a project whose top holds a file or a link called `commondir`:** it is the project's, so it is not
+  replaced, and a damaged `HEAD` still leads git to the project's folder. The same until the run ends when git outside takes
+  the made folder away while it works (`git clean -fdx`).
 
 - **A repository the run makes in its own folder.** Added to the index as a submodule would be, a plain `git status` or
   `git diff` in the job's folder outside the sandbox goes into it and runs what its settings name (`core.fsmonitor`), and
@@ -265,8 +291,9 @@ Open, because no mount can close them:
   replaces that file; a `hooks` or `config` that is a link can be swapped; an empty `worktrees` folder that git outside
   removes and makes again is not held.
 - **In a job's own folder under `worktrees`:** `config.worktree`, once git outside replaces it during the run.
-- **An unfinished rebase:** a run can leave one with `exec` lines in its list, which `git rebase --continue` outside runs.
-  `git rebase --abort` does not.
+- **An unfinished rebase:** a run can leave one with `exec` lines in its list (`rebase-merge/git-rebase-todo`), which `git rebase
+  --continue` outside runs. `git rebase --abort` does not. It stays open because git itself writes that list at the start of
+  every rebase and again after each step: held, no run could rebase.
 - **A `.git` that is a link, and a repository deeper in a folder you opened for writing** (the git folder of the run's own
   repository, its worktrees and submodules, and of each folder you opened, is held).
 - **The data:** a run can still write any object and move any branch, `main` too, as before.
