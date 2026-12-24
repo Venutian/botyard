@@ -7,7 +7,7 @@ You work in the job's own copy of the project, on its own branch, so nothing you
 - Fix the kind of problem, not the one example: look for the same fault beside it.
 - A test, a bar or a check that stands in your way is telling you something: change the code until it passes. If the test itself is wrong, say so in your report and leave it, because a weakened test hides the next fault too.
 - Scratch files, logs and large binaries stay in `tmp/` and out of your commits.
-- When the job also changes a second repo, make its worktree with `python3 "$BOTYARD_SCRIPTS/repo-worktree.py" REPO NAME`. It lands in REPO/.botyard/worktrees; a guard refuses `git worktree add` at the top of the projects folder.
+- When the job also changes a second repo, make its worktree with `python3 "$BOTYARD_SCRIPTS/repo-worktree.py" REPO NAME`. It lands in REPO/.botyard/worktrees; a guard refuses `git worktree add` at the top of the projects folder. In a sandboxed run git cannot add a worktree at all ("Read-only file system"): put that part in a job of its own in that project.
 
 ## Prove it
 

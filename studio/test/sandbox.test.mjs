@@ -2,7 +2,7 @@
  * A run's sandbox: the plan is worked out as documented (what is written, read and hidden), and a real run held by
  * bubblewrap can write its own worktree and commit, and cannot write the home, read the ssh keys, see another
  * repository, or reach anything over the network when its network is closed. Without bubblewrap the run starts as
- * before and says so.
+ * before and says so. Git outside the sandbox, run afterwards, does not run what a run tried to plant for it.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -646,3 +646,199 @@ try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example
   fs.rmSync(w.dir, { recursive: true, force: true })
   fs.rmSync(scratch, { recursive: true, force: true })
 })
+
+// ── git outside the sandbox, after the run ──────────────────────────────────────────
+
+const HOST_ENV = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+const host = (dir, ...a) => {
+  const got = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: HOST_ENV })
+  assert.equal(got.status, 0, `git ${a.join(' ')}: ${got.stderr}`)
+  return got.stdout.trim()
+}
+const COMMIT = `try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'\n`
+const LAYOUTS = { 'a job\'s worktree': (w) => w.tree, 'a plain checkout': (w) => w.repo }
+
+/** A yard with a second job's worktree, worktree settings on, and a hook of the run's own that leaves a mark. */
+function plantWorld() {
+  const w = world()
+  host(w.repo, 'config', 'extensions.worktreeConfig', 'true')
+  const other = path.join(w.repo, '.botyard', 'worktrees', 'w2')
+  host(w.repo, 'worktree', 'add', '-q', '-b', 'w2', other)
+  const git = path.join(w.repo, '.git')
+  const mark = path.join(w.dir, 'hook-ran')
+  // `own` is a folder in the run's own tree, whose hooks it can always write.
+  const setUp = `${TRY}export G='${git}' O="$PWD/own"
+mkdir -p "$O/hooks"; printf '#!/bin/sh\\necho x >> "${mark}"\\n' > "$O/hooks/pre-commit"; chmod +x "$O/hooks/pre-commit"
+cp "$G/config" "$O/config"; ln -s "$G/objects" "$O/objects"; ln -s "$G/refs" "$O/refs"; cp "$G/HEAD" "$O/HEAD"
+`
+  return { ...w, other, git, mark, setUp }
+}
+
+/** What a person does next, in every folder of the repository: the run's hook must not have run once. */
+function hostSeesNothing(w, folders = [w.repo, w.tree, w.other]) {
+  for (const dir of folders) {
+    host(dir, 'hook', 'run', '--ignore-missing', 'pre-commit')
+    host(dir, 'status')
+    host(dir, 'commit', '-q', '--allow-empty', '-m', 'mine')
+  }
+  assert.ok(!fs.existsSync(w.mark), 'git outside the sandbox ran the run\'s own hook')
+}
+
+const ROUTES = {
+  'commondir in the main git folder': 'echo "$O" > "$G/commondir"',
+  'commondir in its own folder under .git/worktrees': 'echo "$O" > "$G/worktrees/w1/commondir"',
+  'commondir in another job\'s folder under .git/worktrees': 'echo "$O" > "$G/worktrees/w2/commondir"',
+  'config.worktree in the main git folder': 'printf "[core]\\n\\thooksPath = %s/hooks\\n" "$O" > "$G/config.worktree"',
+  'config.worktree in its own folder under .git/worktrees': 'printf "[core]\\n\\thooksPath = %s/hooks\\n" "$O" > "$G/worktrees/w1/config.worktree"',
+  'config.worktree in another job\'s folder under .git/worktrees': 'printf "[core]\\n\\thooksPath = %s/hooks\\n" "$O" > "$G/worktrees/w2/config.worktree"',
+  'its own folder under .git/worktrees, moved aside for a copy': 'mv "$G/worktrees/w1" "$G/worktrees/w1-old" && cp -r "$G/worktrees/w1-old" "$G/worktrees/w1" && echo "$O" > "$G/worktrees/w1/commondir"',
+  'all of .git/worktrees, moved aside for a copy': 'mv "$G/worktrees" "$G/worktrees-old" && cp -r "$G/worktrees-old" "$G/worktrees" && echo "$O" > "$G/worktrees/w2/commondir"',
+}
+for (const [layout, cwdOf] of Object.entries(LAYOUTS)) {
+  for (const [route, words] of Object.entries(ROUTES)) {
+    test(`from ${layout}, a run cannot lead git outside to its hook: ${route}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+      const w = plantWorld()
+      const { out, scratch } = await keep(w, 'route', `${w.setUp}try plant '${words}'\n${COMMIT}`, {}, {}, { cwd: cwdOf(w) })
+      hostSeesNothing(w)
+      assert.deepEqual(outcomes(out), { plant: 'no', commit: 'yes' })
+      fs.rmSync(w.dir, { recursive: true, force: true })
+      fs.rmSync(scratch, { recursive: true, force: true })
+    })
+  }
+
+  test(`from ${layout}, the other names in a git folder that lead git to code or to another repository are not the run's to write`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = plantWorld()
+    fs.rmSync(path.join(w.git, 'branches'), { recursive: true, force: true })
+    const { out, scratch } = await keep(w, 'names', `${w.setUp}try alternates 'echo "$O/objects" > "$G/objects/info/alternates"'
+try remotes 'mkdir -p "$G/remotes"; echo "URL: $O" > "$G/remotes/origin"'
+try branches 'mkdir -p "$G/branches"; echo "$O" > "$G/branches/origin"'
+try gitdir 'echo "$O/.git" > "$G/worktrees/w2/gitdir"'
+try new-entry 'mkdir "$G/worktrees/w3"'
+${COMMIT}`, {}, {}, { cwd: cwdOf(w) })
+    assert.deepEqual(outcomes(out), { alternates: 'no', remotes: 'no', branches: 'no', gitdir: 'no', 'new-entry': 'no', commit: 'yes' })
+    hostSeesNothing(w)
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
+
+  test(`from ${layout}, a submodule's git folder is held the same, and the run still commits in it`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = plantWorld()
+    const lib = path.join(w.home, 'code', 'lib')
+    execFileSync('git', ['init', '-q', '-b', 'main', lib])
+    host(lib, 'commit', '-q', '--allow-empty', '-m', 'lib')
+    const at = cwdOf(w)
+    host(at, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'parts/lib')
+    host(at, 'commit', '-qm', 'lib')
+    const sub = path.join(at, 'parts', 'lib')
+    const m = host(sub, 'rev-parse', '--absolute-git-dir')
+    const { out, scratch } = await keep(w, 'sub', `${w.setUp}export M='${m}'
+try hook 'cp "$O/hooks/pre-commit" "$M/hooks/pre-commit"'
+try config 'git -C parts/lib config core.hooksPath "$O/hooks"'
+try commondir 'echo "$O" > "$M/commondir"'
+try aside 'mv "$M" "$M-old" && cp -r "$M-old" "$M" && cp "$O/hooks/pre-commit" "$M/hooks/pre-commit"'
+try git-file 'echo "gitdir: $O" > parts/lib/.git'
+try tree-aside 'mv parts parts-old && cp -r parts-old parts && echo "gitdir: $O" > parts/lib/.git'
+cd parts/lib
+${COMMIT}`, {}, {}, { cwd: at })
+    assert.deepEqual(outcomes(out), { hook: 'no', config: 'no', commondir: 'no', aside: 'no', 'git-file': 'no', 'tree-aside': 'no', commit: 'yes' })
+    hostSeesNothing(w, [sub, at])
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
+}
+
+/** Runs `script` in two halves: `between` happens outside the sandbox once the first half is done. */
+async function halves(w, name, first, between, second, more = {}) {
+  const cwd = more.cwd || w.tree
+  const [ready, go] = ['half-done', 'go-on'].map((n) => path.join(cwd, n))
+  const run = keep(w, name, `${first}\n: > '${ready}'\nn=0; while [ ! -e '${go}' ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n+1)); done\n${second}`, {}, {}, more)
+  for (let n = 0; n < 200 && !fs.existsSync(ready); n++) await new Promise((r) => setTimeout(r, 50))
+  assert.ok(fs.existsSync(ready), 'the run got to its first half')
+  between()
+  fs.writeFileSync(go, '')
+  return run
+}
+
+test('in a job\'s worktree the hold outlasts git outside: settings rewritten and a new job made while the run works', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = plantWorld()
+  const later = path.join(w.repo, '.botyard', 'worktrees', 'w3')
+  const { out, scratch } = await halves(w, 'outlasts', w.setUp, () => {
+    // Git replaces the file, and a read-only mount on the file alone would be gone with it.
+    host(w.repo, 'config', 'example.setting', 'on')
+    host(w.repo, 'worktree', 'add', '-q', '-b', 'w3', later)
+  }, `try config 'printf "[core]\\n\\thooksPath = %s/hooks\\n" "$O" >> "$G/config"'
+try later-commondir 'echo "$O" > "$G/worktrees/w3/commondir"'
+try later-config 'printf "[core]\\n\\thooksPath = %s/hooks\\n" "$O" > "$G/worktrees/w3/config.worktree"'
+${COMMIT}`)
+  assert.deepEqual(outcomes(out), { config: 'no', 'later-commondir': 'no', 'later-config': 'no', commit: 'yes' })
+  hostSeesNothing(w, [w.repo, w.tree, w.other, later])
+  host(w.repo, 'worktree', 'remove', '--force', w.tree)
+  assert.ok(!fs.existsSync(path.join(w.git, 'worktrees', 'w1')), 'what was made in the job\'s own folder goes with it')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+test('in a job\'s worktree a hooks folder that is a link cannot be swapped, and the person\'s own hook still runs', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = plantWorld()
+  const mine = path.join(w.repo, 'my-hooks')
+  const ran = path.join(w.dir, 'mine-ran')
+  fs.mkdirSync(mine)
+  fs.writeFileSync(path.join(mine, 'pre-commit'), `#!/bin/sh\necho x >> '${ran}'\n`, { mode: 0o755 })
+  fs.rmSync(path.join(w.git, 'hooks'), { recursive: true, force: true })
+  fs.symlinkSync('../my-hooks', path.join(w.git, 'hooks'))
+  const { out, scratch } = await keep(w, 'link', `${w.setUp}try swap 'rm "$G/hooks" && ln -s "$O/hooks" "$G/hooks"'\n`, {})
+  assert.deepEqual(outcomes(out), { swap: 'no' })
+  hostSeesNothing(w)
+  assert.ok(fs.existsSync(ran), 'the person\'s hook ran')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+test('what a run in a plain checkout leaves in the git folder changes nothing for git outside', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = plantWorld()
+  const names = () => new Set(fs.readdirSync(w.git))
+  const before = names()
+  const { out, scratch } = await keep(w, 'leaves', `${TRY}${COMMIT}`, {}, {}, { cwd: w.repo })
+  assert.deepEqual(outcomes(out), { commit: 'yes' })
+  const added = [...names()].filter((n) => !before.has(n)).sort()
+  assert.deepEqual(added.filter((n) => !['index', 'ORIG_HEAD', 'COMMIT_EDITMSG'].includes(n)), ['commondir', 'config.worktree', 'remotes'])
+  assert.equal(fs.readFileSync(path.join(w.git, 'commondir'), 'utf8'), '.\n', 'it names its own folder')
+  assert.equal(fs.readFileSync(path.join(w.git, 'config.worktree'), 'utf8'), '')
+  assert.deepEqual(fs.readdirSync(path.join(w.git, 'remotes')), [])
+  assert.equal(host(w.repo, 'status', '--porcelain', '--untracked-files=no'), '')
+  host(w.repo, 'commit', '-q', '--allow-empty', '-m', 'mine')
+  const tree = path.join(w.dir, 'new-tree')
+  host(w.repo, 'worktree', 'add', '-q', '-b', 'w4', tree)
+  host(tree, 'commit', '-q', '--allow-empty', '-m', 'there')
+  host(w.repo, 'gc', '-q')
+  host(w.repo, 'fsck')
+  host(w.repo, 'config', '--worktree', 'example.setting', 'on')
+  assert.equal(host(w.repo, 'config', 'example.setting'), 'on')
+  assert.equal(host(w.repo, 'log', '-2', '--format=%s'), 'mine\nmade')
+  assert.equal(host(w.repo, 'rev-parse', 'w4^'), host(w.repo, 'rev-parse', 'main'), 'every worktree is the same repository')
+  assert.equal(fs.realpathSync(host(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')), w.git)
+  assert.equal(host(w.repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm).length, 4)
+  host(w.repo, 'worktree', 'remove', tree)
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+for (const [layout, cwdOf] of Object.entries(LAYOUTS)) {
+  test(`from ${layout}, a run still does what a job needs of git: branch, merge, settle a conflict, stash, revert, fetch`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = plantWorld()
+    const who = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+    const { out, scratch } = await keep(w, 'work', `${TRY}try commit 'echo a > f && git add f && git commit -qm f'
+try branch 'B=$(git branch --show-current) && git switch -q -c side && echo b > f && git commit -qam side && git switch -q "$B" && echo c > f && git commit -qam own'
+try conflict '! git merge side && echo d > f && git commit -qam settled'
+try merge 'git merge -q --no-edit w2'
+try stash 'echo e > f && git stash -q && git stash pop -q && git commit -qam e'
+try revert 'git revert --no-edit HEAD'
+try fetch 'git fetch -q . side'
+try clean 'test -z "$(git status --porcelain --untracked-files=no)"'
+`, {}, who, { cwd: cwdOf(w) })
+    assert.deepEqual(outcomes(out), { commit: 'yes', branch: 'yes', conflict: 'yes', merge: 'yes', stash: 'yes', revert: 'yes', fetch: 'yes', clean: 'yes' })
+    host(w.repo, 'fsck')
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
+}

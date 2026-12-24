@@ -21,7 +21,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, hideWords, signalUnit } from './boundary.mjs'
 import { heldMs, heldState } from './hold-runs.mjs'
-import { HIDE_KEY, canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
+import { HIDE_KEY, canHold, layoutKey, makeHeld, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
@@ -85,7 +85,7 @@ function finish(exitCode, signal, error = '') {
   if (gitIdentity) {
     try {
       const back = putBack(gitConfig, gitIdentity)
-      if (back.length) write('stderr', `Botyard put back the repository's shared git identity this run changed (${back.join('; ')}). A run signs its commits through its environment; a setting of its own goes in its worktree's config (git config --worktree).\n`)
+      if (back.length) write('stderr', `Botyard put back the repository's shared git identity this run changed (${back.join('; ')}). A run signs its commits through its environment; for a setting of its own it uses git -c name=value.\n`)
     } catch { /* the repository went away */ }
   }
   const result = { runId: spec.runId, exitCode, signal: signal || null, timedOut, cancelled, error, startedAt, finishedAt: new Date().toISOString(), logBytes: bytes, unit, hidden: hidden.length, ...(unbounded ? { unbounded } : {}), ...(held ? { sandbox: held, sandboxed: heldBy } : {}) }
@@ -129,8 +129,10 @@ try {
         runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
         held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null,
       })
+      const unmade = makeHeld(plan.make)
+      if (unmade.length) write('stderr', `Not held read-only in this run, because it could not be made: ${unmade.join(', ')}.\n`)
       // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
-      const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), id: String(spec.runId || '') }) })
+      const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) })
       if (!fit.ok) {
         held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
         write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)

@@ -191,3 +191,54 @@ Why: Codex renews its sign-in by writing a new file beside the old one and swapp
 with only that one file open in a read-only folder, the renewal is used up at the server and never saved (tried with
 Codex 0.169.0 against a stand-in server). So the folder that holds the sign-in must be writable, and it is better the
 bot's than the person's. The guards are not part of this: a bot can never write those.
+
+## A sandboxed run cannot lead your own git to its code
+
+(2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So nothing in a
+git folder that can lead it to such code is a sandboxed run's to write. First only `hooks` and `config` were held, then the
+folders above them; each time a file beside them did the same. This is the whole list, tried with git 2.43:
+
+| In the git folder | What it can do | From a job's worktree | From a plain checkout |
+|---|---|---|---|
+| `config` | name hooks, filters, programs, another file | read-only | read-only; one that is missing is made empty |
+| `config.worktree`, here and in each `worktrees/<name>` | the same, with `extensions.worktreeConfig` | read-only; made empty in the job's own | read-only, made empty |
+| `hooks/` | is run | read-only | read-only, or covered |
+| `commondir`, here and in each `worktrees/<name>` | name another git folder, with its own `config` and hooks | read-only | read-only; here it is made, naming its own folder |
+| `worktrees/<name>/gitdir`, a worktree's `.git` file | tie a working tree to another git folder | read-only | read-only |
+| `worktrees/` | a new or later job's folder | read-only but the job's own | read-only but those whose tree the run writes |
+| `modules/` | a submodule's git folder, all of this again | read-only; those of the job's own tree held name by name | held name by name |
+| `objects/info/alternates` | borrow from another repository, whose settings git then reads | read-only | read-only |
+| `remotes/`, `branches/` | an address for a remote that `config` does not name | read-only | read-only, or covered |
+| `index`, `HEAD`, `refs/`, `logs/`, `packed-refs`, `objects/`, `shallow`, `info/` | data: they name commits and files, not programs | the job's own `index` and `HEAD`, `refs/`, `logs/`, `objects/` are open, the rest read-only | open |
+| `rebase-merge/git-rebase-todo` | `exec` lines, run by `git rebase --continue` | open in the job's own | open |
+
+**A job's worktree** gets the shared git folder read-only as a whole, with only what a commit writes put back (`objects`,
+`refs`, `logs`, and `reftable`, `lfs` and `rr-cache` where they are). Holding single files was not enough: git replaces
+`config` whenever a setting is changed or a branch deleted, and the system drops a mount on a replaced file from every
+running sandbox, so the run could then write the new one. A read-only folder does not go away. The price is what needs a
+lock file at the top of that folder: in a run, git cannot delete a branch or tag, add a worktree, collect garbage or pull
+in a shallow clone. `git cherry-pick` and `git rebase` do their work but cannot clear their mark: remove
+`$(git rev-parse --git-path CHERRY_PICK_HEAD)` after, or use `git cherry-pick -n` and commit. Commit, merge, stash, revert,
+fetch and a new branch work as ever.
+
+**A plain checkout** cannot be held so: git makes the index, `HEAD` and their locks at the top of its folder. There each
+name is held by itself. A file that is not there cannot be mounted on, and an empty `commondir` stops git, so one that
+names its own folder (`.`) is made, whole at once, and stays, with an empty `config.worktree` and empty `remotes`,
+`branches`, `worktrees` or `hooks` folders where there were none. Status, commit, worktree add and remove, gc and fsck are
+the same with them (a test does each); only `git rev-parse --git-common-dir` prints the full path instead of `.git`.
+
+Open, because no mount can close them:
+
+- **A repository the run makes in its own folder.** Added to the index as a submodule would be, a plain `git status` or
+  `git diff` in the job's folder outside the sandbox goes into it and runs what its settings name (`core.fsmonitor`).
+  `git status --ignore-submodules=dirty` does not go in.
+- **Code in the project's own files that you had git run:** a `core.hooksPath` or an `include.path` that leads into the
+  working tree, a hook or filter that calls a script there. Changing the project's files is the job, and holding a hooks
+  folder would stop every merge that changes it. A full path into the main checkout is out of a job's reach.
+- **From a plain checkout only:** the hold on `config` or `config.worktree` is gone until the run ends once git outside
+  replaces that file; a `hooks` or `config` that is a link can be swapped; an empty `worktrees` folder that git outside
+  removes and makes again is not held.
+- **In a job's own folder under `worktrees`:** `config.worktree`, once git outside replaces it during the run.
+- **A `.git` that is a link, and a repository deeper in a folder you opened for writing** (the git folder of the run's own
+  repository, its worktrees and submodules, and of each folder you opened, is held).
+- **The data:** a run can still write any object and move any branch, `main` too, as before.

@@ -8,8 +8,8 @@
  *   are the run's tool (its program, read-only; its own settings and cache folders, writable), the folders on its
  *   PATH, the files its settings point at, and what the owner lists. `home: "read"` in the settings shows the whole
  *   home read-only instead, still with the secret places hidden.
- * - It can write only its own folder (the job's worktree, and the repository's git folder so it can commit), its own
- *   temp folder, its tool's own folders, and what the owner lists as `write`.
+ * - It can write only its own folder (the job's worktree), what a commit needs in the repository's git folder (gitHolds),
+ *   its own temp folder, its tool's own folders, and what the owner lists as `write`.
  * - Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
  *   profiles, the desktop's key ring and session bus. Botyard's own home is hidden except the crew folder, the run's
  *   own folder and the scripts' key.
@@ -124,31 +124,36 @@ export function needsOwnerCodex({ home, env = {}, cwd = '' }, { real = fs.realpa
 }
 
 /**
- * The git folder a run must be able to write to commit: for a worktree, the repository's own `.git` (objects, refs and
- * the worktree's entry all live there); for a plain checkout, its `.git`. '' when the folder is not in a repository.
+ * The git folders of the repository a folder is in: `own`, the one its working tree uses (a linked worktree's is its
+ * folder under `.git/worktrees`), and `common`, the one it shares with its other worktrees (the same for a plain
+ * checkout). Both '' when the folder is not in a repository.
  */
-export function gitFolderOf(cwd, { read = (f) => fs.readFileSync(f, 'utf8'), stat = (p) => fs.statSync(p) } = {}) {
+export function gitFoldersOf(cwd, { read = (f) => fs.readFileSync(f, 'utf8'), stat = (p) => fs.statSync(p) } = {}) {
+  const none = { own: '', common: '' }
   let at = path.resolve(cwd || '/')
   for (;;) {
     const dot = path.join(at, '.git')
     let s = null
     try { s = stat(dot) } catch { s = null }
-    if (s?.isDirectory()) return dot
+    if (s?.isDirectory()) return { own: dot, common: dot }
     if (s?.isFile()) {
       try {
         const m = /^gitdir:\s*(.+)$/m.exec(read(dot))
-        if (!m) return ''
+        if (!m) return none
         const own = path.resolve(at, m[1].trim())
         let common = own
         try { common = path.resolve(own, read(path.join(own, 'commondir')).trim()) } catch { /* not a linked worktree */ }
-        return common
-      } catch { return '' }
+        return { own, common }
+      } catch { return none }
     }
     const up = path.dirname(at)
-    if (up === at) return ''
+    if (up === at) return none
     at = up
   }
 }
+
+/** The git folder a run's commits land in: a worktree's is its repository's own `.git`, a plain checkout's its `.git`. */
+export const gitFolderOf = (cwd, deps) => gitFoldersOf(cwd, deps).common
 
 /** The folder a command's program lives in, followed through links (a tool installed by npm is a link to its package). */
 function programPlaces(command, env, { which, real }) {
@@ -191,13 +196,161 @@ const packageRoot = (dir) => {
 }
 
 /**
+ * The mounts laid over the places a run may write, one per path: 'rw' (put back writable), 'ro' (read-only), 'cover' (an
+ * empty read-only folder where there is none). A read-only mount holds only what is under it: a folder above it could be
+ * renamed aside and copied back without it. A mount point cannot be renamed, so each folder between a held place and the
+ * place it is written through is mounted on itself. `make` lists the files that must be there before the start, because a
+ * file that is not there cannot be mounted on (makeHeld).
+ */
+function newHolds({ exists, isLink, canon, written, outer }) {
+  const at = new Map()
+  const set = (p, kind) => { if (kind !== 'rw' || !at.has(p)) at.set(p, kind) }
+  const make = []
+  // Up to the place it is written through, or to one already decided: above that everything is held or mounted.
+  const way = (p) => { const top = outer(p); if (top) for (let d = p; d !== top && !at.has(d); d = path.dirname(d)) at.set(d, 'rw') }
+  // A link cannot be mounted on, only what it leads to.
+  const there = (p) => { const c = canon(p); if (written(c)) { way(path.dirname(c)); set(c, 'ro') } }
+  return {
+    make,
+    open: (p) => { if (exists(p) && !isLink(p)) set(p, 'rw') },
+    way,
+    ro: (p) => { if (exists(p)) there(p) },
+    file: (p, text) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, text }); set(p, 'ro') } },
+    folder: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) set(p, 'cover') },
+    // Outermost first: a mount covers what was mounted under it before. A place gone by the start is left out ("try").
+    words: () => [...at].sort((a, b) => a[0].split('/').length - b[0].split('/').length)
+      .flatMap(([p, kind]) => (kind === 'cover' ? ['--perms', '0555', '--tmpfs', p] : [kind === 'rw' ? '--bind-try' : '--ro-bind-try', p, p])),
+  }
+}
+
+/** What a commit, a merge or a fetch in a worktree writes in the shared git folder. */
+const COMMON_WRITES = ['objects', 'refs', 'logs', 'reftable', 'lfs', 'rr-cache']
+
+/**
+ * Host git runs outside any sandbox, so nothing in a git folder that can lead it to code is the run's to write (the
+ * list, and why each is held as it is: studio/DECISIONS.md, "A sandboxed run cannot lead your own git to its code").
+ *
+ * - A git folder the run only shares (its folder is a linked worktree): read-only, but for what a commit writes and the
+ *   worktree's own folder under `worktrees`. A mount on a single file is gone once git outside replaces that file; a
+ *   read-only folder stays.
+ * - A git folder whose own working tree the run writes (a plain checkout, a submodule): git makes its index, HEAD and
+ *   lock files at the top of it, so it stays writable, and each name that leads to code is held by itself.
+ */
+function gitHolds(holds, { git, own, write, shown }, { exists, isDir, isLink, canon, list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
+  const written = (p) => write.some((w) => inside(p, w))
+  const text = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } }
+  const direct = new Set()
+  const common = new Set()
+  const sort = (g) => (path.basename(g) === '.git' && written(path.dirname(g)) ? direct : common).add(g)
+  if (git) (own === git ? direct.add(git) : sort(git))
+  // A `.git` that is a file names the git folder: swapped for a folder, it would bring hooks of its own.
+  const gitFile = (tree) => {
+    const f = path.join(tree, '.git')
+    if (!exists(f) || isDir(f) || isLink(f) || !written(f)) return
+    holds.way(tree)
+    holds.ro(f)
+  }
+  for (const w of write) {
+    const g = path.basename(w) === '.git' ? w : path.join(w, '.git')
+    if (exists(path.join(g, 'HEAD'))) sort(canon(g))
+    else if (exists(g) && !isDir(g)) {
+      gitFile(path.dirname(g))
+      const at = gitFoldersOf(path.dirname(g))
+      if (at.common && written(canon(at.common))) { if (at.own === at.common) direct.add(canon(at.own)); else sort(canon(at.common)) }
+    } else if (exists(path.join(w, 'HEAD')) && exists(path.join(w, 'objects'))) common.add(w)
+  }
+
+  // The names each git folder a working tree uses can lead git to code by. A missing one is stood in for, or the run
+  // could make it: an empty `config.worktree` says nothing, and `commondir` naming its own folder changes nothing
+  // (an empty one would stop git).
+  const each = (g, linked) => {
+    holds.file(path.join(g, 'config.worktree'), '')
+    if (linked) for (const name of ['commondir', 'gitdir']) holds.ro(path.join(g, name))
+    else {
+      holds.file(path.join(g, 'commondir'), '.\n')
+      holds.file(path.join(g, 'config'), '')
+      for (const name of ['hooks', 'remotes', 'branches', 'worktrees', path.join('objects', 'info')]) holds.folder(path.join(g, name))
+    }
+    submodules(path.join(g, 'modules'))
+  }
+  // A submodule's git folder is a git folder like any other; its name may hold slashes. `core.worktree` names its tree.
+  const submodules = (dir, depth = 0) => {
+    for (const name of depth < 6 ? list(dir) : []) {
+      const m = path.join(dir, name)
+      if (!isDir(m) || isLink(m)) continue
+      if (!exists(path.join(m, 'HEAD'))) { submodules(m, depth + 1); continue }
+      holds.way(m)
+      each(m, false)
+      const tree = /^\s*worktree\s*=\s*"?([^"\n]+)"?\s*$/m.exec(text(path.join(m, 'config')))
+      if (tree) gitFile(canon(path.resolve(m, tree[1])))
+    }
+  }
+  // The folders under `worktrees`: writable only for a tree the run writes, and those files held in them.
+  const worktrees = (g) => {
+    for (const name of list(path.join(g, 'worktrees'))) {
+      const a = path.join(g, 'worktrees', name)
+      if (!isDir(a) || isLink(a)) continue
+      const dot = text(path.join(a, 'gitdir')).trim()
+      const tree = dot ? canon(path.dirname(path.resolve(a, dot))) : ''
+      if (a !== own && !(tree && exists(tree) && written(tree))) continue
+      holds.open(a)
+      each(a, true)
+      if (tree) gitFile(tree)
+    }
+  }
+  for (const g of direct) {
+    if (!written(g)) continue
+    holds.way(g)
+    each(g, false)
+    worktrees(g)
+  }
+  for (const g of common) {
+    if (direct.has(g) || !written(g)) continue
+    holds.way(g)
+    holds.ro(g)
+    for (const name of COMMON_WRITES) holds.open(path.join(g, name))
+    holds.folder(path.join(g, 'objects', 'info'))
+    worktrees(g)
+    // A place shown inside the git folder (a worktree kept there) is put back over it.
+    for (const p of shown) if (p !== g && inside(p, g) && written(p)) holds.open(p)
+  }
+}
+
+/**
+ * A tool held by this sandbox alone writes its own settings folder as it works; the files there that say what it may do
+ * stay as they are. That holds for the owner's own settings too, in a run that is given
+ * ~/.codex for its sign-in. The folder itself stays writable: Codex renews a sign-in with a new file beside the old one.
+ */
+function codexHolds(holds, { mine, theirs }) {
+  if (mine) for (const name of ['config.toml', 'gitconfig']) holds.ro(path.join(mine, name))
+  if (theirs) holds.ro(path.join(theirs, 'config.toml'))
+}
+
+/**
+ * The files a plan holds that were not there, made before the start: each appears whole, so git outside never reads half
+ * of one, and one made meanwhile is left as it is. Returns the paths that could not be made.
+ */
+export function makeHeld(files = []) {
+  const failed = []
+  for (const { path: p, text } of files) {
+    const next = `${p}.botyard-${process.pid}`
+    try {
+      fs.writeFileSync(next, text, { flag: 'wx' })
+      fs.linkSync(next, p)
+    } catch (err) { if (err.code !== 'EEXIST' || !fs.existsSync(p)) failed.push(p) }
+    try { fs.unlinkSync(next) } catch { /* never made */ }
+  }
+  return failed
+}
+
+/**
  * The whole plan for one run: which places it reads and writes, what is hidden, and bubblewrap's words for it.
  * @param input.cwd the run's folder; input.env its environment; input.command its program; input.adapterType its tool
  * @param input.dataDir Botyard's home; input.runDir the run's own folder there; input.scratch its temp folder
  * @param input.extraRead / input.extraWrite places the engine knows the run needs (its instructions file)
  * @param input.hide the places boundary.hiddenFor lists (keys, the owner's hidden places)
  * @param input.held set for a tool whose own sandbox is left to this one (`{ write }`, the folders that sandbox let it write)
- * @returns {{ words: string[], write: string[], read: string[], hidden: string[], network: string, home: string, env: object }}
+ * @returns {{ words: string[], write: string[], read: string[], hidden: string[], make: object[], network: string, home: string, env: object }}
  */
 export function sandboxPlan(input, deps = {}) {
   const { cwd, env = {}, command = '', adapterType = '', dataDir = '', runDir = '', scratch = '', extraRead = [], extraWrite = [], hide = [], held = null, settings = sandboxSettings() } = input
@@ -330,49 +483,14 @@ export function sandboxPlan(input, deps = {}) {
     words.push(kind === 'w' ? '--bind' : '--ro-bind', p, p)
   }
   const written = (p) => [...write].some((w) => inside(p, w))
-  // A hook runs outside any sandbox, at the next commit or merge: no run changes one, in the git folder of its project
-  // or of a place it may write that is or holds a repository. A worktree's `.git` is a file that names its git folder,
-  // and is held too, or the run could put a folder with hooks of its own there.
-  const repos = new Set(git ? [canon(git)] : [])
-  const gitFiles = []
-  for (const w of write) {
-    const g = path.basename(w) === '.git' ? w : path.join(w, '.git')
-    if (exists(path.join(g, 'HEAD'))) repos.add(canon(g))
-    else if (path.basename(g) === '.git' && exists(g) && !isDir(g) && !isLink(g) && written(g) && !veiled(g)) gitFiles.push(g)
-  }
-  // A read-only mount holds only what is under it: a folder above it can be renamed aside and copied back without it.
-  // A mount point cannot be renamed, so each git folder, and each folder between it and the place it is written
-  // through, is mounted on itself. Outermost first, and before the read-only mounts inside, which they would cover.
-  const points = new Set()
-  for (const target of [...repos, ...gitFiles.map((f) => path.dirname(f))]) {
-    const outer = done.find(([k, d]) => k === 'w' && inside(target, d))?.[1]
-    if (!outer || veiled(target)) continue
-    for (let p = target; p !== outer; p = path.dirname(p)) points.add(p)
-  }
-  for (const p of [...points].sort((a, b) => a.split('/').length - b.split('/').length)) words.push('--bind', p, p)
-  for (const f of gitFiles) words.push('--ro-bind', f, f)
-  // A repository's shared config stays read-only: a worktree shares it with the main checkout, so a run's
-  // `git config user.name` would change who everyone there commits as (git-identity.mjs), and `core.hooksPath` would
-  // name hooks of the run's own. The rest of the git folder stays writable for commits, and the worktree's own config
-  // (`git config --worktree`) too.
+  // What host git would run code from stays as it is (gitHolds), and so do the files that say what the tool may do.
+  const outer = (p) => done.filter(([k, d]) => k === 'w' && inside(p, d)).map(([, d]) => d).sort((a, b) => a.length - b.length)[0]
+  const keeps = newHolds({ exists, isLink, canon, written: (p) => written(p) && !veiled(p), outer })
+  const own = cwd && !deps.gitDir ? gitFoldersOf(cwd).own : ''
+  gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write], shown: done.map(([, p]) => p) }, { exists, isDir, isLink, canon, list: deps.list })
   const shared = git ? path.join(canon(git), 'config') : ''
-  for (const g of repos) {
-    const config = path.join(g, 'config')
-    if (exists(config) && written(config) && !veiled(config)) words.push('--ro-bind', config, config)
-    // A missing hooks folder is covered too, or the run could make it. (A linked one cannot be covered: a link is not a
-    // place to mount on, so only its target is made read-only.)
-    const hooks = path.join(g, 'hooks')
-    if (!written(hooks) || veiled(hooks)) continue
-    if (exists(hooks)) words.push('--ro-bind', hooks, hooks)
-    else if (exists(g) && !isLink(hooks)) words.push('--perms', '0555', '--tmpfs', hooks)
-  }
-  // The tool writes its own settings folder as it works; the files there that say what it may do stay as they are.
-  // That holds for the owner's own settings too, in a run that is given ~/.codex for its sign-in.
-  if (held) {
-    const pinned = new Set(env.CODEX_HOME ? ['config.toml', 'gitconfig'].map((name) => path.join(canon(env.CODEX_HOME), name)) : [])
-    if (ownerCodex) pinned.add(path.join(canon(path.join(home, '.codex')), 'config.toml'))
-    for (const p of pinned) if (exists(p) && written(p)) words.push('--ro-bind', p, p)
-  }
+  if (held) codexHolds(keeps, { mine: env.CODEX_HOME ? canon(env.CODEX_HOME) : '', theirs: ownerCodex ? canon(path.join(home, '.codex')) : '' })
+  words.push(...keeps.words())
   for (const p of hidden) way(p)
   for (const p of hidden) words.push(...(isDir(p) ? ['--perms', '0555', '--tmpfs', p] : ['--ro-bind', '/dev/null', p]))
   // The session bus, when opened: only its socket is put back, not the rest of the session's folder.
@@ -385,7 +503,7 @@ export function sandboxPlan(input, deps = {}) {
   // The ways out of the run through the desktop session are not passed in.
   const outEnv = { ...env }
   for (const key of ['SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'GNOME_KEYRING_CONTROL', ...(settings.sessionBus ? [] : ['DBUS_SESSION_BUS_ADDRESS'])]) delete outEnv[key]
-  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
+  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', gitOwn: own, make: keeps.make, network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
 }
 
 /** The one line a run's record carries about how it was held. */

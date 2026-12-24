@@ -158,12 +158,18 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   read-only home with only what it needs put back: its tool's program (read-only) and its tool's own settings and
   cache (`~/.claude` and `~/.claude.json` for Claude, `$CODEX_HOME` for Codex and `~/.codex` only as below, `~/.local/share/opencode`
   and `~/.cache/opencode` for OpenCode, `~/.gemini` for Gemini), the folders on its PATH, the files its settings name,
-  the crew folder, its own run folder and the scripts' key. It writes only the job's worktree, the repository's `.git`
-  (so it can commit) except its shared `config` and its `hooks` folder, which stay read-only (a hook would run outside
-  the sandbox; `config` can name another hooks folder). The same holds for every place the run may write that is a
-  repository or its `.git` folder, and a worktree's `.git` file is read-only too. None of these can be renamed aside and
-  made anew. Not covered: a repository deeper inside a writable place, one the run makes itself, and a `.git` or
-  `hooks` that is a link. It also writes its own temp folder, its tool's folders and
+  the crew folder, its own run folder and the scripts' key. It writes only the job's worktree and, in the repository's `.git`,
+  what a commit needs: `objects`, `refs`, `logs` and the job's own folder under `worktrees`. The rest is read-only, because
+  git outside the sandbox would run what it names: hooks, and the settings (`config`, `config.worktree`, `commondir`) that
+  can name other hooks. So in a run git cannot delete a branch, add a worktree or collect garbage, and after a
+  cherry-pick or a rebase `CHERRY_PICK_HEAD` has to be removed by hand. A run whose own folder is a plain checkout can
+  write the top of `.git`, or it could not commit; there each of those names is held by itself, and an empty
+  `config.worktree` and a `commondir` that says `.` are made in it and stay (git does the same with them). The same holds for every
+  place the run may write that is a repository or its `.git` folder, for submodules, and for a worktree's `.git` file. None
+  can be renamed aside and made anew. Not covered: a repository the run makes itself (**a plain `git status` outside goes
+  into one added to the index, and runs what its settings name**), one deeper in a place you opened, hooks kept in the
+  project's own files, and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
+  `DECISIONS.md` ("A sandboxed run cannot lead your own git to its code"). It also writes its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).
   Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
   profiles, the key ring; the ssh agent and the desktop session bus are not passed in. The keys folder (all but the
@@ -192,8 +198,8 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   them before any config, so a run never needs `git config user.*`. A worktree shares its repository's `config` with
   the main checkout, so a run that set one there would change who everyone in that repository commits as, you
   included: in the sandbox that file is read-only, and a run without the sandbox has any `user.*` change it made put
-  back when it ends (its log says so). A setting of a run's own goes in its worktree's config
-  (`git config --worktree`, with `extensions.worktreeConfig` on). The health checklist's **Commit identity of the
+  back when it ends (its log says so). A setting of a run's own goes with the command (`git -c name=value`); its
+  worktree's config (`git config --worktree`) is read-only in the sandbox too. The health checklist's **Commit identity of the
   project repos** row names any project repo whose own `user.name` or `user.email` differs from the yard's (your
   global ones), with the commands that set it back.
 - **How many at once.** `maxRuns` holds the whole crew to that many runs; a chat with the owner is

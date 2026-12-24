@@ -93,13 +93,15 @@ test('the yard\'s identity is read from the owner\'s own global config, never a 
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('the sandbox plan binds the repository\'s shared config read-only, after the git folder it may write', () => {
+test('the sandbox plan binds the shared git folder of a worktree read-only, its config with it, and opens what a commit writes', () => {
   const w = repoWithWorktree()
   const plan = sandboxPlan({ cwd: w.tree, env: { HOME: path.join(w.dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
   const at = (word, p) => plan.words.findIndex((x, i) => x === word && plan.words[i + 1] === p)
   const git = path.join(w.repo, '.git')
-  assert.ok(at('--bind', git) >= 0, 'the git folder is writable')
-  assert.ok(at('--ro-bind', w.config) > at('--bind', git), 'its config is bound read-only over it')
+  const whole = at('--ro-bind-try', git)
+  assert.ok(whole > at('--bind', git), 'the whole folder is read-only, over the mount that shows it')
+  for (const name of ['objects', 'refs', 'logs', 'worktrees/w1']) assert.ok(at('--bind-try', path.join(git, name)) > whole, `${name} is writable over it`)
+  assert.equal(plan.words.lastIndexOf(w.config), -1, 'nothing opens its config again')
   assert.equal(plan.gitConfig, w.config)
   assert.equal(sharedConfigOf(w.tree), w.config)
   fs.rmSync(w.dir, { recursive: true, force: true })
@@ -120,13 +122,13 @@ test('putBack sets user.* back where it changed and leaves everything else', () 
   fs.rmSync(w.dir, { recursive: true, force: true })
 })
 
-test('sandboxed: a run\'s `git config user.name X` in its worktree is refused, its own worktree config is not, and it commits under its environment\'s name', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+test('sandboxed: a run\'s `git config user.name X` in its worktree is refused, in its own worktree config too, and it commits under its environment\'s name', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
   const w = repoWithWorktree(path.join(os.homedir(), '.cache'))
   const before = fs.readFileSync(w.config, 'utf8')
   const { out, err, result } = await keep(w, 'boxed', MEDDLES, {})
   assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
   assert.match(out, /shared=[1-9]/, 'the shared config could not be written')
-  assert.match(out, /worktree=0/, 'the worktree\'s own config could')
+  assert.match(out, /worktree=[1-9]/, 'nor the worktree\'s own, which could name hooks of the run\'s')
   assert.match(out, /committed/)
   assert.equal(fs.readFileSync(w.config, 'utf8'), before, 'the shared config is byte for byte as it was')
   assert.ok(!fs.existsSync(`${w.config}.lock`), 'no lock file left behind')
