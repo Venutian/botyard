@@ -9,14 +9,15 @@
  *
  * A job the run's keeper started to outlive the run (detached.mjs) is never stopped here. It is known by its systemd
  * scope (`botyard-detached-*`), which a process cannot leave or drop, whatever it does to its environment; its scope's
- * time cap and the unit sweeper (once its job is closed) end it. Where there is no scope (no systemd), DETACHED_VAR in
- * its environment gives it the time cap instead. (A sweep that knew detached jobs only by that variable would miss them
+ * running time (detached.mjs detachedSweeper), its hard cap and the unit sweeper (once its job is closed) end it. Where
+ * there is no scope (no systemd), DETACHED_VAR in its environment gives it the same running time here, and the same hard
+ * cap counted from its run's end. (A sweep that knew detached jobs only by that variable would miss them
  * when the /proc reader drops it, and stop them right after their runs ended.)
  */
 import fs from 'node:fs'
 import { readAll } from '../lib/heavy.mjs'
 import { RUN_VARS } from './names.mjs'
-import { DETACHED_MAX_SEC, DETACHED_PREFIX, DETACHED_VAR } from './detached.mjs'
+import { DETACHED_HARD_MAX_SEC, DETACHED_MAX_SEC, DETACHED_PREFIX, DETACHED_VAR, clockOf } from './detached.mjs'
 
 // A minute after the run, looked for every minute: a program a run left running holds processors and memory the next
 // run needs, and nothing uses it once its run is over (a job meant to outlive its run is a detached job, never stopped
@@ -49,11 +50,17 @@ export function stopLeftovers(store, { processes = readAll(), now = Date.now(), 
     const at = runOf.get(id)
     return at !== null && at !== undefined && (at === 0 || now - at >= grace)
   }
+  // A detached job with no scope: stopped once it has run its time, and never later than the hard cap after its run.
+  // With nothing to read its time from, it has its time from its run's end.
+  const overdue = (runId, env) => {
+    if (ended(runId, GRACE_MS + DETACHED_HARD_MAX_SEC * 1000)) return true
+    const clock = clockOf(env[RUN_VARS.detachState], { now })
+    return clock ? ended(runId) && clock.runningS >= DETACHED_MAX_SEC : ended(runId, GRACE_MS + DETACHED_MAX_SEC * 1000)
+  }
   const out = []
   for (const p of processes.values()) {
     const runId = p.env?.[RUN_VARS.runId]
-    const grace = p.env?.[DETACHED_VAR] ? GRACE_MS + DETACHED_MAX_SEC * 1000 : GRACE_MS
-    if (!runId || p.pid === self || SHARED.test(p.cmd[0] || '') || !ended(runId, grace)) continue
+    if (!runId || p.pid === self || SHARED.test(p.cmd[0] || '') || !(p.env[DETACHED_VAR] ? overdue(runId, p.env) : ended(runId))) continue
     if (detachedScope(p.pid)) continue // a detached job: its own scope ends it, never this sweep
     const signal = told.has(p.pid) && now - told.get(p.pid) >= 60_000 ? 'SIGKILL' : 'SIGTERM'
     if (signal === 'SIGTERM' && told.has(p.pid)) continue // told already; waits a minute before the kill

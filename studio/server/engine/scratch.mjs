@@ -24,7 +24,7 @@ export const SCRATCH_PREFIX = 'botyard-run-'
 export const SCAN_EVERY_MS = 10 * 60_000
 /** A folder no run claims is left this long first: whatever made it may still be setting up. */
 export const LEFT_FOR_MS = 10 * 60_000
-/** Past this a run's folder goes even if its run still looks live: no run (1 h) or detached job (6 h) lasts this long. */
+/** Past this a run's folder goes even if its run still looks live: no run (1 h) or detached job (24 h at most) lasts this long. */
 export const MOST_AGE_MS = 2 * 24 * 3600_000
 
 /** True for a folder this module may remove: directly in the temp folder, named like a run's. */

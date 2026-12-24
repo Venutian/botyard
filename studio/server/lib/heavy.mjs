@@ -20,7 +20,7 @@ export const HELPER = 'BOTYARD_HELPER'
 // The variables kept from a process's environment. DETACHED_VAR marks a job a run's keeper started to outlive the run
 // (detached.mjs): without it here, leftovers.mjs saw every detached job as a plain leftover and stopped it ten minutes
 // after its run ended, however long it still had to run.
-export const TAGS = [RUN_VARS.runId, RUN_VARS.jobId, RUN_VARS.botId, HELPER, DETACHED_VAR]
+export const TAGS = [RUN_VARS.runId, RUN_VARS.jobId, RUN_VARS.botId, HELPER, DETACHED_VAR, RUN_VARS.detachState]
 const TICKS = 100 // clock ticks a second on Linux
 const PAGE = 4096
 
@@ -174,6 +174,7 @@ export function group(processes, { names = {}, cores = os.cpus().length, totalMB
       const had = same.get(d.what)
       if (had) { had.cpu += d.cpu; had.memMB += d.memMB; had.count += 1; had.ageS = Math.max(had.ageS, d.ageS) } else same.set(d.what, { ...d, count: 1 })
     }
+    const states = [...new Set(g.processes.map((p) => (p.crew || p.env)?.[RUN_VARS.detachState]).filter(Boolean))]
     const top = [...same.values()].sort((a, b) => (b.cpu - a.cpu) || (b.memMB - a.memMB)).slice(0, 4)
     return {
       kind: runId ? 'run' : 'helper',
@@ -186,6 +187,8 @@ export function group(processes, { names = {}, cores = os.cpus().length, totalMB
       // How many of its programs belong to a job the run started to outlive it (engine/detached.mjs).
       detached: g.processes.filter((p) => p.crew?.[DETACHED_VAR] || p.env?.[DETACHED_VAR]).length,
       top,
+      // Where each of its detached jobs says whether it waits or runs (engine/detached.mjs): for afterRun, not the page.
+      ...(states.length ? { states } : {}),
     }
   }).sort((a, b) => (b.heavy - a.heavy) || (b.cpu - a.cpu) || (b.memMB - a.memMB))
   const crewCpu = work.reduce((n, w) => n + w.cpu, 0)
@@ -206,16 +209,22 @@ const WAITING_CPU = 3
 /**
  * What the programs of a run that has ended are, for the Running list. {} while the run is going or unknown; else one of
  *   { shared }   only programs every run shares: left running on purpose;
- *   { heavyJob } a job the run started to outlive it (engine/detached.mjs): `waiting` when it uses no processor (its
- *                turn in a queue has not come), `leftS` until its time cap ends it. The owner may stop it;
+ *   { heavyJob } a job the run started to outlive it (engine/detached.mjs): `waiting` in a queue for its turn (as the
+ *                job says; when it says nothing, when it uses no processor), `leftS` of running until its time cap ends
+ *                it. The owner may stop it;
  *   { leftOver } programs the run left behind: the engine stops them a minute after the run (engine/leftovers.mjs).
  * `scoped`: its heaviest program lives in a detached job's scope (for a job whose programs dropped their tags).
  */
-export function afterRun(w, run, { scoped = false, maxS = 6 * 3600 } = {}) {
+export function afterRun(w, run, { scoped = false, maxS = 6 * 3600, clocks = [] } = {}) {
   if (!run || ['running', 'queued'].includes(run.status)) return {}
   const was = { status: run.status, endedAt: run.finishedAt || '' }
   if (w.top?.length && w.top.every((t) => SHARED_WHAT.has(t.what))) return { shared: was }
-  if (w.detached > 0 || scoped) return { heavyJob: { ...was, waiting: w.cpu < WAITING_CPU, leftS: Math.max(0, maxS - (w.ageS || 0)) } }
+  if (w.detached > 0 || scoped) {
+    // A run may have left several jobs: waiting only when none runs, and the time of the one with most left.
+    const said = clocks.length && clocks.every((c) => c.queued !== null)
+    const ran = clocks.length ? Math.min(...clocks.map((c) => c.runningS)) : w.ageS || 0
+    return { heavyJob: { ...was, waiting: said ? clocks.every((c) => c.queued) : w.cpu < WAITING_CPU, leftS: Math.max(0, Math.round(maxS - ran)) } }
+  }
   return { leftOver: was }
 }
 

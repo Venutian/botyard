@@ -36,7 +36,7 @@ import { ensureRunsSlice, runSettings, unitSweeper } from './boundary.mjs'
 import { memoryReader, noteMemoryHold } from './memory.mjs'
 import { scratchSweeper } from './scratch.mjs'
 import { blockerSweeper } from './write.mjs'
-import { listDetachedUnits } from './detached.mjs'
+import { DETACHED_MAX_SEC, detachedSweeper, listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
 import { keepShapers } from './project-shape.mjs'
 import { resumeTrips } from './journal.mjs'
@@ -161,6 +161,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   const sweepState = {}
   const sweepLeftovers = leftoverSweeper()
   const sweepUnits = unitSweeper()
+  const sweepDetached = detachedSweeper()
   const sweepScratch = scratchSweeper()
   const sweepBlockers = blockerSweeper()
   // Run traces (trace.mjs), sent on only when the owner names a collector (trace-export.mjs).
@@ -244,6 +245,9 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       // A run's scope its keeper did not end, and browsers past a run's limit (boundary.mjs).
       const units = runs ? await sweepUnits(store, { dataDir: dir, detached: () => listDetachedUnits() }) : { ended: [], closed: [] }
       if (units.ended.length) log(`[engine] ended the scope of ${units.ended.length} run(s) that were over: ${units.ended.join(', ')}`)
+      // A job left to outlive its run is ended after its hours of running, queueing not counted (detached.mjs).
+      const overdue = runs ? await sweepDetached(store, { dataDir: dir }) : { ended: [] }
+      if (overdue.ended.length) log(`[engine] ended ${overdue.ended.length} detached job(s) that had run for ${DETACHED_MAX_SEC / 3600} hours: ${overdue.ended.join(', ')}`)
       if (units.closed.length) log(`[engine] closed ${units.closed.length} browser(s) past a run's limit`)
       // Each run's temp folder goes when the run is over, and a sweep removes any one a crash left (scratch.mjs).
       if (runs) {

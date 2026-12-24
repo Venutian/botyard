@@ -3,7 +3,7 @@
  *
  * A run may leave a job to finish after it (engine/detached.mjs: a simulation, a render check, a test suite in the
  * heavy queue). Such a job is held in a systemd scope of its own, and nothing stops it but its own end, its job being
- * closed, or its six-hour cap. One that hangs (a headless browser that renders nothing for an hour and a half) takes
+ * closed, or its time cap (six hours of running, queueing not counted). One that hangs (a headless browser that renders nothing for an hour and a half) takes
  * its processors all that time. The owner can end it: every scope of that run is asked to stop, then killed.
  *
  * Only for a run that has ended: a run still going is stopped from its own page, which also tells the engine. Never

@@ -18,7 +18,7 @@ import { acceptSmallFixes, decideImprovement, leadOf } from './lib/improvement-a
 import { crewFolder, readModels } from './lib/models.mjs'
 import { afterRun, runningNow } from './lib/heavy.mjs'
 import { inDetachedScope } from './engine/leftovers.mjs'
-import { DETACHED_MAX_SEC } from './engine/detached.mjs'
+import { DETACHED_MAX_SEC, clockOf } from './engine/detached.mjs'
 import { jobNames } from './lib/crew.mjs'
 import { activityPage, askBotEvals, botList, botPage, improvementsView, instructionsDiff, moneyView, resetBotSession, restoreInstructions, rollbackBot, runDetail, runList, saveInstructions, tokenWindows } from './lib/crew.mjs'
 import { openrouterLeft, usageRows } from './lib/usage.mjs'
@@ -182,8 +182,9 @@ async function studioRoute(req, res, url) {
       // (a heavy job, which the owner can stop), or programs it left behind (the engine stops those a minute after).
       await Promise.all((now.work || []).filter((w) => /^[0-9a-f-]{36}$/.test(w.runId)).map(async (w) => {
         const run = await call(`/heartbeat-runs/${w.runId}`).catch(() => null)
-        Object.assign(w, afterRun(w, run, { scoped: Boolean(run && w.top?.[0] && inDetachedScope(w.top[0].pid)), maxS: DETACHED_MAX_SEC }))
+        Object.assign(w, afterRun(w, run, { scoped: Boolean(run && w.top?.[0] && inDetachedScope(w.top[0].pid)), maxS: DETACHED_MAX_SEC, clocks: (w.states || []).map((f) => clockOf(f)).filter(Boolean) }))
       }))
+      for (const w of now.work || []) delete w.states
       return send(res, 200, now)
     }
     if (url.pathname === '/api/studio/usage' && read) {

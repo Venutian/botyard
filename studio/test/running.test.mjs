@@ -94,6 +94,13 @@ test('what an ended run still runs is named for what it is: a heavy job, a lefto
   const working = afterRun(item({ cpu: 124, detached: 6, ageS: 5 * 3600 }), ended, { maxS: 6 * 3600 })
   assert.deepEqual([working.heavyJob.waiting, working.heavyJob.leftS], [false, 3600])
   assert.equal(afterRun(item({ cpu: 0, detached: 3 }), ended).heavyJob.waiting, true)
+  // What a job says in its state file beats the guess from its processor use and age.
+  const queued = afterRun(item({ cpu: 50, detached: 1, ageS: 5 * 3600 }), ended, { maxS: 6 * 3600, clocks: [{ runningS: 600, queued: true }] })
+  assert.deepEqual([queued.heavyJob.waiting, queued.heavyJob.leftS], [true, 6 * 3600 - 600])
+  const two = afterRun(item({ cpu: 0, detached: 2 }), ended, { maxS: 6 * 3600, clocks: [{ runningS: 600, queued: true }, { runningS: 7200, queued: false }] })
+  assert.deepEqual([two.heavyJob.waiting, two.heavyJob.leftS], [false, 6 * 3600 - 600])
+  assert.equal(afterRun(item({ cpu: 0, detached: 1 }), ended, { clocks: [{ runningS: 5, queued: null }] }).heavyJob.waiting, true, 'a job that says nothing is judged by its processor use')
+  assert.deepEqual(group([p(10, 1, ['node', 'x'], { crew: { BOTYARD_RUN_ID: 'r9', BOTYARD_DETACHED: '1', BOTYARD_DETACH_STATE: '/t/1.state' } })], { cores: 12, totalMB: 32768 }).work[0].states, ['/t/1.state'])
   assert.equal(afterRun(item({ cpu: 90 }), ended, { scoped: true }).heavyJob.waiting, false, 'a job whose programs dropped their tags is known by its scope')
 })
 
