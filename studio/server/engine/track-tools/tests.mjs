@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
 import { testLimitMs, testLimitWords } from './test-limit.mjs'
+import { gitSpawnSync } from '../../lib/safe-git.mjs'
 
 const env = process.env
 const command = String(env.BOTYARD_IN_TEST_COMMAND || '').trim()
@@ -41,7 +42,7 @@ if (ran.status === 0) done({ verdict: 'pass', summary: output.slice(-2000) || 'T
 const what = `The tests (${command})`
 const failed = `${what} failed${ran.status === null ? ` (stopped: ${ran.error?.code === 'ETIMEDOUT' ? testLimitWords(env) : ran.signal || ran.error?.code || 'no exit code'})` : ''}:\n${output.slice(-3000)}`
 // A run that was stopped says nothing about its tests, and a folder that is no repository has no main to ask.
-const top = spawnSync('git', ['-C', here, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout?.trim()
+const top = gitSpawnSync(['-C', here, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout?.trim()
 if (ran.status === null || !top) done({ verdict: 'fail', findings: failed })
 
 // Whose failure: the same command on main as it stands, in the same folder of the repository.

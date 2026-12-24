@@ -212,12 +212,13 @@ Open, and why the advice is a sign-in of the bot's own:
 - With `~/.codex` as `CODEX_HOME` the bot's Codex and the person's share sessions, history and databases (the one its
   memories are made from too): a session the person resumes can hold what a run wrote.
 
-## A sandboxed run cannot lead your own git to its code
+## What a sandboxed run cannot leave for git outside to run, and what it still can
 
-(2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So the names in a
-git folder that lead it to such code are not a sandboxed run's to write, whether they are there or not. First only `hooks`
+(2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So the names in the
+repository's git folders that lead it to such code are held from a sandboxed run, whether they are there or not, but for
+the ones listed as open below. First only `hooks`
 and `config` were held, then the folders above them; each time a file beside them did the same. This is the whole list,
-tried with git 2.43; its last row and the list after it say what is open:
+tried with git 2.43; its last row and the lists after it say what is open:
 
 | In the git folder | What it can do | From a job's worktree | From a plain checkout |
 |---|---|---|---|
@@ -252,21 +253,37 @@ the same with them (a test does each); only `git rev-parse --git-common-dir` pri
 does matter (git then refuses `worktree remove`), so it is taken away when the last run that holds it ends; after a run that
 was killed, or that left a job working outside, it stays until the next run there, and `worktree remove --force` works.
 
-Open, because no mount can close them:
+**Botyard's own git** (2026-12-24) goes through one place, `server/lib/safe-git.mjs` (and `crew/safe_git.py` for the crew's
+scripts), because a mount cannot close this: a run can make a repository inside its own folder and add it to the index as a
+submodule would be, and a plain `git status`, `git diff` or `git merge` there then runs what that repository's settings name.
+Tried with git 2.43: `-c core.fsmonitor=false` leaves its clean filter; `diff.ignoreSubmodules` is beaten by `ignore = none`
+in a `.gitmodules`; `--ignore-submodules=dirty` on the command line is not; `merge`, `switch` and `stash` have no such flag
+and are kept out by each submodule's own setting; `add` goes in whatever is set. So every call gets `core.fsmonitor=false`,
+`submodule.recurse=false` and the rest of the pins; `status`, `diff`, `log` and `show` get the flag, so a submodule whose
+checked-out commit changed is still reported and the files in it are not looked at; `merge` and `switch` get each
+submodule's setting; `fetch` and `push` do not recurse; `gh` gets the same pins in its environment; and a command not on
+the list (`add`, `commit`, `stash`, `checkout` among them) is refused until someone has tried it. Hooks are off too, since
+a relative `core.hooksPath` leads into the folder a bot writes, except in the landing's merge and push, which run the
+project's own checks. The price: a `post-checkout` hook no longer runs when Botyard makes a job's folder.
 
-- **A repository the run makes in its own folder.** Added to the index as a submodule would be, a plain `git status` or
-  `git diff` in the job's folder outside the sandbox goes into it and runs what its settings name (`core.fsmonitor`), and
-  `git submodule update` runs its hooks.
+Open, because neither a mount nor that one place closes them:
+
+- **A repository the run makes in its own folder, for git you run yourself.** Botyard's own calls no longer go into it.
+  Your own `git status` or `git diff` in the job's folder still does, as do `git merge` and `git stash` where a
+  `.gitmodules` says `ignore = none`, and `git submodule update` runs its hooks.
   `git status --ignore-submodules=dirty` does not go in.
+- **A project folder that was no repository:** a run working in it can make one, with a filter in its settings, and the
+  git that makes the next job's folder there runs it, Botyard's own too.
 - **Code in the project's own files that you had git run:** a `core.hooksPath` or an `include.path` that leads into the
   working tree, a hook or filter that calls a script there. Changing the project's files is the job, and holding a hooks
-  folder would stop every merge that changes it. A full path into the main checkout is out of a job's reach.
+  folder would stop every merge that changes it. A full path into the main checkout is out of a job's reach. Botyard's own
+  calls run no hook but in the landing's merge and push; a filter or a merge driver they run as your git does.
 - **From a plain checkout only:** the hold on `config` or `config.worktree` is gone until the run ends once git outside
   replaces that file; a `hooks` or `config` that is a link can be swapped; an empty `worktrees` folder that git outside
   removes and makes again is not held.
 - **In a job's own folder under `worktrees`:** `config.worktree`, once git outside replaces it during the run.
 - **An unfinished rebase:** a run can leave one with `exec` lines in its list, which `git rebase --continue` outside runs.
-  `git rebase --abort` does not.
+  `git rebase --abort` does not. Botyard runs neither.
 - **A `.git` that is a link, and a repository deeper in a folder you opened for writing** (the git folder of the run's own
   repository, its worktrees and submodules, and of each folder you opened, is held).
 - **The data:** a run can still write any object and move any branch, `main` too, as before.

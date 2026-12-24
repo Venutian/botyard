@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { gitFolderOf } from './sandbox.mjs'
+import { gitArgs } from '../lib/safe-git.mjs'
 
 export const IDENTITY_KEYS = ['user.name', 'user.email']
 const KEEP_MS = 60_000
@@ -35,7 +36,7 @@ function ownerEnv(env) {
 
 const gitOut = (run, args, opts = {}) => {
   try {
-    const done = run('git', args, { encoding: 'utf8', timeout: 10_000, ...opts })
+    const done = run('git', gitArgs(args), { encoding: 'utf8', timeout: 10_000, ...opts })
     return done && done.status === 0 ? String(done.stdout || '').trim() : ''
   } catch { return '' }
 }
@@ -90,8 +91,8 @@ export function putBack(file, before, { run = spawnSync } = {}) {
   const now = identityIn(file, { run })
   const changed = IDENTITY_KEYS.filter((k) => JSON.stringify(now[k]) !== JSON.stringify(before[k] || []))
   for (const key of changed) {
-    run('git', ['config', '--file', file, '--unset-all', key], { encoding: 'utf8', timeout: 10_000 })
-    for (const value of before[key] || []) run('git', ['config', '--file', file, '--add', key, value], { encoding: 'utf8', timeout: 10_000 })
+    run('git', gitArgs(['config', '--file', file, '--unset-all', key]), { encoding: 'utf8', timeout: 10_000 })
+    for (const value of before[key] || []) run('git', gitArgs(['config', '--file', file, '--add', key, value]), { encoding: 'utf8', timeout: 10_000 })
   }
   return changed.map((k) => `${k} ${(now[k] || []).join(', ') || '(unset)'} → ${(before[k] || []).join(', ') || '(unset)'}`)
 }

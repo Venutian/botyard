@@ -29,6 +29,7 @@ import { runSettings } from './boundary.mjs'
 import { traceStep } from './trace.mjs'
 import { addList, listOfRuns } from './prices.mjs'
 import { scriptLimitSec } from './track-tools/test-limit.mjs'
+import { gitArgs } from '../lib/safe-git.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const exec = promisify(execFile)
@@ -88,12 +89,12 @@ export const trackIo = {
   stop(pid) { try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ } },
   /** The commit a folder's checkout is at. */
   async head(cwd) {
-    return (await exec('git', ['-C', cwd, 'rev-parse', 'HEAD'], { timeout: 30_000 })).stdout.trim()
+    return (await exec('git', gitArgs(['-C', cwd, 'rev-parse', 'HEAD']), { timeout: 30_000 })).stdout.trim()
   },
   /** true when `commit` is in `branch` of the repo, false when it is not, null when git cannot say. */
   async inMain(repo, commit, branch) {
     try {
-      await exec('git', ['-C', repo, 'merge-base', '--is-ancestor', commit, branch], { timeout: 30_000 })
+      await exec('git', gitArgs(['-C', repo, 'merge-base', '--is-ancestor', commit, branch]), { timeout: 30_000 })
       return true
     } catch (err) {
       return err?.code === 1 ? false : null
@@ -115,8 +116,8 @@ export const trackIo = {
   /** The files a commit changes against where it left `branch`, or null when git cannot say. */
   async changedFiles(repo, commit, branch) {
     try {
-      const base = (await exec('git', ['-C', repo, 'merge-base', branch, commit], { timeout: 30_000 })).stdout.trim()
-      return (await exec('git', ['-C', repo, 'diff', '--name-only', base, commit], { timeout: 30_000 })).stdout.split('\n').filter(Boolean)
+      const base = (await exec('git', gitArgs(['-C', repo, 'merge-base', branch, commit]), { timeout: 30_000 })).stdout.trim()
+      return (await exec('git', gitArgs(['-C', repo, 'diff', '--name-only', base, commit]), { timeout: 30_000 })).stdout.split('\n').filter(Boolean)
     } catch {
       return null
     }

@@ -27,6 +27,7 @@ import { devicesFile, readDevices } from './devices.mjs'
 import { modelLabel } from './models.mjs'
 import { pcSkills } from './pc-skills.mjs'
 import { fillHello, gallery, galleryTemplate, renderTemplate } from './bot-templates.mjs'
+import { gitExecFile } from './safe-git.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -614,7 +615,7 @@ const GIT_TIME_MS = 20_000
 const CLONE_TIME_MS = 5 * 60_000
 /** Run git with a list of arguments (never a shell line), asking nothing at a prompt. */
 const runGit = (args, { cwd, timeout = GIT_TIME_MS } = {}) => new Promise((resolve) => {
-  execFile('git', args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true' }, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+  gitExecFile(args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true' }, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
     resolve({ ok: !err, out: String(stdout || '').trim(), err: String(stderr || err?.message || '').trim(), missing: err?.code === 'ENOENT' })
   })
 })

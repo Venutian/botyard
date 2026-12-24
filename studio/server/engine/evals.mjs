@@ -30,6 +30,7 @@ import { promisify } from 'node:util'
 import { bounded, canBound, hiddenFor, limitsOf, runSettings } from './boundary.mjs'
 import { createJob, wake } from './write.mjs'
 import { evalBoard, readResultsAt } from './eval-board.mjs'
+import { gitArgs } from '../lib/safe-git.mjs'
 
 export const CASE_FORMAT = 'botyard-eval/1'
 export const HARNESS = 'eval'
@@ -130,7 +131,7 @@ export function writeCase(dataDir, c, files = {}) {
 }
 
 const git = promisify(execFile)
-export const realGit = async (cwd, args) => (await git('git', ['-C', cwd, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout.trim()
+export const realGit = async (cwd, args) => (await git('git', gitArgs(['-C', cwd, ...args]), { maxBuffer: 64 * 1024 * 1024 })).stdout.trim()
 
 /** How a test file is run, by its kind. */
 export function testCommand(files) {

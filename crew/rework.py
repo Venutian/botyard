@@ -33,6 +33,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import botyard_home  # noqa: E402
+import safe_git  # noqa: E402
 import send_back  # noqa: E402
 
 OUT = 'rework.json'
@@ -106,7 +107,7 @@ def tally(jobs, builders, names, rounds_of, merged_of, model_of, since):
 def in_main(repo, commit):
     """True when the commit is in the repo's main branch (main, else master)."""
     for branch in ('main', 'master'):
-        found = subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', commit, branch], capture_output=True, timeout=30)
+        found = subprocess.run(safe_git.command('-C', repo, 'merge-base', '--is-ancestor', commit, branch), capture_output=True, timeout=30)
         if found.returncode == 0:
             return True
         if found.returncode == 1:

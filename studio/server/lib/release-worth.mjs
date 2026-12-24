@@ -7,8 +7,8 @@
  * The rule is data (`release.worth` in the launch plan, read by readPlan), so the owner can read it and change it;
  * this file only runs it, with git for the commits and no model.
  */
-import { execFileSync } from 'node:child_process'
 import os from 'node:os'
+import { gitExecSync } from './safe-git.mjs'
 
 const RECORD = '\u001e'
 const UNIT = '\u001f'
@@ -76,7 +76,7 @@ export function sinceRange(folder, range = '') {
   const spec = span.includes('..') ? span : `${span || 'HEAD'}..HEAD`
   let out = ''
   try {
-    out = execFileSync('git', ['-C', dir, 'log', '--reverse', '--no-merges', `--format=${RECORD}%H${UNIT}%s${UNIT}%b${UNIT}`, '--name-only', spec], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+    out = gitExecSync(['-C', dir, 'log', '--reverse', '--no-merges', `--format=${RECORD}%H${UNIT}%s${UNIT}%b${UNIT}`, '--name-only', spec], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
   } catch { return null }
   return out.split(RECORD).slice(1).map((record) => {
     const parts = record.split(UNIT)

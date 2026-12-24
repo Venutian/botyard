@@ -17,10 +17,11 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import safe_git  # noqa: E402
 
 
 def git(repo, *args):
-    done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=60)
+    done = subprocess.run(safe_git.command('-C', repo, *args), capture_output=True, text=True, timeout=60)
     return done.returncode, done.stdout.strip()
 
 

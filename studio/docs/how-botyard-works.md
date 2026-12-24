@@ -166,10 +166,11 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   write the top of `.git`, or it could not commit; there each of those names is held by itself, and an empty
   `config.worktree`, a `commondir` that says `.` and an empty `modules` are made in it and stay (git does the same with them). The same holds for every
   place the run may write that is a repository or its `.git` folder, for submodules, and for a worktree's `.git` file. None
-  can be renamed aside and made anew. Not covered: a repository the run makes itself (**a plain `git status` outside goes
-  into one added to the index, and runs what its settings name**), one deeper in a place you opened, hooks kept in the
+  can be renamed aside and made anew. Not covered: a repository the run makes itself and adds to the index (Botyard's
+  own git is kept out of it, `server/lib/safe-git.mjs`; **your own plain `git status` there goes in and runs what its
+  settings name**), one deeper in a place you opened, hooks kept in the
   project's own files, `exec` lines in a rebase a run left unfinished (`git rebase --continue` runs them), and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
-  `DECISIONS.md` ("A sandboxed run cannot lead your own git to its code"). It also writes its own temp folder, its tool's folders and
+  `DECISIONS.md` ("What a sandboxed run cannot leave for git outside to run, and what it still can"). It also writes its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).
   Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
   profiles, the key ring; the ssh agent and the desktop session bus are not passed in. The keys folder (all but the

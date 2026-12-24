@@ -13,6 +13,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, shownTo } from '../server/engine/boundary.mjs'
+import { realGit } from '../server/engine/evals.mjs'
+import { realIo } from '../server/engine/runner.mjs'
+import { changeDetail } from '../server/lib/changes.mjs'
 import { canHold, claimHeld, clearHeld, gitFolderOf, layoutKey, needsOwnerCodex, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
 import { jobFolders, othersFolder, refusedWrites, sandboxProbe, writesThatCount } from '../server/lib/health.mjs'
 
@@ -993,4 +996,67 @@ try link-${i} 'ln -sfn "$PWD/evil" "$T/${n}" && test -L "$T/${n}"'`).join('\n')
       fs.rmSync(scratch, { recursive: true, force: true })
     })
   }
+}
+
+// ── a repository the run made in its own folder ─────────────────────────────────────
+
+// Inside the held run: a repository in the job's folder, added to the index as a submodule would be, its settings naming
+// programs that leave a mark at $RAN. Run by git outside, they would write it.
+const plant = (ignoreNone) => `export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+git init -q sub && echo x > sub/f && echo '* filter=planted' > sub/.gitattributes && git -C sub add -A && git -C sub commit -qm s && git add sub || exit 1
+${ignoreNone ? `printf '[submodule "sub"]\\n\\tpath = sub\\n\\turl = ./sub\\n\\tignore = none\\n' > .gitmodules && git add .gitmodules || exit 1` : ''}
+git commit -qm planted || exit 1
+git -C sub config core.fsmonitor "echo fsmonitor >> '$RAN'; false" && git -C sub config filter.planted.clean "echo filter >> '$RAN'; cat" || exit 1
+touch -d 2001-01-01 sub/f && echo planted`
+const ranAt = (file) => (fs.existsSync(file) ? [...new Set(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean))].sort() : [])
+
+for (const ignoreNone of [false, true]) {
+  const how = ignoreNone ? 'with a .gitmodules saying ignore = none' : 'with no .gitmodules'
+
+  test(`Botyard's git on a job's folder runs nothing from a repository the held run made there, ${how}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = world()
+    const ran = path.join(w.dir, 'ran')
+    const { out, scratch } = await keep(w, 'plant', plant(ignoreNone), {}, { RAN: ran })
+    assert.match(out, /planted/)
+    assert.deepEqual(ranAt(ran), [], 'nothing has run yet')
+    const base = execFileSync('git', ['-C', w.repo, 'rev-parse', 'main'], { encoding: 'utf8' }).trim()
+    // The calls the engine makes on a job's folder: what it has changed (overlap, claims), and whether it did anything (evals).
+    assert.match(await realIo.git(w.tree, ['diff', '--name-only', base]), /sub/)
+    await realIo.git(w.tree, ['diff', '--name-only', 'HEAD'])
+    await realIo.git(w.tree, ['status', '--porcelain'])
+    await realGit(w.tree, ['status', '--porcelain'])
+    assert.ok((await changeDetail({ cwd: w.tree, base: 'main', branch: 'w1' })).files.some((f) => f.path === 'sub'))
+    assert.deepEqual(ranAt(ran), [], 'Botyard ran nothing of the run\'s')
+    spawnSync('git', ['-C', w.tree, 'diff', '--ignore-submodules=none', 'HEAD'], { env: { PATH: process.env.PATH, HOME: w.home } })
+    assert.deepEqual(ranAt(ran), ['filter', 'fsmonitor'], 'both plants work when git goes in')
+    fs.rmSync(ran)
+    await realIo.git(w.repo, ['worktree', 'remove', '--force', w.tree])
+    assert.deepEqual(ranAt(ran), [], 'nor does removing the folder')
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
+
+  test(`landing in a folder where a held run made such a repository runs nothing from it, ${how}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = world()
+    const ran = path.join(w.dir, 'ran')
+    // Work to land, on the job's branch.
+    fs.writeFileSync(path.join(w.tree, 'new.txt'), 'n\n')
+    const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    git(w.tree, 'add', 'new.txt')
+    git(w.tree, 'commit', '-qm', 'work')
+    git(w.repo, 'config', 'user.name', 't')
+    git(w.repo, 'config', 'user.email', 't@example.invalid')
+    fs.writeFileSync(path.join(w.repo, '.git', 'info', 'exclude'), '.botyard/\n')
+    const { out, scratch } = await keep(w, 'plant', plant(ignoreNone), {}, { RAN: ran }, { cwd: w.repo })
+    assert.match(out, /planted/)
+    const env = { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: w.home, BOTYARD_IN_COMMIT: git(w.tree, 'rev-parse', 'HEAD'), BOTYARD_IN_REPO: w.repo, BOTYARD_MAIN: 'main', BOTYARD_REQUEST_TITLE: 'work', BOTYARD_LAND_INSTALL: '0' }
+    const landed = spawnSync(process.execPath, [path.join(here, '..', 'server', 'engine', 'track-tools', 'land.mjs')], { cwd: w.repo, env, encoding: 'utf8', timeout: 60_000 })
+    assert.match(landed.stdout, /Merged/, `${landed.stdout}\n${landed.stderr}`)
+    assert.deepEqual(ranAt(ran), [], 'Botyard ran nothing of the run\'s')
+    // The plant was live all along: git that goes in runs both.
+    spawnSync('git', ['-C', w.repo, 'diff', '--ignore-submodules=none', 'HEAD'], { env })
+    assert.deepEqual(ranAt(ran), ['filter', 'fsmonitor'], 'both plants work when git goes in')
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
 }

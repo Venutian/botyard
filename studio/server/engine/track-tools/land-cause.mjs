@@ -15,6 +15,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { gitSpawnSync } from '../../lib/safe-git.mjs'
 
 const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g
 /** A line that names a failing test, by runner: TAP, node:test / jest / vitest / mocha, pytest, go, cargo, unittest. */
@@ -107,7 +108,7 @@ export function installDependencies(dir, env = process.env) {
 
 /** Where main's own results are kept: in the repository's git folder, so nothing shows in the project. */
 function keepDir(repo) {
-  const r = spawnSync('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' })
+  const r = gitSpawnSync(['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' })
   return r.status === 0 && r.stdout.trim() ? path.join(r.stdout.trim(), 'botyard-land') : ''
 }
 
@@ -117,7 +118,7 @@ function keepDir(repo) {
  * `failKeepMs` only, so a test that fails now and then is asked again.
  */
 export function checkOnMain({ repo, main = 'main', what, run, prepare = () => {}, failKeepMs = 30 * 60_000, now = Date.now() }) {
-  const sha = spawnSync('git', ['-C', repo, 'rev-parse', '--verify', '-q', `${main}^{commit}`], { encoding: 'utf8' }).stdout?.trim()
+  const sha = gitSpawnSync(['-C', repo, 'rev-parse', '--verify', '-q', `${main}^{commit}`], { encoding: 'utf8' }).stdout?.trim()
   if (!sha) return null
   const dir = keepDir(repo)
   const file = dir ? path.join(dir, `${createHash('sha256').update(`${sha}\n${what}`).digest('hex').slice(0, 24)}.json`) : ''
@@ -129,14 +130,14 @@ export function checkOnMain({ repo, main = 'main', what, run, prepare = () => {}
   let result = null
   const began = Date.now()
   try {
-    if (spawnSync('git', ['-C', repo, 'worktree', 'add', '--detach', place, sha], { stdio: 'ignore' }).status !== 0) return null
+    if (gitSpawnSync(['-C', repo, 'worktree', 'add', '--detach', place, sha], { stdio: 'ignore' }).status !== 0) return null
     prepare(place)
     const r = run(place)
     // Stopped at the time limit: nothing is known about main, and nothing is kept.
     if (r.error?.code === 'ETIMEDOUT') return null
     result = { failed: r.status !== 0, output: plain(`${r.stdout || ''}\n${r.stderr || ''}`, [place]).trim().slice(-20_000) }
   } finally {
-    spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', place], { stdio: 'ignore' })
+    gitSpawnSync(['-C', repo, 'worktree', 'remove', '--force', place], { stdio: 'ignore' })
     fs.rmSync(place, { recursive: true, force: true })
   }
   if (file && result) {

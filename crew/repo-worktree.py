@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import safe_git  # noqa: E402
 
 SAFE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 
@@ -39,9 +40,9 @@ def make(repo, name, branch=None, base='main', root=None, dry=False):
     branch = branch or name
     if not SAFE.match(branch):
         raise ValueError(f'"{branch}" is not a plain branch name')
-    exists = subprocess.run(['git', '-C', folder, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}'], capture_output=True).returncode == 0
+    exists = subprocess.run(safe_git.command('-C', folder, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}'), capture_output=True).returncode == 0
     args = ['worktree', 'add', path, branch] if exists else ['worktree', 'add', '-b', branch, path, base]
-    done = subprocess.run(['git', '-C', folder, *args], capture_output=True, text=True)
+    done = subprocess.run(safe_git.command('-C', folder, *args), capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(done.stderr.strip() or 'git worktree add failed')
     return path

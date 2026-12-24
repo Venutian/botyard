@@ -1,0 +1,63 @@
+"""The crew's one way to run git: a repository a bot made inside a folder runs nothing when the scripts look at it."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import safe_git  # noqa: E402
+
+ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME='t',
+           GIT_AUTHOR_EMAIL='t@example.invalid', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.invalid')
+
+
+def git(folder, *args):
+    return subprocess.run(['git', '-C', folder, *args], env=ENV, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def safe(folder, *args):
+    return subprocess.run(safe_git.command('-C', folder, *args), env=ENV, capture_output=True, text=True, check=True).stdout
+
+
+class Planted(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = os.path.join(temp.name, 'repo')
+        self.ran = os.path.join(temp.name, 'ran').replace(os.sep, '/')
+        sub = os.path.join(self.dir, 'sub')
+        os.makedirs(sub)
+        git(self.dir, 'init', '-q', '-b', 'main')
+        git(sub, 'init', '-q')
+        with open(os.path.join(sub, 'f'), 'w') as f:
+            f.write('x\n')
+        with open(os.path.join(sub, '.gitattributes'), 'w') as f:
+            f.write('* filter=planted\n')
+        git(sub, 'add', '-A')
+        git(sub, 'commit', '-qm', 's')
+        with open(os.path.join(self.dir, '.gitmodules'), 'w') as f:
+            f.write('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n')
+        git(self.dir, 'add', 'sub', '.gitmodules')
+        git(self.dir, 'commit', '-qm', 'planted')
+        git(self.dir, 'branch', 'other')
+        git(sub, 'config', 'core.fsmonitor', f"echo fsmonitor >> '{self.ran}'; false")
+        git(sub, 'config', 'filter.planted.clean', f"echo filter >> '{self.ran}'; cat")
+        os.utime(os.path.join(sub, 'f'), (978307200, 978307200))
+
+    def test_status_diff_and_switch_run_nothing(self):
+        safe(self.dir, 'status', '--porcelain')
+        safe(self.dir, 'diff', '--name-only', 'HEAD')
+        safe(self.dir, 'switch', '-q', 'other')
+        self.assertFalse(os.path.exists(self.ran))
+        git(self.dir, 'diff', '--ignore-submodules=none', 'HEAD')
+        self.assertTrue(os.path.exists(self.ran), 'the plant works when git goes in')
+
+    def test_a_command_nobody_checked_is_refused(self):
+        for args in (['add', '-A'], ['commit', '-m', 'x'], ['worktree', 'move', 'a', 'b'], []):
+            with self.assertRaises(ValueError):
+                safe_git.command('-C', self.dir, *args)
+
+
+if __name__ == '__main__':
+    unittest.main()
