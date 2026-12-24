@@ -9,8 +9,9 @@ const folder = process.argv[2]
 try {
   const filters = ownFilterNames(folder)
   if (filters.length) console.log(`This folder's own filters (${filters.join(', ')}) are not run, so files that use them may show as changed.`)
-  // No transport at all: a repository may name a program to fetch a missing object with.
-  const done = gitSpawnSync(['-C', folder, 'status', '--short', '--branch'], { ownFilters: false, stdio: 'inherit', env: { ...process.env, GIT_ALLOW_PROTOCOL: '' } })
+  // No transport at all: a repository may name a program to fetch a missing object with. "none" is no protocol's name,
+  // and unlike an empty value it reaches git the same way on every system.
+  const done = gitSpawnSync(['-C', folder, 'status', '--short', '--branch'], { ownFilters: false, stdio: 'inherit', env: { ...process.env, GIT_ALLOW_PROTOCOL: 'none' } })
   if (done.error) throw done.error
   process.exitCode = done.status ?? 1
 } catch (err) {
