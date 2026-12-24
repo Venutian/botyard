@@ -174,10 +174,11 @@ const packageRoot = (dir) => {
  * @param input.dataDir Botyard's home; input.runDir the run's own folder there; input.scratch its temp folder
  * @param input.extraRead / input.extraWrite places the engine knows the run needs (its instructions file)
  * @param input.hide the places boundary.hiddenFor lists (keys, the owner's hidden places)
+ * @param input.held set for a tool whose own sandbox is left to this one (`{ write }`, the folders that sandbox let it write)
  * @returns {{ words: string[], write: string[], read: string[], hidden: string[], network: string, home: string, env: object }}
  */
 export function sandboxPlan(input, deps = {}) {
-  const { cwd, env = {}, command = '', adapterType = '', dataDir = '', runDir = '', scratch = '', extraRead = [], extraWrite = [], hide = [], settings = sandboxSettings() } = input
+  const { cwd, env = {}, command = '', adapterType = '', dataDir = '', runDir = '', scratch = '', extraRead = [], extraWrite = [], hide = [], held = null, settings = sandboxSettings() } = input
   const home = input.home || env.HOME || os.homedir()
   const exists = deps.exists || fs.existsSync
   const isDir = deps.isDir || ((p) => { try { return fs.statSync(p).isDirectory() } catch { return false } })
@@ -232,8 +233,14 @@ export function sandboxPlan(input, deps = {}) {
     if (!tooWide(p)) addR(p)
   }
   // Botyard's own home: the crew's folder (its scripts keep their state there), the run's folder, the scripts' key.
+  // A run held in place of the tool's own sandbox gets the crew's folder read-only, as that sandbox had it: the guards
+  // and the links to them are in it, and only the folders the bot's settings name are written.
   if (dataDir) {
-    addW(path.join(dataDir, 'crew'))
+    if (held) addR(path.join(dataDir, 'crew'))
+    else addW(path.join(dataDir, 'crew'))
+    // The crew's one folder for what a bot's scripts write (botyard-wait's list of waits), and what the settings name.
+    if (held) addW(path.join(dataDir, 'crew', 'bot-writes'))
+    for (const p of held?.write || []) addW(p)
     if (runDir) addR(runDir)
     addR(path.join(dataDir, 'keys', 'engine-scripts.key'))
   }
@@ -302,6 +309,13 @@ export function sandboxPlan(input, deps = {}) {
   // the git folder stays writable for commits, and the worktree's own config (`git config --worktree`) too.
   const shared = git ? path.join(canon(git), 'config') : ''
   if (shared && exists(shared) && [...write].some((w) => inside(shared, w))) words.push('--ro-bind', shared, shared)
+  // The tool writes its own settings folder as it works; the files there that say what it may do stay as they are.
+  if (held && env.CODEX_HOME) {
+    for (const name of ['config.toml', 'gitconfig']) {
+      const p = path.join(canon(env.CODEX_HOME), name)
+      if (exists(p) && [...write].some((w) => inside(p, w))) words.push('--ro-bind', p, p)
+    }
+  }
   for (const p of hidden) way(p)
   for (const p of hidden) words.push(...(isDir(p) ? ['--perms', '0555', '--tmpfs', p] : ['--ro-bind', '/dev/null', p]))
   // The session bus, when opened: only its socket is put back, not the rest of the session's folder.

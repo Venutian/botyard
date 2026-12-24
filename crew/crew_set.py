@@ -428,6 +428,10 @@ class CrewSet:
         p = self.places
         marks = self.marks(spec)
         cwd = self._fill(spec['folder'], marks) if spec.get('folder') else p.projects
+        # Codex always lets a run write its own folder, and the projects root holds the guards' real files: a Codex
+        # bot with no folder of its own gets an empty one (setup-bots makes it).
+        if spec['ai'] == 'codex' and not spec.get('folder'):
+            cwd = f"{p.crew}/sandbox/{spec['slug']}"
         seconds = int(spec['minutes']) * 60
         path_env = {'PATH': plain(p.path)}
         guarded = {'PATH': plain(f"{p.crew}/agy-bin:{p.path}")}

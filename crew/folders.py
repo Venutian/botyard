@@ -176,8 +176,9 @@ def tmp_roots():
 class Policy:
     """What one bot's adapter lets it do. write(path) and read(path) say True or False; read says None where the adapter has no rule to read."""
 
-    def __init__(self, adapter, config):
+    def __init__(self, adapter, config, env=None):
         self.adapter = adapter
+        self.held, self.tool_folders, self.pinned, self.git_folders = False, [], [], []
         self.cwd = config.get('cwd') or ''
         self.env = plain_env(config)
         self.problems = []
@@ -194,6 +195,14 @@ class Policy:
             elif not self.mode:
                 self.problems.append('its Codex config sets no sandbox_mode, so a run is read-only')
             self.roots = roots or []
+            owner = engine_sandbox(config, env)
+            if owner is not None:
+                self.held = True
+                codex_home = os.path.dirname(self.file)
+                # What that sandbox shows as writable besides the run's folder: the crew's folder is read-only in it,
+                # the tool's own folders are not, and the files that say what Codex may do are read-only again.
+                self.tool_folders = owner + [codex_home, os.path.join(botyard_home.places(env)['crew'], botyard_home.BOT_WRITES)] + [os.path.expanduser(p) for p in ('~/.codex', '~/.npm', '~/.cache/node-gyp', '~/.cache/pip')]
+                self.pinned = [p for name in ('config.toml', 'gitconfig') for p in both(os.path.join(codex_home, name))]
         elif adapter == 'opencode_local':
             self.file = self.env.get('OPENCODE_CONFIG') or ''
             if not self.file or not os.path.isfile(self.file):
@@ -218,6 +227,11 @@ class Policy:
 
     def write(self, path):
         if self.adapter == 'codex_local':
+            if self.held:
+                if any(inside(path, p) for p in self.pinned):
+                    return False
+                writable = self.run_folders + self.git_folders + self.roots + self.tool_folders + self.tmp
+                return any(inside(path, f) for f in writable)
             if self.mode == 'danger-full-access':
                 return True
             return self.mode == 'workspace-write' and (self.in_run(path) or any(inside(path, r) for r in self.roots + self.tmp))
@@ -243,6 +257,27 @@ class Policy:
         if self.adapter == 'claude_local':
             return not claude_denies(self.permissions, ('Read',), path, self.cwd)
         return None   # Codex and Antigravity have no rule for reading: a read is never refused, and never kept closed either
+
+
+def engine_sandbox(config, env=None):
+    """The folders the owner lets Botyard's own sandbox write, when it holds this Codex bot in place of Codex's
+    ("ownSandbox": "engine", studio/server/engine/sandbox.mjs). None when Codex's own sandbox holds it, also when
+    Botyard's is switched off."""
+    if config.get('ownSandbox') != 'engine' or config.get('dangerouslyBypassApprovalsAndSandbox') is True:
+        return None
+    try:
+        settings = _load(os.path.join(botyard_home.places(env)['config'], 'runs.json')).get('sandbox')
+    except (OSError, ValueError, AttributeError):
+        settings = None
+    own = config.get('sandbox')
+    if settings is False or own is False:
+        return None
+    settings = settings if isinstance(settings, dict) else {}
+    own = own if isinstance(own, dict) else {}
+    kind = (settings.get('tools') or {}).get('codex_local') or {}
+    if {**settings, **kind, **own}.get('on') is False:
+        return None
+    return [os.path.expanduser(str(p)) for each in (settings, kind, own) for p in each.get('write') or []]
 
 
 def base_name(name):
@@ -402,12 +437,14 @@ def faults(env=None, db=None, hours=6, logs=True):
     secrets, personal = protected(env), personal_notes(env)
     for bot in bots(store):
         bot['reads'] = reads_of(bot['name'], env)
-        policy = Policy(bot['adapter'], bot['config'])
+        policy = Policy(bot['adapter'], bot['config'], env)
         name = bot['name']
         # A run works in its job's own worktree, in the project folder: that folder is the run's, whatever the bot's own folder is.
         for ident, project, work in jobs_of(store, bot['id']):
             root = (project_folders(store, project) or [None])[0] if project else None
             policy.run_folders += [f for f in (os.path.join(root, '.botyard', 'worktrees') if root else None, work) if f]
+            if policy.held and root:
+                policy.git_folders.append(os.path.join(root, '.git'))   # that sandbox lets a run commit in its own repository
         result.faults += [f'{name}: {problem}' for problem in policy.problems]
         cmd = bot['config'].get('command') or bot['config'].get('agentCommand')
         if cmd and os.path.isabs(cmd) and not os.path.exists(cmd):
@@ -461,7 +498,7 @@ def wide(bot, policy, secrets, personal, result):
             result.faults.append(f"{name}: can {verb} what it must not: "
                                  + '; '.join(f"{why} ({paths[0]}{f' and {len(paths) - 1} more' if len(paths) > 1 else ''})" for why, paths in groups.items())
                                  + (f". {len(held)} of them lie inside its own folder {policy.cwd}, which a run with no project works in" if held else '')
-                                 + f'; fix: {fix_wide(bot)}')
+                                 + f'; fix: {SIGN_IN_FIX if verb == "write" and policy.held and all(i["path"].endswith("auth.json") for i in items) else fix_wide(bot)}')
     if bot['adapter'] == 'claude_local':
         return
     for note in personal[:1]:
@@ -477,6 +514,10 @@ def reader(bot, item):
     (a lane on another AI is never a reader, whatever its bot's name)."""
     slug = lambda name: re.sub(r'[^a-z0-9]+', '-', str(name).lower()).strip('-')
     return bot['adapter'] == 'claude_local' and slug(bot['name']) in {slug(r) for r in item.get('readers') or []}
+
+
+SIGN_IN_FIX = ('Botyard\'s sandbox leaves the Codex sign-in writable so that Codex can renew it; only taking "sandbox": "engine" '
+               'out of the bot file closes this, and the bot then cannot commit in a worktree')
 
 
 def fix_wide(bot):

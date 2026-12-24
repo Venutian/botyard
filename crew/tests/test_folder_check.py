@@ -14,6 +14,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
+import crew_set  # noqa: E402
 import folders  # noqa: E402
 import skill_sets  # noqa: E402
 
@@ -496,6 +497,71 @@ class Wired(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(check.main(['--home', d]), 1)
         self.assertIn('no bot\'s folders can be checked', out.getvalue())
+
+
+
+class SeededCodexBot(Yard):
+    """A Codex bot whose file names no folder, seeded from the crew's files, on a yard whose guards are links into a
+    repository under the projects folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.projects = os.path.join(self.d, 'projects')
+        source = os.path.join(self.projects, 'botyard', 'crew')
+        os.makedirs(source)
+        self.guards = []
+        for name in ('guards.py', 'owner-guard.py', 'loop-guard.py'):
+            os.rename(os.path.join(self.crew, name), os.path.join(source, name))
+            os.symlink(os.path.join(source, name), os.path.join(self.crew, name))
+            self.guards += [os.path.join(self.crew, name), os.path.join(source, name)]
+        self.guards.append(os.path.join(self.crew, 'own', 'guard.json'))
+
+    def seed(self, **settings):
+        own = os.path.join(self.d, 'studio-bots')
+        os.makedirs(own, exist_ok=True)
+        json.dump({'bots': ['painter']}, open(os.path.join(own, 'crew.json'), 'w'))
+        json.dump({'name': 'Painter', 'title': 'Painter', 'role': 'artist', 'ai': 'codex', 'model': 'm', 'effort': 'medium',
+                   'minutes': 5, 'folder': None, **settings}, open(os.path.join(own, 'painter.json'), 'w'))
+        places = crew_set.Places(self.env, home=self.d, crew=self.crew, projects=self.projects, path='/usr/bin', codex='/usr/bin/true')
+        files = crew_set.CrewSet(self.env, places=places, own=own)
+        config = files.config(files.spec('painter'))
+        config['env']['CODEX_HOME'] = {'type': 'plain', 'value': self.codex()['CODEX_HOME']}
+        os.makedirs(config['cwd'], exist_ok=True)
+        self.db.execute('INSERT INTO agents VALUES (?,?,?,?,?)', ('a1', 'Painter', 'codex_local', 'idle', json.dumps({'adapterConfig': config})))
+        self.project()
+        self.job('j1', 'a1', workspace='w1')
+        self.db.execute('INSERT INTO workspaces VALUES (?,?)', ('w1', self.work))
+        self.db.commit()
+        return config
+
+    def test_it_cannot_write_a_guard_in_codex_own_sandbox(self):
+        config = self.seed()
+        self.assertEqual(config['cwd'], os.path.join(self.crew, 'sandbox', 'painter'))
+        policy = folders.Policy('codex_local', config, self.env)
+        self.assertEqual([p for p in self.guards if policy.write(p)], [])
+        self.assertEqual(self.faults().faults, [])
+
+    def test_in_botyards_sandbox_it_cannot_write_a_guard_and_still_works_in_its_worktree(self):
+        config = self.seed(sandbox='engine')
+        policy = folders.Policy('codex_local', config, self.env)
+        self.assertEqual([p for p in self.guards if policy.write(p)], [])
+        self.assertTrue(policy.write(os.path.join(config['cwd'], 'x')))
+        self.assertEqual(self.faults().faults, [])
+
+    def test_botyards_sandbox_is_judged_by_what_it_shows_not_by_codex_config(self):
+        self.seed(sandbox='engine', folder=self.projects)
+        said = self.say(self.faults())
+        self.assertIn('Painter: can write what it must not', said)
+        self.assertIn('guards.py', said)
+
+    def test_the_sign_in_botyards_sandbox_leaves_writable_is_said_and_why(self):
+        config = self.seed(sandbox='engine')
+        auth = os.path.join(config['env']['CODEX_HOME']['value'], 'auth.json')
+        open(auth, 'w').write('{}')
+        json.dump({'never': [{'path': auth, 'read': False, 'why': 'the sign-in'}]}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
+        said = self.say(self.faults())
+        self.assertIn('the sign-in', said)
+        self.assertIn('so that Codex can renew it', said)
 
 
 if __name__ == '__main__':
