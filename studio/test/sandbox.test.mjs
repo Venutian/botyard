@@ -908,17 +908,23 @@ test('in a job\'s worktree a hooks folder that is a link cannot be swapped, and 
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
-test('what a run in a plain checkout leaves in the git folder changes nothing for git outside', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+// Which folders a new repository starts with depends on the git that made it: older ones make `branches`, newer ones do not.
+for (const first of [['branches', 'hooks'], ['hooks'], []]) test(`what a run in a plain checkout leaves in the git folder changes nothing for git outside: a repository that starts with ${first.join(' and ') || 'neither branches nor hooks'}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
   const w = plantWorld()
+  for (const name of ['branches', 'hooks']) {
+    fs.rmSync(path.join(w.git, name), { recursive: true, force: true })
+    if (first.includes(name)) fs.mkdirSync(path.join(w.git, name))
+  }
   const names = () => new Set(fs.readdirSync(w.git))
   const before = names()
   const { out, scratch } = await keep(w, 'leaves', `${TRY}${COMMIT}`, {}, {}, { cwd: w.repo })
   assert.deepEqual(outcomes(out), { commit: 'yes' })
   const added = [...names()].filter((n) => !before.has(n)).sort()
-  assert.deepEqual(added.filter((n) => !['index', 'ORIG_HEAD', 'COMMIT_EDITMSG'].includes(n)), ['commondir', 'config.worktree', 'modules', 'remotes'])
+  const folders = ['branches', 'hooks', 'modules', 'remotes'].filter((n) => !first.includes(n))
+  assert.deepEqual(added.filter((n) => !['index', 'ORIG_HEAD', 'COMMIT_EDITMSG'].includes(n)), [...folders, 'commondir', 'config.worktree'].sort())
   assert.equal(fs.readFileSync(path.join(w.git, 'commondir'), 'utf8'), '.\n', 'it names its own folder')
   assert.equal(fs.readFileSync(path.join(w.git, 'config.worktree'), 'utf8'), '')
-  for (const name of ['modules', 'remotes']) assert.deepEqual(fs.readdirSync(path.join(w.git, name)), [])
+  for (const name of folders) assert.deepEqual(fs.readdirSync(path.join(w.git, name)), [])
   assert.equal(host(w.repo, 'status', '--porcelain', '--untracked-files=no'), '')
   host(w.repo, 'commit', '-q', '--allow-empty', '-m', 'mine')
   const tree = path.join(w.dir, 'new-tree')

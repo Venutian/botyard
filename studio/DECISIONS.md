@@ -217,7 +217,7 @@ Open, and why the advice is a sign-in of the bot's own:
 (2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So the names in a
 git folder that lead it to such code are not a sandboxed run's to write, whether they are there or not. First only `hooks`
 and `config` were held, then the folders above them; each time a file beside them did the same. This is the whole list,
-tried with git 2.43; its last row and the list after it say what is open:
+tried with git 2.43 and 2.56; its last row and the list after it say what is open:
 
 | In the git folder | What it can do | From a job's worktree | From a plain checkout |
 |---|---|---|---|
