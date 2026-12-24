@@ -118,6 +118,52 @@ test('a repository made in a folder above, below, or somewhere else and named by
   assert.equal(whyNoGit(own), '')
 })
 
+test('a job\'s folder whose .git file goes through a link and back up: plain git opens the run\'s own, Botyard sees the same one', { skip: process.platform === 'win32' && 'links need a right of their own there' }, async (t) => {
+  const y = await yard(t)
+  const top = scratch(t)
+  const own = repository(path.join(top, 'own'))
+  await y.add('Harbour', own)
+  const tree = path.join(top, 'tree')
+  git(own, 'worktree', 'add', '-q', tree, '-b', 'LH-12')
+  assert.equal(whyNoGit(tree), '')
+  // Read as text, tree/link/../../own is the owner's repository; opened, it is one in the job's folder.
+  const mark = path.join(scratch(t), 'mark')
+  const evil = path.join(tree, 'own')
+  fs.mkdirSync(evil)
+  plant(evil, mark)
+  fs.mkdirSync(path.join(tree, 'x', 'y'), { recursive: true })
+  fs.symlinkSync(path.join(tree, 'x', 'y'), path.join(tree, 'link'))
+  const inEvil = path.join(evil, '.git', 'worktrees', 'tree')
+  fs.mkdirSync(inEvil, { recursive: true })
+  for (const [name, text] of [['HEAD', 'ref: refs/heads/main\n'], ['commondir', '../..\n'], ['gitdir', `${path.join(tree, '.git')}\n`]]) fs.writeFileSync(path.join(inEvil, name), text)
+  for (const name of ['file', '.gitattributes']) fs.copyFileSync(path.join(evil, name), path.join(tree, name))
+  const led = `${tree}/link/../../own/.git/worktrees/tree`
+  assert.equal(path.resolve(led), path.join(own, '.git', 'worktrees', 'tree'))
+  fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${led}\n`)
+  plain(tree, 'read-tree', 'HEAD')
+  plain(tree, 'status', '--porcelain')
+  assert.deepEqual(ran(mark), ['filter'], 'the trap is set')
+  for (const way of [`gitdir: ${led}\n`, 'gitdir: link/../../own/.git/worktrees/tree\n']) {
+    fs.writeFileSync(path.join(tree, '.git'), way)
+    assert.equal(findGit(tree).common, path.join(evil, '.git'))
+    assert.equal(gitSpawnSync(['-C', tree, 'status', '--porcelain'], { env, encoding: 'utf8' }).status, 128)
+    await assert.rejects(realIo.git(tree, ['status', '--porcelain']), (err) => err.waits === true)
+  }
+  // The same through a link that names such a way itself, and through the file that names the shared folder.
+  fs.symlinkSync('link/../../own/.git/worktrees/tree', path.join(tree, 'there'))
+  fs.writeFileSync(path.join(tree, '.git'), 'gitdir: there\n')
+  assert.equal(findGit(tree).common, path.join(evil, '.git'))
+  fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${path.join(own, '.git', 'worktrees', 'tree')}\n`)
+  assert.equal(whyNoGit(tree), '')
+  fs.writeFileSync(path.join(own, '.git', 'worktrees', 'tree', 'commondir'), `${tree}/link/../../own/.git\n`)
+  assert.equal(findGit(tree).common, path.join(evil, '.git'))
+  assert.match(whyNoGit(tree), /runs no git in/)
+  // A space at the end is part of the name for git.
+  fs.writeFileSync(path.join(own, '.git', 'worktrees', 'tree', 'commondir'), '../.. \n')
+  assert.match(whyNoGit(tree), /runs no git in/)
+  assert.deepEqual(ran(mark), [])
+})
+
 test('a damaged git folder, or a pipe where a settings file should be, is refused at once and not waited for', { skip: process.platform === 'win32' && 'no pipes in the file system there' }, async (t) => {
   const y = await yard(t)
   const own = repository(path.join(scratch(t), 'own'))

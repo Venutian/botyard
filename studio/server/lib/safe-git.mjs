@@ -13,7 +13,7 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { GitWaits, findGit, mustBeKnown } from './repositories.mjs'
+import { GitWaits, findGit, ledTo, mustBeKnown } from './repositories.mjs'
 
 // Which repository git uses follows from the folder, and that is what is checked. These would lead it to another one: git
 // sets them for a hook, and a shell may have left one.
@@ -55,7 +55,12 @@ const ask = (cwd, args) => {
 const listed = (got) => {
   if (got.status === 1) return [] // none is set
   if (got.status !== 0) throw new Error(`Botyard does not run git here: the folder's settings could not be read. ${String(got.stderr || got.error?.message || '').trim()}`)
-  return String(got.stdout).split('\0').filter(Boolean)
+  return text(got).split('\0').filter(Boolean)
+}
+/** What git said. A name that is not text here could not be handed back to git as it is, so it could not be switched off. */
+const text = (got) => {
+  if (String(got.stdout).includes('\uFFFD')) throw new Error('Botyard does not run git here: a name in the settings is not UTF-8 text, so what it stands for cannot be switched off. Rename it.')
+  return String(got.stdout)
 }
 
 /**
@@ -76,7 +81,10 @@ function settingsFiles(cwd) {
     seen.add(file)
     for (const entry of listed(ask(cwd, ['config', '--file', file, '--no-includes', '--type=path', '-z', '--get-regexp', '^include(if)?\\.']))) {
       const value = entry.slice(entry.indexOf('\n') + 1)
-      for (const from of froms) todo.push([path.resolve(from, value), [path.dirname(path.resolve(from, value))]])
+      for (const from of froms) {
+        const file = ledTo(from, value)
+        todo.push([file, [path.dirname(file)]])
+      }
     }
   }
   return [...seen]
@@ -129,7 +137,7 @@ function noSetHooks(cwd, { anyCondition = false } = {}) {
 export function submoduleNames(cwd, targets = []) {
   const read = (args) => {
     const got = ask(cwd, args)
-    return got.status === 0 ? String(got.stdout) : ''
+    return got.status === 0 ? text(got) : ''
   }
   const top = read(['rev-parse', '--show-toplevel']).trim()
   if (!top) return []

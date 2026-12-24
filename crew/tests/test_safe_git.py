@@ -1,5 +1,6 @@
 """The crew's one way to run git: a repository a bot made inside a folder runs nothing when the scripts look at it."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,24 @@ class Planted(unittest.TestCase):
         safe(self.dir, 'worktree', 'add', '-q', self.dir + '-job', '-b', 'job')
         self.assertFalse(os.path.exists(self.ran))
         self.assertIn('hook.planted.enabled=false', safe_git.command('-C', self.dir, 'status'))
+
+    @unittest.skipIf(os.name == 'nt', 'links need a right of their own there')
+    def test_making_a_worktree_runs_no_filter_from_a_file_named_through_a_link_and_back_up(self):
+        for name, text in (('file', 'x\n'), ('.gitattributes', 'file filter=far\n')):
+            with open(os.path.join(self.dir, name), 'w') as f:
+                f.write(text)
+        git(self.dir, 'add', 'file', '.gitattributes')
+        git(self.dir, 'commit', '-qm', 'files')
+        os.makedirs(self.dir + '-far/x')
+        self.addCleanup(shutil.rmtree, self.dir + '-far')
+        os.symlink(self.dir + '-far/x', os.path.join(self.dir, '.git', 'link'))
+        git(self.dir, 'config', '--file', self.dir + '-far/more', 'filter.far.smudge', f"echo far >> '{self.ran}'; cat")
+        git(self.dir, 'config', 'includeIf.gitdir:**/worktrees/**.path', 'link/../more')
+        git(self.dir, 'worktree', 'add', '-q', self.dir + '-plain', '-b', 'plain')
+        self.assertTrue(os.path.exists(self.ran), 'plain git runs it')
+        os.remove(self.ran)
+        safe(self.dir, 'worktree', 'add', '-q', self.dir + '-job', '-b', 'job')
+        self.assertFalse(os.path.exists(self.ran))
 
     def test_a_command_nobody_checked_is_refused(self):
         for args in (['add', '-A'], ['commit', '-m', 'x'], ['worktree', 'move', 'a', 'b'], []):

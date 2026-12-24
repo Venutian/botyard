@@ -997,7 +997,7 @@ export const repositoriesProbe = ({ list = () => waitingRepositories() } = {}) =
     if (!held.length) return row('repositories', title, 'ready', 'Every project repository is one you brought or accepted. Botyard runs no git in one a run may have made.')
     return { lines: held.slice(0, 5).map((r) => `${r.project}: ${r.folder}`), ...row('repositories', title, 'needs_setup',
       `Botyard runs no git in ${held.length} project folder${held.length === 1 ? '' : 's'}. ${held[0].words}`,
-      held.some((r) => r.state === 'waiting') ? 'Open the project named here, on the PC or the phone, look at what the repository would run, and accept it if it is yours.' : 'Put the repository back or repair it. Git goes on by itself.') }
+      held.some((r) => r.state === 'waiting') ? 'Open the project named here, on the PC or the phone, look at what the repository would run, and accept it if it is yours.' : held[0].state === 'unreadable' ? 'Put the file named here back from a backup, or move it away and restart Botyard.' : 'Put the repository back or repair it. Git goes on by itself.') }
   },
 })
 

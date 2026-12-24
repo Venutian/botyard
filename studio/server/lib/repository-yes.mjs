@@ -17,10 +17,10 @@ export async function waitingRepositories(options) {
   return (Array.isArray(list) ? list : []).map((r) => ({ ...r, folder: homeShort(r.folder), words: homeShort(r.words) }))
 }
 
-/** One card each for "Needs you". It opens the page; the yes is given there, after looking, never on the card. */
-export const repositoryNeeds = (list) => (Array.isArray(list) ? list : []).map((r) => ({
+/** One card each for "Needs you" (one in all when the record itself cannot be read). It opens the page; the yes is given there, after looking, never on the card. */
+export const repositoryNeeds = (list) => (Array.isArray(list) ? list : []).filter((r, i) => i === 0 || r.state !== 'unreadable').map((r) => ({
   kind: r.state === 'waiting' ? 'review' : 'blocked', id: '', project: r.project, repository: { projectId: r.projectId, folderId: r.folderId },
-  title: r.state === 'waiting' ? `${r.project}: a repository waits for your yes` : `${r.project}: its repository is ${r.state}`,
+  title: r.state === 'unreadable' ? 'Botyard cannot read which repositories are yours' : r.state === 'waiting' ? `${r.project}: a repository waits for your yes` : `${r.project}: its repository is ${r.state}`,
   detail: homeShort(r.words),
 }))
 

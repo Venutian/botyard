@@ -17,7 +17,16 @@ import { places, repoRoot } from './home.mjs'
 export const RECORD = 'repositories.json'
 export const NONE = 'none'
 
-const real = (p) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
+// As the system opens it, which is what git does. Node's own realpathSync tidies `link/../x` up to `x` as text first, and a
+// run can make a link that leads elsewhere. (Windows tidies up as text itself.)
+const opened = process.platform === 'win32' ? fs.realpathSync : fs.realpathSync.native
+export const real = (p) => { try { return opened(p) } catch { return path.resolve(p) } }
+/** The path a file in `dir` names: the folder it leads to as it is on the disk, the last name as written (it may be a link). */
+export function ledTo(dir, value) {
+  const raw = path.isAbsolute(value) ? value : `${dir}/${value}`
+  const cut = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf(path.sep)) + 1
+  try { return path.join(opened(raw.slice(0, cut)), raw.slice(cut)) } catch { return path.resolve(dir, value) }
+}
 const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
 const there = (p) => { try { fs.lstatSync(p); return true } catch { return false } }
 /**
@@ -33,6 +42,8 @@ export function plainFile(p, most = 64 * 1024) {
   } catch { return null } finally { if (fd !== undefined) fs.closeSync(fd) }
 }
 const read = (p) => plainFile(p)?.toString('utf8') ?? null
+/** A path as a file gives it, or '' for one that is not text here: git would open other bytes than were looked at. */
+const pathIn = (text) => (/[\0\uFFFD]/.test(text) ? '' : text)
 const opens = (p) => { try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isDirectory() } catch { return false } }
 
 // ── which git folder git would use ──────────────────────────────────────────────────
@@ -50,8 +61,11 @@ function whole(own, common) {
 /** A git folder with the one it shares its settings with (a linked worktree's `commondir`), as they really are on disk. */
 function gitFolder(at, dir) {
   const own = real(dir)
-  const said = there(path.join(own, 'commondir')) ? read(path.join(own, 'commondir')) || '\0' : null
-  const common = said === null ? own : real(path.resolve(own, said.trim()))
+  if (!there(path.join(own, 'commondir'))) return { at, own, common: own, whole: whole(own, own) }
+  // Git drops line ends and nothing else: `.. ` with a space is another folder.
+  const said = pathIn(read(path.join(own, 'commondir')) || '').replace(/[\r\n]+$/, '')
+  if (!said) return { at, own, common: own, whole: false }
+  const common = real(path.isAbsolute(said) ? said : `${own}/${said}`)
   return { at, own, common, whole: whole(own, common) }
 }
 
@@ -68,8 +82,8 @@ export function findGit(cwd) {
       let isFile = false
       try { isFile = fs.statSync(dot).isFile() } catch { /* a dangling link */ }
       if (!isFile) return gitFolder(at, dot)
-      const named = /^gitdir: ([^\r\n]+)[\r\n]*$/.exec(read(dot) || '')?.[1]
-      return named ? gitFolder(at, path.resolve(at, named)) : { at, own: dot, common: dot, whole: false }
+      const named = pathIn(/^gitdir: ([^\r\n]+)[\r\n]*$/.exec(read(dot) || '')?.[1] || '')
+      return named ? gitFolder(at, path.isAbsolute(named) ? named : `${at}/${named}`) : { at, own: dot, common: dot, whole: false }
     }
     // A bare repository, or a folder made to look like one.
     if (there(path.join(at, 'HEAD')) && (there(path.join(at, 'objects')) || there(path.join(at, 'commondir'))) && (there(path.join(at, 'refs')) || there(path.join(at, 'commondir')))) return gitFolder(at, at)
@@ -148,6 +162,9 @@ const DOUBTS = {
   added: 'is in a folder a bot or a script put on the project, so you have not seen it yet',
 }
 
+/** The words for a record nobody can read. No git runs until it is put right. */
+export const brokenWords = (dir) => `Botyard runs no git: ${recordFile(dir)}, where it writes down which repositories are yours, cannot be read. Put it back from a backup, or move it away and restart Botyard to have it written again.`
+
 /** The words for a project folder whose repository is not the one written down. */
 export function waitingWords({ folder, git, why = '' }, found) {
   if (!found) return git === NONE ? `${folder} is not a git repository.` : `${folder} has no git repository any more: ${git} is gone.`
@@ -164,7 +181,7 @@ export function whyNoGit(cwd, { outside = false } = {}) {
   const records = yards().map((dir) => ({ dir, ...readRecord(dir) })).filter((r) => r.state !== 'no yard')
   if (!records.length) return ''
   const broken = records.find((r) => r.state === 'broken')
-  if (broken) return `Botyard runs no git: ${recordFile(broken.dir)}, where it writes down which repositories are yours, cannot be read. Put it back from a backup, or move it away and restart Botyard to have it written again.`
+  if (broken) return brokenWords(broken.dir)
   const found = findGit(cwd)
   const near = records.map((r) => recordedFor(cwd, r.folders)).filter(Boolean).sort((a, b) => b.folder.length - a.folder.length)[0]
   if (near) return sameRepository(found, near.git) ? '' : waitingWords(near, found)

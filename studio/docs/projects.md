@@ -56,8 +56,9 @@ Health page ("Whose repositories the projects use"). Meanwhile jobs go on in the
 landing, fetch and push wait.
 
 **Look at the repository**, on the project's page on the PC or the phone, shows where it is, where it fetches from, every
-program its settings name, its hooks and its other settings. Nothing is started for that, and a sign-in in the settings
-is not shown. **Accept this repository** is yours alone, once per repository. It waits while a run works in the folder,
+program its settings name, its hooks and its other settings, none cut short. Nothing is started for that, and a sign-in in
+the settings is not shown. When there is more than the page can show, or a file it cannot follow, it says so and cannot be
+accepted like that: tidy the settings up on the computer, then look again. **Accept this repository** is yours alone, once per repository. It waits while a run works in the folder,
 and asks you to look again when a file changed since you looked.
 
 These wait for the same yes: a repository in a folder that a bot or **Find projects** added; one that jobs worked in

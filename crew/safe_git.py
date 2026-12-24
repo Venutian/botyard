@@ -68,8 +68,10 @@ def settings_files(folder):
                                   '--get-regexp', r'^include(if)?\.')):
             value = entry[entry.find('\n') + 1:]
             for start in froms:
-                found = os.path.normpath(os.path.join(start, value))
-                todo.append((found, [os.path.dirname(found)]))
+                # As git opens it: `link/../x` is not `x` when the link leads elsewhere.
+                part, name = os.path.split(os.path.join(start, value))
+                part = os.path.realpath(part)
+                todo.append((os.path.join(part, name), [part]))
     return seen
 
 

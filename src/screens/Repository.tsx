@@ -67,7 +67,7 @@ export function RepositoryScreen({ id, folder, connection, nav }: { id: string; 
             {programs.length
               ? <Group>{programs.map((row, i) => <Setting key={`${row.name}-${i}`} row={row} last={i === programs.length - 1} />)}</Group>
               : <Txt size={14} color={t.ink2}>Its settings name no program Botyard knows of, and it has no hooks.</Txt>}
-            {r.more ? <Note tone="warn">{`${r.more} more ${r.more === 1 ? 'is' : 'are'} not shown. Look in the repository itself before you accept it.`}</Note> : null}
+            {r.more ? <Note tone="bad">More is set here than this page can show. It cannot be accepted like this: tidy up its settings on the computer, then look again.</Note> : null}
             {unread.length ? <Note tone="bad">{`Not every settings file could be read: ${unread.join(', ')}. It cannot be accepted like this.`}</Note> : null}
           </View>
 
@@ -82,7 +82,7 @@ export function RepositoryScreen({ id, folder, connection, nav }: { id: string; 
           <View style={styles.stack}>
             <Txt size={14} color={t.ink2}>Accept it only if you know who made it. From then on Botyard makes job folders, lands, fetches and pushes here, as you, and git may start what is named above. If it is not yours, move the repository away on the computer: the project goes on without git.</Txt>
             {r.works ? <Note tone="warn">{`Not now: ${r.works} is in this folder and could still change the repository. Look again when that is over.`}</Note> : null}
-            <Button label="Accept this repository" busy={busy === 'accept'} disabled={Boolean(busy) || Boolean(r.works) || unread.length > 0} onPress={accept} />
+            <Button label="Accept this repository" busy={busy === 'accept'} disabled={Boolean(busy) || Boolean(r.works) || Boolean(r.more) || unread.length > 0} onPress={accept} />
             <Button label="Look again" kind="quiet" disabled={Boolean(busy)} onPress={() => { load(); }} />
           </View>
         </>

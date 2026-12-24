@@ -40,7 +40,7 @@ def _read(path, most=64 * 1024):
         found = os.fstat(fd)
         if not stat.S_ISREG(found.st_mode) or found.st_size > most:
             return None
-        return os.read(fd, most).decode('utf8', 'replace')
+        return os.fsdecode(os.read(fd, most))  # a path that is no text stays the one git opens
     except OSError:
         return None
     finally:
@@ -64,7 +64,7 @@ def _git_folder(at, folder):
     commondir = os.path.join(own, 'commondir')
     if os.path.lexists(commondir):
         said = _read(commondir)
-        common = os.path.realpath(os.path.join(own, said.strip())) if said and '\0' not in said else ''
+        common = os.path.realpath(os.path.join(own, said.rstrip('\r\n'))) if said and '\0' not in said else ''
     else:
         common = own
     return {'at': at, 'own': own, 'common': common, 'whole': bool(common) and _whole(own, common)}

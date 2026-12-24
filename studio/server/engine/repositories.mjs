@@ -14,13 +14,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { readAll } from '../lib/heavy.mjs'
-import { NONE, findGit, plainFile, readRecord, recordFile, recordedFor, sameRepository, waitingWords } from '../lib/repositories.mjs'
+import { NONE, brokenWords, findGit, ledTo, plainFile, readRecord, real, recordFile, recordedFor, sameRepository, waitingWords } from '../lib/repositories.mjs'
 import { gitSpawnSync } from '../lib/safe-git.mjs'
 import { GIT_WORKTREES, RUN_VARS } from './names.mjs'
 import { Refused, note } from './write.mjs'
 
 const iso = (now) => new Date(now).toISOString()
-const real = (p) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
 const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
 
 /** The folder a store's record is in: beside the store. '' for a store in memory, which is nobody's yard. */
@@ -28,7 +27,7 @@ const yardOf = (store) => (!store.file || store.file === ':memory:' ? '' : path.
 
 function folders(dir) {
   const got = readRecord(dir)
-  if (got.state === 'broken') throw new Refused(409, `${recordFile(dir)}, where Botyard writes down which repositories are yours, cannot be read. Put it back from a backup, or move it away and restart Botyard`)
+  if (got.state === 'broken') throw new Refused(409, brokenWords(dir))
   return got.folders
 }
 
@@ -158,10 +157,13 @@ export function whoWorks(store, folder, { programs = runPrograms } = {}) {
 
 // ── what the owner sees before the yes ──────────────────────────────────────────────
 
-const MOST_FILES = 400
+// Past any of these the page would not be the whole of it, so it says so and the yes is refused.
+const MOST_FILES = 1000
+const MOST_FOLDERS = 5000
 const MOST_BYTES = 256 * 1024
-const MOST_ROWS = 200
-const NESTED = 6
+const MOST_ROWS = 2000
+const MOST_TEXT = 1024 * 1024
+const NESTED = 20
 
 /** What each of these settings runs, in words. For the page only: nothing is let through for not being here. */
 const PROGRAMS = [
@@ -178,90 +180,120 @@ const PROGRAMS = [
   [/^include(if\..*)?\.path$/, 'nothing itself: it brings in more settings from this file'],
 ]
 /** Settings every repository has, or that hold a name, an address or a yes or no: counted, not listed. */
-const PLAIN = /^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|quotepath)|user\.(name|email)|remote\..*\.(fetch|url|pushurl)|branch\..*\.(remote|merge|rebase)|submodule\..*\.(url|active)|submodule\.active)$/
+const PLAIN = /^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|quotepath)|user\.(name|email)|remote\..*\.fetch|branch\..*\.(merge|rebase)|submodule\..*\.active|submodule\.active)$/
+/** A branch's remote is the name of one, or an address of its own: an address is shown. */
+const plain = (key, value) => PLAIN.test(key) || (/^branch\..*\.remote$/.test(key) && /^[\w.-]*$/.test(value))
 const runs = (key, value) => {
   const k = key.toLowerCase()
   if (/^core\.fsmonitor$/.test(k) && /^(true|false|yes|no|on|off|0|1)?$/i.test(value)) return ''
   if (/^(alias\.|submodule\..*\.update$)/.test(k) && value.startsWith('!')) return 'when that command is used'
-  if (/^(remote\..*\.(url|pushurl)|submodule\..*\.url|url\..*\.(insteadof|pushinsteadof))$/.test(k) && /::/.test(`${k} ${value}`)) return 'on fetch and push'
+  if (/^(remote\..*\.(url|pushurl)|remote\.pushdefault|branch\..*\.(remote|pushremote)|submodule\..*\.url|url\..*\.(insteadof|pushinsteadof))$/.test(k) && /::/.test(`${k} ${value}`)) return 'on fetch and push'
   return value ? PROGRAMS.find(([pattern]) => pattern.test(k))?.[1] || '' : ''
 }
 
-/** A sign-in kept in a setting is not shown: the part before an address's @, and a header, token or password. */
+/**
+ * A sign-in kept in a setting is not shown: the part before an address's @, and a header, token or password. Only what
+ * can be nothing but a name and a password is hidden before an @: a shell would run `;` or `$(...)` there.
+ */
 const PRIVATE = /(extraheader|token|password|passwd|secret|cookie)/i
-const noSignIn = (text) => text.replace(/(:\/\/)[^/@\s'"]+@/g, '$1(hidden)@')
-const shown = (key, value) => (PRIVATE.test(key) ? '(hidden)' : noSignIn(value).slice(0, 300))
+const noSignIn = (text) => text.replace(/(:\/\/)[\w.~%:+-]+@/g, '$1(hidden)@')
+/** Nothing in a text can push the rest out of sight: a long gap, a line end or a mark that turns the text round is named. */
+const visible = (text) => text.replace(/[\p{Zs}\t\u2800\u3164\u115f\u1160\uffa0]{4,}/gu, (gap) => ` (${gap.length} spaces) `)
+  .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => ({ '\n': '\\n', '\t': '\\t' }[c] || `\\u{${c.codePointAt(0).toString(16)}}`))
+const shown = (text) => visible(noSignIn(text))
 
 const names = (dir) => { try { return fs.readdirSync(dir).sort() } catch { return [] } }
 const isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } }
 
-/** The git folders in a git folder: itself, its submodules', and its worktrees' own. */
+/** The git folders in a git folder: itself, its submodules', and its worktrees' own. `cut` counts the ones not looked in. */
 function gitFolders(common) {
   const out = [common]
+  let looked = 0
+  let cut = 0
   const modules = (dir, depth) => {
-    for (const name of depth < NESTED && out.length < MOST_FILES ? names(dir) : []) {
+    for (const name of names(dir)) {
       const at = path.join(dir, name)
       if (!isDir(at)) continue
+      if (depth >= NESTED || ++looked > MOST_FOLDERS) { cut += 1; return }
       if (fs.existsSync(path.join(at, 'HEAD'))) { out.push(at); modules(path.join(at, 'modules'), depth + 1) } else modules(at, depth + 1)
     }
   }
   modules(path.join(common, 'modules'), 0)
   for (const name of names(path.join(common, GIT_WORKTREES))) {
+    if (++looked > MOST_FOLDERS) { cut += 1; break }
     const at = path.join(common, GIT_WORKTREES, name)
     if (plainFile(path.join(at, 'config.worktree'))?.length !== 0) out.push(at) // an empty one says nothing
     modules(path.join(at, 'modules'), 0)
   }
-  return out
+  return { folders: out, cut }
 }
 
-/** A settings file's entries, `[key, value]`. Git reads the one file named, from the top of the disk: not in the repository. */
-function entriesOf(file) {
-  const got = gitSpawnSync(['config', '--file', file, '--no-includes', '-z', '--list'], { cwd: path.parse(file).root, encoding: 'utf8', timeout: 10_000, maxBuffer: 4 * MOST_BYTES })
+/** The entries of a settings file's bytes, `[key, value]`. Git is handed the bytes that were summed, away from the repository. */
+function entriesOf(bytes) {
+  const got = gitSpawnSync(['config', '--file', '-', '--no-includes', '-z', '--list'], { cwd: path.parse(process.cwd()).root, input: bytes, encoding: 'utf8', timeout: 10_000, maxBuffer: 4 * MOST_BYTES })
   if (got.status !== 0) return null
   return String(got.stdout).split('\0').filter(Boolean).map((entry) => { const cut = entry.indexOf('\n'); return cut < 0 ? [entry, ''] : [entry.slice(0, cut), entry.slice(cut + 1)] })
+}
+
+/** The file an include names, or '' for a way of writing it that only git knows (`%(prefix)/`, `~name/`) or that is no text. */
+function included(value, file) {
+  if (/^(%|:|~(?!\/))|\uFFFD/.test(value)) return ''
+  return ledTo(path.dirname(file), value.replace(/^~(?=\/)/, () => os.homedir()))
 }
 
 /**
  * What a repository's settings name, read as files: `{ programs, others, plain, hooks, origin, unread, more, seen }`.
  * `programs` are the settings that name something to run; every other one that is not plain is in `others`, so nothing
- * is left out for being unknown. `seen` changes whenever a file that was read does.
+ * is left out for being unknown, and nothing is cut short. `unread` and `more` are what the page cannot show: with
+ * either there is no yes. `seen` changes whenever a file that was read does, or one that was not there is.
  */
 export function lookAt(common) {
   const out = { programs: [], others: [], plain: 0, hooks: [], origin: '', unread: [], more: 0 }
   const sum = createHash('sha256')
   const took = new Set()
+  let text = 0
   const take = (file) => {
     if (took.has(file)) return null
+    if (!fs.existsSync(file)) { sum.update(`${file}\0missing\0`); return null }
     if (took.size >= MOST_FILES) { out.more += 1; return null }
     took.add(file)
-    if (!fs.existsSync(file)) return null
     const bytes = plainFile(file, MOST_BYTES)
     sum.update(`${file}\0${bytes ? bytes.length : 'unread'}\0`).update(bytes || '')
-    if (!bytes) out.unread.push(file)
+    if (!bytes) out.unread.push(visible(file))
     return bytes
   }
-  const add = (list, row) => { if (list.length < MOST_ROWS) list.push(row); else out.more += 1 }
-  const settings = (file, from) => {
-    if (!take(file)) return
-    const entries = entriesOf(file)
-    if (!entries) { out.unread.push(file); return }
+  const add = (list, row) => {
+    text += row.name.length + (row.value || '').length + row.file.length
+    if (list.length < MOST_ROWS && text <= MOST_TEXT) list.push(row); else out.more += 1
+  }
+  const settings = (file) => {
+    const bytes = take(file)
+    if (!bytes) return
+    const entries = entriesOf(bytes)
+    if (!entries) { out.unread.push(visible(file)); return }
     for (const [key, value] of entries) {
       const when = runs(key, value)
-      const row = { name: noSignIn(key).slice(0, 200), value: when ? noSignIn(value).slice(0, 300) : shown(key, value), file, ...(when ? { when } : {}) }
+      const row = { name: shown(key), value: !when && PRIVATE.test(key) ? '(hidden)' : shown(value), file: visible(file), ...(when ? { when } : {}) }
+      const origin = key === 'remote.origin.url' && !out.origin
+      if (origin) out.origin = shown(value).replace('(hidden)@', '')
       if (when) add(out.programs, row)
-      else if (PLAIN.test(key.toLowerCase())) out.plain += 1
+      else if (origin || plain(key.toLowerCase(), value)) out.plain += 1
       else add(out.others, row)
-      if (key === 'remote.origin.url' && !out.origin) out.origin = noSignIn(value).replace('(hidden)@', '').slice(0, 300)
-      if (/^include(if\..*)?\.path$/i.test(key) && value) settings(path.resolve(from, value.replace(/^~(?=\/)/, os.homedir())), path.dirname(path.resolve(from, value)))
+      if (/^include(if\..*)?\.path$/i.test(key) && value) {
+        const target = included(value, file)
+        if (target) settings(target); else out.unread.push(visible(value))
+      }
     }
   }
-  for (const g of gitFolders(common)) {
-    for (const name of ['config', 'config.worktree']) settings(path.join(g, name), g)
+  const { folders: all, cut } = gitFolders(common)
+  out.more += cut
+  for (const g of all) {
+    for (const name of ['config', 'config.worktree']) settings(path.join(g, name))
     for (const name of names(path.join(g, 'hooks'))) {
       const file = path.join(g, 'hooks', name)
       if (name.endsWith('.sample') || isDir(file)) continue
       take(file)
-      add(out.hooks, { name, file })
+      add(out.hooks, { name: visible(name), file: visible(file) })
     }
   }
   return { ...out, seen: sum.digest('hex') }
@@ -298,12 +330,13 @@ export function waitingRepositories(store) {
   const dir = yardOf(store)
   if (!dir) return []
   const out = []
+  const broken = readRecord(dir).state === 'broken' && brokenWords(dir)
   for (const project of store.objects('SELECT raw FROM projects')) {
     if (project.archivedAt) continue
     const list = store.objects('SELECT raw FROM project_workspaces WHERE project_id = ? ORDER BY is_primary DESC', project.id)
     for (const f of list.length ? list : [project.primaryWorkspace].filter(Boolean)) {
       if (!f?.cwd || !fs.existsSync(f.cwd)) continue
-      const now = standing(dir, real(f.cwd))
+      const now = broken ? { folder: real(f.cwd), state: 'unreadable', git: '', found: findGit(f.cwd), words: broken } : standing(dir, real(f.cwd))
       if (!['known', 'none'].includes(now.state)) out.push({ projectId: project.id, project: project.name, folderId: f.id, folder: now.folder, state: now.state, git: now.found?.common || now.git, words: now.words })
     }
   }
@@ -335,6 +368,7 @@ export function acceptRepository(store, projectId, folderId, body = {}, { actor,
   const works = whoWorks(store, folder)
   if (works) throw new Refused(409, `Not while ${works} is in that folder: it could still change the repository. Accept it when that is over`)
   const look = lookAt(at.found.common)
+  if (look.more) throw new Refused(409, 'Its settings hold more than the page can show, so it cannot be accepted like this. Tidy them up on the computer, then look again')
   if (look.unread.length) throw new Refused(409, `Not every settings file could be read: ${look.unread.slice(0, 3).join(', ')}`)
   if (!body.seen || body.seen !== look.seen) throw new Refused(409, 'The repository changed since you looked. Look again, then accept it')
   save(dir, { ...folders(dir), [folder]: { git: at.found.common, how: 'accepted', at: iso(now) } })
@@ -345,6 +379,9 @@ export function acceptRepository(store, projectId, folderId, body = {}, { actor,
 const one = '([^/]+)'
 const PAGE = new RegExp(`^/projects/${one}/workspaces/${one}/repository$`)
 const WAITING = new RegExp(`^/companies/${one}/waiting-repositories$`)
+
+/** Is this the address of that page? Read the way the engine reads it (api.mjs). */
+export const isRepositoryPage = (url) => PAGE.test(new URL(String(url), 'http://engine').pathname.replace(/^\/api(?=\/|$)/, '').replace(/\/+$/, ''))
 
 /** The reads of this file, `{ status, body }`, or null for a path that is not one of them. */
 export function readRepositories(store, where, { actor } = {}) {

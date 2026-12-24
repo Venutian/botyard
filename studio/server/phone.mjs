@@ -622,6 +622,8 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         if (body.accept !== true) return send(res, 400, { error: 'Say accept: true' })
         return send(res, 200, await acceptRepository(repository[1], repository[2], body.seen, options))
       }
+      // Adding or moving a project says whose folder it is, and a repository the owner adds is not asked about.
+      if ((pathname === '/v1/projects' || projectAct) && post && process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
       if (pathname === '/v1/projects' && post) return send(res, 201, await addProject(await readBody(req), shaping))
       if (projectAct && post) {
         const body = await readBody(req)

@@ -201,7 +201,10 @@ Botyard's own git was merged with that case open first; this closes it.
 - Only you accept it, once, on the project's page on the PC or the phone, after you see what its settings name. A bot's pass,
   the scripts' key and a call without a key are refused. It is no card, so no standing rule or default answer can give it.
   It is refused while a run works in that folder, is being started there or left a program there, and when a file that was
-  shown has changed since.
+  shown has changed since. The page shows all of it or says that it cannot, and then there is no yes: a program after
+  hundreds of settings, behind a long gap in one, or in a file only git knows the way to would not be seen.
+- A path in a git file is followed as the system opens it, not tidied up as text: `link/../x` is another place than `x`
+  when the link leads elsewhere, and a run can make one.
 - A repository in a folder a bot or a script puts on a project waits too, the ones **Find projects** adds among them: a bot can
   call as a script. A folder you add yourself does not wait.
 - A yard from before this writes down what each folder has at its next start. A folder that has a repository and that jobs
@@ -215,7 +218,8 @@ hooks in settings, a fetch for a missing object. Git adds new ones. Who made the
 The page you accept on has such a list, to sort what it shows; a setting that is not on it is shown too, under the others.
 
 **What stays open.** Your own git in that folder. A run that is not sandboxed (macOS, Windows, or the sandbox switched off) can
-write the record itself. A repository you accept, or added yourself, is trusted as a whole: the pins below still hold for it, the
+write the record itself. On macOS and Windows Botyard cannot tell which program made a call, so a run that calls the map's own
+port, or holds the phone's key, is taken for you there, as for every other page that is yours alone. A repository you accept, or added yourself, is trusted as a whole: the pins below still hold for it, the
 list of what a sandboxed run can leave in one is under "What a sandboxed run cannot leave for git outside to run". Between
 the check and git's start there is a moment; a run at work in the folder could swap the repository in it.
 

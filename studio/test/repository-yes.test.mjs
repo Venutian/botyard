@@ -97,7 +97,7 @@ test('no bot, no script and no call without a key accepts a repository, or is sh
   const dir = scratch(t)
   const project = (await ask('POST', `/companies/${company}/projects`, { name: 'Lighthouse', workspace: { cwd: dir } }, owner)).body
   plant(dir, path.join(scratch(t), 'mark'))
-  const where = `/projects/${project.id}/workspaces/${project.workspaces[0].id}/repository`
+  let where = `/projects/${project.id}/workspaces/${project.workspaces[0].id}/repository`
   const { seen } = (await ask('GET', where, null, owner)).body
   assert.ok(seen)
   // A bot that leads and may shape projects is still a bot.
@@ -114,8 +114,12 @@ test('no bot, no script and no call without a key accepts a repository, or is sh
     const look = await ask('GET', where, null, headers)
     assert.ok([401, 403].includes(look.status), `${who} looks: ${look.status}`)
     // Taking the folder off and putting it back does not make it theirs either.
-    await ask('DELETE', `/projects/${project.id}/workspaces/${project.workspaces[0].id}`, null, headers)
-    await ask('POST', `/projects/${project.id}/workspaces`, { cwd: dir, isPrimary: true, started: true }, headers)
+    const [folder] = (await ask('GET', `/projects/${project.id}`, null, owner)).body.workspaces
+    where = `/projects/${project.id}/workspaces/${folder.id}/repository`
+    const off = await ask('DELETE', `/projects/${project.id}/workspaces/${folder.id}`, null, headers)
+    const on = await ask('POST', `/projects/${project.id}/workspaces`, { cwd: dir, isPrimary: true, started: true }, headers)
+    if (who === 'nobody') assert.deepEqual([off.status, on.status], [401, 401])
+    else assert.ok(off.status < 300 && on.status < 300, `${who}: ${off.status} ${on.status}`)
     assert.match(whyNoGit(dir), /runs no git in/, who)
   }
   // A call with no key in the mode that still lets it through as the owner is not the owner in person.
@@ -187,6 +191,75 @@ test('a settings file git cannot read, or one that is too big, keeps the yes bac
   assert.deepEqual(lookAt(path.join(repository(path.join(scratch(t), 'own')), '.git')).programs, [], 'an ordinary repository names none')
 })
 
+/** A repository of a run's, not in a yard: what the page would be told of it. */
+const looked = (t, ...lines) => {
+  const dir = path.join(scratch(t), 'made')
+  repository(dir)
+  fs.appendFileSync(path.join(dir, '.git', 'config'), lines.join('\n') + '\n')
+  return { dir, look: () => lookAt(path.join(dir, '.git')) }
+}
+
+test('no program is pushed out of sight: not by its length, a gap, a mark, a sign-in or by being an address', (t) => {
+  const { look } = looked(t, '[core]', `\tfsmonitor = "watch-files${' '.repeat(400)}; far-program"`, '\tsshCommand = "ssh\u202e\\nnext-program"',
+    '[filter "long"]', `\tclean = "cat ${'x'.repeat(5000)}; last-program"`,
+    '[credential]', '\thelper = "!get https://a;hidden-program;@example.invalid/ https://name:pw123@example.invalid/"',
+    '[branch "main"]', '\tremote = "ext::sh -c branch-program"', '[branch "other"]', '\tremote = /somewhere/else',
+    '[remote "origin"]', '\turl = https://example.invalid/one', '\turl = https://example.invalid/two', '\tpushurl = https://example.invalid/three')
+  const page = look()
+  const said = Object.fromEntries(page.programs.map((p) => [p.name, p.value]))
+  assert.equal(said['core.fsmonitor'], 'watch-files (400 spaces) ; far-program')
+  assert.equal(said['core.sshcommand'], 'ssh\\u{202e}\\nnext-program')
+  assert.match(said['filter.long.clean'], /; last-program$/)
+  assert.equal(said['credential.helper'], '!get https://a;hidden-program;@example.invalid/ https://(hidden)@example.invalid/')
+  assert.equal(said['branch.main.remote'], 'ext::sh -c branch-program')
+  assert.equal(page.origin, 'https://example.invalid/one')
+  const others = page.others.map((o) => `${o.name} ${o.value}`)
+  for (const row of ['branch.other.remote /somewhere/else', 'remote.origin.url https://example.invalid/two', 'remote.origin.pushurl https://example.invalid/three']) assert.ok(others.includes(row), row)
+  assert.equal(page.more, 0)
+})
+
+test('hundreds of settings before it hide no program, and a page that would not be the whole of it gets no yes', async (t) => {
+  const many = (n) => Array.from({ length: n }, (_, i) => `[filter "a${i}"]\n\tclean = cat`)
+  const { look } = looked(t, ...many(500), '[filter "z"]', '\tclean = far-program')
+  assert.ok(look().programs.some((p) => p.value === 'far-program'))
+  assert.equal(look().more, 0)
+  const y = await waits(t)
+  fs.appendFileSync(path.join(y.dir, '.git', 'config'), `${many(2100).join('\n')}\n`)
+  const page = (await y.call('GET', place(y))).body
+  assert.ok(page.more > 0)
+  const yes = await y.call('POST', place(y), { accept: true, seen: page.seen })
+  assert.equal(yes.status, 409)
+  assert.match(yes.body.error, /hold more than the page can show/)
+  assert.match(whyNoGit(y.dir), /runs no git in/)
+})
+
+test('a file the settings bring in is followed as git follows it, or the yes is kept back', async (t) => {
+  const own = (home) => { const was = process.env.HOME; process.env.HOME = home; t.after(() => { if (was === undefined) delete process.env.HOME; else process.env.HOME = was }) }
+  const home = scratch(t)
+  own(home)
+  fs.mkdirSync(path.join(home, 'conf'))
+  fs.writeFileSync(path.join(home, 'conf', 'one'), '[include]\n\tpath = two\n')
+  fs.writeFileSync(path.join(home, 'conf', 'two'), '[core]\n\tpager = second-program\n')
+  const near = looked(t, '[include]', '\tpath = ~/conf/one').look()
+  if (process.platform !== 'win32') assert.ok(near.programs.some((p) => p.value === 'second-program'), 'a file beside one in the home folder')
+  assert.deepEqual(near.unread, [])
+  for (const way of ['%(prefix)//etc/more', '~somebody/more']) assert.deepEqual(looked(t, '[include]', `\tpath = "${way}"`).look().unread, [way])
+  if (process.platform === 'win32') return
+  // Through a link and back up: git opens far/more, not .git/more.
+  const { dir, look } = looked(t, '[include]', '\tpath = link/../more')
+  const far = scratch(t)
+  fs.mkdirSync(path.join(far, 'x'))
+  fs.symlinkSync(path.join(far, 'x'), path.join(dir, '.git', 'link'))
+  const before = look().seen
+  fs.writeFileSync(path.join(far, 'more'), '[core]\n\tpager = far-program\n')
+  assert.equal(git(dir, 'config', 'core.pager'), 'far-program', 'git finds it there')
+  assert.ok(look().programs.some((p) => p.value === 'far-program'))
+  assert.notEqual(look().seen, before, 'a file that was not there when the owner looked is a change')
+  // One that brings itself in ends.
+  fs.writeFileSync(path.join(far, 'more'), '[include]\n\tpath = x/../more\n')
+  assert.equal(look().more, 0)
+})
+
 /** The map's and the phone's side, over the engine of this yard. */
 const over = (y) => ({ fetcher: async (url, init = {}) => {
   const at = new URL(url)
@@ -214,6 +287,17 @@ test('the owner is told where it waits: the project\'s page, "Needs you" and the
   await acceptRepository(y.project.id, row.folderId, seen.seen, options)
   assert.equal((await repositoriesProbe({ list: () => waitingRepositories(options) }).run()).state, 'ready')
   assert.equal((await studioSummary(options)).needsYou.some((n) => n.repository), false)
+})
+
+test('a record nobody can read is told once in Needs you, on each project\'s page and on the Health page', async (t) => {
+  const y = await waits(t)
+  await y.add('Harbour', repository(path.join(scratch(t), 'own')))
+  fs.writeFileSync(path.join(y.home, 'repositories.json'), 'not a record')
+  const options = over(y)
+  const needs = (await studioSummary(options)).needsYou.filter((n) => n.repository)
+  assert.deepEqual(needs.map((n) => [n.kind, n.title]), [['blocked', 'Botyard cannot read which repositories are yours']])
+  assert.match((await projectPage(y.project.id, options)).repositories[0].words, /cannot be read\. Put it back from a backup/)
+  assert.match((await repositoriesProbe({ list: () => waitingRepositories(options) }).run()).fix || '', /back from a backup/)
 })
 
 const serve = async (t, y) => {
@@ -247,6 +331,12 @@ test('on the phone: the same page and the same yes, behind the phone\'s key, and
     child.stdout.on('data', (piece) => { got += piece })
     await new Promise((resolve) => child.once('close', resolve))
     assert.equal(got, '403')
+    // Nor may it put a folder on a project through the phone's door, which would make what is there the owner's.
+    const add = spawn(process.execPath, ['-e', ask, `${base}/v1/projects`, TOKEN, seen], { env: { ...process.env, BOTYARD_RUN_ID: 'run-9' }, stdio: ['ignore', 'pipe', 'inherit'] })
+    let added = ''
+    add.stdout.on('data', (piece) => { added += piece })
+    await new Promise((resolve) => add.once('close', resolve))
+    assert.equal(added, '403')
   }
   process.env.BOTYARD_REFUSE_BOTS = 'off'
   assert.equal((await call('GET', null, '')).status, 401)
@@ -262,13 +352,14 @@ test('on the phone: the same page and the same yes, behind the phone\'s key, and
 
 test('the page shows what a run wrote as text, never as part of the page, and holds the button back while a run works', () => {
   const nasty = '<img src=x onerror=alert(1)>'
-  const r = { state: 'waiting', folder: '~/lamp', git: `~/lamp/${nasty}`, words: 'Botyard runs no git yet.', origin: nasty, above: true, works: '', unread: [], more: 2, seen: 's',
+  const r = { state: 'waiting', folder: '~/lamp', git: `~/lamp/${nasty}`, words: 'Botyard runs no git yet.', origin: nasty, above: true, works: '', unread: [], more: 0, seen: 's',
     programs: [{ name: nasty, value: nasty, file: '~/lamp/.git/config', when: 'on fetch and push' }], others: [{ name: 'made.up', value: nasty, file: nasty }], hooks: [{ name: nasty, file: nasty }] }
   const html = repositoryScreen(r)
   assert.equal(html.includes('<img'), false)
   assert.match(html, /What git would start here/)
   assert.match(html, /in a folder above the project's/)
-  assert.match(html, /2 more are not shown/)
+  assert.match(repositoryScreen({ ...r, more: 2 }), /More is set here than this page can show/)
+  assert.match(repositoryScreen({ ...r, more: 2 }), /data-act="repository-accept" disabled/)
   assert.doesNotMatch(html, /data-act="repository-accept" disabled/)
   assert.match(repositoryScreen({ ...r, works: 'a run on LH-12' }), /data-act="repository-accept" disabled/)
   assert.match(repositoryScreen({ ...r, unread: ['~/lamp/.git/big'] }), /data-act="repository-accept" disabled/)

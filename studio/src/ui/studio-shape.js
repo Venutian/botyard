@@ -667,10 +667,10 @@ export function repositoryScreen(r, { busy = false } = {}) {
     <section class="form-sec"><h3>What git would start here</h3>
       ${starts ? `<ul class="parts">${r.programs.map(setting).join('')}${r.hooks.map((h) => setting({ name: `Hook ${h.name}`, file: h.file })).join('')}</ul>` : '<p class="hint">Its settings name no program Botyard knows of, and it has no hooks.</p>'}
       ${r.others.length ? `<details class="details-fold"><summary>${all}</summary><ul class="parts">${r.others.map(setting).join('')}</ul></details>` : ''}
-      ${r.more ? note('warn', `${r.more} more ${r.more === 1 ? 'is' : 'are'} not shown. Look in the repository itself before you accept it.`) : ''}
+      ${r.more ? note('bad', 'More is set here than this page can show. It cannot be accepted like this: tidy up its settings on the computer, then look again.') : ''}
       ${r.unread.length ? note('bad', `Not every settings file could be read: ${r.unread.map((f) => `<code>${esc(f)}</code>`).join(', ')}. It cannot be accepted like this.`) : ''}</section>
     <section class="form-sec"><h3>Your yes</h3>
       <p class="hint">Accept it only if you know who made it. From then on Botyard makes job folders, lands, fetches and pushes here, as you, and git may start what is named above. If it is not yours, move the repository away: the project goes on without git.</p>
       ${r.works ? note('warn', `Not now: ${esc(r.works)} is in this folder and could still change the repository. Look again when that is over.`) : ''}
-      <div class="acts"><button class="btn primary" data-act="repository-accept" ${busy || r.works || r.unread.length ? 'disabled' : ''}>Accept this repository</button><button class="btn" data-act="repository-again">Look again</button></div></section></div>`
+      <div class="acts"><button class="btn primary" data-act="repository-accept" ${busy || r.works || r.more || r.unread.length ? 'disabled' : ''}>Accept this repository</button><button class="btn" data-act="repository-again">Look again</button></div></section></div>`
 }

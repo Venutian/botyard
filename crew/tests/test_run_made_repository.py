@@ -140,10 +140,25 @@ class RunMade(unittest.TestCase):
         with open(os.path.join(moved, '.git', 'commondir'), 'w') as f:
             f.write(os.path.join(made, '.git'))
         os.remove(os.path.join(broken, '.git', 'HEAD'))
+        # Read as text these two lead to the owner's repository; opened, through the link, to one of the run's.
+        led, shares = self.folder('led'), self.folder('shares')
+        self.repository('led', 'own')
+        self.repository('shares', 'own')
+        for run_s in (led, shares):
+            self.folder(run_s, 'x', 'y')
+            os.symlink(os.path.join(run_s, 'x', 'y'), os.path.join(run_s, 'link'))
+        with open(os.path.join(led, '.git'), 'w') as f:
+            f.write(f'gitdir: {led}/link/../../own/.git\n')
+        git(own, 'worktree', 'add', '-q', os.path.join(self.top, 'spaced'), '-b', 'spaced')
+        with open(os.path.join(own, '.git', 'worktrees', 'spaced', 'commondir'), 'w') as f:
+            f.write('../.. \n')
+        git(own, 'worktree', 'add', '-q', os.path.join(self.top, 'shared'), '-b', 'shared')
+        with open(os.path.join(own, '.git', 'worktrees', 'shared', 'commondir'), 'w') as f:
+            f.write(f'{shares}/link/../../own/.git\n')
         self.write_down(**{'own': os.path.join(own, '.git'), 'made': 'none', 'empty': 'none', 'named': 'none',
                            'broken': os.path.join(broken, '.git'), 'moved': os.path.join(moved, '.git')})
         places = {name: os.path.join(self.top, name) for name in
-                  ('own', 'own/below', 'made', 'loose', 'empty/deep', 'broken', 'moved', 'tree', 'named')}
+                  ('own', 'own/below', 'made', 'loose', 'empty/deep', 'broken', 'moved', 'tree', 'named', 'led', 'spaced', 'shared')}
         mine = {name: not repositories.why_no_git(at) for name, at in places.items()}
         self.assertEqual({name for name, may in mine.items() if may}, {'own', 'tree'})
         code = f'import {{ whyNoGit }} from {json.dumps("file://" + SERVICE)}; console.log(JSON.stringify(Object.fromEntries(Object.entries({json.dumps(places)}).map(([n, p]) => [n, !whyNoGit(p)]))))'
