@@ -838,7 +838,7 @@ async function startStep(store, trip, request, version, step, row, values, { dat
 
 /**
  * The job an earlier try of this step was built on, to send the work back to: made by the same bot, closed (done or
- * blocked, never cancelled), its folder still on the disk, and holding the commit the round goes on from (a round
+ * blocked, never cancelled), its folder still on the disk, and its branch at the commit the round goes on from (a round
  * told to start from another commit, by the owner at a gate, gets a job of its own cut from it). Null when there is
  * none, and a new job is made.
  */
@@ -849,8 +849,9 @@ function ownerJob(store, tripId, stepId, botId, base = '') {
     if (tried.botId !== botId || !tried.jobId) continue
     const job = store.object('SELECT raw FROM jobs WHERE id = ?', tried.jobId)
     if (!job || !['done', 'blocked'].includes(job.status)) return null
-    const left = commitIn(tried.snapshot?.leaves?.commit) || ''
-    if (base && !same(base, left) && !same(base, job.startFrom || '')) return null
+    // Its branch is at the newest work any of its tries left, else still where it was cut.
+    const work = tries.find((t) => t.jobId === job.id && !keptNothing(t) && commitIn(t.snapshot?.leaves?.commit))
+    if (base && !same(base, commitIn(work?.snapshot.leaves.commit) || job.startFrom || '')) return null
     const place = store.object('SELECT raw FROM workspaces WHERE id = ? OR job_id = ? ORDER BY updated_at DESC LIMIT 1', job.executionWorkspaceId || '', job.id)
     if (place?.cwd && !fs.existsSync(place.cwd)) return null
     return job
@@ -1199,9 +1200,12 @@ async function pollStep(store, step, row, { io, now, trip }) {
     }
     const missing = verdict === 'pass' ? step.leaves.filter((n) => n !== 'verdict' && n !== 'report' && leaves[n] === undefined) : []
     if (missing.length) return { verdict: 'fail', leaves, findings: `The step's job ${job.identifier} closed but did not leave ${missing.join(', ')}` }
+    // Its closing CHANGE line, when it wrote one: NONE says the try kept no work (keptNothing).
+    const change = left('change')
+    const unchanged = change === undefined ? undefined : /^\W*NONE\b/i.test(String(change))
     // A ruling's waiver is its own line, in its verdict or its last words: kept with the try, never as a value of the trip.
     const waiver = step.ruling ? waiverIn(docs.get('waiver') ? `WAIVER: ${docs.get('waiver')}` : '') || waiverIn(docs.get('verdict')) || waiverIn(last?.body) : ''
-    return { verdict, leaves, findings: verdict === 'fail' ? words(docs.get('verdict') || last?.body || said || `The job ${job.identifier} closed without a verdict`, VALUE_CHARS) : '', ...(waiver ? { waiver } : {}), ...(found?.effective === 'notes' ? { demoted: found.why } : {}) }
+    return { verdict, leaves, findings: verdict === 'fail' ? words(docs.get('verdict') || last?.body || said || `The job ${job.identifier} closed without a verdict`, VALUE_CHARS) : '', ...(waiver ? { waiver } : {}), ...(found?.effective === 'notes' ? { demoted: found.why } : {}), ...(unchanged === undefined ? {} : { unchanged }) }
   }
   if (step.kind === 'script') {
     const result = readJson(path.join(row.folder, 'result.json'))
@@ -1294,23 +1298,52 @@ function stopped(store, trip, version, reason, now) {
   return { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
 }
 
-/** The last commit a step's tries left: a passing try first, then a failed or stale one; '' when none left one. */
-function commitLeft(store, tripId, stepId) {
+/**
+ * A try whose closing line says CHANGE: NONE kept nothing: the commit it names is the one it was given, not work. Only
+ * the last CHANGE line counts (a report may quote the round before): the one read when the try closed, else the report's.
+ */
+const keptNothing = (row) => row.snapshot?.unchanged ?? /^NONE$/i.test([...String(row.snapshot?.leaves?.report || '').matchAll(/^\W*CHANGE:\W*(\w+)/gim)].at(-1)?.[1] || '')
+
+/**
+ * The last commit a step's tries left: a passing try first, then a failed or stale one; '' when none left one. A try
+ * that changed nothing left none. `since` counts only the tries made after that time.
+ */
+function commitLeft(store, tripId, stepId, since = '') {
   const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? ORDER BY created_at DESC, try_number DESC', tripId, stepId)
+    .filter((row) => !keptNothing(row) && String(row.createdAt || '') > since)
   for (const row of tries) if (row.snapshot?.verdict === 'pass' && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
   for (const row of tries) if (['failed', 'stale'].includes(row.status) && commitIn(row.snapshot?.leaves?.commit)) return commitIn(row.snapshot.leaves.commit)
   return ''
 }
 
 /**
- * The commit the next round of a step goes on from: the newest passing try's commit, else the newest commit any
+ * The newest failing ruling on a step (its fail line leads back to it) whose words name the commit to start from, on a
+ * line of its own ("Start from commit 43a1b9d1"): `{ sha, at }`, else null.
+ */
+function ruledStart(store, tripId, stepId) {
+  const trip = store.object('SELECT raw FROM trips WHERE id = ?', tripId)
+  const version = trip && versionOf(store, trip.trackId, trip.version)
+  const rulings = new Set((version?.steps || []).filter((s) => s.ruling && version.lines.some((l) => l.from === s.id && l.to === stepId && (l.on === 'fail' || l.on === 'always'))).map((s) => s.id))
+  for (const row of rulings.size ? rowsOf(store, tripId).reverse() : []) {
+    if (!rulings.has(row.stepId) || verdictOf(row.snapshot?.leaves?.verdict) !== 'fail') continue
+    const said = `${row.snapshot.findings || ''}\n${row.snapshot.leaves.verdict}`
+    const sha = [...said.matchAll(/^start from commit [`*]*([0-9a-f]{7,40})\b/gim)].map((m) => m[1]).find((word) => /\d/.test(word))
+    if (sha) return { sha, at: String(row.createdAt || '') }
+  }
+  return null
+}
+
+/**
+ * The commit the next round of a step goes on from: the one a failing ruling on it named, until a later try leaves
+ * work of its own; else the newest passing try's commit, else the newest commit any
  * try left (a build that reported NOT MET still holds the work its fix round continues; cut from main, the round
  * starts without it). A commit the repository lacks is handled where the branch is cut: it falls back to
  * main and the bot is told.
  */
 export function baseOf(store, tripId, stepId) {
-  const left = commitLeft(store, tripId, stepId)
-  if (left) return left
+  const ruled = ruledStart(store, tripId, stepId)
+  const left = commitLeft(store, tripId, stepId, ruled?.at)
+  if (left || ruled) return left || ruled.sha
   const tries = store.objects('SELECT raw FROM trip_steps WHERE trip_id = ? AND step_id = ? ORDER BY created_at DESC, try_number DESC', tripId, stepId)
   // A round that stopped before it made a commit leaves none: the next round goes on from the commit that round
   // was itself told to start from, never from the main line.
@@ -1534,7 +1567,7 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'working') {
     const result = await pollStep(store, step, row, { ...ctx, trip })
     if (!result) return false
-    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}), ...(result.wait ? { wait: result.wait } : {}) }
+    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}), ...(result.unchanged === undefined ? {} : { unchanged: result.unchanged }), ...(result.wait ? { wait: result.wait } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
     if (step.kind === 'script' && row.folder) takeScriptEffects(store, path.join(path.dirname(row.folder), 'effects.json'), { tripId: trip.id, rowId: row.id }, now)
     // A failure the step's retry rule covers is tried again after its backoff, as the same round, before any line is taken.
