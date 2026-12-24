@@ -334,7 +334,9 @@ in a project's own settings (git-crypt, git-lfs installed for that one project) 
 holds those files as git stores them. An `includeIf` can match the new folder and not the old one, so the filters of every
 file the settings can include are switched off, whatever its condition. **The "Uncommitted changes" tool** on the Tools page, whose folder can be any one
 you pick, a repository a run made among them: it runs git through the same place (`crew/tools/git-changes/changes.mjs`),
-with no transport allowed, names the filters it left out, and may show their files as changed.
+with git told to fetch no missing object (and, for a git too old to be told, with no transport a repository can
+name), so where an object is missing it may say so and stop. It names the filters it left out, and may show their files
+as changed.
 
 Open, because neither a mount nor that one place closes all of them:
 

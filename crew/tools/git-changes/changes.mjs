@@ -9,9 +9,11 @@ const folder = process.argv[2]
 try {
   const filters = ownFilterNames(folder)
   if (filters.length) console.log(`This folder's own filters (${filters.join(', ')}) are not run, so files that use them may show as changed.`)
-  // No transport at all: a repository may name a program to fetch a missing object with. "none" is no protocol's name,
-  // and unlike an empty value it reaches git the same way on every system.
-  const done = gitSpawnSync(['-C', folder, 'status', '--short', '--branch'], { ownFilters: false, stdio: 'inherit', env: { ...process.env, GIT_ALLOW_PROTOCOL: 'none' } })
+  // No fetch: status reads a missing object, and a repository may name a program to fetch it with. GIT_NO_LAZY_FETCH
+  // stops that. A git too old to know it gets an allow list of one, "!", which such a git's aliases cannot be named
+  // after. The list alone is not enough: a newer git takes any characters in an alias's name. An empty value or a word
+  // like "none" would be a transport's name that a repository can use.
+  const done = gitSpawnSync(['-C', folder, 'status', '--short', '--branch'], { ownFilters: false, stdio: 'inherit', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '!' } })
   if (done.error) throw done.error
   process.exitCode = done.status ?? 1
 } catch (err) {
