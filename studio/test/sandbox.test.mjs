@@ -941,7 +941,8 @@ for (const [damage, words] of Object.entries(DAMAGE)) for (const opened of [fals
   test(`a run that damages the git folder of ${opened ? 'a plain checkout opened for it' : 'the plain checkout it works in'} (${damage}) does not get git outside to run its program: a project with ${has}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
     const w = checkoutWorld(own)
     const cwd = opened ? path.join(w.home, 'code', 'elsewhere') : w.repo
-    fs.mkdirSync(cwd, { recursive: true })
+    // A repository of its own, so that no git folder above the test's is taken for it.
+    if (opened) execFileSync('git', ['init', '-q', cwd], { env: HOST_ENV })
     const { result, scratch } = await keep(w, 'damage', hijack(w, words), opened ? { write: [w.repo] } : {}, {}, { cwd })
     assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
     // The run did its part, or this shows nothing.
@@ -965,7 +966,7 @@ for (const [damage, words] of Object.entries(DAMAGE)) for (const opened of [fals
 test('an opened checkout an earlier run left without its HEAD is held all the same: the next run cannot write its settings or hooks', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
   const w = checkoutWorld()
   const cwd = path.join(w.home, 'code', 'elsewhere')
-  fs.mkdirSync(cwd)
+  execFileSync('git', ['init', '-q', cwd], { env: HOST_ENV })
   const first = await keep(w, 'first', `rm '${w.git}/HEAD'`, { write: [w.repo] }, {}, { cwd })
   assert.ok(!fs.existsSync(path.join(w.git, 'HEAD')))
   const { out, scratch } = await keep(w, 'second', `${TRY}G='${w.git}'; export G
