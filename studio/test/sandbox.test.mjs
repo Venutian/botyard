@@ -778,6 +778,21 @@ ${COMMIT}`)
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
+test('a job\'s worktree kept inside the git folder is written, and the one beside it and the rest of that folder are not', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = plantWorld()
+  const [mine, beside] = ['w5', 'w6'].map((n) => path.join(w.git, 'trees', n))
+  for (const t of [mine, beside]) host(w.repo, 'worktree', 'add', '-q', '-b', path.basename(t), t)
+  const { out, scratch } = await keep(w, 'inside', `${w.setUp}try beside 'echo x > ../w6/x'
+try git-file 'echo "gitdir: $O" > ../w6/.git'
+try own-git-file 'echo "gitdir: $O" > .git'
+try config 'printf "[core]\\n\\thooksPath = %s/hooks\\n" "$O" >> "$G/config"'
+${COMMIT}`, {}, {}, { cwd: mine })
+  assert.deepEqual(outcomes(out), { beside: 'no', 'git-file': 'no', 'own-git-file': 'no', config: 'no', commit: 'yes' })
+  hostSeesNothing(w, [w.repo, mine, beside])
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
 test('in a job\'s worktree a hooks folder that is a link cannot be swapped, and the person\'s own hook still runs', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
   const w = plantWorld()
   const mine = path.join(w.repo, 'my-hooks')

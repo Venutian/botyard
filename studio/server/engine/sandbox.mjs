@@ -32,6 +32,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { GIT_WORKTREES } from './names.mjs'
 
 /** Places that hold keys, passwords and sign-ins. Never shown to a run, whatever else is shown around them. */
 export const SECRETS = [
@@ -215,8 +216,16 @@ function newHolds({ exists, isLink, canon, written, outer }) {
   const at = new Map()
   const set = (p, kind) => { if (kind !== 'rw' || !at.has(p)) at.set(p, kind) }
   const make = []
-  // Up to the place it is written through, or to one already decided: above that everything is held or mounted.
-  const way = (p) => { const top = outer(p); if (top) for (let d = p; d !== top && !at.has(d); d = path.dirname(d)) at.set(d, 'rw') }
+  // Up to the place it is written through, or to one already decided: above that everything is held or mounted. Under a
+  // read-only one nothing can be renamed, and nothing is opened.
+  const way = (p) => {
+    const top = outer(p)
+    if (!top) return
+    const steps = []
+    let d = p
+    for (; d !== top && !at.has(d); d = path.dirname(d)) steps.push(d)
+    if (at.get(d) !== 'ro') for (const step of steps) at.set(step, 'rw')
+  }
   // A link cannot be mounted on, only what it leads to.
   const there = (p) => { const c = canon(p); if (written(c)) { way(path.dirname(c)); set(c, 'ro') } }
   return {
@@ -245,7 +254,7 @@ const COMMON_WRITES = ['objects', 'refs', 'logs', 'reftable', 'lfs', 'rr-cache']
  * - A git folder whose own working tree the run writes (a plain checkout, a submodule): git makes its index, HEAD and
  *   lock files at the top of it, so it stays writable, and each name that leads to code is held by itself.
  */
-function gitHolds(holds, { git, own, write, shown }, { exists, isDir, isLink, canon, list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
+function gitHolds(holds, { git, own, write }, { exists, isDir, isLink, canon, list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
   const written = (p) => write.some((w) => inside(p, w))
   const text = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } }
   const direct = new Set()
@@ -259,11 +268,12 @@ function gitHolds(holds, { git, own, write, shown }, { exists, isDir, isLink, ca
     holds.way(tree)
     holds.ro(f)
   }
+  const trees = []
   for (const w of write) {
     const g = path.basename(w) === '.git' ? w : path.join(w, '.git')
     if (exists(path.join(g, 'HEAD'))) sort(canon(g))
     else if (exists(g) && !isDir(g)) {
-      gitFile(path.dirname(g))
+      trees.push(path.dirname(g))
       const at = gitFoldersOf(path.dirname(g))
       if (at.common && written(canon(at.common))) { if (at.own === at.common) direct.add(canon(at.own)); else sort(canon(at.common)) }
     } else if (exists(path.join(w, 'HEAD')) && exists(path.join(w, 'objects'))) common.add(w)
@@ -278,7 +288,7 @@ function gitHolds(holds, { git, own, write, shown }, { exists, isDir, isLink, ca
     else {
       holds.file(path.join(g, 'commondir'), '.\n')
       holds.file(path.join(g, 'config'), '')
-      for (const name of ['hooks', 'remotes', 'branches', 'worktrees', path.join('objects', 'info')]) holds.folder(path.join(g, name))
+      for (const name of ['hooks', 'remotes', 'branches', GIT_WORKTREES, path.join('objects', 'info')]) holds.folder(path.join(g, name))
     }
     submodules(path.join(g, 'modules'))
   }
@@ -296,8 +306,8 @@ function gitHolds(holds, { git, own, write, shown }, { exists, isDir, isLink, ca
   }
   // The folders under `worktrees`: writable only for a tree the run writes, and those files held in them.
   const worktrees = (g) => {
-    for (const name of list(path.join(g, 'worktrees'))) {
-      const a = path.join(g, 'worktrees', name)
+    for (const name of list(path.join(g, GIT_WORKTREES))) {
+      const a = path.join(g, GIT_WORKTREES, name)
       if (!isDir(a) || isLink(a)) continue
       const dot = text(path.join(a, 'gitdir')).trim()
       const tree = dot ? canon(path.dirname(path.resolve(a, dot))) : ''
@@ -319,10 +329,11 @@ function gitHolds(holds, { git, own, write, shown }, { exists, isDir, isLink, ca
     holds.ro(g)
     for (const name of COMMON_WRITES) holds.open(path.join(g, name))
     holds.folder(path.join(g, 'objects', 'info'))
+    // A worktree kept inside the git folder is put back over it.
+    for (const p of write) if (p !== g && inside(p, g) && exists(path.join(p, '.git'))) holds.open(p)
     worktrees(g)
-    // A place shown inside the git folder (a worktree kept there) is put back over it.
-    for (const p of shown) if (p !== g && inside(p, g) && written(p)) holds.open(p)
   }
+  for (const tree of trees) gitFile(tree)
 }
 
 /**
@@ -347,7 +358,7 @@ function codexHolds(holds, { mine, theirs }, { list = (d) => { try { return fs.r
 export function makeHeld(files = []) {
   const failed = []
   for (const { path: p, text } of files) {
-    const next = `${p}.botyard-${process.pid}`
+    const next = `${p}.new-${process.pid}`
     try {
       fs.writeFileSync(next, text, { flag: 'wx' })
       fs.linkSync(next, p)
@@ -501,7 +512,7 @@ export function sandboxPlan(input, deps = {}) {
   const outer = (p) => done.filter(([k, d]) => k === 'w' && inside(p, d)).map(([, d]) => d).sort((a, b) => a.length - b.length)[0]
   const keeps = newHolds({ exists, isLink, canon, written: (p) => written(p) && !veiled(p), outer })
   const own = cwd && !deps.gitDir ? gitFoldersOf(cwd).own : ''
-  gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write], shown: done.map(([, p]) => p) }, { exists, isDir, isLink, canon, list: deps.list })
+  gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write] }, { exists, isDir, isLink, canon, list: deps.list })
   const shared = git ? path.join(canon(git), 'config') : ''
   if (held) codexHolds(keeps, { mine: env.CODEX_HOME ? canon(env.CODEX_HOME) : '', theirs: ownerCodex ? canon(path.join(home, '.codex')) : '' }, { list: deps.list })
   words.push(...keeps.words())

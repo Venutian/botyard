@@ -65,6 +65,9 @@ export const KEPT_CODES_SQL = KEPT_CODES.map((code) => `'${code}'`).join(', ')
 export const YARD_FOLDER = '.botyard'
 export const worktreeDir = (repo, name) => path.join(repo, YARD_FOLDER, 'worktrees', name)
 
+/** Git's own folder for its linked worktrees, inside a repository's git folder. */
+export const GIT_WORKTREES = 'worktrees'
+
 // ── the engine's own variables and folders ──────────────────────────────────────────
 
 /** What the engine itself reads from its surroundings when started directly. */
