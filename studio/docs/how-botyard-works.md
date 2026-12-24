@@ -159,8 +159,11 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   cache (`~/.claude` and `~/.claude.json` for Claude, `$CODEX_HOME` for Codex and `~/.codex` only as below, `~/.local/share/opencode`
   and `~/.cache/opencode` for OpenCode, `~/.gemini` for Gemini), the folders on its PATH, the files its settings name,
   the crew folder, its own run folder and the scripts' key. It writes only the job's worktree, the repository's `.git`
-  (so it can commit) except its shared `config` and its `hooks` folder, which stay read-only in every git folder the run can
-  write (a hook would run outside the sandbox), its own temp folder, its tool's folders and
+  (so it can commit) except its shared `config` and its `hooks` folder, which stay read-only (a hook would run outside
+  the sandbox; `config` can name another hooks folder). The same holds for every place the run may write that is a
+  repository or its `.git` folder, and a worktree's `.git` file is read-only too. None of these can be renamed aside and
+  made anew. Not covered: a repository deeper inside a writable place, one the run makes itself, and a `.git` or
+  `hooks` that is a link. It also writes its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).
   Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
   profiles, the key ring; the ssh agent and the desktop session bus are not passed in. The keys folder (all but the

@@ -329,21 +329,38 @@ export function sandboxPlan(input, deps = {}) {
     way(p)
     words.push(kind === 'w' ? '--bind' : '--ro-bind', p, p)
   }
-  // The repository's shared config stays read-only: a worktree shares it with the main checkout, so a run's
-  // `git config user.name` would change who everyone in that repository commits as (git-identity.mjs). The rest of
-  // the git folder stays writable for commits, and the worktree's own config (`git config --worktree`) too.
-  const shared = git ? path.join(canon(git), 'config') : ''
-  if (shared && exists(shared) && [...write].some((w) => inside(shared, w))) words.push('--ro-bind', shared, shared)
   const written = (p) => [...write].some((w) => inside(p, w))
-  // A hook runs outside any sandbox, at the next commit or merge: no run changes one, in any git folder it can write.
-  // A missing hooks folder is covered too, or the run could make it. (A linked one cannot be covered: a link is not a
-  // place to mount on, and its target is read-only below.)
+  // A hook runs outside any sandbox, at the next commit or merge: no run changes one, in the git folder of its project
+  // or of a place it may write that is or holds a repository. A worktree's `.git` is a file that names its git folder,
+  // and is held too, or the run could put a folder with hooks of its own there.
   const repos = new Set(git ? [canon(git)] : [])
+  const gitFiles = []
   for (const w of write) {
     const g = path.basename(w) === '.git' ? w : path.join(w, '.git')
     if (exists(path.join(g, 'HEAD'))) repos.add(canon(g))
+    else if (path.basename(g) === '.git' && exists(g) && !isDir(g) && !isLink(g) && written(g) && !veiled(g)) gitFiles.push(g)
   }
+  // A read-only mount holds only what is under it: a folder above it can be renamed aside and copied back without it.
+  // A mount point cannot be renamed, so each git folder, and each folder between it and the place it is written
+  // through, is mounted on itself. Outermost first, and before the read-only mounts inside, which they would cover.
+  const points = new Set()
+  for (const target of [...repos, ...gitFiles.map((f) => path.dirname(f))]) {
+    const outer = done.find(([k, d]) => k === 'w' && inside(target, d))?.[1]
+    if (!outer || veiled(target)) continue
+    for (let p = target; p !== outer; p = path.dirname(p)) points.add(p)
+  }
+  for (const p of [...points].sort((a, b) => a.split('/').length - b.split('/').length)) words.push('--bind', p, p)
+  for (const f of gitFiles) words.push('--ro-bind', f, f)
+  // A repository's shared config stays read-only: a worktree shares it with the main checkout, so a run's
+  // `git config user.name` would change who everyone there commits as (git-identity.mjs), and `core.hooksPath` would
+  // name hooks of the run's own. The rest of the git folder stays writable for commits, and the worktree's own config
+  // (`git config --worktree`) too.
+  const shared = git ? path.join(canon(git), 'config') : ''
   for (const g of repos) {
+    const config = path.join(g, 'config')
+    if (exists(config) && written(config) && !veiled(config)) words.push('--ro-bind', config, config)
+    // A missing hooks folder is covered too, or the run could make it. (A linked one cannot be covered: a link is not a
+    // place to mount on, so only its target is made read-only.)
     const hooks = path.join(g, 'hooks')
     if (!written(hooks) || veiled(hooks)) continue
     if (exists(hooks)) words.push('--ro-bind', hooks, hooks)

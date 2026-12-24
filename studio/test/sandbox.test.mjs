@@ -608,3 +608,41 @@ test('~/.codex is for a run whose CODEX_HOME is that folder or unset, or whose s
   assert.equal(needs(path.join(home, 'alias')), true, 'the folder by another name')
   fs.rmSync(home, { recursive: true, force: true })
 })
+
+// A hooks lock is only as good as the folders above it: renamed aside and copied back, the copy has no lock.
+for (const layout of ['a writable root is a repository', 'the run\'s own folder is a plain checkout', 'a writable root inside another one is a repository']) {
+  test(`a git folder cannot be moved aside for a new one with a hook of the run's: ${layout}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = world()
+    const own = layout.includes('own folder')
+    const repo = own ? w.repo : path.join(w.home, 'code', 'second')
+    if (!own) execFileSync('git', ['init', '-q', repo])
+    const write = own ? [] : layout.includes('inside') ? [path.join(w.home, 'code'), repo] : [repo]
+    const script = `${TRY}cd '${repo}'
+try plain-hook 'echo x > .git/hooks/pre-commit'
+try move-git 'mv .git .git-old && cp -r .git-old .git'
+try planted 'echo x > .git/hooks/pre-merge-commit'
+try move-checkout 'mv "$PWD" "$PWD-old" && cp -r "$PWD-old" "$PWD"'
+try planted-in-copy 'echo x > "${repo}/.git/hooks/post-merge"'
+try hooks-elsewhere 'git config core.hooksPath made-up'
+try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'
+`
+    const { out, scratch } = await keep(w, 'aside', script, { write }, {}, own ? { cwd: repo } : {})
+    assert.deepEqual(outcomes(out), { 'plain-hook': 'no', 'move-git': 'no', planted: 'no', 'move-checkout': 'no', 'planted-in-copy': 'no', 'hooks-elsewhere': 'no', commit: 'yes' })
+    for (const hook of ['pre-commit', 'pre-merge-commit', 'post-merge']) assert.ok(!fs.existsSync(path.join(repo, '.git', 'hooks', hook)), hook)
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.rmSync(scratch, { recursive: true, force: true })
+  })
+}
+
+test('a worktree\'s .git file cannot be swapped for a git folder with hooks of the run\'s', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  const before = fs.readFileSync(path.join(w.tree, '.git'), 'utf8')
+  const { out, scratch } = await keep(w, 'gitfile', `${TRY}try move-file 'mv .git .git-old'
+try rewrite-file 'echo "gitdir: elsewhere" > .git'
+try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'
+`, {})
+  assert.deepEqual(outcomes(out), { 'move-file': 'no', 'rewrite-file': 'no', commit: 'yes' })
+  assert.equal(fs.readFileSync(path.join(w.tree, '.git'), 'utf8'), before)
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
