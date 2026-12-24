@@ -212,6 +212,52 @@ Open, and why the advice is a sign-in of the bot's own:
 - With `~/.codex` as `CODEX_HOME` the bot's Codex and the person's share sessions, history and databases (the one its
   memories are made from too): a session the person resumes can hold what a run wrote.
 
+## A sandboxed run cannot change your Claude Code
+
+(2026-12-24) A Claude run writes `~/.claude` for the sign-in, its sessions and its memory. Until now it could write all of it,
+and a hook it added to `settings.json` ran outside the sandbox the next time the person used Claude. Now (`claudeHolds`;
+the names are from Claude Code's pages "Explore the .claude directory" and "Scheduled tasks", and from the list of places
+its own sandbox refuses to write, read in the program, 2.1.322):
+
+| Under `~/.claude`, or beside it | In a held run |
+|---|---|
+| `settings.json`, `settings.local.json`, `cowork_settings.json`, `remote-settings.json`, `remote-settings-consent.json`, `policy-limits.json`, the `.signature.json` and `.signature-iat.json` of the last two and `policy-limits.json.stamp.json`, `daemon.json`, `keybindings.json`, `launch.json`, `scheduled_tasks.json`, `loop.md`, `CLAUDE.md`, `AGENTS.md` | read-only; one that is not there is stood in for by one that says nothing, which stays |
+| `.config.json` (read instead of `~/.claude.json` when not empty) | missing: an empty one is made without the write bit (2.1.318 and 2.1.322 use an empty one they can write when `~/.claude.json` is missing); empty: read-only; in use: a copy of the run's own, as below |
+| `hooks/`, `commands/`, `agents/`, `skills/`, `plugins/`, `cowork_plugins/`, `output-styles/`, `rules/`, `workflows/`, `routines/`, `themes/`, `local/` (a Claude program), `downloads/`, `chrome/` (a script the browser runs), `ide/`, `jobs/`, `daemon/`, `seed-admin/`, `scheduled-tasks/`, `dev-mods/` | read-only, or covered by an empty read-only folder that stays |
+| `shell-snapshots/`, `session-env/`, `rm-guard/` (Claude runs shell lines and programs from them), `backups/`, `~/.cache/claude` | an empty folder of the run's own, gone with it |
+| `~/.claude.json` (names MCP server programs; Claude rewrites it all the time) | a copy of the run's own, made beside its temp folder where it cannot reach it, mounted in its place and removed when the run ends |
+| `.credentials.json`, `projects/` (sessions and their memory), `sessions/`, `agent-memory/`, `teams/`, `history.jsonl`, `todos/`, `tasks/`, `plans/`, `file-history/`, `paste-cache/`, `image-cache/`, `uploads/`, `debug/`, `logs/`, `statsig/`, `telemetry/`, `cache/`, `usage-data/`, `feedback*/`, `stats-cache.json`, `mcp-needs-auth-cache.json`, `.last-*`, `*.lock` | written, as before |
+| anything else that is there | read-only |
+
+`~/.claude.json` is a copy and not read-only because Claude writes it in place as it works: the run goes on as before, and
+nothing it says reaches the person's file. The price: what a run would have kept there (a folder it was trusted in, an MCP
+server it added, counts) is gone when it ends. The folder `CLAUDE_CONFIG_DIR` names is held the same when the run may write it.
+
+**When a held name is a link** (settings kept with a person's dotfiles), the link itself cannot be mounted on, and in a
+writable folder a run could remove it and write a file of that name. Then the whole top of `~/.claude` is read-only for
+the run and the written names above are opened inside it; those that are folders, and `history.jsonl`, are made before
+the start when missing, as are the held folders, and stay. The price, in this case only: a file Claude would replace at
+the top by writing a new one beside it cannot be, and it cannot make its lock files there. **A desktop sign-in that has
+to be renewed during such a run was not tried and may fail;** sign in again outside, or give the bots a long-lived token
+(`claude setup-token`).
+
+Tried with Claude Code 2.1.354 against a stand-in model server, with a made-up home, in a job's worktree and in a plain
+checkout, with those files there and not, and with a linked `settings.json`: it starts, runs a command, writes its memory, resumes the same session and reads
+the memory again. **Not tried:** a sign-in with a real account and its renewal.
+
+Open:
+
+- **The top of `~/.claude` stays writable** (but when a held name is a link), so that a sign-in can be renewed with a new
+  file: a name that is not there and is not listed can be made, such as one a later Claude Code starts to read, or one
+  that today's reads and neither its pages nor its own refused list name.
+- **What is written as data** can still say things to your next session: the memory and transcripts of every project under
+  `projects/` (also of the ones the run is not for), `agent-memory/`, the messages in `teams/`, `history.jsonl`. A run can
+  also damage or replace the sign-in file.
+- **A held file that Claude outside replaces** while a run works is not held until the run ends.
+- **The project's own `.claude/`, `CLAUDE.md` and `.mcp.json`** in the run's own folder are project files: changing them is
+  the job.
+- **Other places the run writes:** `~/.cache/claude-cli-nodejs`, `~/.local/state/claude` and the package caches.
+
 ## A sandboxed run cannot lead your own git to its code
 
 (2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So the names in the

@@ -156,7 +156,7 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
 - **Its sandbox** (`engine/sandbox.mjs`). With bubblewrap installed (Linux; free, in every distribution), every
   bot run is held in a sandbox, scope or not. The system is read-only. Your home is hidden: the run sees an empty,
   read-only home with only what it needs put back: its tool's program (read-only) and its tool's own settings and
-  cache (`~/.claude` and `~/.claude.json` for Claude, `$CODEX_HOME` for Codex and `~/.codex` only as below, `~/.local/share/opencode`
+  cache (`~/.claude` and a copy of `~/.claude.json` for Claude, as below, `$CODEX_HOME` for Codex and `~/.codex` only as below, `~/.local/share/opencode`
   and `~/.cache/opencode` for OpenCode, `~/.gemini` for Gemini), the folders on its PATH, the files its settings name,
   the crew folder, its own run folder and the scripts' key. It writes only the job's worktree and, in the repository's `.git`,
   what a commit needs: `objects`, `refs`, `logs` and the job's own folder under `worktrees`. The rest is read-only, because
@@ -186,6 +186,12 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   was held ("Sandboxed by bubblewrap: …", or "Not sandboxed: …" with why), and the health checklist has a **Run
   sandbox** row that says plainly when runs are not sandboxed. This is the system refusing, not a rule the bot is
   asked to follow.
+  A Claude run cannot change what your own Claude Code does or runs: in `~/.claude` the settings, hooks, instructions,
+  commands, agents, skills and plugins are read-only (an empty one is made where there is none), the shell snapshots and
+  the other places Claude runs things from are the run's own, and `~/.claude.json` is a copy that is dropped when the run
+  ends. When one of those is a link (dotfiles), the top of `~/.claude` is read-only for the run so the link cannot be
+  replaced; renewing a desktop sign-in during such a run was not tried and may fail. The sign-in, sessions, memory and history are written as before, so a run can still say things to your next session
+  through them (`DECISIONS.md`, "A sandboxed run cannot change your Claude Code", has the names and what stays open).
   A Codex bot with `ownSandbox: "engine"` (so it can commit in a worktree) is held by this sandbox alone. Its runs get
   the crew folder read-only, so the guards and the links to them cannot be changed or replaced; `crew/bot-writes` (where
   `botyard-wait` keeps its list of waits) and the folders its Codex settings name in `writable_roots` stay writable, and `config.toml` and the git settings in its Codex home are
