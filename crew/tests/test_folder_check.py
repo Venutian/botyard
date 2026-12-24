@@ -33,6 +33,10 @@ CREATE TABLE comments (id TEXT, created_by_run_id TEXT, deleted_at TEXT);
 """
 
 
+# The top folders the tests below make up: they stand for places this computer has. Any other place is asked of the computer.
+MADE_UP = {'/yard', '/work', '/srv', '/roots', '/gone', '/data'}
+
+
 class Yard(unittest.TestCase):
     def setUp(self):
         # A run's TMPDIR is its own botyard-run-* scratch folder, which every OpenCode bot may read by design: a demo yard inside it would
@@ -70,6 +74,9 @@ class Yard(unittest.TestCase):
         orig = folders.tmp_roots
         folders.tmp_roots = lambda: ['/nowhere-tmp']   # the demo yard is itself under /tmp, which every sandbox may write
         self.addCleanup(setattr, folders, 'tmp_roots', orig)
+        here = getattr(folders, 'is_here', os.path.exists)
+        folders.is_here = lambda place: place in MADE_UP or os.path.exists(place)
+        self.addCleanup(setattr, folders, 'is_here', here)
         skill_sets.OUT = os.path.join(self.crew, 'bot-skills')
         os.makedirs(skill_sets.OUT)
 
@@ -463,6 +470,58 @@ class Refusals(Yard):
                                            out("bash: /yard/crew/plans/next.md: Read-only file system"), out('went on')]), summary='done')
         got = {r['path']: r['others'] for r in folders.refusals(self.db, self.env)}
         self.assertEqual(got, {'/work/p/.yard/worktrees/J-2-check/out.txt': '', '/yard/crew/plans/next.md': ''})
+
+    def found(self, run, *texts, **kw):
+        """The paths counted for one run whose tool printed `texts`, then whatever a run that goes on prints."""
+        lines = [('stdout', json.dumps({'type': 'tool_result', 'content': t})) for t in (*texts, 'went on')]
+        self.add_run(run, self.log(run, lines), **{'summary': 'done', **kw})
+        return {r['path'] for r in folders.refusals(self.db, self.env) if r['run'] == run}
+
+    def test_a_write_refused_in_a_place_this_computer_does_not_have_is_a_sandbox_tests_own(self):
+        self.good_yard()
+        got = self.found('n1', 'bash: /no-such-top-lighthouse/.git/config: Read-only file system',
+                         'bash: /home/nonexistent-home/notes/.t: Read-only file system',
+                         'bash: /Users/nonexistent-home/notes: Permission denied')
+        self.assertEqual(got, set())
+        self.assertEqual(len(folders.refusals(self.db, self.env, everything=True)), 3)
+
+    def test_a_missing_folder_still_counts_for_a_mount_or_a_folder_the_bot_asked_for(self):
+        self.good_yard()
+        got = self.found('n2', 'cannot mount /no-such-top-lighthouse/repo',
+                         'permission requested: external_directory (/no-such-top-lighthouse/data/*); auto-rejecting')
+        self.assertEqual(got, {'/no-such-top-lighthouse/repo', '/no-such-top-lighthouse/data'})
+
+    def test_a_denied_write_in_a_place_that_is_here_still_counts(self):
+        self.good_yard()
+        here = os.path.join(self.d, 'missing-file')   # its top folder is here, the file itself is not
+        self.assertEqual(self.found('n3', f'bash: {here}: Permission denied'), {here})
+
+    OWN_TMP = '/work/p/.yard/worktrees/J-2-check/tmp/probe/.git/packed-refs.lock'
+    OWN_SCRATCH = '/tmp/botyard-run-j2-Ab12Cd/probe/home/owner.toml'
+
+    def own_places(self):
+        return [f'bash: {self.OWN_TMP}: Read-only file system', f'bash: {self.OWN_SCRATCH}: Read-only file system']
+
+    def test_a_write_refused_below_the_runs_own_tmp_or_scratch_folder_by_a_run_that_went_on_is_no_fault(self):
+        self.good_yard()
+        self.worktrees()
+        self.assertEqual(self.found('o1', *self.own_places()), set())
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env, everything=True)}, {self.OWN_TMP, self.OWN_SCRATCH})
+
+    def test_the_same_writes_count_when_the_run_failed_or_ended_silent(self):
+        self.good_yard()
+        self.worktrees()
+        self.assertEqual(self.found('o2', *self.own_places(), status='failed', code=1), {self.OWN_TMP, self.OWN_SCRATCH})
+        lines = [('stdout', json.dumps({'type': 'tool_result', 'content': t})) for t in self.own_places()]
+        self.add_run('o3', self.log('o3', lines))
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env) if r['run'] == 'o3'}, {self.OWN_TMP, self.OWN_SCRATCH})
+
+    def test_the_folders_themselves_and_another_jobs_scratch_folder_still_count(self):
+        self.good_yard()
+        self.worktrees()
+        paths = {'/tmp/botyard-run-j2-Ab12Cd', '/tmp/botyard-run-j1-Ab12Cd/x', '/work/p/.yard/worktrees/J-2-check/tmp',
+                 '/work/p/.yard/worktrees/J-2-check/tmpfile'}
+        self.assertEqual(self.found('o4', *[f'bash: {p}: Read-only file system' for p in sorted(paths)]), paths)
 
     def test_old_runs_are_left_out_and_the_check_fails_on_a_refusal(self):
         self.good_yard()
