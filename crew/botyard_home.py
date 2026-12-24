@@ -90,8 +90,16 @@ def run_logs(env=None):
     return [mine] if os.path.isdir(mine) else []
 
 
+# The one folder of the crew's that a bot in a sandbox may write (the rest holds the guards), and the state files
+# that a script a bot runs itself has to write: they live in it.
+BOT_WRITES = 'bot-writes'
+BOT_WRITTEN = ('waits.json',)
+
+
 def state(name, env=None):
     """A state file of the crew's, by its file name: state('pace.json')."""
+    if name in BOT_WRITTEN:
+        return os.path.join(crew_dir(env), BOT_WRITES, name)
     return os.path.join(crew_dir(env), name)
 
 

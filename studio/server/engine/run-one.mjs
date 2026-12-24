@@ -122,6 +122,8 @@ try {
   if (box && box.on !== false) {
     if (!bwrap) held = sandboxLine({ why: process.platform === 'linux' ? 'bubblewrap is not installed' : 'sandboxing needs Linux' })
     else {
+      // Made before the plan: a run that gets the crew folder read-only cannot make its one writable folder itself.
+      if (Array.isArray(spec.argsWhenHeld) && box.dataDir) { try { fs.mkdirSync(path.join(box.dataDir, 'crew', 'bot-writes'), { recursive: true }) } catch { /* no place to make it */ } }
       plan = sandboxPlan({
         cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
         runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),

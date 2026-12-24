@@ -27,6 +27,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -42,18 +43,49 @@ MAX_AGE = 24 * 3600
 CLOSED = ('done', 'cancelled')
 
 
-def load():
+def load(path=None):
     try:
-        return json.load(open(FILE))
+        with open(path or FILE) as f:
+            return json.load(f)
     except (OSError, ValueError):
         return []
 
 
 def save(waits):
-    tmp = FILE + '.tmp'
-    with open(tmp, 'w') as f:
+    os.makedirs(os.path.dirname(FILE), exist_ok=True)
+    # A new file under a name nothing can have planted: a bot may write this folder, and the wake pass is not held.
+    handle, tmp = tempfile.mkstemp(dir=os.path.dirname(FILE), suffix='.tmp')
+    with os.fdopen(handle, 'w') as f:
         json.dump(waits, f, indent=1)
+    os.chmod(tmp, 0o644)
     os.replace(tmp, FILE)
+
+
+def settle():
+    """The list used to be waits.json in the crew's folder itself. Its entries are moved to where it is now, once, and a
+    link is left at the old name for what still opens that. A run that cannot write the crew's folder leaves this to the
+    wake pass."""
+    folder = os.path.dirname(FILE)
+    if os.path.basename(folder) != botyard_home.BOT_WRITES:
+        return
+    old = os.path.join(os.path.dirname(folder), os.path.basename(FILE))
+    if os.path.islink(old):
+        return
+    link = f'{old}.{os.getpid()}.link'
+    try:
+        os.symlink(FILE, link)
+        try:
+            now = load()
+            there = {w.get('issueId') for w in now}
+            left = [w for w in load(old) if w.get('issueId') not in there]
+            if left or not os.path.exists(FILE):
+                save(now + left)
+            os.replace(link, old)
+        finally:
+            if os.path.lexists(link):
+                os.unlink(link)
+    except OSError:
+        pass
 
 
 def files_of(wait):
@@ -72,6 +104,7 @@ def register(done_files, note='', env=None, now=None, covers=None, uncover=False
     issue, agent = botyard_home.run_var('JOB_ID', env=env), botyard_home.run_var('BOT_ID', env=env)
     if not issue or not agent:
         raise SystemExit(f"botyard-wait: run it inside a job ({botyard_home.var_name('JOB_ID')} and {botyard_home.var_name('BOT_ID')} are not set)")
+    settle()
     waits = load()
     before = [w for w in waits if w['issueId'] == issue]
     files = []
@@ -277,6 +310,8 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
     without writing a done file, or whose done file's folder has gone; and drops stale or closed ones."""
     api = api or call
     now = now or time.time()
+    if not dry:
+        settle()
     keep = []
     for wait in load():
         if now - wait['startedAt'] > MAX_AGE:

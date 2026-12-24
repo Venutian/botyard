@@ -495,3 +495,19 @@ try replace-codex-config 'rm -f "$CODEX_HOME/config.toml" && echo x > "$CODEX_HO
   fs.rmSync(w.dir, { recursive: true, force: true })
   fs.rmSync(scratch, { recursive: true, force: true })
 })
+
+test('a run held in place of the tool\'s own sandbox can still register a wait, on an install that has no folder for it yet', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  const dataDir = path.join(w.home, '.botyard')
+  const crew = path.join(dataDir, 'crew')
+  fs.mkdirSync(crew, { recursive: true })
+  const wait = path.join(here, '..', '..', 'crew', 'botyard-wait.py')
+  const env = { BOTYARD_HOME: dataDir, BOTYARD_JOB_ID: 'j1', BOTYARD_BOT_ID: 'a1' }
+  const { out, result, scratch } = await keep(w, 'held-wait', `python3 '${wait}' --not-mine "$PWD/job.done"; echo "exit=$?"`, { adapterType: 'codex_local' }, env, { args: [], argsWhenHeld: [] })
+  assert.equal(result.exitCode, 0)
+  assert.match(out, /^registered: .*\nexit=0$/m)
+  const kept = JSON.parse(fs.readFileSync(path.join(crew, 'bot-writes', 'waits.json'), 'utf8'))
+  assert.deepEqual(kept.map((k) => [k.issueId, k.doneFiles]), [['j1', [path.join(w.tree, 'job.done')]]])
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})

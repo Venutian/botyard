@@ -597,5 +597,37 @@ def wait_jobs(folder):
     return detach.started_jobs(folder)
 
 
+class WhereTheListIs(unittest.TestCase):
+    def setUp(self):
+        self.crew = os.path.join(os.path.realpath(tempfile.mkdtemp()), 'crew')
+        self.addCleanup(shutil.rmtree, os.path.dirname(self.crew), True)
+        os.makedirs(self.crew)
+        self.old = os.path.join(self.crew, 'waits.json')
+        self.addCleanup(setattr, wait, 'FILE', wait.FILE)
+        wait.FILE = os.path.join(self.crew, 'bot-writes', 'waits.json')
+
+    def test_the_list_is_in_the_folder_a_sandboxed_bot_may_write(self):
+        env = {'BOTYARD_HOME': os.path.dirname(self.crew)}
+        self.assertEqual(wait.botyard_home.state('waits.json', env), wait.FILE)
+
+    def test_the_old_lists_entries_move_with_it_and_the_old_name_still_reads_them(self):
+        with open(self.old, 'w') as f:
+            json.dump([{'issueId': 'old', 'doneFiles': ['/x'], 'startedAt': 1}], f)
+        wait.register(['/y'], env={'BOTYARD_JOB_ID': 'new', 'BOTYARD_BOT_ID': 'a1'})
+        self.assertTrue(os.path.islink(self.old))
+        with open(self.old) as f:
+            self.assertEqual([w['issueId'] for w in json.load(f)], ['old', 'new'])
+
+    def test_a_link_planted_where_the_list_is_saved_is_not_written_through(self):
+        os.makedirs(os.path.dirname(wait.FILE))
+        guard = os.path.join(self.crew, 'guards.py')
+        with open(guard, 'w') as f:
+            f.write('guard')
+        os.symlink(guard, wait.FILE + '.tmp')
+        wait.save([])
+        with open(guard) as f:
+            self.assertEqual(f.read(), 'guard')
+
+
 if __name__ == '__main__':
     unittest.main()

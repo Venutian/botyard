@@ -201,7 +201,7 @@ class Policy:
                 codex_home = os.path.dirname(self.file)
                 # What that sandbox shows as writable besides the run's folder: the crew's folder is read-only in it,
                 # the tool's own folders are not, and the files that say what Codex may do are read-only again.
-                self.tool_folders = owner + [codex_home] + [os.path.expanduser(p) for p in ('~/.codex', '~/.npm', '~/.cache/node-gyp', '~/.cache/pip')]
+                self.tool_folders = owner + [codex_home, os.path.join(botyard_home.places(env)['crew'], botyard_home.BOT_WRITES)] + [os.path.expanduser(p) for p in ('~/.codex', '~/.npm', '~/.cache/node-gyp', '~/.cache/pip')]
                 self.pinned = [p for name in ('config.toml', 'gitconfig') for p in both(os.path.join(codex_home, name))]
         elif adapter == 'opencode_local':
             self.file = self.env.get('OPENCODE_CONFIG') or ''

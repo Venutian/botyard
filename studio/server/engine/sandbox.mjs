@@ -238,6 +238,8 @@ export function sandboxPlan(input, deps = {}) {
   if (dataDir) {
     if (held) addR(path.join(dataDir, 'crew'))
     else addW(path.join(dataDir, 'crew'))
+    // The crew's one folder for what a bot's scripts write (botyard-wait's list of waits), and what the settings name.
+    if (held) addW(path.join(dataDir, 'crew', 'bot-writes'))
     for (const p of held?.write || []) addW(p)
     if (runDir) addR(runDir)
     addR(path.join(dataDir, 'keys', 'engine-scripts.key'))
