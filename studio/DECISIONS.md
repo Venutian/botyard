@@ -279,7 +279,6 @@ Open, because no mount closes them without harm:
 - **In a plain checkout, a project whose top holds a file or a link called `commondir`:** it is the project's, so it is not
   replaced, and a damaged `HEAD` still leads git to the project's folder. The same until the run ends when git outside takes
   the made folder away while it works (`git clean -fdx`).
-
 - **A repository the run makes in its own folder.** Added to the index as a submodule would be, a plain `git status` or
   `git diff` in the job's folder outside the sandbox goes into it and runs what its settings name (`core.fsmonitor`), and
   `git submodule update` runs its hooks.
