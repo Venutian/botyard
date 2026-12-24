@@ -1035,7 +1035,7 @@ test('a ruling that sends the work back opens a new budget of tries, so a build 
       { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
       { id: 'land', kind: 'script', command: 'land it', needs: ['commit'], leaves: ['commit'] },
     ],
-    lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 3, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
+    lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 2, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
   }
   saveTrack(store, 'co', RULED, { now: T0, actor: OWNER })
   const io = fakeIo({})
@@ -1284,6 +1284,23 @@ test('a round that changed nothing does not set where the next round starts', as
     await does('check', { verdict: 'FAIL: still dark' + PROOF })
     await does('rule', { verdict: 'FAIL. Lighten the sky.' })
     assert.equal(sentBackFrom(store, next().id), 'aaa1111', inComment ? 'comment' : 'report')
+  }
+})
+
+test('a report that quotes the round before keeps its own real work: only its last CHANGE line counts', async () => {
+  const quoted = 'The round before ended:\nCHANGE: NONE\nThis time I lightened the sky.'
+  // The closing line in the report itself, or in the last comment beside a report document that only quotes.
+  for (const inComment of [false, true]) {
+    const { does, next, store, tripId } = await buildCheckRule()
+    await does('check', { verdict: 'FAIL: too dark' + PROOF })
+    if (inComment) {
+      const { addComment } = await import('../server/engine/write.mjs')
+      addComment(store, workingJob(store, tripId, 'build'), { body: `${quoted}\nCHANGE: LARGE\nCOMMIT: bbb2222` }, { now: T0 + 3500, actor: { agent: 'b1' } })
+    }
+    await does('build', { commit: 'bbb2222', report: inComment ? quoted : `${quoted}\nCHANGE: LARGE\nCOMMIT: bbb2222` })
+    await does('check', { verdict: 'FAIL: a bit more' + PROOF })
+    await does('rule', { verdict: 'FAIL. A bit more.' })
+    assert.equal(sentBackFrom(store, next().id) || next().startFrom, 'bbb2222', inComment ? 'comment' : 'report')
   }
 })
 

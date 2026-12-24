@@ -1200,11 +1200,12 @@ async function pollStep(store, step, row, { io, now, trip }) {
     }
     const missing = verdict === 'pass' ? step.leaves.filter((n) => n !== 'verdict' && n !== 'report' && leaves[n] === undefined) : []
     if (missing.length) return { verdict: 'fail', leaves, findings: `The step's job ${job.identifier} closed but did not leave ${missing.join(', ')}` }
-    // A try whose closing lines say CHANGE: NONE kept no work (commitLeft passes it over).
-    const unchanged = /^\W*NONE\b/i.test(String(left('change') || ''))
+    // Its closing CHANGE line, when it wrote one: NONE says the try kept no work (keptNothing).
+    const change = left('change')
+    const unchanged = change === undefined ? undefined : /^\W*NONE\b/i.test(String(change))
     // A ruling's waiver is its own line, in its verdict or its last words: kept with the try, never as a value of the trip.
     const waiver = step.ruling ? waiverIn(docs.get('waiver') ? `WAIVER: ${docs.get('waiver')}` : '') || waiverIn(docs.get('verdict')) || waiverIn(last?.body) : ''
-    return { verdict, leaves, findings: verdict === 'fail' ? words(docs.get('verdict') || last?.body || said || `The job ${job.identifier} closed without a verdict`, VALUE_CHARS) : '', ...(waiver ? { waiver } : {}), ...(found?.effective === 'notes' ? { demoted: found.why } : {}), ...(unchanged ? { unchanged } : {}) }
+    return { verdict, leaves, findings: verdict === 'fail' ? words(docs.get('verdict') || last?.body || said || `The job ${job.identifier} closed without a verdict`, VALUE_CHARS) : '', ...(waiver ? { waiver } : {}), ...(found?.effective === 'notes' ? { demoted: found.why } : {}), ...(unchanged === undefined ? {} : { unchanged }) }
   }
   if (step.kind === 'script') {
     const result = readJson(path.join(row.folder, 'result.json'))
@@ -1297,8 +1298,11 @@ function stopped(store, trip, version, reason, now) {
   return { ...trip, current: trip.current, handoff: null, status: 'stopped', reason: words(reason, 500), endedAt: iso(now) }
 }
 
-/** A try whose closing lines say CHANGE: NONE kept nothing: the commit it names is the one it was given, not work. */
-const keptNothing = (row) => Boolean(row.snapshot?.unchanged) || /^\W*CHANGE:\W*NONE\b/im.test(String(row.snapshot?.leaves?.report || ''))
+/**
+ * A try whose closing line says CHANGE: NONE kept nothing: the commit it names is the one it was given, not work. Only
+ * the last CHANGE line counts (a report may quote the round before): the one read when the try closed, else the report's.
+ */
+const keptNothing = (row) => row.snapshot?.unchanged ?? /^NONE$/i.test([...String(row.snapshot?.leaves?.report || '').matchAll(/^\W*CHANGE:\W*(\w+)/gim)].at(-1)?.[1] || '')
 
 /**
  * The last commit a step's tries left: a passing try first, then a failed or stale one; '' when none left one. A try
@@ -1563,7 +1567,7 @@ async function moveTrip(store, tripId, ctx) {
   if (row.status === 'working') {
     const result = await pollStep(store, step, row, { ...ctx, trip })
     if (!result) return false
-    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}), ...(result.unchanged ? { unchanged: true } : {}), ...(result.wait ? { wait: result.wait } : {}) }
+    const snapshot = { verdict: result.verdict, leaves: result.leaves || {}, findings: result.findings || '', numbers: result.numbers || {}, summary: result.summary || '', costUsd: result.costUsd || 0, ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}), ...(result.error ? { error: result.error } : {}), ...(result.gate ? { gate: result.gate } : {}), ...(result.waiver ? { waiver: result.waiver } : {}), ...(result.demoted ? { demoted: result.demoted } : {}), ...(result.unchanged === undefined ? {} : { unchanged: result.unchanged }), ...(result.wait ? { wait: result.wait } : {}) }
     row = { ...row, status: result.verdict === 'pass' ? 'passed' : 'failed', snapshot, finishedAt: iso(now) }
     if (step.kind === 'script' && row.folder) takeScriptEffects(store, path.join(path.dirname(row.folder), 'effects.json'), { tripId: trip.id, rowId: row.id }, now)
     // A failure the step's retry rule covers is tried again after its backoff, as the same round, before any line is taken.
