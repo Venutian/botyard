@@ -102,6 +102,28 @@ export function placeOf(text, { home, env = {} } = {}) {
 const inside = (place, root) => place === root || place.startsWith(root.endsWith('/') ? root : `${root}/`)
 
 /**
+ * Whether a Codex run needs `~/.codex`, the owner's own Codex folder: its CODEX_HOME is that folder or is not set, or
+ * the sign-in there is a link into it (Codex renews the file the link leads to). crew/folders.py judges the same.
+ */
+export function needsOwnerCodex({ home, env = {}, cwd = '' }, { real = fs.realpathSync, readlink = fs.readlinkSync } = {}) {
+  if (!env.CODEX_HOME) return true
+  const canon = (p) => { try { return real(p) } catch { return p } }
+  const spelled = (p) => path.join(canon(path.dirname(p)), path.basename(p))
+  const theirs = canon(path.join(home, '.codex'))
+  const mine = path.resolve(cwd || '/', env.CODEX_HOME)
+  if (canon(mine) === theirs) return true
+  // Each step of the link: the owner's auth.json may itself be a link to somewhere else.
+  let at = path.join(mine, 'auth.json')
+  for (let step = 0; step < 40; step++) {
+    let to = ''
+    try { to = readlink(at) } catch { return false }
+    at = path.resolve(canon(path.dirname(at)), to)
+    if (inside(spelled(at), theirs)) return true
+  }
+  return false
+}
+
+/**
  * The git folder a run must be able to write to commit: for a worktree, the repository's own `.git` (objects, refs and
  * the worktree's entry all live there); for a plain checkout, its `.git`. '' when the folder is not in a repository.
  */
@@ -185,6 +207,8 @@ export function sandboxPlan(input, deps = {}) {
   const which = deps.which || onPath
   const real = deps.real || fs.realpathSync
   const gitDir = deps.gitDir || gitFolderOf
+  const isLink = deps.isLink || ((p) => { try { return fs.lstatSync(p).isSymbolicLink() } catch { return false } })
+  const ownerCodex = adapterType === 'codex_local' && needsOwnerCodex({ home, env, cwd }, deps)
   const at = (t) => placeOf(t, { home, env })
   const runtime = env.XDG_RUNTIME_DIR && path.isAbsolute(env.XDG_RUNTIME_DIR) ? path.normalize(env.XDG_RUNTIME_DIR) : ''
 
@@ -309,12 +333,27 @@ export function sandboxPlan(input, deps = {}) {
   // the git folder stays writable for commits, and the worktree's own config (`git config --worktree`) too.
   const shared = git ? path.join(canon(git), 'config') : ''
   if (shared && exists(shared) && [...write].some((w) => inside(shared, w))) words.push('--ro-bind', shared, shared)
+  const written = (p) => [...write].some((w) => inside(p, w))
+  // A hook runs outside any sandbox, at the next commit or merge: no run changes one, in any git folder it can write.
+  // A missing hooks folder is covered too, or the run could make it. (A linked one cannot be covered: a link is not a
+  // place to mount on, and its target is read-only below.)
+  const repos = new Set(git ? [canon(git)] : [])
+  for (const w of write) {
+    const g = path.basename(w) === '.git' ? w : path.join(w, '.git')
+    if (exists(path.join(g, 'HEAD'))) repos.add(canon(g))
+  }
+  for (const g of repos) {
+    const hooks = path.join(g, 'hooks')
+    if (!written(hooks) || veiled(hooks)) continue
+    if (exists(hooks)) words.push('--ro-bind', hooks, hooks)
+    else if (exists(g) && !isLink(hooks)) words.push('--perms', '0555', '--tmpfs', hooks)
+  }
   // The tool writes its own settings folder as it works; the files there that say what it may do stay as they are.
-  if (held && env.CODEX_HOME) {
-    for (const name of ['config.toml', 'gitconfig']) {
-      const p = path.join(canon(env.CODEX_HOME), name)
-      if (exists(p) && [...write].some((w) => inside(p, w))) words.push('--ro-bind', p, p)
-    }
+  // That holds for the owner's own settings too, in a run that is given ~/.codex for its sign-in.
+  if (held) {
+    const pinned = new Set(env.CODEX_HOME ? ['config.toml', 'gitconfig'].map((name) => path.join(canon(env.CODEX_HOME), name)) : [])
+    if (ownerCodex) pinned.add(path.join(canon(path.join(home, '.codex')), 'config.toml'))
+    for (const p of pinned) if (exists(p) && written(p)) words.push('--ro-bind', p, p)
   }
   for (const p of hidden) way(p)
   for (const p of hidden) words.push(...(isDir(p) ? ['--perms', '0555', '--tmpfs', p] : ['--ro-bind', '/dev/null', p]))

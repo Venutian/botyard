@@ -511,3 +511,62 @@ test('a run held in place of the tool\'s own sandbox can still register a wait, 
   fs.rmSync(w.dir, { recursive: true, force: true })
   fs.rmSync(scratch, { recursive: true, force: true })
 })
+
+const outcomes = (out) => Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
+const TRY = `try() { if sh -c "$2" >/dev/null 2>&1; then echo "$1=yes"; else echo "$1=no"; fi; }\n`
+
+test('a sandboxed run cannot plant, change or move aside a git hook, and still commits', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  const hooks = path.join(w.repo, '.git', 'hooks')
+  // A second repository the run may write (a Codex bot's writable_roots names such git folders).
+  const second = path.join(w.home, 'code', 'second')
+  execFileSync('git', ['init', '-q', second])
+  fs.rmSync(path.join(second, '.git', 'hooks'), { recursive: true, force: true })
+  fs.mkdirSync(hooks, { recursive: true })
+  fs.writeFileSync(path.join(hooks, 'post-merge'), 'mine\n')
+  const script = `${TRY}export H='${hooks}'
+try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'
+try new-hook 'echo x > "$H/pre-commit"'
+try change-hook 'echo x >> "$H/post-merge"'
+try move-hooks 'mv "$H" "$H.old"'
+try second-hook 'mkdir -p "${second}/.git/hooks"; echo x > "${second}/.git/hooks/pre-commit"'
+`
+  const { out, scratch } = await keep(w, 'hooks', script, { write: [second] })
+  assert.deepEqual(outcomes(out), { commit: 'yes', 'new-hook': 'no', 'change-hook': 'no', 'move-hooks': 'no', 'second-hook': 'no' })
+  assert.equal(fs.readFileSync(path.join(hooks, 'post-merge'), 'utf8'), 'mine\n')
+  assert.ok(!fs.existsSync(path.join(hooks, 'pre-commit')))
+  assert.ok(!fs.existsSync(path.join(second, '.git', 'hooks', 'pre-commit')))
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+/** A held Codex bot's yard: the owner's ~/.codex, and the bot's CODEX_HOME in the crew folder with its sign-in. */
+function codexWorld(signIn) {
+  const w = world()
+  const theirs = path.join(w.home, '.codex')
+  const mine = path.join(w.home, '.botyard', 'crew', 'codex-safe')
+  for (const d of [theirs, mine]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(theirs, 'auth.json'), 'owner token\n')
+  fs.writeFileSync(path.join(theirs, 'config.toml'), 'owner settings\n')
+  fs.writeFileSync(path.join(mine, 'config.toml'), 'bot settings\n')
+  if (signIn === 'linked') fs.symlinkSync(path.join(theirs, 'auth.json'), path.join(mine, 'auth.json'))
+  else fs.writeFileSync(path.join(mine, 'auth.json'), 'bot token\n')
+  const held = (name, script) => keep(w, name, `${TRY}export T='${theirs}'\n${script}`, { adapterType: 'codex_local' }, { CODEX_HOME: mine }, { args: [], argsWhenHeld: [] })
+  return { ...w, theirs, mine, held }
+}
+
+// How Codex renews: a new file beside the old one (the one a link leads to), then swapped in.
+const RENEW = `try renew 'f=$(readlink -f "$CODEX_HOME/auth.json"); echo renewed > "$f.new" && mv "$f.new" "$f"'\n`
+
+test('a held Codex run with a linked sign-in renews it, and cannot change the owner\'s own Codex settings', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = codexWorld('linked')
+  const { out, scratch } = await w.held('linked', `${RENEW}try write-owner-config 'echo x >> "$T/config.toml"'
+try replace-owner-config 'echo x > "$T/n" && mv "$T/n" "$T/config.toml"'
+try remove-owner-config 'rm -f "$T/config.toml" && test ! -e "$T/config.toml"'
+`)
+  assert.deepEqual(outcomes(out), { renew: 'yes', 'write-owner-config': 'no', 'replace-owner-config': 'no', 'remove-owner-config': 'no' })
+  assert.equal(fs.readFileSync(path.join(w.theirs, 'auth.json'), 'utf8'), 'renewed\n')
+  assert.equal(fs.readFileSync(path.join(w.theirs, 'config.toml'), 'utf8'), 'owner settings\n')
+  fs.rmSync(w.dir, { recursive: true, force: true })
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
