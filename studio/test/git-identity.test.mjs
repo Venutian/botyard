@@ -93,15 +93,19 @@ test('the yard\'s identity is read from the owner\'s own global config, never a 
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('the sandbox plan binds the shared git folder of a worktree read-only, its config with it, and opens what a commit writes', () => {
+test('the sandbox plan shows a worktree a view of the shared git folder: its config only to read, and what a commit writes open', () => {
   const w = repoWithWorktree()
   const plan = sandboxPlan({ cwd: w.tree, env: { HOME: path.join(w.dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
   const at = (word, p) => plan.words.findIndex((x, i) => x === word && plan.words[i + 1] === p)
   const git = path.join(w.repo, '.git')
-  const whole = at('--ro-bind-try', git)
-  assert.ok(whole > at('--bind', git), 'the whole folder is read-only, over the mount that shows it')
-  for (const name of ['objects', 'refs', 'logs', 'worktrees/w1']) assert.ok(at('--bind-try', path.join(git, name)) > whole, `${name} is writable over it`)
-  assert.equal(plan.words.lastIndexOf(w.config), -1, 'nothing opens its config again')
+  const view = plan.words.lastIndexOf(git) - 1
+  assert.ok(plan.words.lastIndexOf('--ro-bind', plan.words.lastIndexOf(git)) >= 0)
+  const fresh = plan.words.findIndex((x, i) => x === '--tmpfs' && plan.words[i + 1] === git)
+  assert.ok(fresh > at('--bind', git) && view > fresh, 'an empty folder over the mount, and the real one in it, only to read')
+  assert.deepEqual(plan.words.slice(view, view + 3), ['--ro-bind', git, path.join(git, 'held')])
+  for (const name of ['objects', 'refs', 'logs', 'worktrees/w1']) assert.ok(at('--bind-try', path.join(git, name)) > fresh, `${name} is writable in it`)
+  assert.deepEqual(plan.words.slice(plan.words.indexOf(w.config) - 2, plan.words.indexOf(w.config) + 1), ['--symlink', 'held/config', w.config])
+  assert.equal(plan.words.lastIndexOf(w.config), plan.words.indexOf(w.config), 'nothing opens its config again')
   assert.equal(plan.gitConfig, w.config)
   assert.equal(sharedConfigOf(w.tree), w.config)
   fs.rmSync(w.dir, { recursive: true, force: true })

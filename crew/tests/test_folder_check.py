@@ -598,7 +598,7 @@ class SeededCodexBot(Yard):
     def test_a_shared_sign_in_beside_settings_that_cannot_be_held_is_said(self):
         config, auth, theirs = self.sign_in(linked=True)
         policy = folders.Policy('codex_local', config, self.env)
-        for name in ('config.toml', 'hooks.json', 'rules/default.rules', 'AGENTS.md', 'skills/new/SKILL.md'):
+        for name in ('config.toml', 'hooks.json', 'rules/default.rules', 'AGENTS.md', 'skills/new/SKILL.md', 'shell_snapshots/s.sh', 'tmp/arg0/apply_patch', 'memories/m.md'):
             self.assertFalse(policy.write(os.path.join(theirs, name)), name)
         self.assertTrue(policy.write(os.path.join(theirs, 'auth.json')), 'the sign-in is renewed there')
         os.remove(os.path.join(theirs, 'config.toml'))

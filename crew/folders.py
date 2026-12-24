@@ -326,8 +326,10 @@ def base_name(name):
 
 
 # What in ~/.codex changes what a person's own Codex does: the names studio/server/engine/sandbox.mjs holds read-only
-# (CODEX_FILES, CODEX_FOLDERS) in a run that gets the folder; one that is not there is stood in for.
-OWNER_CODEX = ('config.toml', 'hooks.json', 'AGENTS.md', 'AGENTS.override.md', '.env', 'rules', 'skills', 'prompts', 'agents', 'plugins', 'packages')
+# (CODEX_FILES, CODEX_FOLDERS) in a run that gets the folder, and the two it gives the run empty ones of (CODEX_PRIVATE).
+# One that is not there is stood in for.
+OWNER_CODEX = ('config.toml', 'managed_config.toml', 'environments.toml', 'hooks.json', 'AGENTS.md', 'AGENTS.override.md', '.env', 'models_cache.json',
+               'rules', 'skills', 'prompts', 'agents', 'plugins', '.tmp', 'packages', 'memories', 'automations', 'app-server-daemon', 'tmp', 'shell_snapshots')
 
 
 # ── what a studio's data says ───────────────────────────────────────────────────────

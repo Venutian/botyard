@@ -192,54 +192,71 @@ with only that one file open in a read-only folder, the renewal is used up at th
 Codex 0.169.0 against a stand-in server). So the folder that holds the sign-in must be writable, and it is better the
 bot's than the person's. The guards are not part of this: a bot can never write those.
 
-The same shared sign-in leaves the rest of `~/.codex` in reach, so all in it that changes what the person's own Codex
-does or runs is held read-only: `config.toml` and profiles, `hooks.json`, `rules/`, `AGENTS.md`, `AGENTS.override.md`,
-`.env`, `skills/`, `prompts/`, `agents/`, `plugins/` and `packages/` (Codex itself, where its installer put it there). One
-that is not there is stood in for by an empty one, which Codex reads as nothing said, and which stays. When the bot's
-`CODEX_HOME` is another folder, everything else that is in `~/.codex` is read-only too, but the sign-in. Open, and why the
-advice is a sign-in of the bot's own: a name in there that is a link can be swapped (the folder check says so); Codex
-outside the sandbox that rewrites one of these files while a run works undoes the hold on that file until the run ends;
-and with `~/.codex` itself as `CODEX_HOME` the bot's Codex and the person's share their sessions, history and memories.
+The same shared sign-in leaves the rest of `~/.codex` in reach, so these, which are its settings, its instructions and
+what it runs, are held read-only: `config.toml`, profiles, `managed_config.toml`, `environments.toml`, `hooks.json`,
+`rules/`, `AGENTS.md`, `AGENTS.override.md`, `.env`, `models_cache.json`, `skills/`, `prompts/`, `agents/`, `plugins/`,
+`.tmp/` (plugins it fetched), `packages/` (Codex itself, where its installer put it there), `memories/`, `automations/` and
+`app-server-daemon/`. One that is not there is stood in for by an empty one, which Codex reads as nothing said, and which
+stays. Anything else that is there is read-only too, but the sign-in, and, when the bot's `CODEX_HOME` is `~/.codex`
+itself, what Codex writes as it works: sessions, history, databases, `installation_id`. Codex also runs what it finds in
+`shell_snapshots/` (lines a shell starts with) and `tmp/` (programs it puts on the PATH) and does not start without them:
+a run with `~/.codex` as its `CODEX_HOME` gets empty ones of its own in memory, another run cannot write them. Tried with
+Codex 0.169: it starts and keeps its session in both, and says it cannot install its own skills.
+
+Open, and why the advice is a sign-in of the bot's own:
+
+- The top of the folder must stay writable for the renewal, so a file that is not there and is not in this list can be made:
+  a profile under a new name, or a name a later Codex starts to read.
+- One of these that is a link can be swapped (the folder check says so), and one that Codex outside replaces while a run
+  works is not held until the run ends.
+- With `~/.codex` as `CODEX_HOME` the bot's Codex and the person's share sessions, history and databases (the one its
+  memories are made from too): a session the person resumes can hold what a run wrote.
 
 ## A sandboxed run cannot lead your own git to its code
 
-(2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So nothing in a
-git folder that can lead it to such code is a sandboxed run's to write. First only `hooks` and `config` were held, then the
-folders above them; each time a file beside them did the same. This is the whole list, tried with git 2.43:
+(2026-12-24) Git outside the sandbox (yours, the landing's) runs hooks and the programs its settings name. So the names in a
+git folder that lead it to such code are not a sandboxed run's to write, whether they are there or not. First only `hooks`
+and `config` were held, then the folders above them; each time a file beside them did the same. This is the whole list,
+tried with git 2.43; its last row and the list after it say what is open:
 
 | In the git folder | What it can do | From a job's worktree | From a plain checkout |
 |---|---|---|---|
 | `config` | name hooks, filters, programs, another file | read-only | read-only; one that is missing is made empty |
 | `config.worktree`, here and in each `worktrees/<name>` | the same, with `extensions.worktreeConfig` | read-only; made empty in the job's own | read-only, made empty |
 | `hooks/` | is run | read-only | read-only, or covered |
-| `commondir`, here and in each `worktrees/<name>` | name another git folder, with its own `config` and hooks | read-only | read-only; here it is made, naming its own folder |
+| `commondir`, here and in each `worktrees/<name>` | name another git folder, with its own `config` and hooks | read-only; one made here is in memory only | read-only; here it is made, naming its own folder |
 | `worktrees/<name>/gitdir`, a worktree's `.git` file | tie a working tree to another git folder | read-only | read-only |
 | `worktrees/` | a new or later job's folder | read-only but the job's own | read-only but those whose tree the run writes |
-| `modules/` | a submodule's git folder, all of this again | read-only; those of the job's own tree held name by name | held name by name |
+| `modules/`, here and in each `worktrees/<name>` | a submodule's git folder, all of this again | read-only, or covered; a submodule checked out in the job's own tree is written, held name by name | the same |
 | `objects/info/alternates` | borrow from another repository, whose settings git then reads | read-only | read-only |
-| `remotes/`, `branches/` | an address for a remote that `config` does not name | read-only | read-only, or covered |
+| `remotes/`, `branches/` | an address for a remote that `config` does not name | read-only, or covered | read-only, or covered |
 | `index`, `HEAD`, `refs/`, `logs/`, `packed-refs`, `objects/`, `shallow`, `info/` | data: they name commits and files, not programs | the job's own `index` and `HEAD`, `refs/`, `logs/`, `objects/` are open, the rest read-only | open |
-| `rebase-merge/git-rebase-todo` | `exec` lines, run by `git rebase --continue` | open in the job's own | open |
+| `rebase-merge/git-rebase-todo` | `exec` lines, run by `git rebase --continue` | **open** in the job's own: a run could not rebase without it | **open**, the same |
 
-**A job's worktree** gets the shared git folder read-only as a whole, with only what a commit writes put back (`objects`,
-`refs`, `logs`, and `reftable`, `lfs` and `rr-cache` where they are). Holding single files was not enough: git replaces
+**A job's worktree** does not get the shared git folder but a view of it: a folder in memory at its place, in it what a
+commit writes (`objects`, `refs`, `logs`, and `reftable`, `lfs` and `rr-cache` where they are) and the job's own folder, all
+open, and the rest read-only, each file a link to the real one. Holding single files was not enough: git replaces
 `config` whenever a setting is changed or a branch deleted, and the system drops a mount on a replaced file from every
-running sandbox, so the run could then write the new one. A read-only folder does not go away. The price is what needs a
-lock file at the top of that folder: in a run, git cannot delete a branch or tag, add a worktree, collect garbage or pull
-in a shallow clone. `git cherry-pick` and `git rebase` do their work but cannot clear their mark: remove
-`$(git rev-parse --git-path CHERRY_PICK_HEAD)` after, or use `git cherry-pick -n` and commit. Commit, merge, stash, revert,
-fetch and a new branch work as ever.
+running sandbox, so the run could then write the new one. The whole folder read-only was too much: git ends a cherry-pick or
+a rebase by locking `packed-refs` at the top of it, and with that refused the next merge failed. In the view the lock is made
+in memory, and packing itself is refused, because the run would then drop branches that only its own copy still had. The
+price: in a run git cannot delete a branch or tag, pack or collect garbage, add a worktree, or check out a submodule for the
+first time (one that is checked out works; a clone at its path does too). Each says so when tried. Anything else a tool makes
+at the top of that folder is gone with the run.
 
 **A plain checkout** cannot be held so: git makes the index, `HEAD` and their locks at the top of its folder. There each
 name is held by itself. A file that is not there cannot be mounted on, and an empty `commondir` stops git, so one that
 names its own folder (`.`) is made, whole at once, and stays, with an empty `config.worktree` and empty `remotes`,
-`branches`, `worktrees` or `hooks` folders where there were none. Status, commit, worktree add and remove, gc and fsck are
-the same with them (a test does each); only `git rev-parse --git-common-dir` prints the full path instead of `.git`.
+`branches`, `worktrees`, `modules` or `hooks` folders where there were none. Status, commit, worktree add and remove, gc and fsck are
+the same with them (a test does each); only `git rev-parse --git-common-dir` prints the full path instead of `.git`. In a folder under `worktrees` an empty `modules`
+does matter (git then refuses `worktree remove`), so it is taken away when the last run that holds it ends; after a run that
+was killed, or that left a job working outside, it stays until the next run there, and `worktree remove --force` works.
 
 Open, because no mount can close them:
 
 - **A repository the run makes in its own folder.** Added to the index as a submodule would be, a plain `git status` or
-  `git diff` in the job's folder outside the sandbox goes into it and runs what its settings name (`core.fsmonitor`).
+  `git diff` in the job's folder outside the sandbox goes into it and runs what its settings name (`core.fsmonitor`), and
+  `git submodule update` runs its hooks.
   `git status --ignore-submodules=dirty` does not go in.
 - **Code in the project's own files that you had git run:** a `core.hooksPath` or an `include.path` that leads into the
   working tree, a hook or filter that calls a script there. Changing the project's files is the job, and holding a hooks
@@ -248,6 +265,8 @@ Open, because no mount can close them:
   replaces that file; a `hooks` or `config` that is a link can be swapped; an empty `worktrees` folder that git outside
   removes and makes again is not held.
 - **In a job's own folder under `worktrees`:** `config.worktree`, once git outside replaces it during the run.
+- **An unfinished rebase:** a run can leave one with `exec` lines in its list, which `git rebase --continue` outside runs.
+  `git rebase --abort` does not.
 - **A `.git` that is a link, and a repository deeper in a folder you opened for writing** (the git folder of the run's own
   repository, its worktrees and submodules, and of each folder you opened, is held).
 - **The data:** a run can still write any object and move any branch, `main` too, as before.

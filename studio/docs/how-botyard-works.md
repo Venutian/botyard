@@ -161,14 +161,14 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   the crew folder, its own run folder and the scripts' key. It writes only the job's worktree and, in the repository's `.git`,
   what a commit needs: `objects`, `refs`, `logs` and the job's own folder under `worktrees`. The rest is read-only, because
   git outside the sandbox would run what it names: hooks, and the settings (`config`, `config.worktree`, `commondir`) that
-  can name other hooks. So in a run git cannot delete a branch, add a worktree or collect garbage, and after a
-  cherry-pick or a rebase `CHERRY_PICK_HEAD` has to be removed by hand. A run whose own folder is a plain checkout can
+  can name other hooks. So in a run git cannot delete a branch, pack or collect garbage, add a worktree, or check out a
+  submodule for the first time. A run whose own folder is a plain checkout can
   write the top of `.git`, or it could not commit; there each of those names is held by itself, and an empty
-  `config.worktree` and a `commondir` that says `.` are made in it and stay (git does the same with them). The same holds for every
+  `config.worktree`, a `commondir` that says `.` and an empty `modules` are made in it and stay (git does the same with them). The same holds for every
   place the run may write that is a repository or its `.git` folder, for submodules, and for a worktree's `.git` file. None
   can be renamed aside and made anew. Not covered: a repository the run makes itself (**a plain `git status` outside goes
   into one added to the index, and runs what its settings name**), one deeper in a place you opened, hooks kept in the
-  project's own files, and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
+  project's own files, `exec` lines in a rebase a run left unfinished (`git rebase --continue` runs them), and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
   `DECISIONS.md` ("A sandboxed run cannot lead your own git to its code"). It also writes its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).
   Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
@@ -188,11 +188,12 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   `botyard-wait` keeps its list of waits) and the folders its Codex settings name in `writable_roots` stay writable, and `config.toml` and the git settings in its Codex home are
   read-only. The folder that holds its sign-in stays writable, or Codex could not renew it.
   A Codex run gets `~/.codex`, your own Codex folder, only when its `CODEX_HOME` is that folder or is not set, or the
-  `auth.json` there is a link into it. With a shared sign-in like that, all in `~/.codex` that changes
-  what your own Codex does is read-only in the run (`config.toml` and profiles, `hooks.json`, `rules`, `AGENTS.md`,
-  `AGENTS.override.md`, `.env`, `skills`, `prompts`, `agents`, `plugins`, `packages`; an empty one is made where there is none) and the
-  folder check names the sign-in as a fault (and any of those that is a link, since it cannot be held then). With a sign-in of the bot's own the run does not see `~/.codex`, and the folder check lists that
-  sign-in only with `--gaps`.
+  `auth.json` there is a link into it. With a shared sign-in like that, the settings, instructions
+  and programs in `~/.codex` are read-only in the run (`DECISIONS.md` has the names; an empty one is made where there is
+  none), but not what Codex keeps there as it works when that folder is the bot's own `CODEX_HOME`, nor a new name that is
+  not in the list. The folder check names the sign-in as a fault (and any of those names that is a link, since it cannot
+  be held then). With a sign-in of the bot's own the run does not see `~/.codex`, and the folder check lists that sign-in
+  only with `--gaps`.
 - **Who its commits are signed as** (`engine/git-identity.mjs`). Every run gets its identity through its
   environment only: `GIT_AUTHOR_NAME`/`EMAIL` and `GIT_COMMITTER_NAME`/`EMAIL` are its bot's first name and the yard's
   address (`BOTYARD_GIT_NOREPLY`, else your own global `user.email`; a bot's own settings may name another). Git reads
