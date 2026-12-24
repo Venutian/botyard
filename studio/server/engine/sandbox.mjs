@@ -71,22 +71,26 @@ export const CODEX_PRIVATE = ['tmp', 'shell_snapshots']
 const CODEX_STATE = /^(auth\..*|\.credentials\.json|installation_id|(archived_)?sessions|history\.jsonl|session_index\.jsonl|log|generated_images|thread-writer-locks|.*\.sqlite(-\w+)?|.*\.lock)$/
 
 /**
- * What in a person's `~/.claude` changes what their own Claude Code does or runs (its documentation, "Explore the
- * .claude directory", and the program, 2.1.354): settings and the hooks in them, what their organisation sends and what
- * they approved of it, instructions, key bindings, and the older global file `.config.json`, which Claude reads instead of
- * `~/.claude.json` when it is there and not empty (so an empty one says nothing). The text is what stands in for a file
- * that is not there, so that a run cannot make it.
+ * What in a person's `~/.claude` changes what their own Claude Code does or runs: what its documentation names ("Explore
+ * the .claude directory", "Scheduled tasks") and what its own sandbox refuses to write (read in the program, 2.1.322).
+ * Settings and the hooks in them, what their organisation sends and what they approved of it (with the signatures),
+ * instructions (also the one for a bare `/loop`), timed tasks, key bindings, and the older global file `.config.json`,
+ * which Claude reads instead of `~/.claude.json` when it has content (2.1.318 and 2.1.322 also when it can be written and
+ * `~/.claude.json` is missing: so the stand-in is made without the write bit). The text is what stands in for a file that
+ * is not there, so that a run cannot make it; each says nothing.
  */
-export const CLAUDE_FILES = { 'settings.json': '{}\n', 'settings.local.json': '{}\n', 'remote-settings.json': '{}\n', 'remote-settings-consent.json': '{}\n', 'keybindings.json': '{"bindings": []}\n', 'CLAUDE.md': '', 'AGENTS.md': '', 'daemon.json': '{}\n', '.config.json': '' }
+export const CLAUDE_FILES = { 'settings.json': '{}\n', 'settings.local.json': '{}\n', 'cowork_settings.json': '{}\n', 'remote-settings.json': '{}\n', 'remote-settings.json.signature.json': '', 'remote-settings.json.signature-iat.json': '', 'remote-settings-consent.json': '{}\n', 'policy-limits.json': '{"restrictions": {}}\n', 'policy-limits.json.signature.json': '', 'policy-limits.json.signature-iat.json': '', 'policy-limits.json.stamp.json': '', 'keybindings.json': '{"bindings": []}\n', 'daemon.json': '{}\n', 'launch.json': '{"version": "0.0.1", "configurations": []}\n', 'scheduled_tasks.json': '{"tasks": []}\n', 'loop.md': '', 'CLAUDE.md': '', 'AGENTS.md': '', '.config.json': '' }
 /** Folders of the same kind: programs, prompts, plugins, timed and background work, the browser's and the editor's links. */
-export const CLAUDE_FOLDERS = ['hooks', 'commands', 'agents', 'skills', 'plugins', 'output-styles', 'rules', 'workflows', 'themes', 'local', 'downloads', 'chrome', 'ide', 'jobs', 'daemon', 'scheduled-tasks', 'dev-mods']
+export const CLAUDE_FOLDERS = ['hooks', 'commands', 'agents', 'skills', 'plugins', 'cowork_plugins', 'output-styles', 'rules', 'workflows', 'routines', 'themes', 'local', 'downloads', 'chrome', 'ide', 'jobs', 'daemon', 'seed-admin', 'scheduled-tasks', 'dev-mods']
 /**
  * Claude writes what it then runs into these as it works (shell lines, a program that stands in for `rm`), and `backups`
  * holds copies of `~/.claude.json`.
  */
 export const CLAUDE_PRIVATE = ['shell-snapshots', 'session-env', 'rm-guard', 'backups']
-/** What Claude Code itself writes there as it works: the sign-in, sessions, projects and their memory, history, caches. */
-const CLAUDE_STATE = /^(\.credentials\.json|projects|sessions|agent-memory|teams|history\.jsonl|todos|tasks|plans|file-history|paste-cache|image-cache|uploads|debug|logs|statsig|telemetry|cache|stats-cache\.json|usage-data|feedback|feedback-bundles|mcp-needs-auth-cache\.json|\.last-[\w.-]+|.*\.lock)$/
+/** The folders Claude Code writes as it works: sessions, projects and their memory, histories, caches. */
+const CLAUDE_STATE_FOLDERS = ['projects', 'sessions', 'agent-memory', 'teams', 'todos', 'tasks', 'plans', 'file-history', 'paste-cache', 'image-cache', 'uploads', 'debug', 'logs', 'statsig', 'telemetry', 'cache', 'usage-data', 'feedback', 'feedback-bundles']
+/** And the files: the sign-in, the prompt history, counts, and the lock files of all of these. */
+const CLAUDE_STATE_FILES = /^(\.credentials\.json|history\.jsonl|stats-cache\.json|mcp-needs-auth-cache\.json|\.last-[\w.-]+|.*\.lock)$/
 
 /** What every run gets: shared package caches (written, so installs work) and the browsers a check opens. */
 export const COMMON = { write: ['~/.npm', '~/.cache/node-gyp', '~/.cache/pip'], read: ['~/.cache/ms-playwright', '~/.gitconfig', '~/.config/git', '~/.local/lib', '~/.nvm', '~/.volta', '~/.bun', '~/.deno', '~/.cargo/bin', '~/.rustup', '~/.pyenv', '~/go/bin'] }
@@ -258,10 +262,12 @@ function newHolds({ exists, isDir, isLink, canon, written, outer }) {
     clear,
     way,
     put: (p, words) => at.set(p, words),
+    // Read-only, with what is opened inside it put over it afterwards: it keeps its names as they are.
+    lock: (p) => { if (written(p)) { way(path.dirname(p)); at.set(p, 'ro') } },
     open: (p) => { if (exists(p) && !isLink(p) && !shut(p)) at.set(p, 'rw') },
     ro: (p) => { if (exists(p)) there(p) },
     own: (p) => { if (exists(p)) there(p, 'own'); else if (!isLink(p) && written(p)) at.set(p, 'own') },
-    file: (p, text) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, text }); at.set(p, 'ro') } },
+    file: (p, text, mode) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, text, ...(mode ? { mode } : {}) }); at.set(p, 'ro') } },
     folder: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) at.set(p, 'cover') },
     // A folder with one file in it, made where there is none, read-only. One the project fills itself stays open, but in
     // its place. A file or a link of that name is the project's and is left alone.
@@ -451,14 +457,36 @@ function codexHolds(holds, { mine, theirs }, { list = (d) => { try { return fs.r
 
 /**
  * The person's own Claude Code folder, in a run that writes it for the sign-in and its sessions: held but for what Claude
- * writes there (CLAUDE_STATE), with an empty folder of the run's own for each it runs things from (CLAUDE_PRIVATE). The top
- * of the folder stays writable, as Codex's does, so a name nobody has listed could still be made there.
+ * writes there (CLAUDE_STATE_FOLDERS and CLAUDE_STATE_FILES), with an empty folder of the run's own for each it runs things
+ * from (CLAUDE_PRIVATE). The top of the folder stays writable, as Codex's does, so a sign-in can be renewed with a new file
+ * and a name nobody has listed could still be made there.
+ *
+ * A held name that is a link (settings kept with a person's dotfiles) cannot be mounted on, only what it leads to: in a
+ * writable folder the run could take the link away and write a file of that name. Then the top of the folder is read-only
+ * for the run and the state is opened inside it, so what is not there is made before the start, and stays.
  */
-function claudeHolds(holds, dir, { list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
-  for (const [name, text] of Object.entries(CLAUDE_FILES)) holds.file(path.join(dir, name), text)
+function claudeHolds(holds, dir, { exists, isLink, list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
+  const names = list(dir)
+  const state = (name) => CLAUDE_STATE_FOLDERS.includes(name) || CLAUDE_STATE_FILES.test(name)
+  if (names.some((name) => !state(name) && isLink(path.join(dir, name)))) {
+    holds.lock(dir)
+    const stand = (name, kind, entry) => {
+      const p = path.join(dir, name)
+      if (exists(p) || isLink(p)) return
+      holds.make.push({ path: p, ...entry })
+      holds.put(p, kind)
+    }
+    for (const name of CLAUDE_STATE_FOLDERS) stand(name, 'rw', { dir: true })
+    stand('history.jsonl', 'rw', { text: '' })
+    for (const name of CLAUDE_FOLDERS) stand(name, 'ro', { dir: true })
+    for (const name of CLAUDE_PRIVATE) stand(name, 'own', { dir: true })
+    // Not the lock files: one that is mounted cannot be removed by the run that waits for it.
+    for (const name of names) if (state(name) && !name.endsWith('.lock')) holds.open(path.join(dir, name))
+  }
+  for (const [name, text] of Object.entries(CLAUDE_FILES)) holds.file(path.join(dir, name), text, name === '.config.json' ? 0o444 : undefined)
   for (const name of CLAUDE_FOLDERS) holds.folder(path.join(dir, name))
   for (const name of CLAUDE_PRIVATE) holds.own(path.join(dir, name))
-  for (const name of list(dir)) if (!CLAUDE_PRIVATE.includes(name) && !CLAUDE_STATE.test(name)) holds.ro(path.join(dir, name))
+  for (const name of names) if (!CLAUDE_PRIVATE.includes(name) && !state(name)) holds.ro(path.join(dir, name))
 }
 
 /**
@@ -467,7 +495,11 @@ function claudeHolds(holds, dir, { list = (d) => { try { return fs.readdirSync(d
  */
 export function makeHeld(files = []) {
   const failed = []
-  for (const { path: p, text, folder, mode = 0o666 } of files) {
+  for (const { path: p, text, folder, dir, mode = 0o666 } of files) {
+    if (dir) {
+      try { fs.mkdirSync(p, { recursive: true }) } catch { failed.push(p) }
+      continue
+    }
     const next = `${p}.new-${process.pid}`
     try {
       if (folder) fs.mkdirSync(path.dirname(p), { recursive: true })
@@ -671,7 +703,7 @@ export function sandboxPlan(input, deps = {}) {
   gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write] }, { exists, isDir, isLink, canon, list: deps.list })
   const shared = git ? path.join(canon(git), 'config') : ''
   if (held) codexHolds(keeps, { mine: env.CODEX_HOME ? canon(env.CODEX_HOME) : '', theirs: ownerCodex ? canon(path.join(home, '.codex')) : '' }, { list: deps.list })
-  for (const dir of claudeDirs) claudeHolds(keeps, dir, { list: deps.list })
+  for (const dir of claudeDirs) if (writes(dir)) claudeHolds(keeps, dir, { exists, isLink, list: deps.list })
   keeps.own(path.join(home, '.cache', 'claude'))
   // Inside a folder the run writes, the file is held read-only under its copy: replaced outside, the copy's mount goes.
   for (const { file } of copies) keeps.ro(file)

@@ -189,7 +189,8 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   A Claude run cannot change what your own Claude Code does or runs: in `~/.claude` the settings, hooks, instructions,
   commands, agents, skills and plugins are read-only (an empty one is made where there is none), the shell snapshots and
   the other places Claude runs things from are the run's own, and `~/.claude.json` is a copy that is dropped when the run
-  ends. The sign-in, sessions, memory and history are written as before, so a run can still say things to your next session
+  ends. When one of those is a link (dotfiles), the top of `~/.claude` is read-only for the run so the link cannot be
+  replaced; renewing a desktop sign-in during such a run was not tried and may fail. The sign-in, sessions, memory and history are written as before, so a run can still say things to your next session
   through them (`DECISIONS.md`, "A sandboxed run cannot change your Claude Code", has the names and what stays open).
   A Codex bot with `ownSandbox: "engine"` (so it can commit in a worktree) is held by this sandbox alone. Its runs get
   the crew folder read-only, so the guards and the links to them cannot be changed or replaced; `crew/bot-writes` (where

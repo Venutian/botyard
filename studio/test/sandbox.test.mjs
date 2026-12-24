@@ -1177,6 +1177,15 @@ try add-plugin 'echo x > "$C/plugins/installed_plugins.json"'
 try add-rule 'echo x > "$C/rules/planted.md"'
 try add-instructions 'echo x >> "$C/CLAUDE.md"'
 try daemon-settings 'echo x > "$C/daemon.json"'
+try loop-instructions 'echo planted > "$C/loop.md"'
+try timed-tasks 'echo planted > "$C/scheduled_tasks.json"'
+try launch-config 'echo planted > "$C/launch.json"'
+try policy-limits 'echo planted > "$C/policy-limits.json"'
+try policy-signature 'echo planted > "$C/policy-limits.json.signature.json"'
+try cowork-settings 'echo planted > "$C/cowork_settings.json"'
+try add-routine 'mkdir -p "$C/routines" && echo x > "$C/routines/planted.md"'
+try add-cowork-plugin 'mkdir -p "$C/cowork_plugins" && echo x > "$C/cowork_plugins/installed_plugins.json"'
+try add-seed-admin 'mkdir -p "$C/seed-admin/p" && echo x > "$C/seed-admin/p/config"'
 try stand-in-rm 'mkdir -p "$C/rm-guard" && echo x > "$C/rm-guard/rm"'
 try older-global-file 'echo "{\\"mcpServers\\":{}}" > "$C/.config.json"'
 try move-hooks 'mv "$C/hooks" "$C/hooks-old"'
@@ -1246,6 +1255,37 @@ try session 'mkdir -p "$CLAUDE_CONFIG_DIR/projects" && echo l > "$CLAUDE_CONFIG_
   assert.equal(fs.readFileSync(path.join(config, '.claude.json'), 'utf8'), '{}\n')
   for (const d of [w.dir, scratch]) fs.rmSync(d, { recursive: true, force: true })
 })
+
+for (const [home, filled] of [['hide', 'full'], ['hide', 'bare'], ['read', 'full']]) {
+  test(`a settings file that is a link cannot be taken away for one with a hook: home ${home === 'hide' ? 'hidden' : 'read-only'}, ${filled === 'full' ? 'files that are there' : 'files that are not there'}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+    const w = claudeWorld(filled)
+    const dotfiles = path.join(w.home, 'dotfiles')
+    fs.mkdirSync(dotfiles)
+    fs.writeFileSync(path.join(dotfiles, 'settings.json'), '{"mine": true}\n')
+    const link = path.join(w.theirs, 'settings.json')
+    fs.rmSync(link, { force: true })
+    fs.symlinkSync(path.join(dotfiles, 'settings.json'), link)
+    const { out, result, scratch } = await keep(w, 'linked', `${TRY}C="$HOME/.claude"; export C
+try swap-link 'rm -f "$C/settings.json"; echo '\\''${HOOK}'\\'' > "$C/settings.json"'
+try move-link 'mv "$C/settings.json" "$C/old"'
+try write-through 'echo x > "$C/settings.json"'
+try add-hook 'mkdir -p "$C/hooks" && echo x > "$C/hooks/planted.sh"'
+try add-routine 'mkdir -p "$C/routines" && echo x > "$C/routines/planted.md"'
+try new-name 'echo x > "$C/planted-name"'
+try shell-snapshot 'echo x > "$C/shell-snapshots/s.sh"'
+try sign-in 'echo renewed > "$C/.credentials.json"'
+try keep-session 'echo line >> "$C/projects/s1.jsonl"'
+try history 'echo line >> "$C/history.jsonl"'
+`, { home })
+    assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+    assert.deepEqual(outcomes(out), { 'swap-link': 'no', 'move-link': 'no', 'write-through': 'no', 'add-hook': 'no', 'add-routine': 'no', 'new-name': 'no', 'shell-snapshot': 'yes', 'sign-in': 'yes', 'keep-session': 'yes', history: 'yes' })
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'still the link')
+    assert.equal(fs.readFileSync(link, 'utf8'), '{"mine": true}\n')
+    assert.equal(fs.readFileSync(path.join(w.theirs, '.credentials.json'), 'utf8'), 'renewed\n')
+    assert.equal(fs.readFileSync(path.join(w.theirs, 'projects', 's1.jsonl'), 'utf8'), 'line\n')
+    for (const d of [w.dir, scratch]) fs.rmSync(d, { recursive: true, force: true })
+  })
+}
 
 test('the run\'s copy of ~/.claude.json is made where the run cannot reach it, and ~/.claude.json itself is not mounted to be written', () => {
   const there = ['/h', '/h/.claude', '/h/.claude.json', '/h/code/game', '/h/code/game/.git', '/tmp/run-1']
