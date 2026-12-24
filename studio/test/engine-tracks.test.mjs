@@ -1035,7 +1035,7 @@ test('a ruling that sends the work back opens a new budget of tries, so a build 
       { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
       { id: 'land', kind: 'script', command: 'land it', needs: ['commit'], leaves: ['commit'] },
     ],
-    lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 2, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
+    lines: [{ from: 'build', to: 'land', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 3, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
   }
   saveTrack(store, 'co', RULED, { now: T0, actor: OWNER })
   const io = fakeIo({})
@@ -1240,4 +1240,80 @@ test('a request starts from the commit its job or its brief names, when nobody h
   assert.equal((await buildOf(ask('Bells', { body: { words: 'Start from commit 4e7d8d84.' }, inputs: { base: 'aaaaaaa1' } }))).startFrom, 'aaaaaaa1')
   assert.ok(!(await buildOf(ask('Ropes', { body: { words: 'Start from the main line, see commit notes.' } }))).startFrom)
   assert.equal(startOf(null, 'nothing'), '')
+})
+
+/** The commit the last send-back written on a job tells its bot to go on from. */
+const sentBackFrom = (store, jobId) => [...saidOn(store, jobId).matchAll(/and folder, from commit (\w+)/g)].at(-1)?.[1]
+
+/** A build, a check and a ruling that can send the work back, with the build's first round done on aaa1111. */
+async function buildCheckRule(inputs = {}) {
+  const { store, dataDir } = yard()
+  const REDO = {
+    key: 'redo', title: 'Build, check, rule', inputs: ['brief'],
+    steps: [
+      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit', 'report'] },
+      { id: 'check', kind: 'bot', bot: 'Checker', words: 'Check.', needs: ['commit'], leaves: ['verdict'] },
+      { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
+      { id: 'land', kind: 'script', command: 'land it', needs: ['commit'], leaves: ['commit'] },
+    ],
+    lines: [{ from: 'build', to: 'check', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'check', to: 'land', on: 'pass' }, { from: 'check', to: 'build', on: 'fail', rounds: 1, then: 'rule' }, { from: 'rule', to: 'land', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 3, then: 'rule' }, { from: 'land', to: 'rule', on: 'fail' }],
+  }
+  saveTrack(store, 'co', REDO, { now: T0, actor: OWNER })
+  const io = fakeIo({})
+  startRequest(store, 'co', { track: 'redo', title: 'Draw the harbour', projectId: 'p1', inputs: { brief: 'b', ...inputs } }, { now: T0, actor: OWNER })
+  let n = 0
+  const tick = () => tickTracks(store, { dataDir, io, now: T0 + (n += 1) * 1000 })
+  await tick()
+  const tripId = store.row('SELECT id FROM trips').id
+  const does = async (step, docs) => { botDoes(store, workingJob(store, tripId, step), docs, T0 + n * 1000); await tick() }
+  const next = () => store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build'))
+  await does('build', { commit: 'aaa1111', report: 'Drew it.\nCHANGE: LARGE' })
+  return { does, next, store, tripId }
+}
+
+test('a round that changed nothing does not set where the next round starts', async () => {
+  // The closing line in the report, or only in the last comment beside a report document.
+  for (const inComment of [false, true]) {
+    const { does, next, store, tripId } = await buildCheckRule()
+    await does('check', { verdict: 'FAIL: too dark' + PROOF })
+    if (inComment) {
+      const { addComment } = await import('../server/engine/write.mjs')
+      addComment(store, workingJob(store, tripId, 'build'), { body: 'Nothing kept.\nCHANGE: NONE' }, { now: T0 + 3500, actor: { agent: 'b1' } })
+    }
+    await does('build', { commit: 'e4a8ba3', report: inComment ? 'No change.' : 'No change.\n**CHANGE:** NONE\nCOMMIT: e4a8ba3' })
+    await does('check', { verdict: 'FAIL: still dark' + PROOF })
+    await does('rule', { verdict: 'FAIL. Lighten the sky.' })
+    assert.equal(sentBackFrom(store, next().id), 'aaa1111', inComment ? 'comment' : 'report')
+  }
+})
+
+test('a failing ruling that names a start commit sets where the next round starts, until a newer try leaves work', async () => {
+  const { does, next, store } = await buildCheckRule()
+  await does('check', { verdict: 'FAIL: too dark' + PROOF })
+  await does('build', { commit: 'bbb2222', report: 'Again.' })
+  await does('check', { verdict: 'FAIL: worse' + PROOF })
+  await does('rule', { verdict: 'FAIL. The last round made it worse.\nStart from commit c0ffee12 and lighten the sky.' })
+  assert.equal(next().startFrom, 'c0ffee12')
+  // That round changes nothing: the ruling's commit still holds.
+  await does('build', { commit: 'e4a8ba3', report: 'No change.\nCHANGE: NONE' })
+  await does('check', { verdict: 'FAIL: unchanged' + PROOF })
+  await does('rule', { verdict: 'FAIL. Do the plan.' })
+  assert.equal(next().startFrom, 'c0ffee12')
+  // A round with real work is newer than the ruling's commit.
+  await does('build', { commit: 'ddd4444', report: 'Lightened.' })
+  await does('check', { verdict: 'FAIL: a little more' + PROOF })
+  await does('rule', { verdict: 'FAIL. A little more. Do not start from commit fff9999 again.' })
+  // The same job carries on, told the commit of its own newest work.
+  assert.equal(sentBackFrom(store, next().id), 'ddd4444')
+})
+
+test('a ruling that sends a job back to where it was cut gets a new job, not the branch with the rejected work', async () => {
+  const { does, next } = await buildCheckRule({ base: 'abc0001' })
+  await does('check', { verdict: 'FAIL: too dark' + PROOF })
+  const first = next().id
+  await does('build', { commit: 'bbb2222', report: 'Again.' })
+  await does('check', { verdict: 'FAIL: worse' + PROOF })
+  await does('rule', { verdict: 'FAIL. Both rounds are worse.\nStart from commit abc0001.' })
+  assert.notEqual(next().id, first)
+  assert.equal(next().startFrom, 'abc0001')
 })
