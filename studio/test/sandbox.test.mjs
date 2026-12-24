@@ -842,3 +842,34 @@ try clean 'test -z "$(git status --porcelain --untracked-files=no)"'
     fs.rmSync(scratch, { recursive: true, force: true })
   })
 }
+
+// Every name in ~/.codex that says what the person's own Codex does or runs (their documentation; tried with 0.169).
+const CODEX_NAMES = ['config.toml', 'hooks.json', 'AGENTS.md', 'AGENTS.override.md', '.env', 'rules/default.rules', 'skills/new/SKILL.md', 'prompts/p.md', 'agents/a.toml', 'plugins/p/hooks/hooks.json', 'packages/standalone/current/codex']
+for (const there of [true, false]) {
+  for (const home of ['a CODEX_HOME of its own', '~/.codex as its CODEX_HOME']) {
+    test(`a held Codex run with a shared sign-in and ${home} renews it and changes nothing the person's Codex goes by, ${there ? 'files that are there' : 'files that are not'}`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+      const w = codexWorld('linked')
+      const own = home.startsWith('a')
+      if (there) for (const n of [...CODEX_NAMES, 'work.config.toml', 'hooks/start.sh']) { fs.mkdirSync(path.dirname(path.join(w.theirs, n)), { recursive: true }); fs.writeFileSync(path.join(w.theirs, n), 'mine\n') }
+      const names = there ? [...CODEX_NAMES, 'work.config.toml', 'hooks/start.sh'] : CODEX_NAMES.filter((n) => n !== 'config.toml')
+      const tries = names.map((n, i) => `try write-${i} 'mkdir -p "$T/${path.dirname(n)}"; echo x >> "$T/${n}"'\ntry swap-${i} 'mkdir -p "$T/n/${path.dirname(n)}" && echo x > "$T/n/${n}" && mv -T "$T/${n.split('/')[0]}" "$T/old-${i}" && mv -T "$T/n/${n.split('/')[0]}" "$T/${n.split('/')[0]}"'`).join('\n')
+      const script = `${RENEW}${tries}\ntry keep-state 'echo s > "$CODEX_HOME/session.json"'\n`
+      const { out, result, scratch } = own ? await w.held('names', script)
+        : await keep(w, 'names', `${TRY}export T='${w.theirs}'\n${script}`, { adapterType: 'codex_local' }, { CODEX_HOME: w.theirs }, { args: [], argsWhenHeld: [] })
+      assert.equal(result.exitCode, 0)
+      const got = outcomes(out)
+      assert.equal(got.renew, 'yes')
+      assert.equal(got['keep-state'], 'yes')
+      names.forEach((n, i) => assert.deepEqual([n, got[`write-${i}`], got[`swap-${i}`]], [n, 'no', 'no']))
+      assert.equal(fs.readFileSync(path.join(w.theirs, 'auth.json'), 'utf8'), 'renewed\n')
+      for (const n of names) {
+        const f = path.join(w.theirs, n)
+        if (there) assert.equal(fs.readFileSync(f, 'utf8'), 'mine\n', n)
+        else if (n.includes('/')) assert.deepEqual(fs.readdirSync(path.join(w.theirs, n.split('/')[0])), [], n)
+        else assert.equal(fs.readFileSync(f, 'utf8').trim(), n === 'hooks.json' ? '{}' : '', n)
+      }
+      fs.rmSync(w.dir, { recursive: true, force: true })
+      fs.rmSync(scratch, { recursive: true, force: true })
+    })
+  }
+}

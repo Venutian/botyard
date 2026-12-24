@@ -55,6 +55,15 @@ export const TOOL_PLACES = {
   acp_local: { write: ['~/.gemini'], read: [] },
 }
 
+/**
+ * What in a person's `~/.codex` changes what their own Codex does or runs (Codex's own documentation and source, 0.169):
+ * settings, hooks, command rules, instructions, the variables it starts with, skills, prompts, helper agents, plugins and
+ * the program itself where Codex installed it there. The text is what stands in for a file that is not there: Codex reads
+ * each as nothing said. Profiles (`<name>.config.toml`) are held where they are.
+ */
+export const CODEX_FILES = { 'config.toml': '', 'hooks.json': '{}\n', 'AGENTS.md': '', 'AGENTS.override.md': '', '.env': '' }
+export const CODEX_FOLDERS = ['rules', 'skills', 'prompts', 'agents', 'plugins', 'packages']
+
 /** What every run gets: shared package caches (written, so installs work) and the browsers a check opens. */
 export const COMMON = { write: ['~/.npm', '~/.cache/node-gyp', '~/.cache/pip'], read: ['~/.cache/ms-playwright', '~/.gitconfig', '~/.config/git', '~/.local/lib', '~/.nvm', '~/.volta', '~/.bun', '~/.deno', '~/.cargo/bin', '~/.rustup', '~/.pyenv', '~/go/bin'] }
 
@@ -318,12 +327,17 @@ function gitHolds(holds, { git, own, write, shown }, { exists, isDir, isLink, ca
 
 /**
  * A tool held by this sandbox alone writes its own settings folder as it works; the files there that say what it may do
- * stay as they are. That holds for the owner's own settings too, in a run that is given
- * ~/.codex for its sign-in. The folder itself stays writable: Codex renews a sign-in with a new file beside the old one.
+ * stay as they are. In the person's own `~/.codex`, given to a run for the sign-in, that is all that changes what their
+ * Codex does (CODEX_FILES), and, when the run's Codex keeps its own state elsewhere, everything that is there but the
+ * sign-in. The folder itself stays writable: Codex renews a sign-in with a new file beside the old one.
  */
-function codexHolds(holds, { mine, theirs }) {
+function codexHolds(holds, { mine, theirs }, { list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
   if (mine) for (const name of ['config.toml', 'gitconfig']) holds.ro(path.join(mine, name))
-  if (theirs) holds.ro(path.join(theirs, 'config.toml'))
+  if (!theirs) return
+  for (const [name, text] of Object.entries(CODEX_FILES)) holds.file(path.join(theirs, name), text)
+  for (const name of CODEX_FOLDERS) holds.folder(path.join(theirs, name))
+  const same = !mine || mine === theirs
+  for (const name of list(theirs)) if (same ? name === 'hooks' || name.endsWith('.config.toml') : !name.startsWith('auth.')) holds.ro(path.join(theirs, name))
 }
 
 /**
@@ -489,7 +503,7 @@ export function sandboxPlan(input, deps = {}) {
   const own = cwd && !deps.gitDir ? gitFoldersOf(cwd).own : ''
   gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write], shown: done.map(([, p]) => p) }, { exists, isDir, isLink, canon, list: deps.list })
   const shared = git ? path.join(canon(git), 'config') : ''
-  if (held) codexHolds(keeps, { mine: env.CODEX_HOME ? canon(env.CODEX_HOME) : '', theirs: ownerCodex ? canon(path.join(home, '.codex')) : '' })
+  if (held) codexHolds(keeps, { mine: env.CODEX_HOME ? canon(env.CODEX_HOME) : '', theirs: ownerCodex ? canon(path.join(home, '.codex')) : '' }, { list: deps.list })
   words.push(...keeps.words())
   for (const p of hidden) way(p)
   for (const p of hidden) words.push(...(isDir(p) ? ['--perms', '0555', '--tmpfs', p] : ['--ro-bind', '/dev/null', p]))

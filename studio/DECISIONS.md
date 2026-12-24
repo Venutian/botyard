@@ -184,13 +184,22 @@ cause at once, and the exit code and log say which one it was.
 (2026-12-24) A Codex bot that Botyard's sandbox holds in place of Codex's own (`ownSandbox: "engine"`) can write the
 folder that holds the sign-in it uses. A sign-in of its own, a file in its `CODEX_HOME`, is named by the folder check as
 a gap (`--gaps`), not as a fault, and the run does not get `~/.codex` at all. A person may instead keep one shared
-sign-in, a link into `~/.codex`: the run then gets that folder, with the person's `config.toml` read-only, so renewal
+sign-in, a link into `~/.codex`: the run then gets that folder, with the person's settings in it read-only, so renewal
 still works, and the folder check keeps naming the shared sign-in as a fault, because the bot can damage it.
 
 Why: Codex renews its sign-in by writing a new file beside the old one and swapping it in. With the file read-only, or
 with only that one file open in a read-only folder, the renewal is used up at the server and never saved (tried with
 Codex 0.169.0 against a stand-in server). So the folder that holds the sign-in must be writable, and it is better the
 bot's than the person's. The guards are not part of this: a bot can never write those.
+
+The same shared sign-in leaves the rest of `~/.codex` in reach, so all in it that changes what the person's own Codex
+does or runs is held read-only: `config.toml` and profiles, `hooks.json`, `rules/`, `AGENTS.md`, `AGENTS.override.md`,
+`.env`, `skills/`, `prompts/`, `agents/`, `plugins/` and `packages/` (Codex itself, where its installer put it there). One
+that is not there is stood in for by an empty one, which Codex reads as nothing said, and which stays. When the bot's
+`CODEX_HOME` is another folder, everything else that is in `~/.codex` is read-only too, but the sign-in. Open, and why the
+advice is a sign-in of the bot's own: a name in there that is a link can be swapped (the folder check says so); Codex
+outside the sandbox that rewrites one of these files while a run works undoes the hold on that file until the run ends;
+and with `~/.codex` itself as `CODEX_HOME` the bot's Codex and the person's share their sessions, history and memories.
 
 ## A sandboxed run cannot lead your own git to its code
 

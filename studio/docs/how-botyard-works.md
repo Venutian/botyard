@@ -188,9 +188,10 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   `botyard-wait` keeps its list of waits) and the folders its Codex settings name in `writable_roots` stay writable, and `config.toml` and the git settings in its Codex home are
   read-only. The folder that holds its sign-in stays writable, or Codex could not renew it.
   A Codex run gets `~/.codex`, your own Codex folder, only when its `CODEX_HOME` is that folder or is not set, or the
-  `auth.json` there is a link into it. With a shared sign-in like that, your `~/.codex/config.toml` is read-only in the
-  run and the folder check names the sign-in as a fault (and `config.toml` too when it is missing or a link, since it
-  cannot be held then). With a sign-in of the bot's own the run does not see `~/.codex`, and the folder check lists that
+  `auth.json` there is a link into it. With a shared sign-in like that, all in `~/.codex` that changes
+  what your own Codex does is read-only in the run (`config.toml` and profiles, `hooks.json`, `rules`, `AGENTS.md`,
+  `AGENTS.override.md`, `.env`, `skills`, `prompts`, `agents`, `plugins`, `packages`; an empty one is made where there is none) and the
+  folder check names the sign-in as a fault (and any of those that is a link, since it cannot be held then). With a sign-in of the bot's own the run does not see `~/.codex`, and the folder check lists that
   sign-in only with `--gaps`.
 - **Who its commits are signed as** (`engine/git-identity.mjs`). Every run gets its identity through its
   environment only: `GIT_AUTHOR_NAME`/`EMAIL` and `GIT_COMMITTER_NAME`/`EMAIL` are its bot's first name and the yard's

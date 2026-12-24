@@ -210,12 +210,13 @@ class Policy:
                 self.tool_folders = owner + [codex_home, os.path.join(botyard_home.places(env)['crew'], botyard_home.BOT_WRITES)] + [os.path.expanduser(p) for p in ('~/.npm', '~/.cache/node-gyp', '~/.cache/pip')] + ([theirs] if shared else [])
                 self.pinned = [p for name in ('config.toml', 'gitconfig') for p in both(os.path.join(codex_home, name))]
                 if shared:
-                    settings = os.path.join(theirs, 'config.toml')
-                    self.pinned += both(settings)
-                    # A file that is not there cannot be made read-only, and a link can be swapped for a file of the bot's.
-                    if os.path.realpath(codex_home) != os.path.realpath(theirs) and os.path.isdir(theirs) and (os.path.islink(settings) or not os.path.isfile(settings)):
-                        self.problems.append(f"can make or replace your own Codex settings ({settings} is {'a link' if os.path.islink(settings) else 'missing'}); "
-                                             'fix: make it a real file, or give the bot a sign-in of its own')
+                    held = [os.path.join(theirs, name) for name in OWNER_CODEX]
+                    self.pinned += [p for each in held for p in both(each)]
+                    # A link cannot be made read-only: it can be swapped for a file of the bot's.
+                    links = [p for p in held if os.path.islink(p)]
+                    if os.path.realpath(codex_home) != os.path.realpath(theirs) and links:
+                        self.problems.append(f"can replace your own Codex settings ({', '.join(links)}: a link); "
+                                             'fix: make it a real file or folder, or give the bot a sign-in of its own')
         elif adapter == 'opencode_local':
             self.file = self.env.get('OPENCODE_CONFIG') or ''
             if not self.file or not os.path.isfile(self.file):
@@ -322,6 +323,11 @@ def own_sign_in(codex_home, owner):
 
 def base_name(name):
     return LANES.sub('', name)
+
+
+# What in ~/.codex changes what a person's own Codex does: the names studio/server/engine/sandbox.mjs holds read-only
+# (CODEX_FILES, CODEX_FOLDERS) in a run that gets the folder; one that is not there is stood in for.
+OWNER_CODEX = ('config.toml', 'hooks.json', 'AGENTS.md', 'AGENTS.override.md', '.env', 'rules', 'skills', 'prompts', 'agents', 'plugins', 'packages')
 
 
 # ── what a studio's data says ───────────────────────────────────────────────────────
