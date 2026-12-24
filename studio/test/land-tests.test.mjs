@@ -171,7 +171,8 @@ test('a push refuses a deleted test file its messages do not name and a lowered 
   const floor = (studio) => JSON.stringify({ how: 'fewest tests', studio }) + '\n'
   const dir = repo({ 'lamp.mjs': '1\n', 'lamp.test.mjs': 'test\n', 'beam.test.mjs': 'test\n', 'tools/test-floor.json': floor(20),
     'tools/release-check.mjs': '', 'tools/hooks/pre-push': fs.readFileSync(hook, 'utf8'),
-    'studio/server/engine/track-tools/land-tests.mjs': fs.readFileSync(path.join(TRACK_TOOLS, 'land-tests.mjs'), 'utf8') })
+    'studio/server/engine/track-tools/land-tests.mjs': fs.readFileSync(path.join(TRACK_TOOLS, 'land-tests.mjs'), 'utf8'),
+    'studio/server/lib/safe-git.mjs': fs.readFileSync(path.join(TRACK_TOOLS, '..', '..', 'lib', 'safe-git.mjs'), 'utf8') })
   fs.chmodSync(path.join(dir, 'tools/hooks/pre-push'), 0o755)
   git(dir, 'add', '-A')
   git(dir, 'commit', '-qm', 'the hook runs')
