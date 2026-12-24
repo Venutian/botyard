@@ -613,14 +613,59 @@ class SeededCodexBot(Yard):
         self.assertIn('Painter: can write what it must not', said)
         self.assertIn('guards.py', said)
 
-    def test_the_sign_in_botyards_sandbox_leaves_writable_is_said_and_why(self):
+    def sign_in(self, linked, **never):
+        """A held bot with a sign-in (its own file, or a link to the owner's), and the studio's never list naming it."""
         config = self.seed(sandbox='engine')
         auth = os.path.join(config['env']['CODEX_HOME']['value'], 'auth.json')
-        open(auth, 'w').write('{}')
-        json.dump({'never': [{'path': auth, 'read': False, 'why': 'the sign-in'}]}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
+        theirs = os.path.join(self.d, '.codex')
+        os.makedirs(theirs, exist_ok=True)
+        open(os.path.join(theirs, 'auth.json'), 'w').write('{}')
+        open(os.path.join(theirs, 'config.toml'), 'w').write('')
+        if linked:
+            os.symlink(os.path.join(theirs, 'auth.json'), auth)
+        else:
+            open(auth, 'w').write('{}')
+        rows = [{'path': auth, 'read': False, 'why': 'the sign-in'}, {'path': os.path.join(theirs, 'config.toml'), 'why': "the owner's Codex settings"}]
+        json.dump({'never': rows + list(never.values())}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
+        return config, auth, theirs
+
+    def test_its_own_sign_in_in_botyards_sandbox_is_a_gap_not_a_fault(self):
+        config, auth, theirs = self.sign_in(linked=False)
+        got = self.faults()
+        self.assertEqual(got.faults, [], self.say(got))
+        self.assertTrue([g for g in got.gaps if auth in g and 'renew' in g], got.gaps)
+        policy = folders.Policy('codex_local', config, self.env)
+        self.assertFalse(policy.write(os.path.join(theirs, 'auth.json')), 'a run with its own sign-in does not get ~/.codex')
+
+    def test_a_link_to_the_owners_sign_in_stays_a_fault_that_says_what_to_do(self):
+        config, auth, theirs = self.sign_in(linked=True)
         said = self.say(self.faults())
         self.assertIn('the sign-in', said)
-        self.assertIn('so that Codex can renew it', said)
+        self.assertIn('give the bot a sign-in of its own', said)
+        self.assertNotIn("the owner's Codex settings", said, 'config.toml is read-only while the sign-in is shared')
+        self.assertFalse(folders.Policy('codex_local', config, self.env).write(os.path.join(theirs, 'config.toml')))
+
+    def test_with_its_own_sign_in_every_other_protected_path_stays_a_fault_whatever_its_name(self):
+        other = os.path.join(self.crew, 'bot-writes', 'auth.json')
+        os.makedirs(os.path.dirname(other), exist_ok=True)
+        open(other, 'w').write('{}')
+        self.sign_in(linked=False, other={'path': other, 'why': 'another sign-in'})
+        said = self.say(self.faults())
+        self.assertIn('another sign-in', said)
+        self.assertNotIn('(the sign-in', said)
+
+    def test_a_shared_sign_in_beside_settings_that_cannot_be_held_is_said(self):
+        config, auth, theirs = self.sign_in(linked=True)
+        policy = folders.Policy('codex_local', config, self.env)
+        for name in ('config.toml', 'hooks.json', 'rules/default.rules', 'AGENTS.md', 'skills/new/SKILL.md', 'shell_snapshots/s.sh', 'tmp/arg0/apply_patch', 'memories/m.md'):
+            self.assertFalse(policy.write(os.path.join(theirs, name)), name)
+        self.assertTrue(policy.write(os.path.join(theirs, 'auth.json')), 'the sign-in is renewed there')
+        os.remove(os.path.join(theirs, 'config.toml'))
+        self.assertNotIn('your own Codex settings', self.say(self.faults()), 'a missing one is stood in for')
+        os.symlink('elsewhere', os.path.join(theirs, 'rules'))
+        said = self.say(self.faults())
+        self.assertIn('can replace your own Codex settings', said)
+        self.assertIn(os.path.join(theirs, 'rules'), said)
 
 
 if __name__ == '__main__':

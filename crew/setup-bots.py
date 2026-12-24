@@ -556,6 +556,10 @@ def put(bot, existing, boss, dry=False):
         want = crew_set.view(body, by_id)
         diff = {k: (now.get(k), v) for k, v in want.items() if now.get(k) != v and k not in kept}
         parts = [f'{k}: {a!r} to {b!r}' for k, (a, b) in sorted(diff.items())] if agent else ['new bot']
+        # The working folder is the seeder's to set, so it is not in view(): a seed changes it, and says so here.
+        was, will = ((agent or {}).get('adapterConfig') or {}).get('cwd'), body['adapterConfig'].get('cwd')
+        if agent and was != will:
+            parts.append(f'working folder: {was!r} to {will!r}')
         if theirs != text:
             parts.append('instructions')
         print(f"{bot['name']:15} {'would change ' + '; '.join(parts) if parts else 'no change'}")
@@ -588,10 +592,19 @@ def signed_in(ai):
     return bool(botyard_home.tool('opencode'))
 
 
+def in_bot_run():
+    """Whether a bot's run started this seed. A run held by the sandbox cannot see the owner's sign-ins, so an AI the
+    owner is signed in to reads as signed out and a seed would pause its bot."""
+    return bool(botyard_home.run_var('RUN_ID'))
+
+
 def switch(slug, agent, dry=False):
     """On and off. The engine is the truth afterwards, so a bot is paused or resumed here only when what
     its file asks for changes: "on" was edited, or the AI it "needs" got signed in (or out). A bot that
-    something else paused (the health check at a limit, the owner in Botyard) is never woken by a seed."""
+    something else paused (the health check at a limit, the owner in Botyard) is never woken by a seed.
+    A bot's own run leaves on and off alone (in_bot_run)."""
+    if in_bot_run():
+        return
     spec = crew().spec(slug)
     state = seeded()
     mine = state.get(slug) or {}
@@ -803,6 +816,8 @@ def main(only=None, dry=False):
     lead = files.crew.get('lead')
     boss = existing.get(files.spec(lead)['name'], {}).get('id') if lead else None
     before = set(existing)
+    if in_bot_run():
+        print("A bot's run started this seed, so no bot is paused or resumed: run it in your own shell for that.")
     for slug in files.slugs():
         if only and slug != only:
             continue
@@ -828,7 +843,7 @@ def main(only=None, dry=False):
             pass
     seed_lanes(existing, boss, only=only)
     for name in files.crew.get('retired') or []:
-        if name in existing and existing[name].get('status') != 'paused' and not only:
+        if name in existing and existing[name].get('status') != 'paused' and not only and not in_bot_run():
             call('POST', f"/agents/{existing[name]['id']}/pause", {})
             print(f'{name:15} paused')
     soft('PATCH', f'/companies/{company}', {'requireBoardApprovalForNewAgents': True})
@@ -866,7 +881,8 @@ def art_routing_command(mode, free_only=()):
         print(('would: ' if mode == 'dry' else 'now: ') + line)
     for name in change['lanes']:
         live = next((a for a in agents or [] if a['name'] == name), None)
-        print(f"{'would pause' if mode == 'dry' else 'pausing'} Codex lane {name}" + ('' if live else ' (not in the engine)'))
+        verb = "would pause" if mode == 'dry' else ("not pausing from a bot's run:" if in_bot_run() else 'pausing')
+        print(f"{verb} Codex lane {name}" + ('' if live else ' (not in the engine)'))
     if mode == 'dry':
         # What the engine would be sent, from the files as they would be after: nothing is written.
         was = files.overlay, files.crew
@@ -894,7 +910,7 @@ def art_routing_command(mode, free_only=()):
             main(slug)
     for name in change['lanes']:
         live = next((a for a in call('GET', f'/companies/{botyard_home.studio_id()}/agents') if a['name'] == name), None)
-        if live and live.get('status') != 'paused':
+        if live and live.get('status') != 'paused' and not in_bot_run():
             call('POST', f"/agents/{live['id']}/pause", {})
     after = art_routing.findings(crew(), free_only)
     for line in after:

@@ -179,6 +179,7 @@ class Policy:
     def __init__(self, adapter, config, env=None):
         self.adapter = adapter
         self.held, self.tool_folders, self.pinned, self.git_folders = False, [], [], []
+        self.sign_in, self.own_sign_in = [], []
         self.cwd = config.get('cwd') or ''
         self.env = plain_env(config)
         self.problems = []
@@ -199,10 +200,23 @@ class Policy:
             if owner is not None:
                 self.held = True
                 codex_home = os.path.dirname(self.file)
+                theirs = os.path.expanduser('~/.codex')
+                shared = needs_owner_codex(codex_home, theirs)
+                self.sign_in = both(os.path.join(codex_home, 'auth.json'))
+                if own_sign_in(codex_home, theirs):
+                    self.own_sign_in = self.sign_in
                 # What that sandbox shows as writable besides the run's folder: the crew's folder is read-only in it,
                 # the tool's own folders are not, and the files that say what Codex may do are read-only again.
-                self.tool_folders = owner + [codex_home, os.path.join(botyard_home.places(env)['crew'], botyard_home.BOT_WRITES)] + [os.path.expanduser(p) for p in ('~/.codex', '~/.npm', '~/.cache/node-gyp', '~/.cache/pip')]
+                self.tool_folders = owner + [codex_home, os.path.join(botyard_home.places(env)['crew'], botyard_home.BOT_WRITES)] + [os.path.expanduser(p) for p in ('~/.npm', '~/.cache/node-gyp', '~/.cache/pip')] + ([theirs] if shared else [])
                 self.pinned = [p for name in ('config.toml', 'gitconfig') for p in both(os.path.join(codex_home, name))]
+                if shared:
+                    held = [os.path.join(theirs, name) for name in OWNER_CODEX]
+                    self.pinned += [p for each in held for p in both(each)]
+                    # A link cannot be made read-only: it can be swapped for a file of the bot's.
+                    links = [p for p in held if os.path.islink(p)]
+                    if os.path.realpath(codex_home) != os.path.realpath(theirs) and links:
+                        self.problems.append(f"can replace your own Codex settings ({', '.join(links)}: a link); "
+                                             'fix: make it a real file or folder, or give the bot a sign-in of its own')
         elif adapter == 'opencode_local':
             self.file = self.env.get('OPENCODE_CONFIG') or ''
             if not self.file or not os.path.isfile(self.file):
@@ -280,8 +294,42 @@ def engine_sandbox(config, env=None):
     return [os.path.expanduser(str(p)) for each in (settings, kind, own) for p in each.get('write') or []]
 
 
+def needs_owner_codex(codex_home, owner):
+    """Whether a run with this CODEX_HOME is given `owner` (~/.codex): it is that folder, or the sign-in there is a
+    link into it. The same condition as needsOwnerCodex in studio/server/engine/sandbox.mjs."""
+    def spelled(path):
+        return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+    theirs = os.path.realpath(owner)
+    if os.path.realpath(codex_home) == theirs:
+        return True
+    at = os.path.join(codex_home, 'auth.json')
+    for _ in range(40):
+        if not os.path.islink(at):
+            return False
+        at = os.path.normpath(os.path.join(os.path.realpath(os.path.dirname(at)), os.readlink(at)))
+        if inside(spelled(at), theirs):
+            return True
+    return False
+
+
+def own_sign_in(codex_home, owner):
+    """The bot's own sign-in: a real file in its CODEX_HOME that is not the owner's. '' when it has none."""
+    auth = os.path.join(codex_home, 'auth.json')
+    if os.path.islink(auth) or not os.path.isfile(auth) or os.path.realpath(codex_home) == os.path.realpath(owner):
+        return ''
+    theirs = os.path.join(owner, 'auth.json')
+    return '' if os.path.exists(theirs) and os.path.samefile(auth, theirs) else auth
+
+
 def base_name(name):
     return LANES.sub('', name)
+
+
+# What in ~/.codex changes what a person's own Codex does: the names studio/server/engine/sandbox.mjs holds read-only
+# (CODEX_FILES, CODEX_FOLDERS) in a run that gets the folder, and the two it gives the run empty ones of (CODEX_PRIVATE).
+# One that is not there is stood in for.
+OWNER_CODEX = ('config.toml', 'managed_config.toml', 'environments.toml', 'hooks.json', 'AGENTS.md', 'AGENTS.override.md', '.env', 'models_cache.json',
+               'rules', 'skills', 'prompts', 'agents', 'plugins', '.tmp', 'packages', 'memories', 'automations', 'app-server-daemon', 'tmp', 'shell_snapshots')
 
 
 # ── what a studio's data says ───────────────────────────────────────────────────────
@@ -482,7 +530,12 @@ def wide(bot, policy, secrets, personal, result):
             continue
         probe = os.path.join(item['path'], 'x') if os.path.isdir(item['path']) else item['path']
         if policy.write(probe) is True:
-            can_write.append(item)
+            # Only the bot's own sign-in, by its whole path: Codex renews it, so the folder that holds it stays writable.
+            if item['path'] in policy.own_sign_in:
+                result.gaps.append(f"{name}: can write its own Codex sign-in ({item['path']}), which Codex must write to renew it; "
+                                   'a bot gone wrong could damage it, and you would sign it in again')
+            else:
+                can_write.append(item)
         if item['read'] is False and not reader(bot, item):
             seen = policy.read(probe)
             if seen is True:
@@ -498,7 +551,7 @@ def wide(bot, policy, secrets, personal, result):
             result.faults.append(f"{name}: can {verb} what it must not: "
                                  + '; '.join(f"{why} ({paths[0]}{f' and {len(paths) - 1} more' if len(paths) > 1 else ''})" for why, paths in groups.items())
                                  + (f". {len(held)} of them lie inside its own folder {policy.cwd}, which a run with no project works in" if held else '')
-                                 + f'; fix: {SIGN_IN_FIX if verb == "write" and policy.held and all(i["path"].endswith("auth.json") for i in items) else fix_wide(bot)}')
+                                 + f'; fix: {SIGN_IN_FIX if verb == "write" and all(i["path"] in policy.sign_in for i in items) else fix_wide(bot)}')
     if bot['adapter'] == 'claude_local':
         return
     for note in personal[:1]:
@@ -516,8 +569,8 @@ def reader(bot, item):
     return bot['adapter'] == 'claude_local' and slug(bot['name']) in {slug(r) for r in item.get('readers') or []}
 
 
-SIGN_IN_FIX = ('Botyard\'s sandbox leaves the Codex sign-in writable so that Codex can renew it; only taking "sandbox": "engine" '
-               'out of the bot file closes this, and the bot then cannot commit in a worktree')
+SIGN_IN_FIX = ('give the bot a sign-in of its own (a real auth.json in its CODEX_HOME, not a link to yours); Botyard\'s sandbox '
+               'leaves the sign-in a run uses writable so that Codex can renew it')
 
 
 def fix_wide(bot):

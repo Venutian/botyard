@@ -156,10 +156,23 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
 - **Its sandbox** (`engine/sandbox.mjs`). With bubblewrap installed (Linux; free, in every distribution), every
   bot run is held in a sandbox, scope or not. The system is read-only. Your home is hidden: the run sees an empty,
   read-only home with only what it needs put back: its tool's program (read-only) and its tool's own settings and
-  cache (`~/.claude` and `~/.claude.json` for Claude, `~/.codex` or `$CODEX_HOME` for Codex, `~/.local/share/opencode`
+  cache (`~/.claude` and `~/.claude.json` for Claude, `$CODEX_HOME` for Codex and `~/.codex` only as below, `~/.local/share/opencode`
   and `~/.cache/opencode` for OpenCode, `~/.gemini` for Gemini), the folders on its PATH, the files its settings name,
-  the crew folder, its own run folder and the scripts' key. It writes only the job's worktree, the repository's `.git`
-  (so it can commit) except its shared `config`, which stays read-only, its own temp folder, its tool's folders and
+  the crew folder, its own run folder and the scripts' key. It writes only the job's worktree and, in the repository's `.git`,
+  what a commit needs: `objects`, `refs`, `logs` and the job's own folder under `worktrees`. The rest is read-only, because
+  git outside the sandbox would run what it names: hooks, and the settings (`config`, `config.worktree`, `commondir`) that
+  can name other hooks. So in a run git cannot delete a branch, pack or collect garbage, add a worktree, or check out a
+  submodule for the first time. A run whose own folder is a plain checkout can
+  write the top of `.git`, or it could not commit; there each of those names is held by itself, and an empty
+  `config.worktree`, a `commondir` that says `.` and an empty `modules` are made in it and stay (git does the same with them).
+  A small folder `commondir` that ignores itself is made at the top of the project too: when a run damages `.git/HEAD`, git
+  outside stops there with an error, and does not take the project for a git folder and run what is in it. The same holds for every
+  place the run may write that is a repository or its `.git` folder, for submodules, and for a worktree's `.git` file. None
+  can be renamed aside and made anew. Not covered: a repository the run makes itself (**a plain `git status` outside goes
+  into one added to the index, and runs what its settings name**; one in a subfolder runs when git is used inside that
+  subfolder), one deeper in a place you opened or made above a plain checkout there, hooks kept in the
+  project's own files, `exec` lines in a rebase a run left unfinished (`git rebase --continue` runs them), and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
+  `DECISIONS.md` ("A sandboxed run cannot lead your own git to its code"). It also writes its own temp folder, its tool's folders and
   the package caches (`~/.npm`, `~/.cache/pip`).
   Secret places stay hidden even inside a place that is shown: ssh and gpg keys, cloud and git credentials, browser
   profiles, the key ring; the ssh agent and the desktop session bus are not passed in. The keys folder (all but the
@@ -176,15 +189,22 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   A Codex bot with `ownSandbox: "engine"` (so it can commit in a worktree) is held by this sandbox alone. Its runs get
   the crew folder read-only, so the guards and the links to them cannot be changed or replaced; `crew/bot-writes` (where
   `botyard-wait` keeps its list of waits) and the folders its Codex settings name in `writable_roots` stay writable, and `config.toml` and the git settings in its Codex home are
-  read-only. Its Codex sign-in stays writable, or Codex could not renew it; the folder check says so.
+  read-only. The folder that holds its sign-in stays writable, or Codex could not renew it.
+  A Codex run gets `~/.codex`, your own Codex folder, only when its `CODEX_HOME` is that folder or is not set, or the
+  `auth.json` there is a link into it. With a shared sign-in like that, the settings, instructions
+  and programs in `~/.codex` are read-only in the run (`DECISIONS.md` has the names; an empty one is made where there is
+  none), but not what Codex keeps there as it works when that folder is the bot's own `CODEX_HOME`, nor a new name that is
+  not in the list. The folder check names the sign-in as a fault (and any of those names that is a link, since it cannot
+  be held then). With a sign-in of the bot's own the run does not see `~/.codex`, and the folder check lists that sign-in
+  only with `--gaps`.
 - **Who its commits are signed as** (`engine/git-identity.mjs`). Every run gets its identity through its
   environment only: `GIT_AUTHOR_NAME`/`EMAIL` and `GIT_COMMITTER_NAME`/`EMAIL` are its bot's first name and the yard's
   address (`BOTYARD_GIT_NOREPLY`, else your own global `user.email`; a bot's own settings may name another). Git reads
   them before any config, so a run never needs `git config user.*`. A worktree shares its repository's `config` with
   the main checkout, so a run that set one there would change who everyone in that repository commits as, you
   included: in the sandbox that file is read-only, and a run without the sandbox has any `user.*` change it made put
-  back when it ends (its log says so). A setting of a run's own goes in its worktree's config
-  (`git config --worktree`, with `extensions.worktreeConfig` on). The health checklist's **Commit identity of the
+  back when it ends (its log says so). A setting of a run's own goes with the command (`git -c name=value`); its
+  worktree's config (`git config --worktree`) is read-only in the sandbox too. The health checklist's **Commit identity of the
   project repos** row names any project repo whose own `user.name` or `user.email` differs from the yard's (your
   global ones), with the commands that set it back.
 - **How many at once.** `maxRuns` holds the whole crew to that many runs; a chat with the owner is

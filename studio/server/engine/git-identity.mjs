@@ -7,8 +7,9 @@
  * its worktree would change the identity of everyone working in that repository (a bot once set several
  * repos to its own name). So: inside the sandbox that file is read-only (sandbox.mjs); a run without the sandbox has
  * any user.* change it made put back when it ends (run-one.mjs); and the health checklist names any project repo
- * whose own user.name or user.email differs from the yard's. A run that wants a setting of its own writes its
- * worktree's config (`git config --worktree`, with extensions.worktreeConfig on).
+ * whose own user.name or user.email differs from the yard's. A run that wants a setting of its own gives it with the
+ * command (`git -c name=value`): inside the sandbox its worktree's config (`git config --worktree`) is read-only too, since
+ * `core.hooksPath` there would lead git outside the sandbox to hooks of the run's own.
  *
  * The yard's commit identity: BOTYARD_GIT_NOREPLY (or BOTYARD_GIT_EMAIL) for the address, else the owner's own global
  * user.email; the owner's global user.name for the name. Read from the owner's own ~/.gitconfig, never a config a bot

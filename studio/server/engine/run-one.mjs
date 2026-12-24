@@ -21,7 +21,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, hideWords, signalUnit } from './boundary.mjs'
 import { heldMs, heldState } from './hold-runs.mjs'
-import { HIDE_KEY, canHold, layoutKey, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
+import { HIDE_KEY, canHold, claimHeld, clearHeld, layoutKey, makeHeld, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
@@ -57,6 +57,8 @@ let unbounded = ''
 /** How the run was held: one line for its record, and the places, for whoever looks closer. */
 let held = ''
 let heldBy = null
+/** Folders the sandbox made in a git folder that must not stay behind empty (sandbox.mjs, clearHeld). */
+let holding = []
 let exitedAt = 0
 let sweeping = null
 /** The run's broker for jobs that outlive it (detached.mjs): null where there is no temp folder to hold its requests. */
@@ -78,14 +80,15 @@ function finish(exitCode, signal, error = '') {
   if (detacher) {
     clearInterval(detachTimer)
     // A request written just before the tool ended is still answered; after this, no process of the run is left to ask.
-    try { for (const d of detacher.poll()) write('stderr', detachLine(d)) } catch { /* the folder went away */ }
+    pollDetached()
     // A run the owner cancelled takes its detached jobs with it; one that ran out of time leaves them to finish.
     if (cancelled) for (const u of detacher.units) endUnit(u).catch(() => 0)
   }
+  clearHeld(holding)
   if (gitIdentity) {
     try {
       const back = putBack(gitConfig, gitIdentity)
-      if (back.length) write('stderr', `Botyard put back the repository's shared git identity this run changed (${back.join('; ')}). A run signs its commits through its environment; a setting of its own goes in its worktree's config (git config --worktree).\n`)
+      if (back.length) write('stderr', `Botyard put back the repository's shared git identity this run changed (${back.join('; ')}). A run signs its commits through its environment; for a setting of its own it uses git -c name=value.\n`)
     } catch { /* the repository went away */ }
   }
   const result = { runId: spec.runId, exitCode, signal: signal || null, timedOut, cancelled, error, startedAt, finishedAt: new Date().toISOString(), logBytes: bytes, unit, hidden: hidden.length, ...(unbounded ? { unbounded } : {}), ...(held ? { sandbox: held, sandboxed: heldBy } : {}) }
@@ -105,6 +108,16 @@ function finish(exitCode, signal, error = '') {
 
 /** One line in the run's log for each detached job started or refused. */
 const detachLine = (d) => d.refused ? `botyard-detach: refused (${d.refused}).\n` : `botyard-detach: started outside the run${d.unit ? ` in ${d.unit}` : ''} (pid ${d.pid}); it keeps running after the run ends.\n`
+
+/** Answers the run's requests for detached jobs; each job started holds what the run's sandbox holds, as long as it lives. */
+function pollDetached() {
+  try {
+    for (const d of detacher.poll()) {
+      if (d.pid) claimHeld(holding, d.pid)
+      write('stderr', detachLine(d))
+    }
+  } catch { /* the folder went away */ }
+}
 
 let child
 try {
@@ -129,8 +142,12 @@ try {
         runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
         held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null,
       })
+      holding = plan.clear
+      claimHeld(holding)
+      const unmade = makeHeld(plan.make)
+      if (unmade.length) write('stderr', `Not held read-only in this run, because it could not be made: ${unmade.join(', ')}.\n`)
       // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
-      const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), id: String(spec.runId || '') }) })
+      const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) })
       if (!fit.ok) {
         held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
         write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)
@@ -177,7 +194,7 @@ try {
     } catch { detacher = null }
   }
   child = spawn(start.command, start.args, { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true, ...start.options })
-  if (detacher) detachTimer = setInterval(() => { try { for (const d of detacher.poll()) write('stderr', detachLine(d)) } catch { /* the folder went away */ } }, 1000)
+  if (detacher) detachTimer = setInterval(pollDetached, 1000)
 } catch (err) {
   const why = notStarted(spec.command, err)
   write('stderr', `${why}\n`)
