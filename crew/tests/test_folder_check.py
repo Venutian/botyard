@@ -285,6 +285,40 @@ class Wide(Yard):
             for tool in ('edit', 'read', 'glob', 'grep', 'list', 'external_directory'):
                 self.assertEqual(folders.decide(opencode[tool], path, 'allow'), 'deny', f'{tool} {path}')
 
+    def never(self, *rows):
+        json.dump({'never': list(rows)}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
+
+    def test_a_missing_path_keeps_its_readers_and_one_only_write_protected_stays_readable(self):
+        sign_in, settings = os.path.join(self.d, 'sign-in'), os.path.join(self.d, 'settings')
+        self.never({'path': sign_in, 'read': False, 'why': 'a sign-in', 'readers': ['Lead Bot']}, {'path': settings, 'why': 'settings'})
+        rules = skill_sets.claude_denials(self.env, bot='Lead Bot')
+        for spec in (f'/{sign_in}', f'/{sign_in}/**', f'/{settings}', f'/{settings}/**'):
+            self.assertIn(f'Edit({spec})', rules)
+            self.assertNotIn(f'Read({spec})', rules)
+        perm = skill_sets.protected_denials(self.env)
+        self.assertEqual(folders.decide(perm['edit'], settings, 'allow'), 'deny')
+        self.assertEqual(folders.decide(perm['read'], settings, 'allow'), 'allow')
+
+    def test_a_path_that_is_there_gets_the_rules_for_what_it_is(self):
+        file, folder = os.path.join(self.d, 'a-file'), os.path.join(self.d, 'a-folder')
+        open(file, 'w').write('x')
+        os.makedirs(folder)
+        self.never({'path': file, 'why': 'a file'}, {'path': folder, 'why': 'a folder'})
+        rules = skill_sets.claude_denials(self.env)
+        self.assertEqual([r for r in rules if file in r or folder in r], [f'Edit(/{file})', f'Edit(/{folder}/**)'])
+
+    def test_settings_with_no_rule_for_a_missing_path_are_a_fault(self):
+        sign_in = os.path.join(self.d, 'sign-in')
+        self.agent('a3', 'Checker', 'claude_local', self.room, self.claude('checker'))   # written before the path was on the list
+        self.agent('a1', 'Lead', 'codex_local', self.room, self.codex())
+        self.never({'path': sign_in, 'read': False, 'why': 'a sign-in'})
+        said = self.say(self.faults())
+        self.assertIn(f'Checker: can write what it must not: a sign-in ({sign_in})', said)
+        self.assertIn(f'Checker: can read what it must not: a sign-in ({sign_in})', said)
+        self.assertNotIn('Lead:', said, 'a sandbox with no rule for a missing path is left as it is')
+        self.claude('checker')
+        self.assertEqual(self.faults().faults, [])
+
     def test_a_never_folder_opens_to_its_readers_on_claude_and_stays_shut_to_opencode(self):
         private = os.path.join(self.d, 'private-money')
         os.makedirs(private)
