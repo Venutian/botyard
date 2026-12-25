@@ -323,6 +323,62 @@ class EditsInStudioSurvive(Studio):
         self.assertEqual(self.engine.agents['id-checker']['status'], 'paused')
 
 
+class RecordThatCannotBeWritten(Studio):
+    """A run held by a sandbox can write rules files and call the engine but not the seed record. Here a folder sits
+    where the new record is filled before it takes the old one's place, so writing it fails for anyone, root too."""
+
+    def setUp(self):
+        super().setUp()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.m.main()
+        # The files moved on since that seed, so this one has something to change.
+        os.makedirs(f'{self.crew}/bots', exist_ok=True)
+        with open(f'{self.crew}/bots/checker.json', 'w', encoding='utf8') as f:
+            json.dump({'title': 'Lighthouse checker', 'on': False}, f)
+        with open(f'{self.crew}/bots/checker.md', 'w', encoding='utf8') as f:
+            f.write('New instructions.\n')
+        self.load()
+        os.mkdir(self.m.seeded_file() + '.tmp')
+        self.engine.sent.clear()
+
+    def snapshot(self):
+        return {os.path.join(d, f): read_text(os.path.join(d, f)) for d, _, fs in os.walk(self.home) for f in fs}
+
+    def refused(self, act):
+        before = self.snapshot()
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(said):
+                act()
+        except Exception as err:  # noqa: BLE001 - what is said and what was changed are asserted below
+            said.write(str(err))
+        self.assertEqual(self.engine.sent, [], 'no engine call')
+        self.assertEqual(self.snapshot(), before, 'no file changed')
+        self.assertIn('Nothing was changed', said.getvalue())
+        self.assertIn('cannot be written', said.getvalue())
+
+    def agents(self):
+        return {a['name']: dict(a) for a in self.engine.agents.values()}
+
+    def test_a_seed_changes_nothing(self):
+        self.refused(self.m.main)
+
+    def test_one_bot_set_up_by_another_script_changes_nothing(self):
+        self.refused(lambda: self.m.put(self.m.build('checker'), self.agents(), None))
+
+    def test_a_bot_is_not_switched_off(self):
+        self.refused(lambda: self.m.switch('checker', self.agents()['Checker']))
+
+    def test_the_codex_bots_are_not_moved(self):
+        self.refused(lambda: self.m.move_thinkers('gemini'))
+
+    def test_a_dry_run_still_says_what_would_change(self):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.m.main(dry=True)
+        self.assertIn('would change', said.getvalue())
+
+
 class ShippedCrew(Studio):
     def test_a_new_studio_gets_a_whole_crew_that_works_on_free_models_alone(self):
         self.m.main()
