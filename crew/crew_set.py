@@ -487,11 +487,6 @@ class CrewSet:
             if spec.get('pace') in ('build', 'check', 'scout'):
                 # How the day's free pace counts this bot's starts, set by its role, not by the models it takes.
                 config['env']['BOTYARD_PACE_KIND'] = plain(spec['pace'])
-        # "reads": folders outside its job the bot may read and never write. The engine's sandbox hides the home, so they
-        # are handed to it here, for every AI the bot runs on; an OpenCode bot's own rules are opened too (skill_sets.py).
-        reads = [f for f in spec.get('reads') or [] if isinstance(f, str) and f.strip()]
-        if reads:
-            config['sandbox'] = {'read': reads}
         for name in spec.get('variables') or []:
             value = (self.crew.get('variables') or {}).get(name)
             if value is not None:

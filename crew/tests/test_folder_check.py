@@ -193,24 +193,9 @@ class Folders(Yard):
         self.assertIn(f'Judge: cannot read {product} (a folder its bot file says it reads ("reads"))', text)
         self.assertIn('its bot file\'s "reads" list', text)
         # with the folder in its config the fault is gone
-        self.db.execute("UPDATE agents SET raw = ? WHERE id = 'a4'", (json.dumps({'adapterConfig': {'cwd': self.room, 'sandbox': {'read': [product]}, 'env': {'OPENCODE_CONFIG': {'value': self.opencode('judge', reads=[product])['OPENCODE_CONFIG']}}}}),))
+        self.db.execute("UPDATE agents SET raw = ? WHERE id = 'a4'", (json.dumps({'adapterConfig': {'cwd': self.room, 'env': {'OPENCODE_CONFIG': {'value': self.opencode('judge', reads=[product])['OPENCODE_CONFIG']}}}}),))
         self.db.commit()
         self.assertNotIn('Judge: cannot read', self.say(self.faults()))
-
-    def test_a_read_folder_the_sandbox_still_hides_is_named(self):
-        self.good_yard()
-        takes = os.path.join(self.d, 'takes')
-        os.makedirs(takes)
-        orig = folders.reads_of
-        folders.reads_of = lambda name, env=None: [takes] if name == 'Checker' else []
-        self.addCleanup(setattr, folders, 'reads_of', orig)
-        said = f'Checker: cannot read {takes} (a folder its bot file says it reads ("reads")); fix: setup-bots.py'
-        self.assertIn(said, self.say(self.faults()), 'the bot was seeded before its file listed the folder')
-        # the owner's settings showing the folder to every run is as good as the bot's own
-        runs = os.path.join(self.home, 'config', 'runs.json')
-        for shown in ({'sandbox': {'read': ['~/takes']}}, {'sandbox': {'tools': {'claude_local': {'read': [self.d]}}}}, {'sandbox': False}):
-            json.dump(shown, open(runs, 'w'))
-            self.assertNotIn('Checker: cannot read', self.say(self.faults()), shown)
 
     def test_a_read_folder_that_holds_the_job_worktrees_would_refuse_their_edits(self):
         self.good_yard()

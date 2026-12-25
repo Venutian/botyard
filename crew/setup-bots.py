@@ -561,10 +561,6 @@ def put(bot, existing, boss, dry=False):
         was, will = ((agent or {}).get('adapterConfig') or {}).get('cwd'), body['adapterConfig'].get('cwd')
         if agent and was != will:
             parts.append(f'working folder: {was!r} to {will!r}')
-        # So are the read places its sandbox shows ("reads"): a seed changes them, and says so here.
-        was, will = ((((a or {}).get('sandbox') or {}).get('read') or []) for a in ((agent or {}).get('adapterConfig'), body['adapterConfig']))
-        if was != will:
-            parts.append(f'read places: {was!r} to {will!r}')
         if theirs != text:
             parts.append('instructions')
         print(f"{bot['name']:15} {'would change ' + '; '.join(parts) if parts else 'no change'}")

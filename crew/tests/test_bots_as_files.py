@@ -304,18 +304,6 @@ class EditsInStudioSurvive(Studio):
         self.seed()
         self.assertEqual(self.bob()['adapterConfig'].get('cwd'), wanted, "the folder is the seeder's to set, never kept from the engine")
 
-    def test_reads_reaches_the_engine_and_the_dry_run_says_so(self):
-        self.seed()
-        self.assertNotIn('sandbox', self.bob()['adapterConfig'])
-        os.makedirs(f'{self.crew}/bots', exist_ok=True)
-        json.dump({'reads': ['~/takes']}, open(f'{self.crew}/bots/claude-builder.json', 'w'))
-        self.assertIn("read places: [] to ['~/takes']", self.said(dry=True, only='claude-builder'))
-        self.seed()
-        self.assertEqual(self.bob()['adapterConfig']['sandbox'], {'read': ['~/takes']})
-        os.remove(f'{self.crew}/bots/claude-builder.json')
-        self.seed()
-        self.assertNotIn('sandbox', self.bob()['adapterConfig'], 'taken out of the file, taken out of the engine')
-
     def test_a_seed_from_a_bots_run_never_pauses_or_resumes_a_bot(self):
         self.seed()
         json.dump({'on': False}, open(f'{self.crew}/bots/checker.json', 'w'))
