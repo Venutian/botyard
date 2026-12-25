@@ -71,7 +71,7 @@ assert.equal(asideWords(null), '')
 // ── a card about a repository is not passed over with "nothing waits" ──
 assert.equal(nothingWaits([]), 'Nothing waits for you.')
 assert.match(nothingWaits([{ repository: {} }]), /repository needs you to look at it/)
-assert.match(nothingWaits([{ repository: {} }, { left: 'rebase:/x' }]), /before you run git there/)
+assert.match(nothingWaits([{ repository: {} }, { left: 'rebase:/x' }]), /left in a repository that git would run/)
 assert.equal(nothingWaits([{ left: 'rebase:/x', archived: true }]), 'Nothing waits for you.')
 
 console.log('card acts: ok')

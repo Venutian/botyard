@@ -21,7 +21,7 @@ import { BrainMap } from './brain-map.js'
 import { claudeChip } from './usage.js'
 import { chatList } from './chat-list.js'
 import { botDoing } from './bot-words.js'
-import { isDecision, nothingWaits, waitingCount } from './needs-count.js'
+import { groupOf, isDecision, nothingWaits, waitingCount } from './needs-count.js'
 import { digestHtml } from './digest-view.js'
 import { factsHtml, keyHtml, laterHtml } from './card-extras.js'
 import { mapPassHtml } from './map-pass-view.js'
@@ -1055,7 +1055,7 @@ export class Studio {
     // The same failure many times over is one line with a count: ten "The checker run failed" hide the one ask that matters.
     const seen = new Map()
     for (const a of this._needs || []) {
-      const key = a.kind === 'failed' || !a.id ? `${a.kind}:${a.title}` : `${a.kind}:${a.id}`
+      const key = groupOf(a)
       if (seen.has(key)) {
         const group = seen.get(key)
         group.times += 1
@@ -1133,7 +1133,7 @@ export class Studio {
       const stopped = !a.id && !a.botId && a.kind === 'failed' ? this.view?.manager.bots.find((b) => b.name === a.title) : null
       const open = a.kind !== 'question' && a.botId && !a.id ? `data-bot="${esc(a.botId)}"` : stopped ? `data-act="open-bot" data-id="${esc(stopped.id)}"` : a.repository ? this._repositoryOpen(a) : a.id ? `data-line="${esc(a.id)}"` : ''
       const tone = { review: 'look', blocked: 'bad', failed: 'bad' }[a.kind] || ''
-      const words = `<span class="chip ${tone}">${esc(KIND[a.kind] || a.kind)}</span><span>${esc(plainWords(a.title))}${a.times > 1 ? ` (${a.times} times)` : ''}</span>`
+      const words = `<span class="chip ${tone}">${esc(a.left ? 'Look first' : KIND[a.kind] || a.kind)}</span><span>${esc(plainWords(a.title))}${a.times > 1 ? ` (${a.times} times)` : ''}</span>`
       return open ? `<button type="button" class="also" data-card="${n}" ${open}>${words}</button>` : `<p class="also" data-card="${n}">${words}</p>`
     }).join('')
     const cards = decide.map(card).join('')

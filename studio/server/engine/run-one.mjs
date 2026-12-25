@@ -142,8 +142,8 @@ function pollLender() {
 function repositoriesNow() {
   if (!there) return null
   try {
-    const [changed, made] = [changedSince(there.open, Date.parse(startedAt)), lender?.trees() || []]
-    return changed.length || made.length ? { changed, made, before: there.before.filter((p) => [...changed, ...made].some((t) => p.startsWith(t + path.sep))) } : null
+    const [{ changed, rebased }, made] = [changedSince(there.open, Date.parse(startedAt)), lender?.trees() || []]
+    return changed.length || rebased.length || made.length ? { changed, rebased, made, before: there.before.filter((p) => [...changed, ...made].some((t) => p.startsWith(t + path.sep))) } : null
   } catch (err) { write('stderr', `Botyard could not see what this run changed in git: ${err.message}\n`); return null }
 }
 

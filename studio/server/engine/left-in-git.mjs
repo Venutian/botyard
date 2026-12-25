@@ -9,7 +9,7 @@
  *
  * This is a warning, not a guard: it comes after the run, and a run can do the same in a way that is not looked for. The keeper
  * (run-one.mjs) says which repositories changed while the run worked, from the time on their files, and which ones were
- * there before; the engine looks into those as it books the run. Files are read as files, and git is asked through
+ * there before (the person may have worked there meanwhile too, so no words say who did it); the engine looks into those as it books the run. Files are read as files, and git is asked through
  * lib/safe-git.mjs alone, so a repository that is in no project is not looked into for the first of the three.
  *
  * It is said in a comment on the run's job, and on a card in "Needs you" for as long as it is there.
@@ -20,7 +20,7 @@ import { todoOf } from './find-repositories.mjs'
 import { homeShort } from '../lib/home.mjs'
 import { findGit, plainFile } from '../lib/repositories.mjs'
 import { gitExecFile } from '../lib/safe-git.mjs'
-import { GIT_WORKTREES, YARD_FOLDER } from './names.mjs'
+import { GIT_WORKTREES, OPEN_MARK, YARD_FOLDER } from './names.mjs'
 import { addComment, note } from './write.mjs'
 
 export const LEFT = 'run.left_in_git'
@@ -36,19 +36,23 @@ const there = (p) => { try { fs.lstatSync(p); return true } catch { return false
 /** Text a run wrote, for one line of a comment: no line ends, no marks that would end the code it is shown in. */
 const plain = (text, most = 300) => { const s = String(text).replace(/[\p{C}`]+/gu, ' ').trim(); return s.length > most ? `${s.slice(0, most)}…` : s }
 
-/** The repositories an index names, as `git ls-files` lists them: `[path]`. [] where Botyard runs no git. */
+/** The repositories an index names, as `git ls-files` lists them: `[path]`, or null where git did not say. */
 const nested = (tree) => new Promise((done) => {
   try {
     gitExecFile(['-C', tree, 'ls-files', '-s', '-z'], { timeout: 20_000, maxBuffer: 128 * 1024 * 1024 }, (err, out) =>
-      done(err ? [] : String(out).split('\0').filter((l) => l.startsWith('160000 ')).map((l) => l.slice(l.indexOf('\t') + 1))))
-  } catch { done([]) }
+      done(err ? null : String(out).split('\0').filter((l) => l.startsWith('160000 ')).map((l) => l.slice(l.indexOf('\t') + 1))))
+  } catch { done(null) }
 })
 
-/** The commands an unfinished rebase in this working tree runs when it goes on. */
+/** The commands an unfinished rebase in this working tree runs when it goes on: [] for none, null when that cannot be read. */
 export function execLines(tree) {
-  const found = findGit(tree)
-  const todo = found && plainFile(todoOf(found.own), 1024 * 1024)
-  return todo ? todo.toString('utf8').split('\n').map((l) => /^\s*(?:exec|x)\s+(\S.*)$/.exec(l)?.[1]).filter(Boolean) : []
+  const own = findGit(tree)?.own
+  if (!own || !there(todoOf(own))) return []
+  // Through a link, a line of any file on the computer would be shown as a command.
+  let real = ''
+  try { real = fs.realpathSync(todoOf(own)) } catch { /* it leads nowhere */ }
+  const todo = real === todoOf(own) ? plainFile(real, 1024 * 1024) : null
+  return todo && todo.toString('utf8').split('\n').map((l) => /^\s*(?:exec|x)\s+(\S.*)$/.exec(l)?.[1]).filter(Boolean)
 }
 
 /** Does the `.git` of this job folder, made for a run in another repository, lead anywhere but to its own? */
@@ -56,22 +60,27 @@ export function ledAway(tree) {
   if (!there(tree)) return false
   const repo = path.dirname(path.dirname(path.dirname(tree)))
   if (tree !== path.join(repo, YARD_FOLDER, 'worktrees', path.basename(tree))) return false
-  return findGit(tree)?.own !== path.join(findGit(repo)?.common || '', GIT_WORKTREES, path.basename(tree))
+  const [git, name, own] = [findGit(repo)?.common || '', path.basename(tree), findGit(tree)?.own]
+  // Its place, or the open one a job outside the run still works with (second-worktree.mjs).
+  return own !== path.join(git, GIT_WORKTREES, name) && own !== path.join(git, `${OPEN_MARK}${name}`)
 }
 
 /**
  * What is there now, of what the keeper named: `[{ what: 'repository' | 'rebase' | 'led', tree, at?, runs? }]`.
- * @param left { changed, before, made }: the working trees that changed, the repositories there when the run started, and the
+ * @param left { changed, rebased, before, made }: the working trees whose index changed, those whose rebase did, the repositories there when the run started, and the
  * job folders made for it in a second repository
  */
-export async function lookInto({ changed = [], before = [], made = [] } = {}) {
+export async function lookInto({ changed = [], rebased = [], before = [], made = [] } = {}) {
   const out = []
   const led = made.filter(ledAway)
   for (const tree of led) out.push({ what: 'led', tree })
-  for (const tree of [...changed, ...made].filter((t) => !led.includes(t)).slice(0, MOST_LOOKED)) {
+  const own = made.filter((t) => !led.includes(t))
+  for (const tree of [...rebased, ...own].slice(0, MOST_LOOKED)) {
     const runs = execLines(tree)
-    if (runs.length) out.push({ what: 'rebase', tree, runs: plain(runs[0]), more: runs.length - 1 })
-    for (const name of await nested(tree)) {
+    if (!runs || runs.length) out.push({ what: 'rebase', tree, runs: runs ? plain(runs[0]) : '', more: runs ? runs.length - 1 : 0 })
+  }
+  for (const tree of [...changed, ...own].slice(0, MOST_LOOKED)) {
+    for (const name of await nested(tree) || []) {
       const at = path.join(tree, name)
       if (there(path.join(at, '.git')) && !before.some((b) => inside(at, b) && b !== tree && inside(b, tree))) out.push({ what: 'repository', tree, at })
     }
@@ -81,20 +90,23 @@ export async function lookInto({ changed = [], before = [], made = [] } = {}) {
 
 /** Is it still there? */
 async function still({ what, tree, at }) {
-  if (what === 'rebase') return execLines(tree).length > 0
+  if (what === 'rebase') return execLines(tree)?.length !== 0
   if (what === 'led') return ledAway(tree)
-  return there(path.join(at, '.git')) && (await nested(tree)).some((name) => path.join(tree, name) === at)
+  if (!there(path.join(at, '.git'))) return false
+  // Git that did not answer has not said that it is gone.
+  const names = await nested(tree)
+  return !names || names.some((name) => path.join(tree, name) === at)
 }
 
 const quoted = (p) => `\`${plain(homeShort(p), 400)}\``
 /** One thing in words: `title` for a card, `words` for the job, with what to do. */
 export function leftWords({ what, tree, at, runs, more }) {
   const where = plain(path.basename(tree), 80)
-  if (what === 'rebase') return { title: `A run left an unfinished rebase in ${where} that runs commands`,
-    words: `An unfinished rebase in ${quoted(tree)}. \`git rebase --continue\` there would run \`${runs}\`${more ? ` and ${more} more` : ''}. If you did not start it, end it with \`git rebase --abort\`.` }
-  if (what === 'led') return { title: `A run led its job folder ${where} to another repository`,
+  if (what === 'rebase') return { title: `An unfinished rebase in ${where} runs commands when it goes on`,
+    words: `An unfinished rebase in ${quoted(tree)}. ${runs ? `\`git rebase --continue\` there would run \`${runs}\`${more ? ` and ${more} more` : ''}` : 'Botyard could not read what `git rebase --continue` there would run'}. If you did not start it, end it with \`git rebase --abort\`.` }
+  if (what === 'led') return { title: `The job folder ${where} leads to another repository`,
     words: `The \`.git\` file of ${quoted(tree)} leads to another repository than the one it was made in. Run no git there. Delete the folder, and make it again if it is needed.` }
-  return { title: `A run left a repository of its own in the index of ${where}`,
+  return { title: `A new repository is in the index of ${where}`,
     words: `A git repository at ${quoted(at)}, which was not there before, is in the index of ${quoted(tree)}. \`git status\` there would run what its settings name. If you do not want it, delete that folder first, then take it out of the index with \`git rm --cached\`.` }
 }
 
@@ -113,9 +125,10 @@ export async function noteLeft(store, run, result, now = Date.now()) {
     const kept = listOf(store, now)
     const details = { found, issueId: job?.id || null, runId: run.id }
     note(store, LEFT, { type: job ? 'issue' : 'heartbeat_run', id: job?.id || run.id }, actor, details, now)
-    kept.list = [...rowsOf({ details, createdAt: new Date(now).toISOString() }), ...kept.list]
+    const fresh = rowsOf({ details, createdAt: new Date(now).toISOString() })
+    kept.list = [...fresh, ...kept.list.filter((one) => !fresh.some((f) => f.key === one.key))]
     kept.now = kept.list
-    if (job) addComment(store, job.id, { body: `This run left something that git would run outside its sandbox. Look before you run git there.\n\n${found.map((f) => `- ${leftWords(f).words}`).join('\n')}` }, { now, actor, quiet: true })
+    if (job) addComment(store, job.id, { body: `While this run worked, something was left that git would run outside the sandbox. Look before you run git there.\n\n${found.map((f) => `- ${leftWords(f).words}`).join('\n')}` }, { now, actor, quiet: true })
     return found
   } catch { return [] }
 }

@@ -6,12 +6,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execLines, leftWords, lookAgain, lookInto } from '../server/engine/left-in-git.mjs'
-import { runLogsDir, runsDir } from '../server/engine/names.mjs'
+import { changedSince } from '../server/engine/find-repositories.mjs'
+import { execLines, ledAway, leftWords, lookAgain, lookInto } from '../server/engine/left-in-git.mjs'
+import { OPEN_MARK, runLogsDir, runsDir } from '../server/engine/names.mjs'
 import { tick } from '../server/engine/runner.mjs'
 import { withCardState } from '../server/lib/cards.mjs'
 import { studioSummary } from '../server/lib/engine.mjs'
-import { nothingWaits } from '../src/ui/needs-count.js'
+import { groupOf, nothingWaits } from '../src/ui/needs-count.js'
 import { git, plain, ran, repository, scratch, yard } from './fixtures/run-made.mjs'
 import { TRY, can, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
 
@@ -72,10 +73,11 @@ D=$(python3 '${crew}/repo-worktree.py' calm LH-12) && git init -q own && git -C 
   assert.match(said, /The `\.git` file of `[^`]*LH-12` leads to another repository/)
   assert.ok(!/vendor\/(old|beside)/.test(said), 'what was there before is not said')
   const shown = withCardState(await cards(y), { read: {}, archived: {} })
-  assert.deepEqual(shown.map((c) => c.title).sort(), ['A run led its job folder LH-12 to another repository', 'A run left a repository of its own in the index of site', 'A run left an unfinished rebase in tool that runs commands'])
+  assert.deepEqual(shown.map((c) => c.title).sort(), ['A new repository is in the index of site', 'An unfinished rebase in tool runs commands when it goes on', 'The job folder LH-12 leads to another repository'])
   assert.ok(shown.every((c) => c.id === job.id && c.kind === 'review' && c.project === 'Lighthouse'), 'each opens the job')
   assert.equal(new Set(shown.map((c) => c.key)).size, 3, 'each is marked read by itself')
-  assert.match(nothingWaits(shown), /^A run left something in a repository\./, 'the panel does not say that nothing waits')
+  assert.equal(new Set(shown.map(groupOf)).size, 3, 'and is a line of its own on the page')
+  assert.match(nothingWaits(shown), /^Something was left in a repository that git would run\./, 'the panel does not say that nothing waits')
   assert.deepEqual(ran(mark), [], 'finding them ran nothing')
 
   // The person does what the words say.
@@ -83,7 +85,7 @@ D=$(python3 '${crew}/repo-worktree.py' calm LH-12) && git init -q own && git -C 
   git(site, 'rm', '-q', '--cached', 'vendor/new')
   git(tool, 'rebase', '--abort')
   await lookAgain(y.store, { again: 0 })
-  assert.deepEqual((await cards(y)).map((c) => c.title), ['A run led its job folder LH-12 to another repository'])
+  assert.deepEqual((await cards(y)).map((c) => c.title), ['The job folder LH-12 leads to another repository'])
   fs.rmSync(lent, { recursive: true })
   await lookAgain(y.store, { again: 0 })
   assert.deepEqual(await cards(y), [])
@@ -118,6 +120,45 @@ test('the words show what a run wrote as text on one line, and a rebase without 
   assert.deepEqual(execLines(dir), ['make it', 'rm -r a'])
   const { words } = leftWords({ what: 'repository', tree: path.join(dir, 'a`\n**b**'), at: path.join(dir, 'c`\u202e') })
   assert.ok(!/[\n\u202e]/.test(words) && (words.match(/`/g) || []).length === 8, words)
+})
+
+test('what was there before the run is not told as new: a rebase the person started, a folder a job still works in', async (t) => {
+  const site = repository(path.join(scratch(t), 'site'))
+  const todo = path.join(site, '.git', 'rebase-merge', 'git-rebase-todo')
+  fs.mkdirSync(path.dirname(todo))
+  fs.writeFileSync(todo, 'exec make\n')
+  await new Promise((r) => setTimeout(r, 1100))
+  const start = Date.now() + 1000
+  while (Date.now() < start) await new Promise((r) => setTimeout(r, 50))
+  fs.writeFileSync(path.join(site, 'new'), 'x')
+  git(site, 'add', 'new')
+  const left = changedSince([site], start)
+  assert.deepEqual(left, { changed: [site], rebased: [] })
+  assert.deepEqual(await lookInto(left), [])
+  assert.equal((await lookInto(changedSince([site], 0))).length, 1)
+
+  const tree = path.join(site, '.botyard', 'worktrees', 'LH-12')
+  git(site, 'worktree', 'add', '-q', '-b', 'LH-12', tree)
+  assert.equal(ledAway(tree), false)
+  fs.renameSync(path.join(site, '.git', 'worktrees', 'LH-12'), path.join(site, '.git', `${OPEN_MARK}LH-12`))
+  fs.symlinkSync(`../${OPEN_MARK}LH-12`, path.join(site, '.git', 'worktrees', 'LH-12'), 'junction')
+  assert.equal(ledAway(tree), false, 'open for a job that still works')
+  fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${repository(path.join(scratch(t), 'other'))}/.git\n`)
+  assert.equal(ledAway(tree), true)
+})
+
+test('a list of commands that is a link or too big to read is said to be unread, and no line of another file is shown', async (t) => {
+  const site = repository(path.join(scratch(t), 'site'))
+  const [todo, other] = [path.join(site, '.git', 'rebase-merge', 'git-rebase-todo'), path.join(scratch(t), 'other')]
+  fs.mkdirSync(path.dirname(todo))
+  fs.writeFileSync(other, 'x SECRET\n')
+  fs.symlinkSync(other, todo)
+  const [found] = await lookInto({ rebased: [site] })
+  assert.match(leftWords(found).words, /could not read what `git rebase --continue` there would run/)
+  assert.ok(!JSON.stringify(found).includes('SECRET'))
+  fs.rmSync(todo)
+  fs.writeFileSync(todo, `${'#'.repeat(1024 * 1024)}\nexec make\n`)
+  assert.match(leftWords((await lookInto({ rebased: [site] }))[0]).words, /could not read/)
 })
 
 test('"Needs you" says nothing waits only when no card is about a repository', () => {

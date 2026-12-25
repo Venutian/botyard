@@ -102,12 +102,10 @@ export function searcher({ skip = () => false, most = MOST_FOLDERS, ms = MOST_MS
 const since = (p, at) => { try { return fs.lstatSync(p).ctimeMs >= at } catch { return false } }
 /** What an unfinished rebase has left to do, in this git folder. */
 export const todoOf = (own) => path.join(own, 'rebase-merge', 'git-rebase-todo')
-/** For what is looked at after a run (left-in-git.mjs): of the working trees the run could write, those whose index or rebase changed since `start`. */
+/** For what is looked at after a run (left-in-git.mjs): of the working trees it could write, those whose index changed since `start`, and those whose rebase did. */
 export function changedSince(trees, start) {
   // A file's time comes from a slower clock than `Date.now()`.
   const from = start - 1000
-  return trees.filter((tree) => {
-    const own = findGit(tree)?.own
-    return own && (since(path.join(own, 'index'), from) || since(todoOf(own), from))
-  })
+  const at = trees.map((tree) => [tree, findGit(tree)?.own]).filter(([, own]) => own)
+  return { changed: at.filter(([, own]) => since(path.join(own, 'index'), from)).map(([tree]) => tree), rebased: at.filter(([, own]) => since(todoOf(own), from)).map(([tree]) => tree) }
 }
