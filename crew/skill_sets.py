@@ -205,8 +205,8 @@ def job_skill_folder():
 
 def protected_denials(env=None):
     """OpenCode permission rules for what no bot may have (folders.protected: the keys, the owner's token, the guards' own files, the studio's
-    "never" list): no edit of any of them, no read, search or list of those nobody may read. A path that is not there yet is closed too.
-    The owner's notes are brain_denials'."""
+    "never" list): no edit of any of them, no read, search or list of those nobody may read. The owner's notes are brain_denials'.
+    A path that is not there, or that this process cannot see, is denied like any other."""
     import folders
     items = [i for i in folders.protected(env) if i['kind'] != 'notes']
     if not items:
@@ -255,18 +255,17 @@ def may_read(item, bot):
 def claude_denials(env=None, bot=None):
     """permissions.deny rules for a Claude bot's settings file: no edit of what no bot may have (as protected_denials), no read of
     what nobody may read (unless this bot is one of its readers), and no edit of the owner's notes (a Claude run may read them, never write).
-    A path that is not there yet gets its rules too: a sign-in that appears later is already closed."""
+    A path that is not there, or that this process cannot see (a sandbox hides it, a sign-out removed it), is denied all the same: the
+    settings outlive the moment they are written. It may come back as a file or a folder, so both get a rule."""
     import folders
     deny = []
     for item in folders.protected(env):
         path = '/' + item['path']
-        if os.path.isdir(item['path']):
-            specs = [path + '/**']
-        else:
-            # A missing path cannot be told to be a file or a folder, so both are said.
-            specs = [path] if os.path.exists(item['path']) else [path, path + '/**']
-        tools = ['Edit'] + (['Read', 'Grep', 'Glob'] if item['read'] is False and not may_read(item, bot) else [])
-        deny += [f'{tool}({spec})' for spec in specs for tool in tools]
+        specs = ([f'{path}/**'] if os.path.isdir(item['path']) else [path]) if os.path.exists(item['path']) else [path, f'{path}/**']
+        for spec in specs:
+            deny.append(f'Edit({spec})')
+            if item['read'] is False and not may_read(item, bot):
+                deny += [f'Read({spec})', f'Grep({spec})', f'Glob({spec})']
     return sorted(set(deny))
 
 

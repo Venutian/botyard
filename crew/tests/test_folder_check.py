@@ -273,26 +273,29 @@ class Wide(Yard):
         self.assertIn(f'Edit(/{secret}/**)', skill_sets.claude_denials(self.env))
         self.assertIn(f'Read(/{secret}/**)', skill_sets.claude_denials(self.env))
 
+    def test_a_never_path_that_is_not_there_is_denied_all_the_same(self):
+        # A run in a sandbox does not see the sign-in, and a sign-out takes it away until the next sign-in.
+        secret = os.path.join(self.d, 'gone', 'sign-in.json')
+        json.dump({'never': [{'path': secret, 'read': False, 'why': 'a sign-in'}]}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
+        claude = {'deny': skill_sets.claude_denials(self.env)}
+        opencode = skill_sets.protected_denials(self.env)
+        for path in (secret, os.path.join(secret, 'inside')):   # it may come back as a file or as a folder
+            for tool in ('Edit', 'Read', 'Grep', 'Glob'):
+                self.assertTrue(folders.claude_denies(claude, [tool], path), f'{tool} {path}')
+            for tool in ('edit', 'read', 'glob', 'grep', 'list', 'external_directory'):
+                self.assertEqual(folders.decide(opencode[tool], path, 'allow'), 'deny', f'{tool} {path}')
+
     def never(self, *rows):
         json.dump({'never': list(rows)}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
 
-    def test_a_path_that_is_not_there_yet_is_already_closed(self):
+    def test_a_missing_path_keeps_its_readers_and_one_only_write_protected_stays_readable(self):
         sign_in, settings = os.path.join(self.d, 'sign-in'), os.path.join(self.d, 'settings')
         self.never({'path': sign_in, 'read': False, 'why': 'a sign-in', 'readers': ['Lead Bot']}, {'path': settings, 'why': 'settings'})
-        rules = skill_sets.claude_denials(self.env, bot='Builder')
-        for spec in (f'/{sign_in}', f'/{sign_in}/**'):   # it may turn out a file or a folder
-            for tool in ('Edit', 'Read', 'Grep', 'Glob'):
-                self.assertIn(f'{tool}({spec})', rules)
-        for spec in (f'/{settings}', f'/{settings}/**'):
+        rules = skill_sets.claude_denials(self.env, bot='Lead Bot')
+        for spec in (f'/{sign_in}', f'/{sign_in}/**', f'/{settings}', f'/{settings}/**'):
             self.assertIn(f'Edit({spec})', rules)
             self.assertNotIn(f'Read({spec})', rules)
-        theirs = skill_sets.claude_denials(self.env, bot='Lead Bot')
-        self.assertNotIn(f'Read(/{sign_in})', theirs)
-        self.assertIn(f'Edit(/{sign_in})', theirs)
         perm = skill_sets.protected_denials(self.env)
-        for path in (sign_in, os.path.join(sign_in, 'x')):
-            self.assertEqual(folders.decide(perm['read'], path, 'allow'), 'deny')
-            self.assertEqual(folders.decide(perm['edit'], path, 'allow'), 'deny')
         self.assertEqual(folders.decide(perm['edit'], settings, 'allow'), 'deny')
         self.assertEqual(folders.decide(perm['read'], settings, 'allow'), 'allow')
 
