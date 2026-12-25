@@ -11,12 +11,14 @@
  *
  * Botyard's DONE WHEN, part by part, and where each part is read:
  *   1 and 2. The studio and crew test suites pass on main. Their commands run minutes, far past the 20 second limit
- *      of a read, so `node .botyard/status.mjs --record` runs them (detached) through tools/test-floor.mjs, the
- *      runner that holds the commands, the counting and the floors in tools/test-floor.json. It keeps the count
- *      lines of each run in .botyard/test-evidence.json with the commit and whether the tracked files were
- *      clean, and the names of the failing tests (up to 20 a suite) beside them, so a later job can see which
- *      test was red instead of only how many. A read counts those lines again with test-floor.mjs and judges them
- *      against the floors as they are. Evidence for another commit, or with uncommitted changes, is not measured.
+ *      of a read, so `node .botyard/status.mjs --record` runs them (detached) and counts them with
+ *      tools/test-floor.mjs, which holds the counting and, with tools/test-floor.json, the floors. They run in a
+ *      clean copy of HEAD (a temporary git worktree, removed afterwards), so open edits in the folder neither stop
+ *      the run nor change what it measures. The packages are linked, never installed. It keeps the count lines of
+ *      each run in .botyard/test-evidence.json with the commit and "clean copy", and the names of the failing
+ *      tests (up to 20 a suite) beside them, so a later job can see which test was red instead of only how many.
+ *      A read counts those lines again and judges them against the floors committed at HEAD. Evidence for another
+ *      commit, or taken with changes, is not measured.
  *      The text says whether the commit is in main yet: a worktree result is never called a main pass.
  *   3. Every page has a phone view. The pages are the dock of the PC page (`const DOCK` in studio/src/ui/studio.js);
  *      a phone view is a screen the phone app draws (`route.name === '...'` in App.tsx, or a bottom tab). Three
@@ -34,8 +36,9 @@
  *      no fault counted. A missing date or malformed history is not measured.
  */
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, realpathSync, symlinkSync, rmSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -149,47 +152,118 @@ export function parseCrewFailures(text) {
   return truncate(names)
 }
 
-/**
- * `node .botyard/status.mjs --record` runs both suites through tools/test-floor.mjs (its commands, its counting) and
- * keeps their count lines in .botyard/test-evidence.json, tied to the commit and to the tracked files being unchanged
- * while they ran. It takes minutes, so it is run apart from a read (detached), never by the Status page.
- */
-async function record() {
-  const lib = await floorLib()
-  const floors = lib.readFloors()
-  const head = git('rev-parse', 'HEAD')
-  const dirty = treeDirty()
-  const raw = {}
-  const { results } = lib.checkFloors({ floors, read: (suite) => (raw[suite] = runSuiteRaw(suite)) })
-  const evidence = { head, dirty: dirty || treeDirty(), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), at: new Date().toISOString(), floors, suites: {} }
-  for (const r of results) {
-    const failures = r.suite === 'studio' ? parseStudioFailures(raw[r.suite]) : parseCrewFailures(raw[r.suite])
-    evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line, failures }
+/** Where the packages of one folder are: this folder's own, else the main checkout's; null when neither has any. */
+function packagesOf(folder) {
+  const common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+  for (const root of [REPO, common && dirname(common)]) {
+    const modules = root && join(root, folder, 'node_modules')
+    if (modules && existsSync(modules)) return realpathSync(modules)
   }
-  writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
-  // test-floor.mjs judges the floor on the passed count alone, so a run with a failing test can clear it. The record
-  // must not call that a pass: crew-side test-evidence.py reads this exit code to decide whether to try the run again.
-  const failed = (r) => (r.count?.failed ?? 0) > 0
-  for (const r of results) console.log(failed(r) && r.ok ? `${r.line.replace(/\.$/, '')}, but ${r.count.failed} failed in the run.` : r.line)
-  process.exit(results.every((r) => r.ok && !failed(r)) ? 0 : 1)
+  return null
 }
 
-/** The same run test-floor.mjs makes of one suite, kept here so the raw output can be saved as it is counted. */
-function runSuiteRaw(suite) {
+/**
+ * Link the packages into the clean copy, never install them. They were installed from the package files beside them,
+ * so a line comes back for each such file that is not what the commit holds: the run then used other packages.
+ */
+function linkPackages(copy) {
+  const differ = []
+  for (const folder of ['', 'studio']) {
+    const modules = packagesOf(folder)
+    if (!modules || !existsSync(join(copy, folder))) continue
+    symlinkSync(modules, join(copy, folder, 'node_modules'), 'junction')
+    for (const name of ['package.json', 'package-lock.json']) {
+      const wanted = readText(join(copy, folder, name))
+      if (wanted !== null && readText(join(dirname(modules), name)) !== wanted) differ.push(folder ? `${folder}/${name}` : name)
+    }
+  }
+  return differ.length ? `the linked packages may not match the commit: ${differ.join(', ')} beside them differ from it` : null
+}
+
+/** One suite's command in the clean copy, in its own process group so a stopped run can end all of it. */
+function runSuiteRaw(suite, copy, running) {
   const win = process.platform === 'win32'
   const [cwd, command, args] = suite === 'studio'
-    ? [join(REPO, 'studio'), win ? 'npm.cmd' : 'npm', ['test']]
-    : [join(REPO, 'crew'), win ? 'python' : 'python3', ['-m', 'unittest', 'discover', '-s', 'tests']]
-  const out = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: win })
-  return `${out.stdout || ''}\n${out.stderr || ''}`
+    ? [join(copy, 'studio'), win ? 'npm.cmd' : 'npm', ['test']]
+    : [join(copy, 'crew'), win ? 'python' : 'python3', ['-m', 'unittest', 'discover', '-s', 'tests']]
+  return new Promise((done) => {
+    const child = spawn(command, args, { cwd, shell: win, detached: !win, stdio: ['ignore', 'pipe', 'pipe'] })
+    running.child = child
+    const out = []
+    const err = []
+    child.stdout.on('data', (d) => out.push(d))
+    child.stderr.on('data', (d) => err.push(d))
+    const end = () => done(`${Buffer.concat(out).toString('utf8')}\n${Buffer.concat(err).toString('utf8')}`)
+    child.on('error', end)
+    child.on('close', end)
+  })
+}
+
+/** End the suite that is running, with everything it started. */
+function stopSuite(child) {
+  if (!child?.pid || child.exitCode !== null) return
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+  else try { process.kill(-child.pid, 'SIGKILL') } catch { /* it ended by itself */ }
+}
+
+/**
+ * `node .botyard/status.mjs --record` makes a clean copy of HEAD in a temporary folder, runs both suites there, counts
+ * them with that commit's tools/test-floor.mjs and keeps their count lines in this folder's
+ * .botyard/test-evidence.json. It takes minutes, so it is run apart from a read (detached), never by the Status page.
+ * The copy is removed however the run ends.
+ */
+async function record() {
+  const head = git('rev-parse', 'HEAD')
+  const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
+  const temp = mkdtempSync(join(tmpdir(), 'botyard-record-'))
+  const copy = join(temp, 'copy')
+  const running = {}
+  const remove = () => {
+    git('worktree', 'remove', '--force', copy)
+    rmSync(temp, { recursive: true, force: true, maxRetries: 5 })
+    git('worktree', 'prune')
+  }
+  const stopped = (signal) => {
+    stopSuite(running.child)
+    remove()
+    process.exit(signal === 'SIGINT' ? 130 : 143)
+  }
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
+  for (const signal of signals) process.on(signal, stopped)
+  let results
+  let floors
+  try {
+    if (!head || git('worktree', 'add', '--detach', copy, head) === null) throw new Error('git could not make a clean copy of HEAD, so no test was run')
+    const lib = await import(pathToFileURL(join(copy, 'tools', 'test-floor.mjs')).href)
+    floors = lib.readFloors()
+    const packages = linkPackages(copy)
+    const raw = {}
+    for (const suite of lib.SUITES) raw[suite] = await runSuiteRaw(suite, copy, running)
+    results = lib.checkFloors({ floors, read: (suite) => raw[suite] }).results
+    const changed = git('-C', copy, 'status', '--porcelain', '--untracked-files=no')
+    const evidence = { head, dirty: changed !== '', cleanCopy: true, branch, at: new Date().toISOString(), ...(packages && { packages }), floors, suites: {} }
+    for (const r of results) {
+      const failures = r.suite === 'studio' ? parseStudioFailures(raw[r.suite]) : parseCrewFailures(raw[r.suite])
+      evidence.suites[r.suite] = { summary: summaryOf(r.suite, raw[r.suite]), line: r.line, failures }
+    }
+    writeFileSync(EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
+    if (packages) console.log(`Note: ${packages}.`)
+  } finally {
+    remove()
+    for (const signal of signals) process.off(signal, stopped)
+  }
+  // A run with a failing test is never a pass: crew-side test-evidence.py reads this exit code to decide whether to
+  // try the run again.
+  const failed = (r) => (r.count?.failed ?? 0) > 0
+  for (const r of results) console.log(failed(r) ? `${r.suite}: ${r.count.passed} tests passed (floor ${floors[r.suite]}), but ${r.count.failed} failed in the run.` : r.line)
+  process.exit(results.every((r) => r.ok && !failed(r)) ? 0 : 1)
 }
 
 /**
  * A suite part, from the evidence file: its count lines are counted again by tools/test-floor.mjs and judged against
- * the floors as they stand now. The evidence counts only for the commit it ran on, with the tracked files unchanged.
+ * the floors committed at HEAD, so an open edit cannot lower one. The evidence counts only for the commit it ran on,
+ * taken in a clean copy, or (an older record) in a folder whose tracked files were and still are unchanged.
  */
-const floorOf = (result) => /floor (\d+)/.exec(result.line)?.[1] ?? '?'
-
 async function suitePart(suite) {
   const part = `${SUITE_NAME[suite]} test suite passes on main`
   const how = 'run `node .botyard/status.mjs --record` (minutes; it runs tools/test-floor.mjs) on the commit to measure'
@@ -199,26 +273,34 @@ async function suitePart(suite) {
   const ev = read.data
   const head = git('rev-parse', 'HEAD')
   if (!head || ev.head !== head) return { part, measured: false, why: `the test evidence is for commit ${String(ev.head).slice(0, 8)}, not ${String(head).slice(0, 8)}: ${how}` }
-  if (ev.dirty || treeDirty()) return { part, measured: false, why: 'the tests ran, or the files now stand, with uncommitted changes, so the evidence is not tied to the commit' }
+  if (ev.dirty || (!ev.cleanCopy && treeDirty())) return { part, measured: false, why: 'the tests ran, or the files now stand, with uncommitted changes, so the evidence is not tied to the commit' }
   let result
+  let floor
   try {
     const lib = await floorLib()
-    result = lib.judge(suite, ev.suites?.[suite]?.summary ?? '', lib.readFloors()[suite])
+    const committed = git('show', 'HEAD:tools/test-floor.json')
+    floor = committed === null ? lib.readFloors()[suite] : JSON.parse(committed)[suite]
+    if (!Number.isInteger(floor)) throw new Error(`tools/test-floor.json needs "${suite}" as a whole number`)
+    result = lib.judge(suite, ev.suites?.[suite]?.summary ?? '', floor)
   } catch (e) {
     return { part, measured: false, why: `tools/test-floor.mjs could not count the evidence: ${e.message}` }
   }
   if (!result.count) return { part, measured: false, why: result.line }
-  if (!result.ok) return { part, measured: true, met: false, text: result.line, number: Math.max(1, result.count.tests - result.count.passed) }
-  // test-floor.mjs judges the floor on the passed count alone, so a run with failing tests can still clear it.
-  // A pass here also needs zero failures in the real run output.
+  const note = ev.packages ? ` (${ev.packages})` : ''
+  // test-floor.mjs says not ok for a failing test too, so failures are read first: this line names them.
   if (result.count.failed > 0) {
     const failures = ev.suites?.[suite]?.failures || []
     const few = failures.length ? `: ${failures.slice(0, 3).join('; ')}${failures.length > 3 ? '; ...' : ''}` : ''
-    return { part, measured: true, met: false, text: `${suite}: ${result.count.failed} tests failed in the run (${result.count.passed} passed, floor ${floorOf(result)})${few}`, number: result.count.failed }
+    const { passed, failed } = result.count
+    const counted = passed < floor
+      ? `${passed} tests passed, under the floor of ${floor}, and ${failed} failed in the run`
+      : `${failed} tests failed in the run (${passed} passed, floor ${floor})`
+    return { part, measured: true, met: false, text: `${suite}: ${counted}${few}${note}`, number: failed }
   }
+  if (!result.ok) return { part, measured: true, met: false, text: result.line + note, number: Math.max(1, result.count.tests - result.count.passed) }
   const onMain = ['main', 'origin/main'].some((ref) => git('merge-base', '--is-ancestor', head, ref) !== null)
   const where = onMain ? `commit ${head.slice(0, 8)}, in main` : `commit ${head.slice(0, 8)} on ${ev.branch}, not in main yet: a worktree result, not a main pass`
-  return { part, measured: true, met: true, text: `${result.line.replace(/\.$/, '')}, counted from the run output at ${where}` }
+  return { part, measured: true, met: true, text: `${result.line.replace(/\.$/, '')}, counted from the run output at ${where}${note}` }
 }
 
 function phoneViews() {
