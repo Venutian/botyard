@@ -24,13 +24,16 @@ changed in the settings and not in the prose. This reads them the way a careful 
   history      dated notes and job numbers in the text: they cost tokens on every run and teach nothing general
   size         bytes, estimated tokens and skills listed per bot; a fault above the limit in the settings
   unread       settings keys nothing in the engine or the crew reads; a removed bot whose settings point at a missing folder
-  project      a project whose folder is missing, that has no GOAL or no DONE WHEN, whose repo has none of the files its
-               bots' tools load (CLAUDE.md, AGENTS.md, GEMINI.md), or where those files differ and none imports the other
+  project      a project whose folder is missing or not in its record, that has no GOAL or no DONE WHEN, whose repo has
+               none of the files its bots' tools load (CLAUDE.md, AGENTS.md, GEMINI.md), or where those files differ and
+               none imports the other. A frozen project (CARE: frozen) needs no folder and no DONE WHEN, and one whose
+               record says `Folder: none` needs no folder
 
 Limits are settings: `config/instruction-check.json` in Botyard's home, over DEFAULTS below. The result is kept in the
 crew folder (instruction-check.json) for the health page and the project pages. The timetable runs it daily with
 --mend, so a copy that fell behind its template, an orphan file or a key nothing reads never waits for a person.
-Exit code 1 when anything was found.
+Exit code 1 when anything was found. When the live yard's store cannot be read (a bot's sandbox hides it), nothing is
+checked, mended, saved or asked for: one line says so (with --json, under "error") and the exit code is 2.
 """
 import bisect
 import difflib
@@ -38,6 +41,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import time
 import urllib.request
@@ -89,6 +93,7 @@ NEGATIONS = {'never', 'not', 'no', 'dont', 'cannot', 'cant', 'without', 'nothing
 MONTHS = {m: i + 1 for i, m in enumerate('jan feb mar apr may jun jul aug sep oct nov dec'.split())}
 GOAL = re.compile(r'\bGOAL(?:\s*\([^)]*\))?\s*:')
 DONE_WHEN = re.compile(r'\bDONE WHEN(?:\s+[^:.]{1,40})?\s*:')
+NO_FOLDER = re.compile(r'\bFolder\s*:\s*none\b', re.I)
 
 
 class Fault:
@@ -153,10 +158,14 @@ class Yard:
         self._skills, self._code_words, self._commands = skills, code_words, commands
         self.bots, self.projects, self.prefixes = [], [], set()
         self.instruction_folders = set()
+        self.unreadable = ''   # why the live yard could not be read, in one line; then nothing here says anything of it
         if self.files_only:
             self._from_files()
         else:
-            self._from_store(db)
+            try:
+                self._from_store(db)
+            except (sqlite3.Error, OSError) as err:
+                self._cannot_read(db, str(err))
         self.live = [b for b in self.bots if b['status'] != 'terminated']
         self.live_names = {b['name'] for b in self.live}
         self.live_ids = {b['id'] for b in self.live if b.get('id')}
@@ -200,6 +209,7 @@ class Yard:
         import folders
         store = folders.open_store(self.env, db)
         if store is None:
+            self._cannot_read(db, 'no file there, or this run may not see it')
             return
         try:
             row = store.execute('SELECT issue_prefix FROM company').fetchone()
@@ -237,6 +247,10 @@ class Yard:
                                       'folders': folders_of})
         finally:
             store.close()
+
+    def _cannot_read(self, db, why):
+        path = short(db or os.path.join(self.places['data'], 'studio.db'), self.home)
+        self.unreadable = f"instructions: not checked: the yard's store {path} could not be read ({why}). Run it where the store can be read."
 
     # ── what is on this computer ─────────────────────────────────────────────────────
     @property
@@ -908,16 +922,18 @@ def same_rules(found):
 def project_faults(yard, project):
     name = project['name']
     here = name
-    if not project['folders']:
+    text = project['description'] or ''
+    frozen = care.level_of(text) == 'frozen'
+    # A frozen project has no runs, and one marked `Folder: none` has no folder on purpose.
+    if not project['folders'] and not frozen and not NO_FOLDER.search(text):
         yield Fault('project', here, 0, 'no folder in its record, so a job in it has nowhere to work', project=name)
     for folder in project['folders']:
         if not os.path.isdir(folder):
             yield Fault('project', here, 0, f'its folder {short(folder, yard.home)} is missing', project=name)
-    text = project['description'] or ''
     if not GOAL.search(text):
         yield Fault('project', here, 0, 'no GOAL in its record, so nobody can say what it is for', project=name)
     # A frozen project (CARE: frozen) gets no job and no run until the owner changes that: nothing there is to be finished.
-    if not DONE_WHEN.search(text) and care.level_of(text) != 'frozen':
+    if not DONE_WHEN.search(text) and not frozen:
         yield Fault('project', here, 0, 'no DONE WHEN in its record, so nobody can say when it is finished', project=name)
     for folder in project['folders'][:1]:
         if not os.path.isdir(folder):
@@ -1087,7 +1103,8 @@ def mend(yard, env=None, dry=False, run=None, call=None):
 
 def faults(env=None, db=None):
     """One line per fault (health.py's shape)."""
-    return [str(f) for f in run(Yard(env, db))['faults']]
+    yard = Yard(env, db)
+    return [yard.unreadable] if yard.unreadable else [str(f) for f in run(yard)['faults']]
 
 
 def result(found, now):
@@ -1167,12 +1184,15 @@ def main(argv=None):
     if value('--home'):
         env['BOTYARD_HOME'] = value('--home')
     yard = Yard(env, value('--db'), bots_dir=value('--bots'), starter='--starter' in argv)
-    if '--mend' in argv and not yard.files_only:
+    if '--mend' in argv and not yard.files_only and not yard.unreadable:
         done = mend(yard, env, dry='--dry' in argv)
         for line in done:
             print(f'mend: {line}')
         if done and '--dry' not in argv:
             yard = Yard(env, value('--db'))   # read again: only what is left is said
+    if yard.unreadable:
+        print(json.dumps({'at': int(yard.now), 'error': yard.unreadable}, indent=1) if '--json' in argv else yard.unreadable)
+        return 2
     found = run(yard)
     out = result(found, yard.now)
     if '--json' in argv:
