@@ -24,6 +24,9 @@ export const repositoryNeeds = (list) => (Array.isArray(list) ? list : []).filte
   detail: homeShort(r.words),
 }))
 
+/** One card for each thing a run left in a repository that git would run (engine/left-in-git.mjs). It opens the run's job, where the words say what to do. */
+export const leftNeeds = (list) => (Array.isArray(list) ? list : []).map((l) => ({ kind: 'review', id: l.issueId, left: l.key, project: l.project, title: l.title, detail: homeShort(l.words).replaceAll('`', '') }))
+
 /** What the owner sees before the yes, with the home folder written short. */
 export async function repositoryPage(projectId, folderId, options) {
   const page = await call(where(projectId, folderId), options)

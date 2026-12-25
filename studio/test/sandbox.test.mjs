@@ -6,7 +6,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -17,10 +17,10 @@ import { realGit } from '../server/engine/evals.mjs'
 import { realIo } from '../server/engine/runner.mjs'
 import { changeDetail } from '../server/lib/changes.mjs'
 import { CLAUDE_FILES, canHold, claimHeld, clearHeld, gitFolderOf, layoutKey, needsOwnerCodex, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { COMMIT, HOST_ENV, TRY, can, host, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
 import { jobFolders, othersFolder, refusedWrites, sandboxProbe, writesThatCount } from '../server/lib/health.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const keeper = path.join(here, '..', 'server', 'engine', 'run-one.mjs')
 
 test('settings: on, home hidden and network open by default; the bot\'s own over the owner\'s file', () => {
   assert.deepEqual(sandboxSettings({}), { on: true, home: 'hide', network: 'open', read: [], write: [], gvisor: false, sessionBus: false })
@@ -166,52 +166,6 @@ test('a place the owner opens to one bot by name is put back for that bot only, 
 })
 
 // ── the real thing ──────────────────────────────────────────────────────────────────
-
-const can = process.platform === 'linux' ? sandboxHealth({ run: spawnSync }) : { ok: false }
-
-/**
- * A made-up home with an ssh key, another repository and a project whose job has a worktree, and a run of a tool that
- * tries everything and writes down what happened (on its stdout, which is the run's log).
- */
-function world(base = path.join(os.homedir(), '.cache')) {
-  fs.mkdirSync(base, { recursive: true })
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, 'botyard-sandbox-test-')))
-  const home = path.join(dir, 'home')
-  for (const d of ['.ssh', 'other-repo', 'code', '.botyard/crew', '.botyard/keys', '.botyard/runs/r1']) fs.mkdirSync(path.join(home, d), { recursive: true })
-  fs.writeFileSync(path.join(home, '.ssh', 'id_test'), 'SECRET KEY\n')
-  fs.writeFileSync(path.join(home, 'other-repo', 'plan.md'), 'another project\n')
-  fs.writeFileSync(path.join(home, '.botyard', 'keys', 'engine-owner.key'), 'owner\n')
-  const repo = path.join(home, 'code', 'game')
-  fs.mkdirSync(repo)
-  const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...a], { stdio: 'pipe' })
-  git('init', '-q', '-b', 'main')
-  git('commit', '-q', '--allow-empty', '-m', 'one')
-  const tree = path.join(repo, '.botyard', 'worktrees', 'w1')
-  git('worktree', 'add', '-q', '-b', 'w1', tree)
-  return { dir, home, repo, tree }
-}
-
-function keep(w, name, script, sandbox, extraEnv = {}, more = {}) {
-  const tool = path.join(w.dir, `${name}.sh`)
-  fs.writeFileSync(tool, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
-  const runDir = path.join(w.home, '.botyard', 'runs', 'r1')
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-run-'))
-  const spec = {
-    runId: `sandbox-${name}-${process.pid}`, command: tool, args: [], cwd: w.tree,
-    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: w.home, TMPDIR: scratch, LANG: 'C.UTF-8', ...extraEnv },
-    logFile: path.join(w.dir, `${name}.log`), resultFile: path.join(runDir, `${name}.result.json`), pidFile: path.join(w.dir, `${name}.pid.json`),
-    timeoutSec: 60, graceSec: 2, limits: { endGraceSec: 0 }, bounded: false, hide: [path.join(w.home, '.botyard', 'keys', 'engine-owner.key')],
-    sandbox: { ...sandboxSettings({}), adapterType: 'claude_local', dataDir: path.join(w.home, '.botyard'), ...sandbox },
-    ...more,
-  }
-  const specFile = path.join(w.dir, `${name}.spec.json`)
-  fs.writeFileSync(specFile, JSON.stringify(spec))
-  const child = spawn(process.execPath, [keeper, specFile], { stdio: 'ignore' })
-  return new Promise((resolve) => child.on('close', () => {
-    const out = fs.readFileSync(spec.logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.stream === 'stdout').map((e) => e.chunk).join('')
-    resolve({ out, result: JSON.parse(fs.readFileSync(spec.resultFile, 'utf8')), scratch })
-  }))
-}
 
 const TRIES = `
 try() { if sh -c "$2" >/dev/null 2>&1; then echo "$1=yes"; else echo "$1=no"; fi; }
@@ -515,9 +469,6 @@ test('a run held in place of the tool\'s own sandbox can still register a wait, 
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
-const outcomes = (out) => Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
-const TRY = `try() { if sh -c "$2" >/dev/null 2>&1; then echo "$1=yes"; else echo "$1=no"; fi; }\n`
-
 test('a sandboxed run cannot plant, change or move aside a git hook, and still commits', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
   const w = world()
   const hooks = path.join(w.repo, '.git', 'hooks')
@@ -652,13 +603,6 @@ try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example
 
 // ── git outside the sandbox, after the run ──────────────────────────────────────────
 
-const HOST_ENV = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
-const host = (dir, ...a) => {
-  const got = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: HOST_ENV })
-  assert.equal(got.status, 0, `git ${a.join(' ')}: ${got.stderr}`)
-  return got.stdout.trim()
-}
-const COMMIT = `try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'\n`
 const LAYOUTS = { 'a job\'s worktree': (w) => w.tree, 'a plain checkout': (w) => w.repo }
 
 /** A yard with a second job's worktree, worktree settings on, and a hook of the run's own that leaves a mark. */

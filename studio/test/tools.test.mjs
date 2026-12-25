@@ -235,6 +235,20 @@ test('a run: the argument list, its own folder, no keys in its environment, and 
   }
 })
 
+test('on a slow disk a run goes from running to done, with its output, and does not look stopped in between', async (t) => {
+  const y = yard()
+  y.tool('echo', echoTool(), { 'echo.mjs': ECHO })
+  const tools = y.make()
+  // The log of a run is written with this. As on a busy computer, the program is gone before its output is on the disk.
+  const write = fs.write
+  t.mock.method(fs, 'write', (...args) => { setTimeout(() => write.call(fs, ...args), 300) })
+  const { run } = await tools.run('echo', { words: 'here' })
+  const view = await ended(tools, run)
+  assert.equal(view.run.state, 'done')
+  assert.match(view.text, /here/)
+  assert.throws(() => tools.stop(run), (err) => err.status === 409)
+})
+
 test('a file input stays inside the yard\'s folders', async () => {
   const y = yard()
   y.tool('echo', echoTool(), { 'echo.mjs': ECHO })

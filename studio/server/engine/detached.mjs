@@ -163,7 +163,9 @@ export function unanswered(dir, { list = (d) => fs.readdirSync(d) } = {}) {
 
 const answer = (dir, base, kind, body) => {
   const file = path.join(dir, `${base}.${kind}`)
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(body))
+  // The run can write this folder: a link it left under this name is taken away, never written through.
+  fs.rmSync(`${file}.tmp`, { recursive: true, force: true })
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(body), { flag: 'wx' })
   fs.renameSync(`${file}.tmp`, file)
 }
 
@@ -179,12 +181,12 @@ export function makeDetacher(ctx) {
   const jobEnv = { ...env, [DETACHED_VAR]: '1' }
   delete jobEnv[RUN_VARS.detachDir]
   delete jobEnv[RUN_VARS.detachState]
+  delete jobEnv[RUN_VARS.worktreeDir]
   const poll = () => {
     const did = []
     for (const base of unanswered(dir)) {
-      let text = ''
-      try { text = fs.readFileSync(path.join(dir, `${base}.json`), 'utf8') } catch { continue }
-      const req = readRequest(text)
+      // Not a pipe either: reading one would hold the keeper up for ever.
+      const req = readRequest(readPlain(path.join(dir, `${base}.json`)))
       const refuse = (why) => { try { answer(dir, base, 'refused', { why, at: new Date().toISOString() }) } catch { /* the folder went away */ } did.push({ base, refused: why }) }
       if (req.why) { refuse(req.why); continue }
       if (!isDir(req.cwd)) { refuse(`the folder ${req.cwd} is not there`); continue }

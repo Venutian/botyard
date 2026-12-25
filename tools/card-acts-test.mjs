@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { KEY_OVER_EDGE, SNOOZE_CHOICES, asideWords, factsShown, offEdge } from '../src/cardActs.ts'
+import { KEY_OVER_EDGE, SNOOZE_CHOICES, asideWords, factsShown, nothingWaits, offEdge } from '../src/cardActs.ts'
 
 // ── a key never goes through the outside link ──
 const KEY = 'lh-test-key-0123456789'
@@ -67,5 +67,11 @@ assert.deepEqual(SNOOZE_CHOICES.map((c) => c.label), ['For an hour', 'Tomorrow, 
 assert.equal(asideWords(new Date(2026, 11, 21, 9, 0).toISOString()), 'Set aside until Monday 09:00')
 assert.equal(asideWords('not a time'), '')
 assert.equal(asideWords(null), '')
+
+// ── a card about a repository is not passed over with "nothing waits" ──
+assert.equal(nothingWaits([]), 'Nothing waits for you.')
+assert.match(nothingWaits([{ repository: {} }]), /repository needs you to look at it/)
+assert.match(nothingWaits([{ repository: {} }, { left: 'rebase:/x' }]), /left in a repository that git would run/)
+assert.equal(nothingWaits([{ left: 'rebase:/x', archived: true }]), 'Nothing waits for you.')
 
 console.log('card acts: ok')

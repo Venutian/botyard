@@ -17,6 +17,8 @@ const MAX_KEYS = 200
 export function cardKey(item = {}) {
   const asks = Array.isArray(item.asks) ? item.asks.map((a) => a?.id).filter(Boolean).sort() : []
   if (asks.length) return `question:${item.id}:${asks.join(',')}`
+  // Several can be about one job, which may have a card of its own.
+  if (item.left) return `left:${item.left}`
   return `${item.kind}:${item.id || item.title || ''}`
 }
 

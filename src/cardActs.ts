@@ -61,3 +61,8 @@ export async function offEdge<T>(way: () => Promise<Way | null>, send: () => Pro
   if (now === 'edge') throw new Error(KEY_OVER_EDGE);
   return send();
 }
+
+/** What "Needs you" says when no card waits for an answer: one about a repository is not to be passed over for that. */
+export const nothingWaits = (cards: { left?: string; repository?: unknown; archived?: boolean }[]) =>
+  cards.some((c) => c.left && !c.archived) ? 'Something was left in a repository that git would run. Look at it below first.'
+    : cards.some((c) => c.repository && !c.archived) ? 'A repository needs you to look at it, below.' : 'Nothing waits for you.';

@@ -117,6 +117,24 @@ class RunMade(unittest.TestCase):
         self.assertEqual(safe_git.run('-C', loose, 'status', outside=True, capture_output=True, text=True, env=ENV).returncode, 128)
         self.assertFalse(self.went_off())
 
+    def test_a_git_too_old_for_no_lazy_fetch_starts_no_transport_either_not_even_one_without_a_name(self):
+        self.write_down()
+        loose = self.planted('loose')
+        head = git(loose, 'rev-parse', 'HEAD')
+        os.remove(os.path.join(loose, '.git', 'objects', head[:2], head[2:]))
+        helpers = self.folder('helpers')
+        with open(os.path.join(helpers, 'git-remote-'), 'w') as f:
+            f.write(f"#!/bin/sh\necho ran >> '{self.ran}'\n")
+        os.chmod(os.path.join(helpers, 'git-remote-'), 0o755)
+        git(loose, 'config', 'remote.origin.url', '::anything')
+
+        def log(allowed):
+            env = dict(ENV, PATH=helpers + os.pathsep + os.environ['PATH'], GIT_ALLOW_PROTOCOL=allowed)
+            subprocess.run(['git', '-C', loose, 'log', '-1', '--format=%cI'], env=env, capture_output=True)
+            return self.went_off()
+        self.assertTrue(log(''), 'the trap is set: an empty list allows the empty name')
+        self.assertFalse(log(safe_git.NO_FETCH['GIT_ALLOW_PROTOCOL']))
+
     def test_the_owners_repository_and_its_worktree_work_as_before(self):
         own = self.repository('own')
         self.write_down(own=os.path.join(own, '.git'))

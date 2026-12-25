@@ -162,17 +162,24 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   the crew folder, its own run folder and the scripts' key. It writes only the job's worktree and, in the repository's `.git`,
   what a commit needs: `objects`, `refs`, `logs` and the job's own folder under `worktrees`. The rest is read-only, because
   git outside the sandbox would run what it names: hooks, and the settings (`config`, `config.worktree`, `commondir`) that
-  can name other hooks. So in a run git cannot delete a branch, pack or collect garbage, add a worktree, or check out a
-  submodule for the first time. A run whose own folder is a plain checkout can
+  can name other hooks. So in a run git cannot delete a packed branch (an older git: any branch), pack or collect garbage, add a
+  worktree, or check out a submodule for the first time. A run whose own folder is a plain checkout can
   write the top of `.git`, or it could not commit; there each of those names is held by itself, and an empty
   `config.worktree`, a `commondir` that says `.` and an empty `modules` are made in it and stay (git does the same with them).
   A small folder `commondir` that ignores itself is made at the top of the project too: when a run damages `.git/HEAD`, git
   outside stops there with an error, and does not take the project for a git folder and run what is in it. The same holds for every
   place the run may write that is a repository or its `.git` folder, for submodules, and for a worktree's `.git` file. None
-  can be renamed aside and made anew. Not covered: a repository the run makes itself and adds to the index (Botyard's
+  can be renamed aside and made anew. That goes for every repository that is there when the run starts, however deep, in its own
+  folder and in each place you opened: a job with no project starts in the folder all projects are in. They are looked for
+  first (at most 300,000 folders and a minute in each place, `engine/find-repositories.mjs`); what was not looked through, and what is more than
+  bubblewrap can hold, is read-only as a whole, and the run's log says which. With hundreds of job folders, the ones used longest
+  ago are read-only in the run or shown empty to it; nothing in them changes.
+  A worktree in a second repository is made with `crew/repo-worktree.py`: the run asks its keeper for git's folder and makes the
+  branch and the files itself (`engine/second-worktree.mjs`). To let a bot whose job is in one project work in another, list that
+  project's folder in its settings, not only its `.git`. After a run the engine says on the job and in **Needs you** when a new repository is in an
+  index, an unfinished rebase runs commands or a repository lost its `HEAD` (`engine/left-in-git.mjs`). Not covered: a repository the run makes itself and adds to the index (Botyard's
   own git, the Tools page's list too, is kept out of it, `server/lib/safe-git.mjs`; **your own plain `git status` there goes in and runs what its
-  settings name**), one in a subfolder (it runs when git is used inside that subfolder), one deeper in a place you
-  opened or made above a plain checkout there, hooks kept in the
+  settings name**), one in a subfolder (it runs when git is used inside that subfolder), one made in a folder above a checkout whose `HEAD` the run removed, hooks kept in the
   project's own files, `exec` lines in a rebase a run left unfinished (`git rebase --continue` runs them), and a `.git` that is a link; the whole list, with what is open in a plain checkout, is in
   `DECISIONS.md` ("What a sandboxed run cannot leave for git outside to run, and what it still can"). A whole repository a run
   makes in a project folder that had none gets no git from Botyard until you accept it on the project's page
