@@ -184,8 +184,8 @@ refuses the old one. The engine now also says, after a run, that a new repositor
 rebase has `exec` lines. That is a warning, not a guard. How each works, and what stays open, is under "What a sandboxed
 run cannot leave for git outside to run".
 
-Accepted: in a job's worktree a run cannot delete a branch or tag, pack or collect garbage, add a worktree, or check out
-a submodule for the first time. Tidying up is the work of scripts outside the sandbox.
+Accepted: in a job's worktree a run cannot delete a branch or tag that is packed, pack or collect garbage, add a
+worktree, or check out a submodule for the first time. Tidying up is the work of scripts outside the sandbox.
 
 Why: each round closed one name and found another, and what is left is mostly not a name in a git folder at all. A guard
 that says what it does not cover is worth more than one that is still waiting to be complete.
@@ -362,10 +362,10 @@ open, and the rest read-only, each file a link to the real one. Holding single f
 running sandbox, so the run could then write the new one. The whole folder read-only was too much: git ends a cherry-pick or
 a rebase by locking `packed-refs` at the top of it, and with that refused the next merge failed. In the view the lock is made
 in memory, and packing itself is refused, because the run would then drop branches that only its own copy still had. The
-price: in a run git cannot delete a branch or tag, pack or collect garbage, add a worktree, or check out a submodule for the
-first time (one that is checked out works; a clone at its path does too). Each is refused when tried, in git's own words, which for a
-branch are only `packed-refs.5.new: File exists`. Anything else a tool makes
-at the top of that folder is gone with the run.
+price: in a run git cannot delete a branch or tag that is in `packed-refs` (nor any other with git 2.43; 2.56 can), pack or collect
+garbage, add a worktree, or check out a submodule for the first time (one that is checked out works; a clone at its path does too).
+Each is refused when tried, in git's own words, which for a branch are only `packed-refs.5.new: File exists`. Anything else
+a tool makes at the top of that folder is gone with the run.
 
 **A plain checkout** cannot be held so: git makes the index, `HEAD` and their locks at the top of its folder. There each
 name is held by itself, also in one an earlier run left without its `HEAD`. A file that is not there cannot be mounted on, and an empty `commondir` stops git, so one that
@@ -411,8 +411,8 @@ opened for the run, and deeper in a plain checkout and in a job's worktree.
 - *What such a run loses:* in each of these repositories it cannot change a setting (so no new remote, and no submodule set up for the
   first time), add a hook, or make a worktree but through its keeper (below). `git clean -fdx` ends with 1, and `git gc` packs and then ends with an
   error, because `objects/info` is read-only (both were so before, in a plain checkout). In a bare one it also cannot delete a
-  branch or a tag, or pack. It cannot delete or move a repository that was there when it
-  started. `commondir` and the other empty names are made in each that is not bare, and stay.
+  branch or a tag that is packed (with git 2.43 none at all), or pack. It cannot delete or move a repository that was there
+  when it started. `commondir` and the other empty names are made in each that is not bare, and stay.
 
 **A worktree in a second repository** (`crew/repo-worktree.py`) can no longer be made by the run alone, since `.git/worktrees` is
 read-only and mounts are fixed at the start. The run asks its keeper, outside the sandbox, through a file in its own temp folder

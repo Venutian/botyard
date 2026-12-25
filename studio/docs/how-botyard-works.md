@@ -162,8 +162,8 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   the crew folder, its own run folder and the scripts' key. It writes only the job's worktree and, in the repository's `.git`,
   what a commit needs: `objects`, `refs`, `logs` and the job's own folder under `worktrees`. The rest is read-only, because
   git outside the sandbox would run what it names: hooks, and the settings (`config`, `config.worktree`, `commondir`) that
-  can name other hooks. So in a run git cannot delete a branch, pack or collect garbage, add a worktree, or check out a
-  submodule for the first time. A run whose own folder is a plain checkout can
+  can name other hooks. So in a run git cannot delete a packed branch (an older git: any branch), pack or collect garbage, add a
+  worktree, or check out a submodule for the first time. A run whose own folder is a plain checkout can
   write the top of `.git`, or it could not commit; there each of those names is held by itself, and an empty
   `config.worktree`, a `commondir` that says `.` and an empty `modules` are made in it and stay (git does the same with them).
   A small folder `commondir` that ignores itself is made at the top of the project too: when a run damages `.git/HEAD`, git

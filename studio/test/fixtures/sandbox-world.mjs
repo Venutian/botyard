@@ -36,6 +36,9 @@ export function world(base = path.join(os.homedir(), '.cache')) {
   return { dir, home, repo, tree }
 }
 
+/** A folder with another git in it, for the runs and for git outside: `BOTYARD_TEST_GIT=/opt/git-new/bin node --test ...`. */
+const otherGit = process.env.BOTYARD_TEST_GIT ? `${process.env.BOTYARD_TEST_GIT}:` : ''
+
 export function keep(w, name, script, sandbox, extraEnv = {}, more = {}) {
   const tool = path.join(w.dir, `${name}.sh`)
   fs.writeFileSync(tool, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
@@ -43,7 +46,7 @@ export function keep(w, name, script, sandbox, extraEnv = {}, more = {}) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-run-'))
   const spec = {
     runId: `sandbox-${name}-${process.pid}`, command: tool, args: [], cwd: w.tree,
-    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: w.home, TMPDIR: scratch, LANG: 'C.UTF-8', ...extraEnv },
+    env: { PATH: `${otherGit}/usr/local/bin:/usr/bin:/bin`, HOME: w.home, TMPDIR: scratch, LANG: 'C.UTF-8', ...extraEnv },
     logFile: path.join(w.dir, `${name}.log`), resultFile: path.join(runDir, `${name}.result.json`), pidFile: path.join(w.dir, `${name}.pid.json`),
     timeoutSec: 60, graceSec: 2, limits: { endGraceSec: 0 }, bounded: false, hide: [path.join(w.home, '.botyard', 'keys', 'engine-owner.key')],
     sandbox: { ...sandboxSettings({}), adapterType: 'claude_local', dataDir: path.join(w.home, '.botyard'), ...sandbox },
@@ -62,7 +65,7 @@ export function keep(w, name, script, sandbox, extraEnv = {}, more = {}) {
 export const outcomes = (out) => Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
 export const TRY = `try() { if sh -c "$2" >/dev/null 2>&1; then echo "$1=yes"; else echo "$1=no"; fi; }\n`
 
-export const HOST_ENV = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+export const HOST_ENV = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), ...(otherGit ? { PATH: `${otherGit}${process.env.PATH}` } : {}), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
 export const host = (dir, ...a) => {
   const got = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: HOST_ENV })
   assert.equal(got.status, 0, `git ${a.join(' ')}: ${got.stderr}`)
