@@ -72,7 +72,9 @@ export function createPaceAsker({ run = runGate, againMs = ASK_AGAIN_MS } = {}) 
  * After a run ended because no free model answered, the next free run would ask the same models and end the same
  * way: in the week to 11 Dec 2026, 155 of 236 such runs started within ten minutes of another one's end, about 12
  * minutes each. So free runs of that kind rest for MODEL_REST_MS, and then one goes first: the others wait until it
- * has ended some other way or has worked for MODEL_TASTE_MS (it has a model), or ended the same way (a new rest).
+ * has succeeded or has worked for MODEL_TASTE_MS (it has a model). One that failed sooner is a new rest, whatever
+ * its code: a run that found one model, waited for it and died, or hit its quota, ends as an ordinary failure, and
+ * reading that as "it got a model" started seven waiting runs together (25 Dec 2026). A cancelled run says nothing.
  */
 export const MODEL_REST_MS = 10 * 60_000
 export const MODEL_TASTE_MS = 6 * 60_000
@@ -83,15 +85,30 @@ const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
 
 /**
  * Why a free run of one kind does not start now, or ''. `runs` are that kind's recent runs:
- * `{ startedAt, finishedAt, code }`. Pure.
+ * `{ startedAt, finishedAt, status, code }`. Pure.
  */
 export function modelRest(runs, now, { restMs = MODEL_REST_MS, tasteMs = MODEL_TASTE_MS, lookBackMs = MODEL_LOOK_BACK_MS } = {}) {
-  const last = Math.max(-1, ...runs.filter((run) => run.code === NO_FREE_MODEL && run.finishedAt).map((run) => Date.parse(run.finishedAt)))
+  // What each run showed about the models, and when: a run that has worked for tasteMs showed it then, still going or not.
+  const seen = []
+  for (const run of runs) {
+    const start = Date.parse(run.startedAt)
+    const end = run.finishedAt ? Date.parse(run.finishedAt) : null
+    if (end !== null && run.code === NO_FREE_MODEL) seen.push({ at: end, start, none: true })
+    else if ((end ?? now) - start >= tasteMs) seen.push({ at: start + tasteMs, start, answered: true })
+    else if (end !== null && run.status !== 'cancelled') seen.push({ at: end, start, answered: run.status === 'succeeded' })
+  }
+  // In that order: `last` is when the rest began, -1 when none holds; only a run started since then can end or renew it.
+  let last = -1
+  let failed = false
+  for (const { at, start, none, answered } of seen.sort((a, b) => a.at - b.at)) {
+    if (none) { last = at; failed = false }
+    else if (last < 0 || !(start >= last) || start - last > lookBackMs) continue
+    else if (answered) last = -1
+    else { last = at; failed = true }
+  }
   if (last < 0 || last > now || now - last > lookBackMs) return ''
-  const after = runs.filter((run) => Date.parse(run.startedAt) >= last)
-  // A run started since then got a model: it ended another way, or it is still working past the time the asking takes.
-  if (after.some((run) => (run.finishedAt ? run.code !== NO_FREE_MODEL : now - Date.parse(run.startedAt) >= tasteMs))) return ''
-  if (now - last < restMs) return `no free model answered at ${hhmm(last)} UTC; free runs of this kind wait until ${hhmm(last + restMs)} UTC`
-  const first = after.find((run) => !run.finishedAt)
-  return first ? `no free model answered at ${hhmm(last)} UTC; one run asks the models first (since ${hhmm(Date.parse(first.startedAt))} UTC)` : ''
+  const why = failed ? `the free run that went first at ${hhmm(last)} UTC failed before it had worked` : `no free model answered at ${hhmm(last)} UTC`
+  if (now - last < restMs) return `${why}; free runs of this kind wait until ${hhmm(last + restMs)} UTC`
+  const first = runs.find((run) => !run.finishedAt && Date.parse(run.startedAt) >= last)
+  return first ? `${why}; one run asks the models first (since ${hhmm(Date.parse(first.startedAt))} UTC)` : ''
 }

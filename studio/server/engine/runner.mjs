@@ -788,7 +788,7 @@ function freeRunsByKind(store, { dataDir, env, now }) {
   const since = iso(now - 6 * MODEL_LOOK_BACK_MS)
   for (const bot of store.objects("SELECT raw FROM agents WHERE adapter_type = 'opencode_local'")) {
     const kind = paceKind(botEnv(envForRun(dataDir, bot), env))
-    const runs = store.rows('SELECT started_at AS startedAt, finished_at AS finishedAt, error_code AS code FROM runs WHERE agent_id = ? AND created_at >= ?', bot.id, since)
+    const runs = store.rows('SELECT started_at AS startedAt, finished_at AS finishedAt, status, error_code AS code FROM runs WHERE agent_id = ? AND created_at >= ?', bot.id, since)
     kinds.set(bot.id, kind)
     kinds.set(kind, [...(kinds.get(kind) || []), ...runs])
   }

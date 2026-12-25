@@ -1101,13 +1101,71 @@ test('the rest after a no-model ending: ten minutes for that kind, then one run 
   const older = { startedAt: at(-3600_000), finishedAt: null, code: null }
   assert.equal(modelRest([none, older, first], T + MODEL_REST_MS + 5000), 'no free model answered at 14:05 UTC; one run asks the models first (since 14:15 UTC)')
   assert.equal(modelRest([none, older], T + MODEL_REST_MS + 5000), '')
-  // It has worked past the time the asking takes, or ended another way: it has a model, the others go.
+  // It has worked past the time the asking takes, or succeeded: it has a model, the others go.
   assert.equal(modelRest([none, first], T + MODEL_REST_MS + MODEL_TASTE_MS), '')
-  assert.equal(modelRest([none, { ...first, finishedAt: at(MODEL_REST_MS + 30_000) }], T + MODEL_REST_MS + 31_000), '')
+  assert.equal(modelRest([none, { ...first, finishedAt: at(MODEL_REST_MS + 30_000), status: 'succeeded' }], T + MODEL_REST_MS + 31_000), '')
   // An ending over an hour old holds nothing, whatever started since.
   assert.equal(modelRest([none, { startedAt: at(2 * 3600_000), finishedAt: null, code: null }], T + 2 * 3600_000 + 5000), '')
   // It found none either: a new rest from its ending.
   assert.equal(modelRest([none, { ...first, finishedAt: at(MODEL_REST_MS + 120_000), code: 'no_free_model' }], T + MODEL_REST_MS + 130_000), 'no free model answered at 14:17 UTC; free runs of this kind wait until 14:27 UTC')
+})
+
+test('a first run that died soon is a new rest, whatever its code: three sequences where seven waiting runs started together', async () => {
+  const { modelRest } = await import('../server/engine/free-pace.mjs')
+  const at = (clock) => `2026-12-25T${clock}Z`
+  const run = (from, to, code, status = 'failed') => ({ startedAt: at(from), finishedAt: at(to), code, status })
+  for (const [died, burst, until] of [['22:42:20', '22:44:02', '22:52'], ['23:05:52', '23:08:17', '23:15'], ['23:19:04', '23:21:18', '23:29']]) {
+    const before = new Date(Date.parse(at(died)) - 11 * 60_000).toISOString().slice(11, 19)
+    const none = run(before, before, 'no_free_model')
+    const first = run(new Date(Date.parse(at(died)) - 30_000).toISOString().slice(11, 19), died, 'adapter_failed')
+    assert.equal(modelRest([none, first], Date.parse(at(burst))), `the free run that went first at ${died.slice(0, 5)} UTC failed before it had worked; free runs of this kind wait until ${until} UTC`)
+  }
+})
+
+test('after a no-model ending only success or MODEL_TASTE_MS of work frees the others; a cancelled run changes nothing', async () => {
+  const { modelRest, MODEL_REST_MS: REST, MODEL_TASTE_MS: TASTE } = await import('../server/engine/free-pace.mjs')
+  const T = Date.parse('2026-12-11T14:05:00Z')
+  const at = (ms) => new Date(T + ms).toISOString()
+  const run = (from, to, code, status = 'failed') => ({ startedAt: at(from), finishedAt: to === null ? null : at(to), code, status })
+  const none = run(-300_000, 0, 'no_free_model')
+  const after = (runs, ms) => modelRest([none, ...runs], T + ms)
+  for (const code of ['adapter_failed', 'provider_quota', 'timeout']) assert.match(after([run(REST, REST + 30_000, code)], REST + 31_000), /failed before it had worked/, code)
+  assert.equal(after([run(REST, REST + 30_000, null, 'succeeded')], REST + 31_000), '', 'it succeeded')
+  assert.equal(after([run(REST, REST + TASTE, 'adapter_failed')], REST + TASTE + 1000), '', 'it worked, then failed')
+  const cancelled = run(REST, REST + 30_000, 'cancelled', 'cancelled')
+  assert.equal(after([cancelled], REST + 31_000), '', 'the rest is over and it says nothing: another goes first')
+  assert.match(after([run(60_000, 90_000, 'cancelled', 'cancelled')], 120_000), /^no free model answered at 14:05 UTC; free runs of this kind wait until 14:15 UTC$/)
+  assert.match(after([cancelled, run(REST + 60_000, null, null, 'running')], REST + 61_000), /one run asks the models first/)
+  // One run has a model and is still working: another run failing on its own account rests nothing.
+  const working = run(REST, null, null, 'running')
+  assert.equal(after([working, run(REST + TASTE + 1000, REST + TASTE + 30_000, 'adapter_failed')], REST + TASTE + 31_000), '')
+})
+
+test('one hour with seven waiting free jobs and no model answering makes at most six free starts, and the first success frees the rest', async () => {
+  const { modelRest } = await import('../server/engine/free-pace.mjs')
+  const T = Date.parse('2026-12-11T14:00:00Z')
+  const TICK = 5000
+  const runs = [{ startedAt: new Date(T - 30_000).toISOString(), finishedAt: new Date(T).toISOString(), code: 'no_free_model', status: 'failed' }]
+  // As the engine's tick: each waiting wake asks in turn and a start is seen by the next. A job whose run ended waits again.
+  const tick = (now) => {
+    let started = 0
+    for (let waiting = 7 - runs.filter((r) => !r.finishedAt).length; waiting > 0; waiting -= 1) {
+      if (modelRest(runs, now)) continue
+      runs.push({ startedAt: new Date(now).toISOString(), finishedAt: null, code: null, status: 'running' })
+      started += 1
+    }
+    return started
+  }
+  const end = (now, code, status) => { for (const r of runs) if (!r.finishedAt && now - Date.parse(r.startedAt) >= 30_000) Object.assign(r, { finishedAt: new Date(now).toISOString(), code, status }) }
+  let starts = 0
+  let now = T
+  for (; now < T + 3600_000; now += TICK) { end(now, 'adapter_failed', 'failed'); starts += tick(now) }
+  console.log(`free starts in one hour: ${starts}`)
+  assert.ok(starts > 0 && starts <= 6, `${starts} free starts in an hour`)
+  // The models are back: the next run that goes first succeeds, and the others start in the tick after it ends.
+  for (; runs.every((r) => r.finishedAt); now += TICK) tick(now)
+  end(now + 30_000, null, 'succeeded')
+  assert.equal(tick(now + 30_000 + TICK), 7)
 })
 
 test('a run that ended because no free model answered has its own code, and is not counted as the bot failing', async () => {
