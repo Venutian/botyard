@@ -14,8 +14,8 @@
  * What is checked: the repository is one that was there when the run started and that the run writes (`lend` of the plan);
  * the name and the branch are plain names; nothing is in the way. And only the run's own temp folder is read.
  *
- * When the run and the jobs it left are over, the folder goes back in place of its link (putBack), with the files that lead git
- * elsewhere written anew. One that a killed keeper left, or that a job outside its run used, is put back by the engine's next
+ * When the run and the jobs it left are over, a new folder takes the place of the link (putBack): what git keeps is copied, and
+ * the files that lead git elsewhere are written by the keeper. One that a killed keeper left, or that a job outside its run used, is put back by the engine's next
  * turn (putBackLeft) or the next run there. Until then it is the run's to write, and Botyard runs no git in it.
  */
 import fs from 'node:fs'
@@ -42,34 +42,76 @@ const isOpen = (git, name) => { try { return fs.readlinkSync(inPlace(git, name))
 /** The names of the job folders that are open for a run in this git folder. */
 export const openIn = (git) => names(path.join(git, GIT_WORKTREES)).filter((name) => isOpen(git, name))
 
+/** A short file a run may have written, not through a link. */
+const written = (p) => (kind(p) === 'other' ? read(p) : '')
 /** A file that is the keeper's, whatever the run left under its name: a link is taken away, never written through. */
 const anew = (file, text) => { fs.rmSync(file, { recursive: true, force: true }); fs.writeFileSync(file, text, { flag: 'wx' }) }
 
+// What leads git elsewhere, which the keeper writes itself, and what another program was in the middle of.
+const NOT_TAKEN = new Set(['commondir', 'gitdir', 'config', 'config.worktree', 'hooks', 'modules', JOB_MARK])
+const { O_RDONLY, O_NOFOLLOW = 0, O_DIRECTORY = 0, O_NONBLOCK = 0 } = fs.constants
+/** At most this much of one folder: an index and what a rebase keeps, far below it. Past it the folder stays as it is. */
+const MOST_FILES = 50_000
+const MOST_BYTES = 4 * 1024 ** 3
+
 /**
- * Puts the open job folders of this repository back as git makes them, but those a program that lives still uses. What the
- * run could have led git elsewhere with is written anew; a submodule's git folder it made there is set aside, under a
- * name git does not use. Without its working tree the entry goes, as with `git worktree prune`.
+ * Copies the plain files of a folder a run writes, and the folders in it, into a new one. Each is opened by its handle and
+ * never through a link, so a run that still writes there cannot have a file read from anywhere else.
+ */
+function take(from, to, skip = new Set(), left = { files: MOST_FILES, bytes: MOST_BYTES }) {
+  const dir = fs.openSync(from, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+  try {
+    const at = process.platform === 'linux' ? `/proc/self/fd/${dir}` : from
+    for (const name of fs.readdirSync(at)) {
+      if (skip.has(name) || name.endsWith('.lock')) continue
+      const what = kind(path.join(at, name))
+      if (!['folder', 'other'].includes(what)) continue
+      if ((left.files -= 1) < 0) throw new Error('too many files')
+      if (what === 'folder') { fs.mkdirSync(path.join(to, name)); take(path.join(at, name), path.join(to, name), undefined, left); continue }
+      let file
+      try { file = fs.openSync(path.join(at, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK) } catch { continue }
+      try {
+        if (!fs.fstatSync(file).isFile()) continue
+        const out = fs.openSync(path.join(to, name), 'wx', 0o644)
+        try {
+          const piece = Buffer.allocUnsafe(1024 * 1024)
+          for (let n; (n = fs.readSync(file, piece)) > 0;) { if ((left.bytes -= n) < 0) throw new Error('too much in it'); fs.writeSync(out, piece, 0, n) }
+        } finally { fs.closeSync(out) }
+      } finally { fs.closeSync(file) }
+    }
+  } finally { fs.closeSync(dir) }
+}
+
+/**
+ * Puts the open job folders of this repository back as git makes them, but those a program that lives still uses. Each is
+ * made anew and what git keeps there is copied: another run can be in the old one, and what it had open stays its to write
+ * wherever that folder is moved. What could lead git elsewhere is written by the keeper; a submodule's git folder the run made
+ * there is set aside, under a name git does not use. Without its working tree the entry goes, as with `git worktree prune`.
  * @returns the names put back
  */
 export function putBack(git) {
   const done = []
   for (const name of openIn(git)) {
     const [link, open, tree] = [inPlace(git, name), opened(git, name), treeOf(git, name)]
+    const next = `${link}.botyard-new`
     if (!freeHeld(link)) continue
     try {
+      if (kind(open) !== 'folder' || !kind(path.join(tree, '.git'))) { fs.unlinkSync(link); fs.rmSync(open, { recursive: true, force: true }); continue }
+      fs.rmSync(next, { recursive: true, force: true })
+      fs.mkdirSync(next)
+      // First, so that `git worktree prune` outside leaves it.
+      fs.writeFileSync(path.join(next, 'gitdir'), `${tree}/.git\n`)
+      fs.writeFileSync(path.join(next, 'commondir'), '../..\n')
+      fs.writeFileSync(path.join(next, JOB_MARK), `${written(path.join(open, JOB_MARK))}\n`)
+      take(open, next, NOT_TAKEN)
+      if (!kind(path.join(next, 'HEAD'))) throw new Error('no HEAD')
+      const aside = path.join(next, `botyard-aside-${Date.now()}`)
+      if (kind(path.join(open, 'modules')) === 'folder') { fs.renameSync(path.join(open, 'modules'), aside); if (kind(aside) !== 'folder') fs.rmSync(aside, { force: true }) }
       fs.unlinkSync(link)
-      if (kind(open) !== 'folder') continue
-      fs.renameSync(open, link)
-      if (kind(link) !== 'folder') { fs.unlinkSync(link); continue }
-      if (!kind(path.join(tree, '.git'))) { fs.rmSync(link, { recursive: true, force: true }); continue }
-      anew(path.join(link, 'commondir'), '../..\n')
-      anew(path.join(link, 'gitdir'), `${tree}/.git\n`)
-      const mark = read(path.join(link, JOB_MARK))
-      anew(path.join(link, JOB_MARK), `${mark}\n`)
-      fs.rmSync(path.join(link, 'config.worktree'), { recursive: true, force: true })
-      if (kind(path.join(link, 'modules'))) fs.renameSync(path.join(link, 'modules'), path.join(link, `botyard-aside-${Date.now()}`))
+      fs.renameSync(next, link)
+      fs.rmSync(open, { recursive: true, force: true })
       done.push(name)
-    } catch { /* the repository went away */ }
+    } catch { try { fs.rmSync(next, { recursive: true, force: true }) } catch { /* the repository went away */ } }
   }
   // What `git worktree remove` outside leaves of one that was open: its emptied folder.
   for (const name of names(git)) if (name.startsWith(OPEN) && !isOpen(git, name.slice(OPEN.length))) { try { fs.rmdirSync(path.join(git, name)) } catch { /* not empty: not ours */ } }
@@ -125,7 +167,7 @@ export function makeLender({ dir, git = [], job = '' }) {
     if (!at.at || stamp(path.join(at.git, GIT_WORKTREES)) !== at.at) return { why: `${path.join(at.git, GIT_WORKTREES)} was replaced while the run worked` }
     // One this run was given and did not finish.
     if (isOpen(at.git, name) && !kind(open) && links.includes(link)) { fs.unlinkSync(link); links.splice(links.indexOf(link), 1) }
-    if (kind(link) || kind(open)) return { why: `${name} is already the name of a job folder there` }
+    if (kind(link) || kind(open)) return { why: `${name} is already the name of a job folder there. If that folder is gone, "git worktree prune" outside a run frees the name` }
     if (kind(tree)) return { why: `${tree} is already there` }
     const heads = [[path.dirname(at.git), at.git], ...names(path.join(at.git, GIT_WORKTREES)).map((n) => [read(path.join(inPlace(at.git, n), 'gitdir')).replace(/\/\.git$/, ''), inPlace(at.git, n)])]
     const taken = heads.find(([, g]) => read(path.join(g, 'HEAD')) === `ref: refs/heads/${branch}`)
@@ -133,8 +175,8 @@ export function makeLender({ dir, git = [], job = '' }) {
     // Said first: a keeper that ends meanwhile, or the engine, puts back what nobody holds.
     for (const pid of pids) claimHeld([link], pid)
     try { fs.writeFileSync(path.join(holdersOf(link), NOTE), `${link}\n`) } catch { /* then the next run there puts it back */ }
+    try { fs.mkdirSync(link) } catch (err) { freeHeld(link); throw err }
     try {
-      fs.mkdirSync(link)
       for (const [file, body] of [['gitdir', `${tree}/.git\n`], ['commondir', '..\n'], ['HEAD', `ref: refs/heads/${branch}\n`], [JOB_MARK, `${job}\n`]]) fs.writeFileSync(path.join(link, file), body, { flag: 'wx' })
       fs.renameSync(link, open)
       fs.symlinkSync(`../${OPEN}${name}`, link)
@@ -160,6 +202,8 @@ export function makeLender({ dir, git = [], job = '' }) {
   }
   return {
     poll,
+    /** The working trees of what this run was given. */
+    trees: () => links.map((link) => treeOf(path.dirname(path.dirname(link)), path.basename(link))),
     also: (pid) => { pids.push(pid); claimHeld(links, pid) },
     end: () => { try { fs.closeSync(fd) } catch { /* closed */ } for (const { git: g } of known.values()) putBack(g) },
   }

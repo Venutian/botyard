@@ -71,14 +71,17 @@ def make_held(folder, path, branch, base, exists, keeper):
     try:
         os.makedirs(path)
         with open(os.path.join(path, '.git'), 'x') as f:
-            f.write(f'gitdir: {said["gitdir"]}\n')
+            f.write(f'gitdir: {said.get("gitdir")}\n')
         done = git(path, 'switch', '--quiet', '--discard-changes', *([branch] if exists else ['-c', branch, base]))
         why = done.stderr.strip() or 'git switch failed' if done.returncode else ''
     except (OSError, ValueError) as e:
         why = str(e)
     if why:
-        # Without its working tree the folder the keeper made is taken away when the run ends.
+        # The folder the keeper made is this run's to write: with it gone, the name can be asked for again.
         shutil.rmtree(path, ignore_errors=True)
+        made = os.path.realpath(said.get('gitdir') or '')
+        if os.path.basename(made).startswith('botyard-open-'):
+            shutil.rmtree(made, ignore_errors=True)
         raise RuntimeError(why)
 
 

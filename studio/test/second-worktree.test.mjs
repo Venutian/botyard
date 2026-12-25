@@ -33,7 +33,7 @@ const MAKE = `python3 '${crew}/repo-worktree.py'`
 /** What a repository has of branches, job folders and names the keeper uses in its git folder. */
 const state = (repo) => ({ branches: host(repo, 'branch', '--format=%(refname:short)').split('\n'), folders: host(repo, 'worktree', 'list').split('\n').length, open: fs.readdirSync(path.join(repo, '.git')).filter((n) => n.startsWith(OPEN_MARK)) })
 /** A pipe the run reads: it goes on when the test writes. */
-const pause = (w) => { const [ready, go] = [path.join(w.code, 'ready'), path.join(w.code, 'go')]; execFileSync('mkfifo', [go]); return { words: `touch '${ready}'; read go < '${go}'\n`, reached: () => until(() => fs.existsSync(ready)), on: () => fs.writeFileSync(go, 'go\n') } }
+const pause = (w, n = '') => { const [ready, go] = [path.join(w.code, `ready${n}`), path.join(w.code, `go${n}`)]; execFileSync('mkfifo', [go]); return { words: `touch '${ready}'; read go < '${go}'\n`, reached: () => until(() => fs.existsSync(ready)), on: () => fs.writeFileSync(go, 'go\n') } }
 
 test('a run with no project gets a job folder in a repository, commits in it, and git outside works with it during the run and after', { skip }, async () => {
   const w = yard()
@@ -86,6 +86,8 @@ test('a request that fails leaves no branch and no folder: a missing start, a br
   host(w.site, 'branch', 'mine')
   host(w.site, 'worktree', 'add', '-q', '-b', 'used', w.made('used'))
   fs.rmSync(w.made('used'), { recursive: true })
+  // Git makes no branch `deep` beside this one: the checkout fails after the keeper made room for it.
+  host(w.site, 'branch', 'deep/down')
   const was = state(w.site)
   const { out, err, scratch } = await w.run('fails', `
 try start '${MAKE} site a --base nowhere'
@@ -95,11 +97,14 @@ try name '${MAKE} site used --branch other'
 try climbs '${MAKE} site ../c'
 try nested '${MAKE} site d --branch x/../y'
 try file 'mkdir -p site/.botyard && : > site/.botyard/worktrees; ${MAKE} site e; s=$?; rm site/.botyard/worktrees; exit $s'
+try checkout '${MAKE} site deep'
+try open 'ls site/.git | grep ${OPEN_MARK}'
+try again '${MAKE} site deep --branch mine && test "$(git -C site/.botyard/worktrees/deep branch --show-current)" = mine'
 ${MAKE} site b --branch main 2>&1 | sed 's/^/said=/'`)
   const { said, ...rest } = outcomes(out)
-  assert.deepEqual(rest, { start: 'no', option: 'no', inuse: 'no', name: 'no', climbs: 'no', nested: 'no', file: 'no' }, err)
+  assert.deepEqual(rest, { start: 'no', option: 'no', inuse: 'no', name: 'no', climbs: 'no', nested: 'no', file: 'no', checkout: 'no', open: 'no', again: 'yes' }, err)
   assert.match(said, /^repo-worktree: the branch main is already checked out in .*\/code\/site$/)
-  assert.deepEqual(state(w.site), was)
+  assert.deepEqual(state(w.site), { ...was, folders: was.folders + 1 }, 'the one that was made, and nothing else')
   gone(w.dir, scratch)
 })
 
@@ -144,8 +149,10 @@ test('what a run does with the folder it was given leads no git to its programs 
     gitdir: 'echo "$OWN/c/.git" > "$G/gitdir"',
     linked: 'rm "$G/commondir" && ln -s "$APART/commondir" "$G/commondir"',
     swapped: 'mv "$G" "$G-aside" && ln -s "$APART" "$G"',
+    leak: 'ln -s "$APART.txt" "$G/ORIG_HEAD" && rm -rf "$G/logs" && ln -s "$APART" "$G/logs"',
     part: 'mkdir -p "$G/modules" && git init -q --bare "$G/modules/part"',
   }
+  fs.writeFileSync(`${apart}.txt`, 'SECRET\n')
   const { out, err, scratch } = await w.run('tricks', `export OWN="$PWD/own" APART='${apart}' RAN='${ran}'; mkdir -p "$OWN"
 printf '#!/bin/sh\\necho x > "%s/$(basename "$PWD")"\\n' "$RAN" > "$OWN/evil"; chmod +x "$OWN/evil"
 ${Object.entries(ways).map(([way, words]) => `D=$(${MAKE} site ${way}) && G="$PWD/site/.git/${OPEN_MARK}${way}" && ( ${words} ) && echo ${way}=yes || echo ${way}=no`).join('\n')}`)
@@ -155,8 +162,9 @@ ${Object.entries(ways).map(([way, words]) => `D=$(${MAKE} site ${way}) && G="$PW
   person(w.site)
   assert.deepEqual(fs.readdirSync(ran), [])
   assert.deepEqual(fs.readdirSync(apart), [], 'nothing is written where a link of the run leads')
-  for (const way of ['commondir', 'setting', 'gitdir', 'linked', 'part']) assert.equal(host(w.made(way), 'log', '-1', '--format=%s'), 'mine', way)
+  for (const way of ['commondir', 'setting', 'gitdir', 'linked', 'leak', 'part']) assert.equal(host(w.made(way), 'log', '-1', '--format=%s'), 'mine', way)
   assert.deepEqual(openIn(path.join(w.site, '.git')), [])
+  assert.ok(!fs.existsSync(path.join(w.entry('leak'), 'ORIG_HEAD')), 'no file is copied from where a link leads')
   // It would have run the program: the way is real.
   fs.writeFileSync(path.join(w.entry('setting'), 'config.worktree'), `[core]\n\tfsmonitor = ${w.code}/own/evil\n`)
   person(w.made('setting'))
@@ -184,6 +192,31 @@ test('a job the run leaves working keeps the folder open, and once it is over th
   assert.ok(fs.lstatSync(w.entry('LH-12')).isDirectory())
   assert.equal(host(w.made('LH-12'), 'log', '--format=%s'), 'later\nnext\nstart')
   gone(w.dir, one.scratch, two.scratch)
+})
+
+test('a run that sits in the folder another run was given can lead no git from it once that run is over', { skip }, async () => {
+  const w = yard()
+  host(w.site, 'config', 'extensions.worktreeConfig', 'true')
+  const [one, two, ran] = [pause(w, 1), pause(w, 2), path.join(w.dir, 'ran')]
+  fs.mkdirSync(ran)
+  const owner = w.run('owner', `D=$(${MAKE} site LH-12) && cd "$D" && echo b >> f && git commit -qam work && echo c >> f && git add f\n${one.words}echo made=yes`)
+  await one.reached()
+  const guest = w.run('guest', `printf '#!/bin/sh\\necho x > "${ran}/guest"\\n' > evil; chmod +x evil; E="$PWD/evil"
+cd site/.git/${OPEN_MARK}LH-12 || exit 1
+${two.words}git config -f config.worktree core.fsmonitor "$E"; echo /nowhere > commondir; echo wrote=yes`, { env: { BOTYARD_JOB_ID: 'job-2' } })
+  await two.reached()
+  one.on()
+  const first = await owner
+  assert.match(first.out, /made=yes/, first.err)
+  two.on()
+  const second = await guest
+  assert.match(second.out, /wrote=yes/, second.err)
+  assert.equal(host(w.made('LH-12'), 'status', '--porcelain'), 'M  f', 'the index is as the run left it')
+  assert.equal(host(w.made('LH-12'), 'log', '-1', '--format=%s'), 'work')
+  assert.equal(host(w.made('LH-12'), 'reflog', '--format=%gs').split('\n')[0], 'commit: work')
+  assert.deepEqual(fs.readdirSync(ran), [])
+  assert.deepEqual(state(w.site).open, [])
+  gone(w.dir, first.scratch, second.scratch)
 })
 
 test('a run whose settings open only the .git of a second repository is told to open the folder', { skip }, async () => {
