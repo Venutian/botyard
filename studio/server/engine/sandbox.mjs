@@ -34,7 +34,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { lift, searcher } from './find-repositories.mjs'
-import { GIT_WORKTREES, JOB_MARK, YARD_FOLDER } from './names.mjs'
+import { GIT_WORKTREES, JOB_MARK, OPEN_MARK, YARD_FOLDER } from './names.mjs'
 
 /** Places that hold keys, passwords and sign-ins. Never shown to a run, whatever else is shown around them. */
 export const SECRETS = [
@@ -245,7 +245,7 @@ function newHolds({ exists, isDir, isLink, canon, written, outer }) {
   const at = new Map()
   const make = []
   const clear = []
-  const shut = (p) => at.has(p) && at.get(p) !== 'rw'
+  const shut = (p) => at.has(p) && at.get(p) !== 'rw' && at.get(p)[0] !== '--bind-try'
   // Up to the place it is written through, or to one already decided: above that everything is held or mounted. Under a
   // held one nothing can be renamed, and nothing is opened.
   const way = (p) => {
@@ -273,6 +273,11 @@ function newHolds({ exists, isDir, isLink, canon, written, outer }) {
     // The real folder, made where there is none: what git outside puts in it later is seen, and not written.
     real: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, dir: true }); at.set(p, 'ro') } },
     has: (p) => at.has(p),
+    drop: (which) => { for (const p of [...at.keys()]) if (which(p)) at.delete(p) },
+    save: () => [new Map(at), make.length, clear.length],
+    load: ([was, made, cleared]) => { at.clear(); for (const [p, kind] of was) at.set(p, kind); make.length = made; clear.length = cleared },
+    // Bubblewrap's words for all of it, counted.
+    size: () => { let n = 0; for (const kind of at.values()) n += Array.isArray(kind) ? kind.length : kind === 'cover' ? 4 : kind === 'own' ? 2 : 3; return n },
     // The mounts that cost: bubblewrap reads the whole list of mounts again for each of these.
     binds: () => { let n = 0; for (const kind of at.values()) if (kind === 'rw' || kind === 'ro' || (Array.isArray(kind) && kind[0].includes('bind'))) n += 1; return n },
     // A folder with one file in it, made where there is none, read-only. One the project fills itself stays open, but in
@@ -325,16 +330,17 @@ const REAL = 'held'
  * real one without the branches it had packed: a folder stands where git writes the new file. A git that follows more links
  * locks beside the real file, is refused, and says so.
  */
-function sharedView(holds, g, { exists, isDir, isLink, canon, list }) {
+function sharedView(holds, g, { exists, isDir, isLink, canon, list, open: opened }) {
   holds.put(g, ['--tmpfs', g])
   holds.put(path.join(g, REAL), ['--ro-bind', g, path.join(g, REAL)])
   const link = (name, to) => holds.put(path.join(g, name), ['--symlink', to, path.join(g, name)])
   let names = list(g).filter((n) => n !== REAL && exists(path.join(g, n)))
   // A run in the checkout itself can fill the folder with names, until bubblewrap refuses the layout: then only git's own.
-  if (names.length > 300) names = names.filter((n) => GIT_NAMES.includes(n))
+  if (names.length > 80) names = names.filter((n) => GIT_NAMES.includes(n))
   for (const name of names) {
     const p = path.join(g, name)
     const open = COMMON_WRITES.includes(name) && !isLink(p)
+    if (open) opened(p)
     if (isDir(p) || isLink(p) || name === 'HEAD') holds.put(p, [open ? '--bind-try' : '--ro-bind-try', canon(p), p])
     else if (!name.startsWith('packed-refs')) link(name, `${REAL}/${name}`)
   }
@@ -349,11 +355,12 @@ function sharedView(holds, g, { exists, isDir, isLink, canon, list }) {
 
 /**
  * The most mounts the git holds of one run may take. Bubblewrap reads the list of mounts again for each, so the time grows
- * with the square of them (400 take 1.5 seconds, 800 take 5), and past 9000 words it refuses the layout, which would leave the
- * run with no sandbox at all. So there is a limit, and what does not fit in it is read-only as a whole. Other jobs' folders
- * are opened for writing only up to MOST_OPEN.
+ * with the square of them (400 take 1.5 seconds, 800 take 5), and past 9000 words in all it refuses the layout, which would
+ * leave the run with no sandbox at all. So both have a limit, and what does not fit is read-only as a whole. Other jobs'
+ * folders are opened for writing only up to MOST_OPEN.
  */
 export const MOST_HOLDS = 1000
+export const MOST_WORDS = 7000
 export const MOST_OPEN = 600
 /** And the ones used last, this many, also past that. */
 const NEWEST_OPEN = 12
@@ -435,7 +442,10 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
   })
   const treeOf = (m) => { const tree = /^\s*worktree\s*=\s*"?([^"\n]+)"?\s*$/m.exec(text(path.join(m, 'config'))); return tree ? canon(path.resolve(m, tree[1])) : '' }
   const submodules = (dir) => {
-    for (const m of modulesIn(dir)) {
+    const all = modulesIn(dir)
+    // Too many to open each: the folder they are in is read-only, and their working trees are closed with the rest.
+    if (all.length > 1 && all.length * 14 > room() / 2) { crowded.push(dir); return }
+    for (const m of all) {
       holds.open(m)
       each(m, false)
       if (treeOf(m)) gitFile(treeOf(m))
@@ -449,7 +459,9 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
   // The folders under `worktrees`: the run's own is written. Those of other trees it writes come after everything else.
   const worktrees = (g) => {
     for (const name of list(path.join(g, GIT_WORKTREES))) {
-      const a = path.join(g, GIT_WORKTREES, name)
+      let a = path.join(g, GIT_WORKTREES, name)
+      // One that is open for a run, or was left so (second-worktree.mjs), is a link to a folder in this git folder.
+      if (isLink(a) && canon(a) === path.join(g, `${OPEN_MARK}${name}`)) a = canon(a)
       if (!isDir(a) || isLink(a)) continue
       const dot = text(path.join(a, 'gitdir')).trim()
       const tree = dot ? canon(path.dirname(path.resolve(a, dot))) : ''
@@ -458,6 +470,17 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     }
   }
   const lend = []
+  const crowded = []
+  /** What the run writes, and what of that is read-only as a whole: the nearest one above a place decides. */
+  const kept = new Set(write)
+  const shut = new Set()
+  const inShut = (p) => {
+    let [near, closed] = ['', false]
+    for (const k of kept) if (k.length > near.length && inside(p, k)) near = k
+    for (const s of shut) if (s.length > near.length && inside(p, s)) [near, closed] = [s, true]
+    return closed
+  }
+  const room = () => Math.min(MOST_HOLDS - holds.binds(), Math.floor((MOST_WORDS - holds.size()) / 3))
   const openDirect = (g) => {
     if (!written(g)) return
     holds.way(g)
@@ -469,29 +492,33 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
   const openCommon = (g) => {
     if (direct.has(g) || !written(g)) return
     holds.way(g)
-    sharedView(holds, g, { exists, isDir, isLink, canon, list })
+    sharedView(holds, g, { exists, isDir, isLink, canon, list, open: (p) => kept.add(p) })
+    shut.add(g)
+    kept.delete(g)
     holds.folder(path.join(g, 'objects', 'info'))
     // A worktree kept inside the git folder is put back over it.
-    for (const p of write) if (p !== g && inside(p, g) && exists(path.join(p, '.git'))) holds.open(p)
+    for (const p of write) if (p !== g && inside(p, g) && exists(path.join(p, '.git'))) { holds.open(p); kept.add(p) }
     worktrees(g)
   }
 
   // The repositories that are deeper in the run's folder and in each folder opened for it (find-repositories.mjs).
-  const shut = []
-  const inShut = (p) => shut.some((s) => inside(p, s)) && !write.some((w) => inside(p, w) && shut.some((s) => inside(w, s) && w !== s))
-  /** Read-only as a whole. What the run writes inside it for another reason is put back. */
+  /** Read-only as a whole. What was opened inside it stays open, and nothing else that was mounted there. */
   const close = (p) => {
     if (inShut(p)) return
-    shut.push(p)
+    kept.delete(p)
+    shut.add(p)
     holds.lock(p)
-    for (const w of write) if (w !== p && inside(w, p)) holds.open(w)
+    holds.drop((k) => k !== p && inside(k, p) && inShut(k))
+    for (const w of write) if (w !== p && inside(w, p) && !inShut(w)) holds.open(w)
   }
   const found = new Set()
   const deeper = (at, search) => {
     const got = search(at, (dir) => {
-      const g = path.join(dir, '.git')
-      if (!isDir(g)) { const f = gitFoldersOf(dir); if (f.own !== f.common && !write.includes(dir)) { if (!linked.has(dir)) linked.set(dir, ''); return false } }
-      return true
+      if (isDir(path.join(dir, '.git'))) return true
+      const f = gitFoldersOf(dir)
+      if (f.own === f.common || write.includes(dir)) return true
+      if (!linked.has(dir)) linked.set(dir, '')
+      return false
     })
     for (const dir of got.repositories) if (dir !== at && !linked.has(dir) && !write.includes(dir)) found.add(dir)
     for (const dir of got.bare) if (dir !== at) found.add(dir)
@@ -500,57 +527,79 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
   const unread = []
   for (const root of roots) if (path.basename(root) !== '.git') unread.push(...deeper(root, look({ skip: (p) => roots.includes(p) || skip(p) })))
   for (const p of unread) close(p)
-  for (const g of direct) openDirect(g)
-  for (const g of common) openCommon(g)
+  for (const g of [...direct]) openDirect(g)
+  for (const g of [...common]) openCommon(g)
   for (const tree of trees) gitFile(tree)
 
   // Each of the rest is held name by name as long as there is room, the ones nearest the top first, and read-only as a
-  // whole after that. When not even that fits, it is the folder above them.
-  const crowded = []
+  // whole after that. When not even that fits, it is the folder above them. What a hold takes is not guessed but tried,
+  // and taken back when it does not leave room to close the ones that are left: a run can prepare the folder for the next.
   const near = (a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1)
-  const room = () => MOST_HOLDS - holds.binds()
+  const attempt = (hold, after, most = MOST_HOLDS) => {
+    const was = [direct, common, trees, linked, kept, shut].map((all) => [all, [...all]])
+    const [mounts, lent] = [holds.save(), lend.length]
+    hold()
+    if (holds.binds() + after <= most && holds.size() + 3 * after <= MOST_WORDS) return true
+    holds.load(mounts)
+    lend.length = lent
+    for (const [all, had] of was) { all.clear(); for (const x of had) if (all instanceof Map) all.set(...x); else all.add(x) }
+    return false
+  }
+  /** For each of `places`: the mounts it takes to close the ones after it, with the folders on the way to them. */
+  const later = (places) => {
+    const seen = new Set()
+    const out = []
+    for (const p of [...places].reverse()) {
+      out.unshift(seen.size)
+      const root = roots.filter((r) => inside(p, r)).sort(near).pop() || p
+      for (let d = p; d !== root && inside(d, root); d = path.dirname(d)) seen.add(d)
+    }
+    return out
+  }
+  /** The places that can each be closed if they must be. When there are too many, folders above them are closed at once. */
   const fit = (places) => {
-    const left = [...places].filter((p) => !inShut(p))
-    if (left.length <= room() / 2) return left.sort(near)
+    const left = [...places].filter((p) => !inShut(p)).sort(near)
+    if (!left.length || later(['', ...left])[0] <= room() / 2) return left
     for (const root of [...roots].sort((a, b) => near(b, a))) {
       const mine = left.filter((p) => inside(p, root) && !inShut(p))
       if (mine.length) for (const p of lift(mine, root, Math.max(1, Math.floor(room() / 4)))) { if (!left.includes(p)) crowded.push(p); close(p) }
     }
-    return left.filter((p) => !inShut(p)).sort(near)
+    return left.filter((p) => !inShut(p))
+  }
+  const openRepository = (dir) => {
+    kept.add(dir)
+    const g = path.join(dir, '.git')
+    const [d, c] = [new Set(direct), new Set(common)]
+    if (isGit(g)) sort(canon(g))
+    else if (exists(g) && !isDir(g)) byFile(dir)
+    else if (!exists(g)) common.add(dir)
+    // A submodule's git folder is held with the repository it is in.
+    for (const n of [...direct]) if (!d.has(n) && !holds.has(n)) openDirect(n)
+    for (const n of [...common]) if (!c.has(n) && !holds.has(n)) openCommon(n)
+    if (trees.has(dir)) gitFile(dir)
   }
   const byRepository = (dirs, after = 0) => {
-    dirs.forEach((dir, i) => {
-      if (inShut(dir)) return
-      const g = path.join(dir, '.git')
-      const cost = 14 + 14 * modulesIn(path.join(exists(g) && isDir(g) ? g : dir, 'modules')).length
-      if (cost + (dirs.length - i) * 2 + after > room()) { close(dir); crowded.push(dir); return }
-      if (isGit(g)) { if (!direct.has(canon(g))) { sort(canon(g)); if (direct.has(canon(g))) openDirect(canon(g)); else openCommon(canon(g)) } }
-      else if (exists(g) && !isDir(g)) {
-        // A submodule's git folder is held with the repository it is in.
-        const [d, c] = [new Set(direct), new Set(common)]
-        byFile(dir)
-        for (const n of direct) if (!d.has(n) && !holds.has(n)) openDirect(n)
-        for (const n of common) if (!c.has(n) && !holds.has(n)) openCommon(n)
-        gitFile(dir)
-      } else if (!exists(g) && !common.has(dir)) { common.add(dir); openCommon(dir) }
-    })
+    const rest = later(dirs)
+    dirs.forEach((dir, i) => { if (!inShut(dir) && !attempt(() => openRepository(dir), rest[i] + after)) { crowded.push(dir); close(dir) } })
   }
-  const top = fit(found)
-  byRepository(top, linked.size)
+  byRepository(fit(found), Math.min(2 * linked.size, room() / 2))
   // Other jobs' folders: this job's own from before first, then the ones used last. Past the room there is, read-only.
   const used = (a) => { try { return fs.statSync(path.join(a, 'index')).mtimeMs } catch { return 0 } }
   const mine = (a) => Boolean(job && a) && text(path.join(a, JOB_MARK)).trim() === job
   const done = new Set()
   const inTrees = look({ skip })
   let others = 0
-  const openTree = ({ tree, a, most, after }) => {
+  const openTree = ({ tree, a }, after, most) => {
     if (inShut(tree)) return
-    if (most - holds.binds() < after + 12) { others += 1; close(tree); return }
+    let left = []
     found.clear()
-    const left = deeper(tree, inTrees)
-    if (left.includes(tree)) { others += 1; close(tree); return }
-    for (const p of left) { close(p); unread.push(p) }
-    openOne(a, tree)
+    if (!attempt(() => {
+      kept.add(tree)
+      left = deeper(tree, inTrees)
+      for (const p of left) close(p)
+      if (!inShut(tree)) openOne(a, tree)
+    }, after, most)) { others += 1; close(tree); return }
+    unread.push(...left)
     byRepository([...found].sort(near), after)
   }
   // Again as long as one that was opened had another in it.
@@ -561,10 +610,13 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     for (const { tree } of all) done.add(tree)
     const first = all.filter((t, i) => t.mine || i < NEWEST_OPEN)
     const rest = all.slice(first.length)
-    first.forEach((t, i) => openTree({ ...t, most: MOST_HOLDS, after: Math.min(2 * (all.length - i), room() / 2) }))
+    const after = later(all.map((t) => t.tree))
+    first.forEach((t, i) => openTree(t, Math.min(after[i], room() / 2)))
     const fits = new Set(fit(rest.map((t) => t.tree)))
     others += rest.length - fits.size
-    rest.filter((t) => fits.has(t.tree)).forEach((t, i) => openTree({ ...t, most: MOST_OPEN, after: 2 * (fits.size - i) }))
+    const kin = rest.filter((t) => fits.has(t.tree))
+    const then = later(kin.map((t) => t.tree))
+    kin.forEach((t, i) => openTree(t, then[i], MOST_OPEN))
   }
   return { lend: lend.filter((g) => !inShut(path.join(path.dirname(g), YARD_FOLDER, 'worktrees'))), unread, crowded, others }
 }
@@ -655,15 +707,17 @@ export function claimHeld(folders = [], pid = process.pid) {
  * mount on it is gone in every sandbox. One left for that is cleared by the next run that held it.
  */
 export function clearHeld(folders = []) {
-  for (const p of folders) {
-    try {
-      fs.rmSync(path.join(holders(p), String(process.pid)), { force: true })
-      const alive = fs.readdirSync(holders(p)).some((pid) => { try { process.kill(Number(pid), 0); return true } catch (err) { return err.code === 'EPERM' } })
-      if (alive) continue
-      fs.rmSync(holders(p), { recursive: true, force: true })
-      fs.rmdirSync(p)
-    } catch { /* not empty, or never made */ }
-  }
+  for (const p of folders) if (freeHeld(p, { claimed: true })) { try { fs.rmdirSync(p) } catch { /* not empty, or never made */ } }
+}
+
+/** This process no longer holds `p`. True when no other that lives does. `claimed`: false too when nobody ever said so. */
+export function freeHeld(p, { claimed = false } = {}) {
+  try {
+    fs.rmSync(path.join(holders(p), String(process.pid)), { force: true })
+    if (fs.readdirSync(holders(p)).some((pid) => { try { process.kill(Number(pid), 0); return true } catch (err) { return err.code === 'EPERM' } })) return false
+    fs.rmSync(holders(p), { recursive: true, force: true })
+    return true
+  } catch { return !claimed }
 }
 
 /**

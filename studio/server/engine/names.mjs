@@ -28,10 +28,14 @@ export const RUN_VARS = {
   command: `${RUN_PREFIX}RESOLVED_COMMAND`,
   /** Where `botyard-detach` asks the run's keeper to start a job that outlives the run (detached.mjs); set by the keeper. */
   detachDir: `${RUN_PREFIX}DETACH_DIR`,
+  /** Where crew/repo-worktree.py asks the run's keeper for a job folder in a second repository (second-worktree.mjs); set by the keeper. */
+  worktreeDir: `${RUN_PREFIX}WORKTREE_DIR`,
   /** Where a detached job says when it waits in a queue and when it runs (detached.mjs); set for each such job. */
   detachState: `${RUN_PREFIX}DETACH_STATE`,
 }
 
+/** The folder in a run's temp folder where crew/repo-worktree.py leaves its requests for the run's keeper (second-worktree.mjs). */
+export const WORKTREE_FOLDER = '.botyard-worktrees'
 /** The folder in a run's temp folder where `botyard-detach` leaves its requests for the run's keeper (detached.mjs). */
 export const DETACH_FOLDER = '.botyard-detach'
 /** What a detached job's processes carry, so the leftover sweep gives them their time cap (leftovers.mjs). */
@@ -69,6 +73,8 @@ export const worktreeDir = (repo, name) => path.join(repo, YARD_FOLDER, 'worktre
 export const GIT_WORKTREES = 'worktrees'
 /** In a job folder's own folder there: the job it was made for, when a run asked for it (second-worktree.mjs). */
 export const JOB_MARK = 'botyard-job'
+/** In the git folder: what stands for that folder while a run has it open (second-worktree.mjs), with the name after it. */
+export const OPEN_MARK = 'botyard-open-'
 
 // ── the engine's own variables and folders ──────────────────────────────────────────
 

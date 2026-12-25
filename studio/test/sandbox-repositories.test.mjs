@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MOST_UNREAD, lift, searcher } from '../server/engine/find-repositories.mjs'
+import { MOST_UNREAD, cost, lift, searcher } from '../server/engine/find-repositories.mjs'
 import { MOST_HOLDS, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
 import { COMMIT, HOST_ENV, TRY, can, host, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
 
@@ -204,6 +204,8 @@ test('the search: what was not looked through is named, so that it can be read-o
 test('many places are said by the folders above them, the deepest first', () => {
   assert.deepEqual(lift(['/p/a/1', '/p/a/2', '/p/b'], '/p', 2), ['/p/a', '/p/b'])
   assert.deepEqual(lift(['/p/a', '/p/a/2', '/p/b'], '/p', 5), ['/p/a', '/p/b'], 'one in another is said by the outer one')
+  assert.deepEqual(lift(['/p/a/b/c/1', '/p/b'], '/p', 3), ['/p/a/b', '/p/b'], 'the folders on the way count')
+  assert.equal(cost(['/p/a/b/c/1', '/p/a/b/2', '/p/b'], '/p'), 6)
   assert.deepEqual(lift(Array.from({ length: MOST_UNREAD + 1 }, (_, i) => `/p/${i}`), '/p', MOST_UNREAD), ['/p'])
 })
 
@@ -261,5 +263,44 @@ test('with more job folders than there is room to open, the ones used last are w
   assert.equal(mounted(plan('job-2').words, `${trees[3]}/f`), 'read-only', 'another job\'s')
   for (const t of trees) assert.equal(mounted(words, `${t}/.git`), 'read-only', t)
   assert.match(notes.join('\n'), /^\d+ other job folders are read-only in this run \(the ones used longest ago\)/m)
+  gone(dir)
+})
+
+test('a folder a run prepared against the next one: bubblewrap still builds the layout, and no repository in it can be given a hook', { skip }, () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prepared-')))
+  const git = (g) => { for (const d of ['objects', 'refs']) fs.mkdirSync(path.join(g, d), { recursive: true }); fs.writeFileSync(path.join(g, 'HEAD'), 'ref: refs/heads/main\n'); fs.writeFileSync(path.join(g, 'config'), ''); return g }
+  const prepared = {
+    'bare repositories full of unknown names': (root) => {
+      for (let i = 0; i < 12; i++) { const g = git(path.join(root, `b${i}`)); for (let j = 0; j < 290; j++) fs.writeFileSync(path.join(g, `x${j}`), '') }
+      return [path.join(root, 'b3'), path.join(root, 'b11')]
+    },
+    'repositories far down': (root) => Array.from({ length: 450 }, (_, i) => git(path.join(root, `c${i}`, ...Array(15).fill('d'), '.git'))),
+    'one beside a folder nobody can read, below hundreds': (root) => {
+      for (let i = 0; i < 600; i++) git(path.join(root, 'a', `r${i}`, '.git'))
+      fs.mkdirSync(path.join(root, 'a', 'mid', 'shut'), { recursive: true, mode: 0o755 })
+      fs.chmodSync(path.join(root, 'a', 'mid', 'shut'), 0)
+      return [git(path.join(root, 'a', 'mid', 'app', '.git'))]
+    },
+    'a folder of projects made to look like a bare repository': (root) => { git(path.join(root, 'group')); return [git(path.join(root, 'group', 'logs', 'app', '.git')), git(path.join(root, 'group', 'objects', 'app', '.git'))] },
+    'a repository with hundreds of submodules': (root) => {
+      const top = git(path.join(root, 'app', '.git'))
+      return [top, ...Array.from({ length: 400 }, (_, i) => git(path.join(top, 'modules', `m${i}`)))]
+    },
+    'repositories in each other': (root) => { let at = root; return Array.from({ length: 60 }, () => git(path.join(at = path.join(at, 'in'), '.git'))) },
+  }
+  for (const [name, make] of Object.entries(prepared)) {
+    const root = path.join(dir, name.replaceAll(' ', '-'))
+    fs.mkdirSync(root)
+    const victims = make(root)
+    const { words } = sandboxPlan({ cwd: root, env: { HOME: path.join(dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
+    const plant = 'for g in "$@"; do mkdir -p "$g/hooks" && echo x > "$g/hooks/pre-commit"; echo x >> "$g/config"; done 2>/dev/null; echo ran'
+    const r = spawnSync('bwrap', [...words, '--', 'sh', '-c', plant, 'sh', ...victims], { encoding: 'utf8', timeout: 60_000 })
+    assert.equal(r.stdout, 'ran\n', `${name}: ${words.length} words, ${r.stderr}`)
+    for (const g of victims) {
+      assert.ok(!fs.existsSync(path.join(g, 'hooks', 'pre-commit')), `${name}: a hook in ${g}`)
+      assert.equal(fs.readFileSync(path.join(g, 'config'), 'utf8'), '', `${name}: a setting in ${g}`)
+    }
+  }
+  fs.chmodSync(path.join(dir, 'one-beside-a-folder-nobody-can-read,-below-hundreds', 'a', 'mid', 'shut'), 0o755)
   gone(dir)
 })

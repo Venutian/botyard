@@ -2,8 +2,9 @@
  * The repositories that are there when a run starts, inside a folder it may write (sandbox.mjs holds each of them).
  *
  * Read from folder listings alone, without starting git: a folder with a `.git` in it, or a bare repository. Folders are
- * looked through level by level, links are not followed, and a git folder is not looked into. Folders that tools fill
- * (HEAVY: installed packages, build output) come last, one by one.
+ * looked through level by level, links are not followed, and a `.git` is not looked into. A bare repository is: a run can make
+ * any folder look like one, with projects in it. Folders that tools fill (HEAVY: installed packages, build output) come last,
+ * one by one.
  *
  * What bounds it: MOST_FOLDERS folders and MOST_MS. What was not looked through by then is not left open: it is handed
  * back as `unread`, and the sandbox makes it read-only for the run, so a run that fills a folder with a million others gains
@@ -14,19 +15,26 @@ import path from 'node:path'
 
 export const MOST_FOLDERS = 300_000
 export const MOST_MS = 60_000
-/** At most this many folders are named as not looked through; more are said by the folder above them. */
-export const MOST_UNREAD = 60
+/** At most this many mounts for what was not looked through; past that it is said by the folders above. */
+export const MOST_UNREAD = 100
 const HEAVY = new Set(['node_modules', '.venv', 'venv', '__pycache__', 'target', 'build', 'dist', 'Library', 'Pods', '.gradle', '.next'])
 
 const depth = (p) => p.split('/').length
 
+/** The mounts it takes to close these places: each one, and each folder between it and `root`. */
+export function cost(places, root) {
+  const all = new Set()
+  for (const p of places) for (let d = p; d.length > root.length && !all.has(d); d = path.dirname(d)) all.add(d)
+  return all.size
+}
+
 /**
- * At most `most` folders that hold all of `places`: the deepest are said by the folder above them, level by level. When even
- * the folders directly in `root` are more than that, it is `root`.
+ * Folders that hold all of `places` and take no more than `most` mounts to close: the deepest are said by the folder above
+ * them, level by level. When even the folders directly in `root` are more than that, it is `root`.
  */
 export function lift(places, root, most) {
   let out = new Set(places)
-  while (out.size > most) {
+  while (cost(out, root) > most) {
     let deepest = 0
     for (const p of out) deepest = Math.max(deepest, depth(p))
     if (deepest <= depth(root) + 1) return [root]
@@ -71,7 +79,6 @@ export function searcher({ skip = () => false, most = MOST_FOLDERS, ms = MOST_MS
             if (dir !== root && !enter(dir)) continue
           } else if (named.has('HEAD') && named.get('objects')?.isDirectory() && named.get('refs')?.isDirectory()) {
             out.bare.push(dir)
-            continue
           }
           for (const e of entries) {
             if (e.name === '.git' || !e.isDirectory()) continue
