@@ -32,6 +32,7 @@ import { Console } from 'node:console'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { builtPage } from './lib/built-page.mjs'
 import { botBehind, ownerKeyHeaders } from './engine/caller.mjs'
+import { isRepositoryPage } from './engine/repositories.mjs'
 import { fromThisComputer } from './lib/local-call.mjs'
 import { createGate, ensurePhrase, loopbackOnly, madePhrase, setPhrase, signInFile, signInState } from './lib/map-signin.mjs'
 import { devicesFile, readDevices } from './lib/devices.mjs'
@@ -207,12 +208,13 @@ async function mine(req, res, url, door) {
  * Hand a call on to the engine's own listener, bytes in and bytes out, so nothing is read twice. The owner's page
  * sends no key of its own, so the owner key is added here: this port vouches for whoever calls it. It does not vouch
  * for a bot's run. A read by one is answered as before (a bot's own pass reads the same); anything else goes on with
- * only what the run itself sent, its pass or nothing, so the engine answers it as that bot or refuses it. Before
+ * only what the run itself sent, its pass or nothing, so the engine answers it as that bot or refuses it. So does the
+ * one read that is the owner's alone: what a repository that waits for the yes would start. Before
  * 11 Dec 2026 a run that called this port with no key was the owner.
  */
 function toEngine(req, res, engineUrl, keys = keysDir()) {
   const target = new URL(engineUrl)
-  const vouch = reads(req) || !(refuseBots() && botBehind(req))
+  const vouch = (reads(req) && !isRepositoryPage(req.url)) || !(refuseBots() && botBehind(req))
   const headers = { ...req.headers, host: target.host }
   if (vouch) Object.assign(headers, ownerKeyHeaders(keys))
   const onward = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers }, (answer) => {

@@ -20,8 +20,11 @@ HEX = re.compile(r'^[0-9a-f]{7,}$', re.I)
 
 
 def git(repo, *args):
+    # A run can write these repositories, and a missing commit is fetched with a program the repository names: no fetch,
+    # no transport (crew/safe_git.py NO_FETCH; this script also runs from a copy of its folder, so it imports nothing).
+    env = dict(os.environ, GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='!')
     try:
-        done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=30)
+        done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=30, env=env)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() if done.returncode == 0 else None

@@ -94,6 +94,10 @@ minutes, nine tries, about three hours. No fail line is taken and no round is us
 ("Waits, tried again in 10 min: The project's folder has changes to files this merge touches: …"). When the waits
 are used up, the failure goes to the track's ruling step with the reason, never to the builder.
 
+**The repository waits for your yes.** Botyard runs no git in a repository a run may have made
+([projects](../studio/docs/projects.md)). The landing waits the same way, but for as long as it takes: only you can accept it,
+so it never goes to a ruling.
+
 **The tests step, before the checks.** The built-in track's `tests` step (`track-tools/tests.mjs`) runs the test
 command in the builder's folder and follows the same table: when it fails there, main is asked, and work that fails
 only what main fails goes on to its checks. Main's result is the one the landing step uses, so the two steps run

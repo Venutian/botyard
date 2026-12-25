@@ -9,6 +9,7 @@ import { readFace, staleStudioView, studioView } from './lib/studio.mjs'
 import { guardFolder, readGuard, writeGuard } from './lib/guard.mjs'
 import { MAX_ATTACH_BYTES, EngineError, call, companyId, crewOf, acceptQuestion, addComment, addJob, addRoutine, editRoutine, agentModels, answerQuestion, attachmentFile, cancelJob, chatList, decideApproval, jobWorkspace, pauseRoutine, removeRoutine, reopenJob, retryJob, resumeRoutine, routineList, runRoutine, chatThread, pauseBot, rejectQuestion, resumeBot, sendChat, settleConnectCard, stopJob, studioSummary, uploadAttachment, uploadChatPicture } from './lib/engine.mjs'
 import { workList } from './lib/work-list.mjs'
+import { acceptRepository, repositoryPage } from './lib/repository-yes.mjs'
 import { artifactList, documentRevisions, editJob, jobIdOf, jobList, jobPage, projectPage, saveGoal, restoreDocument, routinePage, saveDocument, saveSkillFile, setRoutineSchedule, skillFile, skillList } from './lib/work.mjs'
 import { locate as locateProjectFile, readSlice, readThumb, rangeOf, projectFiles } from './lib/project-files.mjs'
 import { changeDetail } from './lib/changes.mjs'
@@ -117,7 +118,7 @@ const needsNow = () => needsList({ read: async () => (await studioSummary()).nee
  * may do, and which projects and folders the crew works in (engine/project-shape.mjs says which bots may shape
  * projects; they do it through the engine, as themselves).
  */
-const OWNERS_ALONE = new Set(['/api/studio/bot', '/api/studio/project', '/api/studio/find-projects'])
+const OWNERS_ALONE = new Set(['/api/studio/bot', '/api/studio/project', '/api/studio/repository', '/api/studio/find-projects'])
 /**
  * Off on a test's own server in a temp yard, as in studio.mjs: the crew's bots run the tests. Off in the demo too:
  * a made-up yard in a throwaway home, which a bot that works on Botyard's page starts and clicks through.
@@ -245,6 +246,8 @@ async function studioRoute(req, res, url) {
       return res.end(file.bytes)
     }
     if (url.pathname === '/api/studio/project' && read) return send(res, 200, await projectPage(q('id')))
+    // A repository a run may have made: what its settings name. The yes to it is below, both the owner's alone.
+    if (url.pathname === '/api/studio/repository' && read) return refuseBots() && botBehind(req) ? send(res, 403, { error: 'This is the owner\'s, not a bot\'s' }) : send(res, 200, await repositoryPage(q('project'), q('folder')))
     // GitHub issues into jobs, and the work back as pull requests: per project, off until switched on (docs/issue-to-pr.md).
     if (url.pathname === '/api/studio/github-issues' && read) return send(res, 200, await projectIssues(q('project')))
     if (url.pathname === '/api/studio/routine' && read) return send(res, 200, await routinePage(q('id')))
@@ -370,6 +373,7 @@ async function studioRoute(req, res, url) {
       if (body.action === 'move') return changed(res, 200, await moveProject(id, body.folder, { init: body.init === true }))
       if (body.action === 'archive' || body.action === 'restore') return changed(res, 200, await archiveProject(id, body.action === 'archive'))
     }
+    if (url.pathname === '/api/studio/repository' && req.method === 'POST' && body.action === 'accept') return changed(res, 200, await acceptRepository(String(body.project || ''), String(body.folder || ''), body.seen))
     if (url.pathname === '/api/studio/github-issues' && req.method === 'POST') return send(res, 200, await switchIssues(String(body.project || ''), body))
     // Repos in the project folders and on the owner's GitHub that look like projects: a dry list first, then the add.
     if (url.pathname === '/api/studio/find-projects' && req.method === 'POST') return changed(res, 200, await findProjects({ action: String(body.action || 'dry'), keys: body.keys }))

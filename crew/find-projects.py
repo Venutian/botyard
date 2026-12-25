@@ -129,7 +129,7 @@ def repos(owner=None):
 
 def git(folder, *args):
     try:
-        done = subprocess.run(safe_git.command('-C', folder, *args), capture_output=True, text=True, timeout=20)
+        done = safe_git.run('-C', folder, *args, outside=True, capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return ''
     return done.stdout.strip() if done.returncode == 0 else ''

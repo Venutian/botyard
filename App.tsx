@@ -50,6 +50,7 @@ import { JobsScreen } from './src/screens/Jobs';
 import { CompanyScreen, LibraryScreen } from './src/screens/Library';
 import { ConnectorScreen, ConnectorsScreen } from './src/screens/Connectors';
 import { ProjectScreen, ProjectsScreen } from './src/screens/Projects';
+import { RepositoryScreen } from './src/screens/Repository';
 import { RunScreen, RunsScreen } from './src/screens/Runs';
 import { StudioScreen } from './src/screens/Studio';
 import { StyleScreen } from './src/screens/Style';
@@ -173,6 +174,7 @@ function Pushed({ route, connection, crew, nav, onStyle, onForget }: { route: Ro
       {route.name === 'setup' ? <SetupScreen connection={connection} nav={nav} /> : null}
       {route.name === 'firstRun' ? <FirstRunScreen step={route.step} connection={connection} nav={nav} /> : null}
       {route.name === 'projectNew' ? <ProjectNewScreen connection={connection} nav={nav} /> : null}
+      {route.name === 'repository' ? <RepositoryScreen key={route.folder} id={route.id} folder={route.folder} connection={connection} nav={nav} /> : null}
       {route.name === 'projectEdit' ? <ProjectEditScreen key={route.id} id={route.id} connection={connection} nav={nav} /> : null}
       {route.name === 'routine' ? <RoutineScreen key={route.id} id={route.id} connection={connection} crew={crew} nav={nav} /> : null}
       {route.name === 'tracks' ? <TracksScreen connection={connection} nav={nav} /> : null}

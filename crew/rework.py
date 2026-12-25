@@ -24,7 +24,6 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 import urllib.error
@@ -107,7 +106,7 @@ def tally(jobs, builders, names, rounds_of, merged_of, model_of, since):
 def in_main(repo, commit):
     """True when the commit is in the repo's main branch (main, else master)."""
     for branch in ('main', 'master'):
-        found = subprocess.run(safe_git.command('-C', repo, 'merge-base', '--is-ancestor', commit, branch), capture_output=True, timeout=30)
+        found = safe_git.run('-C', repo, 'merge-base', '--is-ancestor', commit, branch, capture_output=True, timeout=30)
         if found.returncode == 0:
             return True
         if found.returncode == 1:

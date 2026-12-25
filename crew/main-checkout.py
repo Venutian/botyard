@@ -11,17 +11,17 @@ else is a fault line for the health check, saying what is there.
 """
 import json
 import os
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import repositories  # noqa: E402
 import safe_git  # noqa: E402
 
 
 def git(repo, *args):
-    done = subprocess.run(safe_git.command('-C', repo, *args), capture_output=True, text=True, timeout=60)
+    done = safe_git.run('-C', repo, *args, capture_output=True, text=True, timeout=60)
     return done.returncode, done.stdout.strip()
 
 
@@ -84,7 +84,10 @@ def uncommitted(repo, settings=None):
 
 
 def check(repo, dry=False):
-    """'' when the checkout is on its main branch (or was put back), else the fault."""
+    """'' when the checkout is on its main branch (or was put back), else the fault. One in no project, or whose repository
+    waits for the owner, is left alone: a switch would run what its settings name."""
+    if repositories.why_no_git(repo):
+        return ''
     home = home_branch(repo)
     if not home:
         return ''

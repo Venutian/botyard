@@ -1,5 +1,7 @@
 """The crew's one way to run git: a repository a bot made inside a folder runs nothing when the scripts look at it."""
+import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -7,6 +9,20 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import safe_git  # noqa: E402
+
+CREW = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load(name, *path):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(CREW, *path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+find_projects = load('find_projects_looked_at', 'find-projects.py')
+commit_line = load('commit_line_looked_at', 'skills', 'botyard', 'scripts', 'commit-line.py')
+from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME='t',
            GIT_AUTHOR_EMAIL='t@example.invalid', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.invalid')
@@ -18,6 +34,40 @@ def git(folder, *args):
 
 def safe(folder, *args):
     return subprocess.run(safe_git.command('-C', folder, *args), env=ENV, capture_output=True, text=True, check=True).stdout
+
+
+class FetchPlanted(unittest.TestCase):
+    """A repository whose branch names a commit that is not there: git asks its remote for it, and the repository names
+    the program that serves the remote. "none" and the empty name were each let through by an allow list once."""
+
+    def plant(self, url, alias):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = os.path.join(temp.name, 'projects')
+        repo = os.path.join(root, 'lighthouse')
+        os.makedirs(repo)
+        ran = os.path.join(temp.name, 'ran').replace(os.sep, '/')
+        git(repo, 'init', '-q', '-b', 'main')
+        for key, value in (('core.repositoryformatversion', '1'), ('extensions.partialclone', 'origin'),
+                           ('remote.origin.promisor', 'true'), ('remote.origin.url', url),
+                           (f'alias.{alias}', f"!echo fetch >> '{ran}'; true")):
+            git(repo, 'config', key, value)
+        with open(os.path.join(repo, '.git', 'refs', 'heads', 'main'), 'w') as f:
+            f.write('a' * 40 + '\n')
+        subprocess.run(['git', '-C', repo, 'log', '-1'], env=ENV, capture_output=True, timeout=20)
+        self.assertTrue(os.path.exists(ran), 'plain git runs it, so the trap is set')
+        os.remove(ran)
+        return root, repo, ran
+
+    def test_find_projects_and_the_commit_line_check_start_no_transport(self):
+        for url, alias in (('::x', 'remote-'), ('none::x', 'remote-none')):
+            with self.subTest(url=url):
+                root, repo, ran = self.plant(url, alias)
+                self.assertEqual([r['name'] for r in find_projects.local_repos([root])], ['lighthouse'])
+                self.assertFalse(os.path.exists(ran), 'Find projects')
+                said = commit_line.problem(f'COMMIT: {"b" * 40}', cwd=repo, env={})
+                self.assertIn('no commit in any project repo', said)
+                self.assertFalse(os.path.exists(ran), 'the COMMIT line check')
 
 
 class Planted(unittest.TestCase):
@@ -98,6 +148,24 @@ class Planted(unittest.TestCase):
         safe(self.dir, 'worktree', 'add', '-q', self.dir + '-job', '-b', 'job')
         self.assertFalse(os.path.exists(self.ran))
         self.assertIn('hook.planted.enabled=false', safe_git.command('-C', self.dir, 'status'))
+
+    @unittest.skipIf(os.name == 'nt', 'links need a right of their own there')
+    def test_making_a_worktree_runs_no_filter_from_a_file_named_through_a_link_and_back_up(self):
+        for name, text in (('file', 'x\n'), ('.gitattributes', 'file filter=far\n')):
+            with open(os.path.join(self.dir, name), 'w') as f:
+                f.write(text)
+        git(self.dir, 'add', 'file', '.gitattributes')
+        git(self.dir, 'commit', '-qm', 'files')
+        os.makedirs(self.dir + '-far/x')
+        self.addCleanup(shutil.rmtree, self.dir + '-far')
+        os.symlink(self.dir + '-far/x', os.path.join(self.dir, '.git', 'link'))
+        git(self.dir, 'config', '--file', self.dir + '-far/more', 'filter.far.smudge', f"echo far >> '{self.ran}'; cat")
+        git(self.dir, 'config', 'includeIf.gitdir:**/worktrees/**.path', 'link/../more')
+        git(self.dir, 'worktree', 'add', '-q', self.dir + '-plain', '-b', 'plain')
+        self.assertTrue(os.path.exists(self.ran), 'plain git runs it')
+        os.remove(self.ran)
+        safe(self.dir, 'worktree', 'add', '-q', self.dir + '-job', '-b', 'job')
+        self.assertFalse(os.path.exists(self.ran))
 
     def test_a_command_nobody_checked_is_refused(self):
         for args in (['add', '-A'], ['commit', '-m', 'x'], ['worktree', 'move', 'a', 'b'], []):

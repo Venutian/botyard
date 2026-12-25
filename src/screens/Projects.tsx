@@ -4,6 +4,7 @@ import { CareLevel, Connection, getProject, getProjects, ManagerProject, Project
 import { Nav } from '../crew';
 import { useLook } from '../theme/prefs';
 import { tell } from '../ui/ask';
+import { Note } from '../ui/form';
 import { Icon } from '../ui/Icon';
 import { BOT_WORDS, DESCRIBE } from '../ui/describe';
 import { Button, cardOf, Field, Group, Label, Row, Segmented, Sign, styles as kit, Toggle, Txt, useTap, Words } from '../ui/kit';
@@ -244,6 +245,12 @@ export function ProjectScreen({ id, connection, nav }: { id: string; connection:
     <Page title={p?.name ?? 'Project'} note={p ? countsLine(p.counts) : undefined} onBack={nav.back} onRefresh={load} error={error} loading={!p}>
       {p ? (
         <>
+          {(p.repositories ?? []).map((r) => (
+            <View key={r.folderId} style={styles.repository}>
+              <Note tone={r.state === 'waiting' ? 'warn' : 'bad'}>{r.words}</Note>
+              {r.state === 'waiting' ? <Button label="Look at the repository" onPress={() => nav.push({ name: 'repository', id, folder: r.folderId })} /> : null}
+            </View>
+          ))}
           {p.goal ? <GoalCard goal={p.goal} standing={onShelf ? 'It is on the shelf: the lead gives nobody work here until you take it off.' : 'Without one, the lead works from what the project is and its own plan and notes, and briefs nothing toward a finish line. Set a goal to give the crew one.'}
             onSave={async (g) => {
               try {
@@ -331,6 +338,7 @@ export function ProjectScreen({ id, connection, nav }: { id: string; connection:
 }
 
 const styles = StyleSheet.create({
+  repository: { gap: 12, marginBottom: 14 },
   rank: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 60, paddingHorizontal: 14, paddingVertical: 9 },
   number: { textAlign: 'center', width: 22 },
   open: { justifyContent: 'center', minHeight: 44 },

@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { fromThisComputer, whose } from '../server/studio.mjs'
 import { ensurePage } from '../tools/ensure-page.mjs'
@@ -193,6 +193,20 @@ test('one process is the whole of Botyard', { timeout: 90000 }, async (t) => {
     await assert.rejects(fetch(one.at + '/'))
     await assert.rejects(fetch(one.engine + '/api/health'))
   })
+})
+
+test('a bot\'s run that asks the map\'s port for a repository that waits is not vouched for; its other reads are', { timeout: 90000, skip: process.platform !== 'linux' && 'which process made a call is read from /proc' }, async (t) => {
+  const homeDir = temp()
+  const one = await start(homeDir, { BOTYARD_REFUSE_BOTS: 'on' }, [])
+  t.after(() => one.stop())
+  const asBot = (where) => new Promise((resolve, reject) => execFile(process.execPath, ['-e', 'fetch(process.argv[1]).then((r) => process.stdout.write(String(r.status)))', one.at + where],
+    { env: { PATH: process.env.PATH, HOME: homeDir, BOTYARD_RUN_ID: 'run-of-a-bot' }, timeout: 20000 }, (err, out) => (err ? reject(err) : resolve(Number(out)))))
+  assert.equal(await asBot('/api/companies'), 200)
+  for (const where of ['/api/projects/p/workspaces/w/repository', '/api/projects/p/workspaces/w/repository/?x=1', '/api/x/../projects/p/workspaces/w/repository']) assert.ok([401, 403].includes(await asBot(where)), where)
+  // The person at this computer is let through, and told there is no such project.
+  const off = await start(temp())
+  t.after(() => off.stop())
+  assert.equal((await get(off.at + '/api/projects/p/workspaces/w/repository')).status, 404)
 })
 
 test('--demo is the real service on a made-up yard in a home of its own, with no bot started', { timeout: 90000 }, async (t) => {

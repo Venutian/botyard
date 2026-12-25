@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
+from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 CREW = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, CREW)

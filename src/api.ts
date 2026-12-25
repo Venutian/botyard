@@ -32,7 +32,7 @@ export type Looked = { role?: BotRole; look?: Look };
 export type Bot = Looked & { id: string; name: string; title: string; status: string; model: string; spentCents: number };
 export type Job = { id: string; ref: string; title: string; status: string; bot: string; project: string; projectId: string; priority: string; updatedAt: string };
 /** `botId` is set on a question a bot asked in its chat: the card opens in that chat (the lead's) or on its page (anyone else's). */
-export type NeedsYou = { /** `other` is a kind this app has no word for yet. */ kind: NeedsKind; id: string; title: string; detail: string; botId?: string; asks?: { id: string; title: string }[]; key?: string; read?: boolean; archived?: boolean };
+export type NeedsYou = { /** `other` is a kind this app has no word for yet. */ kind: NeedsKind; id: string; title: string; detail: string; botId?: string; asks?: { id: string; title: string }[]; key?: string; read?: boolean; archived?: boolean; /** The project folder whose repository it is about. */ repository?: { projectId: string; folderId: string } };
 export type Project = { id: string; name: string };
 export type Usage = { provider: string; window: string; tokens: number; cachedTokens: number };
 export type Session = { title: string; harness: string; project: string };
@@ -893,6 +893,8 @@ export type ProjectPage = {
   spend: { tokens: number; runs: number; cents: number; list?: ListCost };
   done: JobListRow[];
   bots: (Looked & { id: string; name: string; status: string; model: string; why: string; job: (JobLink & { stage: string }) | null })[];
+  /** Folders Botyard runs no git in yet, in words. An older door does not say. */
+  repositories?: { folderId: string; state: string; words: string }[];
   lines: WorkLine[];
 };
 export type Timer = { id: string; name: string; next: number | null; last: number | null };
@@ -920,6 +922,15 @@ export const decideImprovement = (c: Connection, id: string, action: Improvement
 export const getJobs = (c: Connection, p: { pile?: JobPile; project?: string; bot?: string; q?: string; page?: number }) => call<JobListPage>(c, `/jobs${query(p)}`);
 export const getJobMore = async (c: Connection, id: string) => readJobMore<JobMore>(await call(c, `/jobs/${id}/more`));
 export const getProjects = (c: Connection) => call<ProjectList>(c, '/projects');
+/** A repository a run may have made: what git would start there. `seen` goes back with the yes, so it is given to what was shown. */
+export type RepositoryRow = { name: string; value?: string; file: string; when?: string };
+export type RepositoryPage = {
+  folder: string; state: string; words?: string; git?: string; origin?: string; above?: boolean; works?: string; seen?: string;
+  programs?: RepositoryRow[]; others?: RepositoryRow[]; hooks?: RepositoryRow[]; unread?: string[]; more?: number;
+};
+const repositoryPath = (id: string, folder: string) => `/projects/${encodeURIComponent(id)}/repositories/${encodeURIComponent(folder)}`;
+export const getRepository = (c: Connection, id: string, folder: string) => call<RepositoryPage>(c, repositoryPath(id, folder));
+export const acceptRepository = (c: Connection, id: string, folder: string, seen: string) => call<{ ok: boolean }>(c, repositoryPath(id, folder), 'POST', { accept: true, seen });
 export const getProject = (c: Connection, id: string) => call<ProjectPage>(c, `/projects/${id}`);
 export const setGoal = (c: Connection, id: string, goal: Partial<Pick<ProjectGoal, 'about' | 'goal' | 'doneWhen' | 'first' | 'parked' | 'care'>> & { tell: boolean }) =>
   call<{ ok: boolean; changed: boolean; told?: boolean; goal: ProjectGoal }>(c, `/projects/${id}/goal`, 'POST', goal);

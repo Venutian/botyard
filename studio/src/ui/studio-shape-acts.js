@@ -9,7 +9,7 @@ import { mcpSection } from './mcp-section.js'
 import { diffHtml, editSummary, esc } from './studio-crew.js'
 import {
   aiDetail, botEditScreen, botForm, botNewScreen, changedFields, firstScreen, helpersTable, newBotFields, projectAddForm,
-  plainRow, projectEditScreen, readBotForm, readWhen, rulesScreen, setupScreen, templateNote,
+  plainRow, projectEditScreen, readBotForm, readWhen, repositoryScreen, rulesScreen, setupScreen, templateNote,
 } from './studio-shape.js'
 import { ntfyHtml } from './ntfy-view.js'
 
@@ -682,6 +682,38 @@ export function shapeMethods({ call, STAGE }) {
       body.innerHTML = projectEditScreen(page)
     },
 
+    /** A repository a run may have made: what git would start there, and the owner's yes. */
+    async openRepository(project, folder, name = '') {
+      const body = this._openSheet('repository', 'The project\'s repository', name, { wide: false })
+      this._reopen = () => this.openRepository(project, folder, name)
+      const mine = this._repository = { project, folder, name, page: null }
+      body.innerHTML = repositoryScreen(null)
+      try {
+        mine.page = await call(`/api/studio/repository?project=${encodeURIComponent(project)}&folder=${encodeURIComponent(folder)}`)
+        if (this._repository === mine && body.isConnected) body.innerHTML = repositoryScreen(mine.page)
+      } catch (err) {
+        if (this._repository === mine && body.isConnected) body.innerHTML = `<p class="none">${esc(err.message || 'The repository could not be read')}</p><div class="acts"><button class="btn" data-act="repository-again">Look again</button></div>`
+      }
+    },
+
+    async _acceptRepository(el) {
+      const r = this._repository
+      if (!r?.page) return
+      el.disabled = true
+      try {
+        await call('/api/studio/repository', { action: 'accept', project: r.project, folder: r.folder, seen: r.page.seen })
+        this.actions.toast('Accepted. Botyard runs git there from now on')
+        this._projectInfo.delete(r.project)
+        this._loadNeeds()
+        this._loadProject(r.project)
+        this.openRepository(r.project, r.folder, r.name)
+      } catch (err) {
+        this.actions.toast(err.message || 'It was not accepted', 'err')
+        // What was shown may no longer be what is there: it is read again, and the yes is given to that.
+        this.openRepository(r.project, r.folder, r.name)
+      }
+    },
+
     async _renameProject(form) {
       const e = this._projectEdit
       if (!e || !form.reportValidity()) return
@@ -889,6 +921,9 @@ export function shapeMethods({ call, STAGE }) {
       if (act === 'first-pair-done') { this._pairQr = ''; this._pairLink = ''; this._firstRefresh({ advance: true }); return true }
       if (act === 'project-new') { this._beside(() => this.openProjectNew()); return true }
       if (act === 'project-init') { this._addProject(el.closest('form'), { init: true }); return true }
+      if (act === 'repository') return go(() => this.openRepository(el.dataset.pid, el.dataset.folder, el.dataset.name))
+      if (act === 'repository-again') { const r = this._repository; if (r) this.openRepository(r.project, r.folder, r.name); return true }
+      if (act === 'repository-accept') { this._acceptRepository(el); return true }
       if (act === 'project-edit') return go(() => this.openProjectEdit(el.dataset.project))
       if (act === 'project-move-init') { this._moveProject(el.closest('form'), { init: true }); return true }
       if (act === 'project-archive') { this._archiveProject(id, true); return true }

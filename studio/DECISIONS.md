@@ -179,6 +179,58 @@ Why: a job dies before its done file for many reasons (a command that failed bef
 the next one to stand a wait still for hours until a scan noticed. Ending the wait when its job is gone covers every
 cause at once, and the exit code and log say which one it was.
 
+## Git that a run made in a project folder is not used until the owner accepts it
+
+(2026-12-24) **What was open.** A project folder that was no repository, which a run made into one: Botyard's `status` and
+`diff` there ran a filter the run had set, a landing its merge driver, a fetch or push its transport command, and
+`worktree add`, though it runs no filter or hook, a planted transport command when an object is missing and git fetches it.
+Botyard's own git was merged with that case open first; this closes it.
+
+**What Botyard does.**
+
+- It keeps, for each project folder, which git folder it uses, or that it has none: `repositories.json`, beside the store, where
+  no sandboxed run can write (`server/engine/repositories.mjs`). It is written when a folder is put on a project and when
+  you have Botyard start git there. A folder that was written down once keeps its line, also when it is taken off and put back.
+- Before any git of its own, Botyard finds the git folder by reading files, without starting git
+  (`server/lib/repositories.mjs`, `crew/repositories.py`). If it is not in the place written down (a new one, one in a
+  folder above, one a `.git` file leads to somewhere else), no git is started there and the words say so. This sits in the one place Botyard's git
+  goes through, so the service, the crew's scripts and the changed-files tool all ask, on every call. The repository's own
+  linked worktrees and submodules pass. So does a partial clone, and it fetches what it is missing.
+- Jobs in such a folder go on in the folder itself, as in one without git. Making job folders, landing, fetch and push wait. A
+  landing is tried again every half hour at most, for as long as it takes: no ruling can give the yes.
+- Only you accept it, once, on the project's page on the PC or the phone, after you see what its settings name. A bot's pass,
+  the scripts' key and a call without a key are refused. It is no card, so no standing rule or default answer can give it.
+  It is refused while a run works in that folder, is being started there or left a program there, and when a file that was
+  shown has changed since. The page shows all of it or says that it cannot, and then there is no yes: a program after
+  hundreds of settings, behind a long gap in one, or in a file only git knows the way to would not be seen.
+- A path in a git file is followed as the system opens it, not tidied up as text: `link/../x` is another place than `x`
+  when the link leads elsewhere, and a run can make one.
+- A repository in a folder a bot or a script puts on a project waits too, the ones **Find projects** adds among them: a bot can
+  call as a script. A folder you add yourself is written down with the repository it has, and does not wait, unless jobs
+  worked in it, or in a project folder it is in, directly: then a run may have made that repository. A bot's own folder
+  does not count: it is often the one all projects are in.
+- A repository deeper in a project folder that is not that folder's own (several repositories in one folder) gets no git
+  until you add it as a project of its own. It is then a folder you add, as above. A repository that waits can be added
+  too: its new project's page asks for the yes.
+- A yard from before this writes down what each folder has at its next start. A repository in a folder that jobs have
+  worked in directly waits for you, because a run may have made it. So does one that was not on the disk then.
+- A repository that is damaged or gone gets no git either. When a job works in the folder meanwhile, it waits for you
+  once it is back: the path is the same, the repository may not be.
+- When the record cannot be read, no git is run at all and no job is started in a project folder itself. Botyard runs otherwise.
+
+Why: a list of dangerous settings was tried, and each round found one more: a filter without a name, one behind an `includeIf`,
+hooks in settings, a fetch for a missing object. Git adds new ones. Who made the repository is one question with one answer.
+The page you accept on has such a list, to sort what it shows; a setting that is not on it is shown too, under the others.
+
+**What stays open.** Your own git in that folder. The record is a path: another repository put at the same path is taken for
+the one written down, but where a job worked in the folder while there was none. A bot's chats and its jobs in no project
+run in the bot's own folder. When that is above a project's folder or is that folder, and is the run's to write, such a run
+can have made a repository there before the folder was written down, which is then taken for yours. A run that is not sandboxed (macOS, Windows, or the sandbox switched off) can
+write the record itself. On macOS and Windows Botyard cannot tell which program made a call, so a run that calls the map's own
+port, or holds the phone's key, is taken for you there, as for every other page that is yours alone. A repository you accept, or added yourself, is trusted as a whole: the pins below still hold for it, the
+list of what a sandboxed run can leave in one is under "What a sandboxed run cannot leave for git outside to run". Between
+the check and git's start there is a moment; a run at work in the folder could swap the repository in it.
+
 ## A Codex bot can write the sign-in it uses, so that Codex can renew it
 
 (2026-12-24) A Codex bot that Botyard's sandbox holds in place of Codex's own (`ownSandbox: "engine"`) can write the
@@ -332,11 +384,18 @@ settings define (a filter of your account, git-lfs as usually installed, still r
 (`worktree add`): a project folder that was no repository can have been made into one by a run. The price: a filter set
 in a project's own settings (git-crypt, git-lfs installed for that one project) does not run there, so the job's folder
 holds those files as git stores them. An `includeIf` can match the new folder and not the old one, so the filters of every
-file the settings can include are switched off, whatever its condition. **The "Uncommitted changes" tool** on the Tools page, whose folder can be any one
-you pick, a repository a run made among them: it runs git through the same place (`crew/tools/git-changes/changes.mjs`),
+file the settings can include are switched off, whatever its condition. **The "Uncommitted changes" tool** on the Tools page, whose folder can be any project
+folder you pick or one in it, with settings a run wrote among them: it runs git through the same place (`crew/tools/git-changes/changes.mjs`),
 with git told to fetch no missing object (and, for a git too old to be told, with no transport a repository can
 name), so where an object is missing it may say so and stop. It names the filters it left out, and may show their files
 as changed.
+
+**A repository that is in no project** is only looked at (**Find projects**, the identity check): git is told to fetch no
+missing object and, for a git too old to be told, is allowed no transport (`crew/safe_git.py`). The check of a report's
+COMMIT line, which reads every repository in the projects folder, is told the same. The allow list alone was tried with
+a remote named by its address and by `remote.origin.vcs`, on git 2.43 only. **Botyard's own `status` and `diff` are not
+told to fetch nothing:** they run in repositories that are yours, and a real partial clone needs the fetch (`git diff`
+between two commits stops at the first missing file without it).
 
 Open, because neither a mount nor that one place closes all of them:
 
@@ -356,10 +415,9 @@ Open, because neither a mount nor that one place closes all of them:
   Your own `git status` or `git diff` in the job's folder still does, as do `git merge` and `git stash` where a
   `.gitmodules` says `ignore = none`, and `git submodule update` runs its hooks.
   `git status --ignore-submodules=dirty` does not go in.
-- **A project folder that was no repository:** a run working in it can make one. Making a job's folder there runs no filter
-  or hook of it, and the Tools page's list runs nothing of it. Your own git does, and so can Botyard's other work on that
-  repository: its `status` and `diff` run its filters, a landing its merge driver, a fetch or push its transport command.
-  The same holds for a `.git` a run makes in a folder above a plain checkout (second bullet).
+- **A project folder that was no repository, for git you run yourself:** a run working in it can make one, and your own git there
+  runs what it names. Botyard's own does not start in it until you accept it (the entry above), nor in a `.git` a run
+  makes in a folder above a plain checkout.
 - **Code in the project's own files that you had git run:** a `core.hooksPath` or an `include.path` that leads into the
   working tree, a hook or filter that calls a script there. Changing the project's files is the job, and holding a hooks
   folder would stop every merge that changes it. A full path into the main checkout is out of a job's reach. Botyard's own

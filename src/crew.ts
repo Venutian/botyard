@@ -85,6 +85,7 @@ export type Route =
   | { name: 'firstRun'; step?: string }
   | { name: 'projectNew' }
   | { name: 'projectEdit'; id: string }
+  | { name: 'repository'; id: string; folder: string }
   | { name: 'routine'; id: string }
   | { name: 'tracks' }
   /** Tools: the yard's tools as cards; `tool` is one tool's form and its runs, `run` opens on that run. */

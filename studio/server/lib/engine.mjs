@@ -40,6 +40,7 @@ import { crewLooks, roleOf } from './looks.mjs'
 import { OLD_CHOICES, PlanError, cronOf, planOf, wordsOf } from './timeplan.mjs'
 import { helperNeeds } from './timetable.mjs'
 import { standingNeeds } from './standing-still.mjs'
+import { repositoryNeeds } from './repository-yes.mjs'
 import { KEPT_CODES, NO_FREE_MODEL } from '../engine/names.mjs'
 import { scrub } from './run-feed.mjs'
 import { waitShown } from '../engine/overlap.mjs'
@@ -401,7 +402,7 @@ export async function studioSummary(options) {
   const id = await companyId(options)
   // The yard's jobs, kept (lib/jobs-kept.mjs); from an engine that cannot say what changed, every job is asked for.
   const kept = await keptJobs(options, id)
-  const [company, agents, issues, approvals, dashboard, badges, live, projects, attention, spend] = await Promise.all([
+  const [company, agents, issues, approvals, dashboard, badges, live, projects, attention, spend, repositories] = await Promise.all([
     call(`/companies/${id}`, options),
     crewOf(id, options),
     kept ? null : call(`/companies/${id}/issues?${ALL_JOBS}`, options),
@@ -412,6 +413,7 @@ export async function studioSummary(options) {
     orElse(call(`/companies/${id}/projects`, options), []),
     attentionSoon(id, options),
     orElse(call(`/companies/${id}/costs/window-spend`, options), []),
+    orElse(call(`/companies/${id}/waiting-repositories`, options), []),
   ])
   const names = new Map(agents.map((a) => [a.id, a.name]))
   const projectNames = new Map(projects.map((p) => [p.id, p.name]))
@@ -435,7 +437,7 @@ export async function studioSummary(options) {
     bots: agents.map((a) => botView(a, liveAgents, looks)),
     projects: projects.map((p) => ({ id: p.id, name: p.name })),
     // A helper that failed or was switched off after its failures is said here too (lib/timetable.mjs).
-    needsYou: [...inChats, ...asked, ...helperNeeds(), ...standingNeeds()],
+    needsYou: [...inChats, ...asked, ...repositoryNeeds(repositories), ...helperNeeds(), ...standingNeeds()],
     // Running means a run is going on the job (or it started in the last quarter hour): the engine keeps some
     // jobs in progress after their run ends, and those are counted apart as stalled.
     running: byNewest.filter((i) => RUNNING.has(i.status) && going(i)).map(view),

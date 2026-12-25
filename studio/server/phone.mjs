@@ -76,6 +76,7 @@ import { screenView } from './lib/screen.mjs'
 import { codesFile, redeemCode } from './lib/pair-codes.mjs'
 import { checkSigned, isSigned, nonceStore, signedBody } from './lib/signed.mjs'
 import { FEATURES, appTooOld, serviceVersion } from './lib/app-versions.mjs'
+import { acceptRepository, repositoryPage } from './lib/repository-yes.mjs'
 import { addWebhook, removeWebhook, setWebhook, takeEvent } from './lib/webhooks.mjs'
 import { watch } from './lib/load.mjs'
 
@@ -557,6 +558,7 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
       const post = req.method === 'POST'
       const botPart = /^\/v1\/bots\/([^/]+)\/(settings|remove|variables|variables\/remove|instructions|instructions\/restore)$/.exec(pathname)
       const projectAct = /^\/v1\/projects\/([^/]+)\/(rename|move|archive|restore)$/.exec(pathname)
+      const repository = /^\/v1\/projects\/([^/]+)\/repositories\/([^/]+)$/.exec(pathname)
       const routinePart = /^\/v1\/routines\/([^/]+)\/(schedule|edit)$/.exec(pathname)
       const routineOne = /^\/v1\/routines\/([^/]+)$/.exec(pathname)
       const routineHook = /^\/v1\/routines\/([^/]+)\/hooks(?:\/([^/]+))?$/.exec(pathname)
@@ -611,6 +613,17 @@ export function phoneHandler({ token, faces = {}, connectors = {}, engine = {}, 
         if (body.action === 'name') { await nameStudio(body.name, first); return send(res, 200, await firstRun(first)) }
         return send(res, 200, await firstRunMark(body, first))
       }
+      // A repository a run may have made: what its settings name, then the owner's yes. The one place the phone is
+      // told where a project's folder is, since that is what the yes is about.
+      if (repository && (get || post)) {
+        if (process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
+        if (get) return send(res, 200, await repositoryPage(repository[1], repository[2], options))
+        const body = await readBody(req)
+        if (body.accept !== true) return send(res, 400, { error: 'Say accept: true' })
+        return send(res, 200, await acceptRepository(repository[1], repository[2], body.seen, options))
+      }
+      // Adding or moving a project says whose folder it is, and a repository the owner adds is not asked about.
+      if ((pathname === '/v1/projects' || projectAct) && post && process.env.BOTYARD_REFUSE_BOTS !== 'off' && botBehind(req)) return send(res, 403, { error: 'This is the owner\'s, not a bot\'s' })
       if (pathname === '/v1/projects' && post) return send(res, 201, await addProject(await readBody(req), shaping))
       if (projectAct && post) {
         const body = await readBody(req)

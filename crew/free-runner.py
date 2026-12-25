@@ -757,7 +757,7 @@ def changed_files(run=subprocess.run):
     """The worktree's changed files (git status), at most 20: the state when the model gives none."""
     try:
         got = run(safe_git.command('status', '--porcelain'), capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, safe_git.Waits):
         return []
     return [line[3:] for line in (got.stdout or '').splitlines() if len(line) > 3][:20]
 

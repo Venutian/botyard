@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from test_git_identity import CREW, NO_REPLY, commit_as, ident, load  # also sets BOTYARD_GIT_NOREPLY
+from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 check = load('identity_check', 'identity-check.py')
 setup = load('setup_bots', 'setup-bots.py')

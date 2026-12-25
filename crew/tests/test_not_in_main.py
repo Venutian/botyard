@@ -8,6 +8,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 spec = importlib.util.spec_from_file_location('not_in_main', os.path.join(HERE, 'not-in-main.py'))

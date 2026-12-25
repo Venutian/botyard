@@ -39,6 +39,8 @@ import { blockerSweeper } from './write.mjs'
 import { DETACHED_MAX_SEC, detachedSweeper, listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
 import { keepShapers } from './project-shape.mjs'
+import { writeAllDown } from './repositories.mjs'
+import { leaveYard, serveYard } from '../lib/repositories.mjs'
 import { resumeTrips } from './journal.mjs'
 import { tracer } from './trace.mjs'
 import { exporter } from './trace-export.mjs'
@@ -76,6 +78,13 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
   // A yard from before bots needed a permission to shape projects: the ones that did keep it (project-shape.mjs).
   const shapers = keepShapers(store)
   if (shapers?.decided) log(`[engine] "May shape projects" is now a setting on each bot. Kept by: ${shapers.kept.map((k) => k.name).join(', ') || 'no bot'}. Every other bot asks its lead or the owner.`)
+
+  // Which git folder each project folder uses, written down before any git is run (repositories.mjs, DECISIONS.md).
+  serveYard(dir)
+  let repos = { written: 0, waiting: [] }
+  // A record that cannot be read stops git, not the engine: the owner needs the map to be told.
+  try { repos = writeAllDown(store) } catch (err) { log(`[engine] ${err.message}. No git is run until then`) }
+  if (repos.written) log(`[engine] wrote down which repository ${repos.written} project folder(s) use${repos.waiting.length ? `. Waiting for the owner, because jobs worked in the folder itself: ${repos.waiting.join(', ')}` : ''}`)
 
   /**
    * Answer one call in-process: `{ method, url, headers, body, raw }` → `{ status, body }`, or
@@ -285,6 +294,7 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
     // A turn that is halfway through finishes before the store closes under it.
     for (let n = 0; ticking && n < 200; n++) await new Promise((resolve) => setTimeout(resolve, 25))
     store.close()
+    leaveYard(dir)
     calls.stop()
   }
 

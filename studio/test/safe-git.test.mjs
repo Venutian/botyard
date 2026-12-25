@@ -255,6 +255,35 @@ for (const [name, condition] of [['the branch', 'onbranch:job'], ['the folder\'s
   })
 }
 
+test('making a job\'s folder runs no filter from a settings file named through a link and back up', { skip: process.platform === 'win32' && 'links need a right of their own there' }, (t) => {
+  const dir = scratch(t)
+  const mark = path.join(scratch(t), 'mark')
+  const far = path.join(scratch(t), 'far')
+  git(dir, 'init', '-q', '-b', 'main')
+  fs.writeFileSync(path.join(dir, 'file'), 'x\n')
+  fs.writeFileSync(path.join(dir, '.gitattributes'), 'file filter=planted\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'one')
+  fs.mkdirSync(path.join(far, 'x'), { recursive: true })
+  fs.symlinkSync(path.join(far, 'x'), path.join(dir, '.git', 'link'))
+  git(dir, 'config', '--file', path.join(far, 'more'), 'filter.planted.smudge', marking(mark, 'smudge'))
+  git(dir, 'config', 'includeIf.gitdir:**/worktrees/**.path', 'link/../more')
+  git(dir, 'worktree', 'add', '-q', path.join(scratch(t), 'plain'), '-b', 'plain')
+  assert.deepEqual(ran(mark), ['smudge'], 'plain git runs it, so the trap is set')
+  fs.rmSync(mark)
+  const got = gitSpawnSync(['-C', dir, 'worktree', 'add', '-q', path.join(scratch(t), 'job'), '-b', 'job'], { env, encoding: 'utf8' })
+  assert.equal(got.status, 0, got.stderr)
+  assert.deepEqual(ran(mark), [])
+})
+
+test('a filter whose name is not text cannot be switched off, so no job\'s folder is made', (t) => {
+  const dir = scratch(t)
+  git(dir, 'init', '-q', '-b', 'main')
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'one')
+  fs.appendFileSync(path.join(dir, '.git', 'config'), Buffer.concat([Buffer.from('[filter "a'), Buffer.from([0xff]), Buffer.from('"]\n\tsmudge = planted\n')]))
+  assert.throws(() => gitArgs(['-C', dir, 'worktree', 'add', '-q', path.join(scratch(t), 'job')]), /not UTF-8 text/)
+})
+
 // A file the checkout itself writes is not there when git reads its settings, so it cannot bring a filter in.
 test('making a job\'s folder runs no filter from a settings file that the checkout writes there', (t) => {
   const dir = scratch(t)

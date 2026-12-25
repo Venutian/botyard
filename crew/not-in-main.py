@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import botyard_home  # noqa: E402
+import repositories  # noqa: E402
 import safe_git  # noqa: E402
 
 JOB_BRANCH = re.compile(r'^([A-Z][A-Z0-9]*-\d+)(?:-|$)')
@@ -55,7 +56,7 @@ def git(repo, *args, timeout=None):
     'nothing left behind' and silently drop the repo's work."""
     timeout = timeout or GIT_TIMEOUT
     try:
-        done = subprocess.run(safe_git.command('-C', repo, *args), capture_output=True, text=True, timeout=timeout)
+        done = safe_git.run('-C', repo, *args, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RepoTimeout(f'{repo}: git {args[0] if args else ""} timed out after {timeout}s')
     return done.stdout if done.returncode == 0 else ''
@@ -94,7 +95,7 @@ def lands_nothing(repo, base, branch):
     commits (a re-applied fix, a squash, a later job's merge), which git cherry cannot see. A merge with conflicts is
     never "nothing": that branch still holds work, and stays listed."""
     try:
-        done = subprocess.run(safe_git.command('-C', repo, 'merge-tree', '--write-tree', base, branch), capture_output=True, text=True, timeout=GIT_TIMEOUT)
+        done = safe_git.run('-C', repo, 'merge-tree', '--write-tree', base, branch, capture_output=True, text=True, timeout=GIT_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise RepoTimeout(f'{repo}: git merge-tree timed out after {GIT_TIMEOUT}s')
     tree = done.stdout.split('\n', 1)[0].strip()
@@ -128,6 +129,9 @@ def left_behind(repo, deadline=None, cache=None):
     def check():
         if deadline is not None and time.monotonic() > deadline:
             raise RepoTimeout(f'{repo}: past its {REPO_TIMEOUT}s budget')
+    why = repositories.why_no_git(repo)
+    if why:
+        raise RepoTimeout(why)  # said and skipped, like a repo that did not answer
     base = main_of(repo)
     if not base:
         return []
@@ -148,8 +152,8 @@ def left_behind(repo, deadline=None, cache=None):
             continue
         # Early skip: if branch tip is already an ancestor of main, it's fully merged
         try:
-            merged = subprocess.run(safe_git.command('-C', repo, 'merge-base', '--is-ancestor', commit_hash, base),
-                                    capture_output=True, timeout=GIT_TIMEOUT)
+            merged = safe_git.run('-C', repo, 'merge-base', '--is-ancestor', commit_hash, base,
+                                  capture_output=True, timeout=GIT_TIMEOUT)
             if merged.returncode == 0:
                 # Branch is fully merged into main, nothing to do
                 new_repo_cache[branch] = {'tip': commit_hash, 'main': main_tip, 'jobs': []}

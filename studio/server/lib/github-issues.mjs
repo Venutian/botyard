@@ -29,6 +29,7 @@ import path from 'node:path'
 import { guardFolder } from './guard.mjs'
 import { call, companyId } from './engine.mjs'
 import { homeShort } from './home.mjs'
+import { whyNoGit } from './repositories.mjs'
 import { gitArgs } from './safe-git.mjs'
 
 export const DEFAULT_LABEL = 'botyard'
@@ -122,7 +123,7 @@ const run = (cmd, args, opts = {}) => new Promise((resolve) => {
 
 /** The project's GitHub repo, from its folder's origin remote; '' when it has none. */
 export async function repoOfFolder(folder, exec = run) {
-  if (!folder || !path.isAbsolute(folder)) return ''
+  if (!folder || !path.isAbsolute(folder) || whyNoGit(folder)) return ''
   const got = await exec('git', gitArgs(['-C', folder, 'remote', 'get-url', 'origin']))
   return got.ok ? repoFromUrl(got.out) : ''
 }
@@ -261,6 +262,8 @@ async function onGitHub({ request, taken, folder, git, fetched }) {
   const pr = (trip.steps || []).map((s) => s.latest?.snapshot?.leaves?.pr).filter(Boolean).at(-1)
   if (pr) return { yes: true, how: `${pr} is merged` }
   if (!folder || !path.isAbsolute(folder)) return { yes: false }
+  const waits = whyNoGit(folder)
+  if (waits) return { yes: false, why: waits }
   const main = String(trip.track?.main || trip.main || 'main').replace(/[^\w./-]/g, '')
   const commit = String(trip.commit || (trip.steps || []).map((s) => s.latest?.snapshot?.leaves?.commit).filter(Boolean).at(-1) || '').replace(/[^0-9a-f]/gi, '')
   if (!fetched.has(folder)) fetched.set(folder, await git('git', gitArgs(['-C', folder, 'fetch', '--quiet', 'origin', main])))

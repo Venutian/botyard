@@ -4,6 +4,7 @@
  * A yard's home is `$BOTYARD_HOME`, by default `~/.botyard`:
  *
  *   studio.db, runs/, files/   the store and what runs leave behind   dataDir()
+ *   repositories.json          whose git each project folder uses     lib/repositories.mjs
  *   run-logs/                  every run's log, and the timetable's    runLogs()
  *   crew/                      bots, instructions, the crew's state    crewDir()
  *   keys/                      pasted keys, readable by you alone      keysDir()

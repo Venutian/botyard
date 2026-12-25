@@ -642,3 +642,35 @@ export function projectEditScreen(p, { error = null } = {}) {
       <div class="acts">${p.archived ? `<button class="btn primary" data-act="project-restore" data-id="${esc(p.id)}">Bring ${esc(p.name)} back</button>` : `<button class="btn danger" data-act="project-archive" data-id="${esc(p.id)}">Archive ${esc(p.name)}…</button>`}</div>
     </section>`
 }
+
+// ── a repository that waits for the owner's yes ─────────────────────────────────
+
+/** On the project's page: each folder Botyard runs no git in, why, and the way to look at it. (data-project opens a project's page.) */
+export const repositoriesHtml = (p) => (p?.repositories || []).map((r) => `<div class="repo-waits">${note(r.state === 'waiting' ? 'warn' : 'bad', esc(r.words))}
+    ${r.state === 'waiting' ? `<div class="acts"><button class="btn primary" data-act="repository" data-pid="${esc(p.id)}" data-folder="${esc(r.folderId)}" data-name="${esc(p.name)}">Look at the repository</button></div>` : ''}</div>`).join('')
+
+const setting = (row) => `<li class="part"><div class="what"><code>${esc(row.value || row.file)}</code><span>${esc(row.name)}${row.when ? `, ${esc(row.when)}` : ''}</span>${row.value ? `<small>Set in ${esc(row.file)}</small>` : ''}</div></li>`
+
+/** What a repository a run may have made would start, and the owner's yes to it (docs/projects.md). */
+export function repositoryScreen(r, { busy = false } = {}) {
+  if (!r) return '<p class="none">Reading…</p>'
+  if (r.state === 'known' || r.state === 'none') return note('good', r.state === 'known' ? `Botyard runs git here: <code>${esc(r.git)}</code> is yours.` : 'There is no repository in this folder. Jobs go on in the folder itself.')
+  if (r.state !== 'waiting') return note('bad', esc(r.words))
+  const starts = r.programs.length + r.hooks.length
+  const all = `${r.others.length} other setting${r.others.length === 1 ? '' : 's'}`
+  return `<div class="repo-look"><section class="form-sec"><dl class="facts">
+      <dt>Repository</dt><dd><code>${esc(r.git)}</code></dd>
+      <dt>Project folder</dt><dd><code>${esc(r.folder)}</code></dd>
+      <dt>Fetches from</dt><dd>${r.origin ? `<code>${esc(r.origin)}</code>` : 'Nowhere: it has no origin'}</dd></dl>
+      <p class="hint">${esc(r.words)}</p>
+      ${r.above ? note('warn', 'It is in a folder above the project\'s. Git in the project would use all of it.') : ''}</section>
+    <section class="form-sec"><h3>What git would start here</h3>
+      ${starts ? `<ul class="parts">${r.programs.map(setting).join('')}${r.hooks.map((h) => setting({ name: `Hook ${h.name}`, file: h.file })).join('')}</ul>` : '<p class="hint">Its settings name no program Botyard knows of, and it has no hooks.</p>'}
+      ${r.others.length ? `<details class="details-fold"><summary>${all}</summary><ul class="parts">${r.others.map(setting).join('')}</ul></details>` : ''}
+      ${r.more ? note('bad', 'More is set here than this page can show. It cannot be accepted like this: tidy up its settings on the computer, then look again.') : ''}
+      ${r.unread.length ? note('bad', `Not every settings file could be read: ${r.unread.map((f) => `<code>${esc(f)}</code>`).join(', ')}. It cannot be accepted like this.`) : ''}</section>
+    <section class="form-sec"><h3>Your yes</h3>
+      <p class="hint">Accept it only if you know who made it. From then on Botyard makes job folders, lands, fetches and pushes here, as you, and git may start what is named above. If it is not yours, move the repository away: the project goes on without git.</p>
+      ${r.works ? note('warn', `Not now: ${esc(r.works)} is in this folder and could still change the repository. Look again when that is over.`) : ''}
+      <div class="acts"><button class="btn primary" data-act="repository-accept" ${busy || r.works || r.more || r.unread.length ? 'disabled' : ''}>Accept this repository</button><button class="btn" data-act="repository-again">Look again</button></div></section></div>`
+}

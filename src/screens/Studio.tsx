@@ -131,7 +131,7 @@ export function NeedsYouCard({ item, connection, onDone, onOpen, onMark, who }: 
   const tag = { approval: 'Approval', question: 'Question for you', blocked: 'Blocked', review: 'Ready to review', failed: 'Failed', other: 'For you' }[item.kind];
   const waits = isDecision(item) && !item.archived;
   const tone = item.kind === 'failed' || item.kind === 'blocked' ? t.bad : item.kind === 'review' ? t.info : isDecision(item) ? t.go : t.ink2;
-  const opens = item.kind !== 'approval' && Boolean(item.id);
+  const opens = item.kind !== 'approval' && Boolean(item.id || item.repository);
   return (
     <View style={[cardOf(t), styles.card, waits && { borderColor: t.yoursLine, borderLeftColor: t.go, borderLeftWidth: 3 }, item.read && { boxShadow: undefined }]}>
       <Pressable

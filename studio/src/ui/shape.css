@@ -324,3 +324,12 @@
    squeezed the helper's own words into a strip and pushed Next and the buttons out of sight. */
 .sheet-body table.helpers td.t small { max-width: 46ch; white-space: normal; overflow-wrap: anywhere; }
 .sheet-body table.helpers td:first-child { width: 36%; min-width: 240px; }
+
+/* ── a repository that waits for the owner's yes ─────────────────────────────────── */
+
+.sheet-body .repo-waits { display: grid; gap: var(--s-3); margin-bottom: var(--s-5); }
+.sheet-body .repo-waits > * { margin: 0; }
+.sheet-body .repo-look dl.facts { margin: 0; }
+.sheet-body .repo-look :is(code, .banner) { overflow-wrap: anywhere; }
+.sheet-body .repo-look .part .what code { align-self: flex-start; max-width: 100%; white-space: pre-wrap; }
+.sheet-body .repo-look .details-fold ul.parts { border: 0; border-radius: 0; }

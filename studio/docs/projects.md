@@ -47,6 +47,29 @@ No bot may give a project Botyard's own data folder, its keys folder, a folder i
 folder that holds either. The `projects` folder inside the data folder is the exception: that is
 where Botyard puts a project it copied from GitHub.
 
+## Whose repository a folder has
+
+Git starts the programs a repository's settings name, so Botyard runs git only in a repository that is yours: one that
+was there when you added the folder, one you had Botyard start, or one you accepted. A bot can make a repository in a
+project folder that had none. Botyard then runs no git there and says so on the project's page, in Needs you and on the
+Health page ("Whose repositories the projects use"). Meanwhile jobs go on in the folder itself; making job folders,
+landing, fetch and push wait.
+
+**Look at the repository**, on the project's page on the PC or the phone, shows where it is, where it fetches from, every
+program its settings name, its hooks and its other settings, none cut short. Nothing is started for that, and a sign-in in
+the settings is not shown. When there is more than the page can show, or a file it cannot follow, it says so and cannot be
+accepted like that: tidy the settings up on the computer, then look again. **Accept this repository** is yours alone, once per repository. It waits while a run works in the folder,
+and asks you to look again when a file changed since you looked.
+
+These wait for the same yes: a repository in a folder that a bot or **Find projects** added; one in a folder that jobs
+worked in directly before it was added or before Botyard kept this record; and one that was damaged or gone while a job
+worked in the folder. A repository deeper in a project folder that is not that folder's own gets no git either: add it as
+a project of its own. If a repository
+is not yours, move it away: the project goes on without git.
+
+The paths are `GET` and `POST /api/projects/:id/workspaces/:folder/repository` on the engine and
+`/v1/projects/:id/repositories/:folder` on the phone's door. Why it works this way is in [DECISIONS.md](../DECISIONS.md).
+
 ## Finding projects
 
 `crew/find-projects.py` keeps the list whole by itself:
@@ -62,7 +85,8 @@ where Botyard puts a project it copied from GitHub.
   in `staleMonths` months (6).
 - Daily (the `find-projects` timer), the new ones go to you on one card: "Found 2 new projects: add?".
   Yes adds them all as backlog projects with their folders; no keeps them out for good. The answer is
-  acted on at once, from the map or the phone.
+  acted on at once, from the map or the phone. Each added repository then waits for your yes (above); its jobs work
+  in the folder itself until then.
 - On the Projects page, **Find projects** lists the new ones with **Add** and **Not a project** beside
   each, what was left out and why, and what is already a project.
 

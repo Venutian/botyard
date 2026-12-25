@@ -292,7 +292,8 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
 
   const openNeed = useCallback((item: NeedsYou) => {
     if (!item.read) mark([item], { read: true });
-    if (item.botId && item.botId === leadId) nav.push({ name: 'chat', botId: item.botId });
+    if (item.repository) nav.push({ name: 'repository', id: item.repository.projectId, folder: item.repository.folderId });
+    else if (item.botId && item.botId === leadId) nav.push({ name: 'chat', botId: item.botId });
     else if (item.id) nav.push({ name: 'job', id: item.id });
   }, [nav, leadId]);
 
