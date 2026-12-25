@@ -12,7 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MOST_UNREAD, cost, lift, searcher } from '../server/engine/find-repositories.mjs'
 import { MOST_HOLDS, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
-import { COMMIT, HOST_ENV, TRY, can, host, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
+import { COMMIT, HOST_ENV, TRY, can, host, jobFolders, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
 
 const crew = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'crew')
 const skip = !can.ok && 'bubblewrap cannot start here'
@@ -269,14 +269,7 @@ test('with more job folders than there is room to open, the ones used last are w
   const repo = path.join(dir, 'code', 'game')
   quickly(path.join(dir, 'code'), 1)
   fs.renameSync(path.join(dir, 'code', 'r0'), repo)
-  const trees = []
-  for (let i = 0; i < 900; i++) {
-    const [tree, a] = [path.join(repo, '.botyard', 'worktrees', `j${i}`), path.join(repo, '.git', 'worktrees', `j${i}`)]
-    for (const d of [tree, a]) fs.mkdirSync(d, { recursive: true })
-    for (const [f, text] of [[path.join(tree, '.git'), `gitdir: ${a}\n`], [path.join(a, 'gitdir'), `${tree}/.git\n`], [path.join(a, 'commondir'), '../..\n'], [path.join(a, 'HEAD'), 'ref: refs/heads/x\n'], [path.join(a, 'index'), '']]) fs.writeFileSync(f, text)
-    fs.utimesSync(path.join(a, 'index'), 1e9 + i, 1e9 + i)
-    trees.push(tree)
-  }
+  const trees = jobFolders(repo, 900)
   fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'j3', 'botyard-job'), 'job-1\n')
   const plan = (job) => sandboxPlan({ cwd: path.join(dir, 'code'), job, env: { HOME: path.join(dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
   const { words, notes, lend } = plan('job-1')
@@ -293,6 +286,37 @@ test('with more job folders than there is room to open, the ones used last are w
   assert.match(notes.join('\n'), /^\d+ other job folders are read-only in this run \(the ones used longest ago\)/m)
   assert.match(notes.join('\n'), /^\d+ other job folders, used longest ago, are shown empty in this run/m)
   gone(dir)
+})
+
+test('in a folder of many projects, each with job folders, a new job folder can be made in every one', { skip }, () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'many-projects-')))
+  const code = path.join(dir, 'code')
+  quickly(code, 33)
+  const trees = Array.from({ length: 33 }, (_, i) => jobFolders(path.join(code, `r${i}`), 12)).flat()
+  const { words, lend } = sandboxPlan({ cwd: code, env: { HOME: path.join(dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
+  assert.equal(lend.length, 33)
+  for (let i = 0; i < 33; i++) assert.equal(mounted(words, path.join(code, `r${i}`, '.botyard', 'worktrees', 'new')), 'written', `r${i}`)
+  for (const t of trees) assert.notEqual(mounted(words, `${t}/.git`), 'written', t)
+  assert.equal(spawnSync('bwrap', [...words, '--', 'true']).status, 0)
+  gone(dir)
+})
+
+test('a job folder that is shown empty to a run and is kept somewhere else: the folder it is in cannot be moved aside and made anew with a hook', { skip }, async () => {
+  const w = yard()
+  const apart = path.join(w.code, 'side', 'deeper', 'old')
+  host(w.site, 'worktree', 'add', '-q', '-b', 'old', apart)
+  fs.utimesSync(path.join(w.site, '.git', 'worktrees', 'old', 'index'), 1000, 1000)
+  jobFolders(w.site, 700)
+  const { out, err, scratch } = await keep(w, 'aside', `${ARM(w)}${TRY}evil setting "$OWN/hooks/s"
+try empty 'test -z "$(ls -A ${apart})"'
+try inner 'mv side/deeper side/before'
+try outer 'mv side side-old'
+mkdir -p '${apart}'; cd '${apart}' && git init -q . && evil planted .git/hooks/pre-commit`, {}, {}, { cwd: w.code })
+  assert.deepEqual(outcomes(out), { empty: 'yes', inner: 'no', outer: 'no' }, err)
+  armed(w, w.code)
+  assert.deepEqual(personWorks(w, [apart]), [])
+  assert.equal(host(apart, 'log', '-1', '--format=%s'), 'mine')
+  gone(w.dir, scratch)
 })
 
 test('a folder a run prepared against the next one: bubblewrap still builds the layout, and no repository in it can be given a hook', { skip }, () => {
@@ -314,6 +338,11 @@ test('a folder a run prepared against the next one: bubblewrap still builds the 
     'a repository with hundreds of submodules': (root) => {
       const top = git(path.join(root, 'app', '.git'))
       return [top, ...Array.from({ length: 400 }, (_, i) => git(path.join(top, 'modules', `m${i}`)))]
+    },
+    'hundreds of job folders, each far down in a folder of its own': (root) => {
+      const top = git(path.join(root, 'app', '.git'))
+      jobFolders(path.dirname(top), 700, (i) => path.join(root, `c${i}`, 'd', 'd', 'd', 'old'))
+      return [top]
     },
     'repositories in each other': (root) => { let at = root; return Array.from({ length: 60 }, () => git(path.join(at = path.join(at, 'in'), '.git'))) },
   }

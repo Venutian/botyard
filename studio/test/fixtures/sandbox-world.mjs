@@ -69,3 +69,14 @@ export const host = (dir, ...a) => {
   return got.stdout.trim()
 }
 export const COMMIT = `try commit 'echo a > made.txt && git add made.txt && git -c user.email=t@example.invalid -c user.name=t commit -qm made'\n`
+
+/** `n` job folders of a repository, made without git: what git keeps of each and a file in it. The last was used last. */
+export function jobFolders(repo, n, place = (i) => path.join(repo, '.botyard', 'worktrees', `j${i}`)) {
+  return Array.from({ length: n }, (_, i) => {
+    const [tree, a] = [place(i), path.join(repo, '.git', 'worktrees', `j${i}`)]
+    for (const d of [tree, a]) fs.mkdirSync(d, { recursive: true })
+    for (const [f, text] of [[path.join(tree, '.git'), `gitdir: ${a}\n`], [path.join(tree, 'kept'), 'kept\n'], [path.join(a, 'gitdir'), `${tree}/.git\n`], [path.join(a, 'commondir'), '../..\n'], [path.join(a, 'HEAD'), 'ref: refs/heads/main\n'], [path.join(a, 'index'), '']]) fs.writeFileSync(f, text)
+    fs.utimesSync(path.join(a, 'index'), 1e9 + i, 1e9 + i)
+    return tree
+  })
+}

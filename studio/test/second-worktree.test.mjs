@@ -12,7 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { JOB_MARK, OPEN_MARK } from '../server/engine/names.mjs'
 import { openIn, putBack, putBackLeft } from '../server/engine/second-worktree.mjs'
-import { HOST_ENV, TRY, can, host, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
+import { HOST_ENV, TRY, can, host, jobFolders, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
 
 const crew = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'crew')
 const skip = !can.ok && 'bubblewrap cannot start here'
@@ -69,13 +69,7 @@ ${stop.words}try after 'git commit -q --allow-empty -m more'`)
 
 test('it is the same in a repository with hundreds of job folders, and the ones shown empty to the run lose nothing', { skip }, async () => {
   const w = yard()
-  const trees = Array.from({ length: 700 }, (_, i) => {
-    const [tree, a] = [w.made(`j${i}`), w.entry(`j${i}`)]
-    for (const d of [tree, a]) fs.mkdirSync(d, { recursive: true })
-    for (const [f, text] of [[path.join(tree, '.git'), `gitdir: ${a}\n`], [path.join(tree, 'kept'), 'kept\n'], [path.join(a, 'gitdir'), `${tree}/.git\n`], [path.join(a, 'commondir'), '../..\n'], [path.join(a, 'HEAD'), 'ref: refs/heads/main\n'], [path.join(a, 'index'), '']]) fs.writeFileSync(f, text)
-    fs.utimesSync(path.join(a, 'index'), 1e9 + i, 1e9 + i)
-    return tree
-  })
+  const trees = jobFolders(w.site, 700)
   const { out, err, scratch } = await w.run('many', `try empty 'test -z "$(ls -A ${trees[0]})"'
 try write 'echo x > ${trees[0]}/x'
 D=$(${MAKE} site LH-12) && cd "$D" || echo made=no

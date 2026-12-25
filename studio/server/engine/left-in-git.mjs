@@ -21,7 +21,7 @@ import { todoOf, wholeOf } from './find-repositories.mjs'
 import { homeShort } from '../lib/home.mjs'
 import { findGit, plainFile } from '../lib/repositories.mjs'
 import { gitExecFile } from '../lib/safe-git.mjs'
-import { GIT_WORKTREES, OPEN_MARK, YARD_FOLDER } from './names.mjs'
+import { GIT_WORKTREES, OPEN_MARK, worktreeDir } from './names.mjs'
 import { addComment, note } from './write.mjs'
 
 export const LEFT = 'run.left_in_git'
@@ -60,7 +60,7 @@ export function execLines(tree) {
 export function ledAway(tree) {
   if (!there(tree)) return false
   const repo = path.dirname(path.dirname(path.dirname(tree)))
-  if (tree !== path.join(repo, YARD_FOLDER, 'worktrees', path.basename(tree))) return false
+  if (tree !== worktreeDir(repo, path.basename(tree))) return false
   const [git, name, own] = [findGit(repo)?.common || '', path.basename(tree), findGit(tree)?.own]
   // Its place, or the open one a job outside the run still works with (second-worktree.mjs).
   return own !== path.join(git, GIT_WORKTREES, name) && own !== path.join(git, `${OPEN_MARK}${name}`)

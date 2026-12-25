@@ -73,6 +73,8 @@ export const worktreeDir = (repo, name) => path.join(repo, YARD_FOLDER, 'worktre
 export const GIT_WORKTREES = 'worktrees'
 /** In a job folder's own folder there: the job it was made for, when a run asked for it (second-worktree.mjs). */
 export const JOB_MARK = 'botyard-job'
+/** After the name of such a folder while the new one that takes its place is being made. */
+export const NEXT_MARK = '.botyard-new'
 /** In the git folder: what stands for that folder while a run has it open (second-worktree.mjs), with the name after it. */
 export const OPEN_MARK = 'botyard-open-'
 

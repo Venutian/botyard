@@ -34,7 +34,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { lift, searcher } from './find-repositories.mjs'
-import { GIT_WORKTREES, JOB_MARK, OPEN_MARK, YARD_FOLDER } from './names.mjs'
+import { GIT_WORKTREES, JOB_MARK, OPEN_MARK, worktreeDir } from './names.mjs'
 
 /** Places that hold keys, passwords and sign-ins. Never shown to a run, whatever else is shown around them. */
 export const SECRETS = [
@@ -512,13 +512,17 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     holds.drop((k) => k !== p && inside(k, p) && inShut(k))
     for (const w of write) if (w !== p && inside(w, p) && !inShut(w)) holds.open(w)
   }
-  /** Shown empty: it costs bubblewrap no time, where each read-only folder costs more than the one before. */
+  /**
+   * Shown empty: it costs bubblewrap no time, where each read-only folder costs more than the one before. The folders on the
+   * way to it are held in their place like those to any other (`way`), or one could be moved aside with the job folder in it.
+   */
   const empty = (p) => {
     if (inShut(p)) return
-    if (write.some((w) => w !== p && inside(w, p))) return close(p)
+    if ([...write, ...kept].some((w) => w !== p && inside(w, p))) return close(p)
     kept.delete(p)
     shut.add(p)
     holds.drop((k) => inside(k, p))
+    holds.way(path.dirname(p))
     holds.put(p, ['--perms', '0555', '--tmpfs', p])
     emptied += 1
   }
@@ -628,8 +632,11 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     for (const { tree } of all) done.add(tree)
     const first = all.filter((t, i) => t.mine || i < NEWEST_OPEN)
     const rest = all.slice(first.length)
-    if (4 * all.length <= MOST_WORDS - holds.size() - 600) {
-      owed = 4 * all.length
+    // Each of them can be shown empty when there is room for that and for the folders on the way to them all.
+    owed = 4 * all.length + 600
+    const ways = attempt(() => { for (const { tree } of all) if (!inShut(tree)) holds.way(path.dirname(tree)) }, 100)
+    owed = ways ? 4 * all.length : 0
+    if (ways) {
       for (const t of all) { owed -= 4; openTree(t, 0, first.includes(t) ? MOST_HOLDS : MOST_OPEN, MOST_READ) }
       continue
     }
@@ -642,7 +649,7 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     kin.forEach((t, i) => openTree(t, then[i], MOST_OPEN))
   }
   const all = [...new Set([...trees, ...linked.keys(), ...kept])].filter((p) => exists(path.join(p, '.git')))
-  return { lend: lend.filter((g) => !inShut(path.join(path.dirname(g), YARD_FOLDER, 'worktrees'))), unread, crowded, others, emptied, repositories: { open: all.filter((p) => !inShut(p)), before: [...all, ...shut] } }
+  return { lend: lend.filter((g) => !inShut(worktreeDir(path.dirname(g), ''))), unread, crowded, others, emptied, repositories: { open: all.filter((p) => !inShut(p)), before: [...all, ...shut] } }
 }
 
 /**

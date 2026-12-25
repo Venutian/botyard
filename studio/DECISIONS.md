@@ -405,7 +405,8 @@ opened for the run, and deeper in a plain checkout and in a job's worktree.
   is tried and measured, and one that does not fit is taken back: that repository, or the folder above it, is read-only as a
   whole. Other jobs' folders are opened up to 500 mounts: this job's own and the twelve used last first, then as many as fit.
   The next are read-only, up to 700 mounts, and the oldest are shown empty, which costs almost no time. Their files are there
-  as before outside the run. With the folder they are all in read-only instead, no job could get a new one there. 33 projects
+  as before outside the run. With the folder they are all in read-only instead, no job could get a new one there: that happens
+  only from about 1400 job folders on. 33 projects
   with 396 job folders start in 3.4 seconds on a busy computer. A run can fill a folder to make the next run's hold too big; it then gets a read-only folder, not a gap.
 - *What such a run loses:* in each of these repositories it cannot change a setting (so no new remote, and no submodule set up for the
   first time), add a hook, or make a worktree but through its keeper (below). `git clean -fdx` ends with 1, and `git gc` packs and then ends with an

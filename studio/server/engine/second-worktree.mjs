@@ -22,7 +22,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { plainFile } from '../lib/repositories.mjs'
-import { GIT_WORKTREES, JOB_MARK, OPEN_MARK as OPEN, YARD_FOLDER } from './names.mjs'
+import { GIT_WORKTREES, JOB_MARK, NEXT_MARK as NEXT, OPEN_MARK as OPEN, worktreeDir } from './names.mjs'
 import { claimHeld, freeHeld, holdersOf } from './sandbox.mjs'
 
 /** At most this many requests are answered with a folder per run. */
@@ -34,7 +34,7 @@ const kind = (p) => { try { const s = fs.lstatSync(p); return s.isSymbolicLink()
 const names = (dir) => { try { return fs.readdirSync(dir) } catch { return [] } }
 const read = (p) => plainFile(p, 4096)?.toString('utf8').trim() || ''
 /** The job folder a name stands for in the repository of this git folder. */
-const treeOf = (git, name) => path.join(path.dirname(git), YARD_FOLDER, 'worktrees', name)
+const treeOf = (git, name) => worktreeDir(path.dirname(git), name)
 const inPlace = (git, name) => path.join(git, GIT_WORKTREES, name)
 const opened = (git, name) => path.join(git, `${OPEN}${name}`)
 /** Is there one that is open for a run under this name: the link the keeper left? */
@@ -52,7 +52,6 @@ const anew = (file, text) => { fs.rmSync(file, { recursive: true, force: true })
 const NOT_TAKEN = new Set(['commondir', 'gitdir', 'config', 'config.worktree', 'hooks', 'modules', JOB_MARK])
 /** What is copied first: with these the folder works. */
 const FIRST = ['HEAD', 'index', 'ORIG_HEAD', 'MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE']
-const NEXT = '.botyard-new'
 const { O_RDONLY, O_NOFOLLOW = 0, O_DIRECTORY = 0, O_NONBLOCK = 0 } = fs.constants
 /** At most this much of one folder: an index and what a rebase keeps, far below it. */
 const MOST_FILES = 50_000
