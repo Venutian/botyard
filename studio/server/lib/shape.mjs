@@ -27,7 +27,7 @@ import { devicesFile, readDevices } from './devices.mjs'
 import { modelLabel } from './models.mjs'
 import { pcSkills } from './pc-skills.mjs'
 import { fillHello, gallery, galleryTemplate, renderTemplate } from './bot-templates.mjs'
-import { findGit, whyNoGit } from './repositories.mjs'
+import { findGit, plainFile, topOfOne, whyNoGit } from './repositories.mjs'
 import { gitExecFile } from './safe-git.mjs'
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -643,9 +643,15 @@ async function checkedFolder(folder, { init = false, git = runGit } = {}) {
   let stat = null
   try { stat = fs.statSync(dir) } catch { /* not there */ }
   if (!stat?.isDirectory()) throw new Refusal(400, `There is no folder at ${tidy(dir)} on this computer`)
-  // A folder of a project whose repository waits for the owner is no place for another one (lib/repositories.mjs).
+  // Where Botyard runs no git yet, none is run to add it: a whole repository goes on the project as it is, and the
+  // project's page asks for the yes when it has to wait (lib/repositories.mjs). Its address is read from the one file.
   const waits = findGit(dir) ? whyNoGit(dir, { outside: true }) : ''
-  if (waits) throw new Refusal(409, waits)
+  if (waits) {
+    if (!topOfOne(dir)) throw new Refusal(409, waits)
+    const settings = path.join(findGit(dir).common, 'config')
+    const origin = plainFile(settings) ? await git(['config', '--file', settings, '--get', 'remote.origin.url'], { cwd: path.parse(dir).root }) : { ok: false }
+    return { dir, started: false, origin }
+  }
   const inside = await git(['rev-parse', '--show-toplevel'], { cwd: dir, outside: true })
   if (inside.missing) throw new Refusal(409, 'git is not installed on this computer. Setup shows how to add it')
   if (!inside.ok) {
@@ -703,8 +709,8 @@ export async function addProject({ name, folder, repo, init = false } = {}, opti
     const copy = await cloned(repo, text(name, MAX_NAME + 1), options)
     workspace = { cwd: copy.dir, repoUrl: copy.url }
   } else {
-    const { dir, started } = await checkedFolder(folder, { init, git: options.git })
-    const origin = await (options.git || runGit)(['remote', 'get-url', 'origin'], { cwd: dir, outside: true })
+    const { dir, started, origin: read } = await checkedFolder(folder, { init, git: options.git })
+    const origin = read || await (options.git || runGit)(['remote', 'get-url', 'origin'], { cwd: dir, outside: true })
     workspace = { cwd: dir, ...(started ? { started } : {}), ...(origin.ok && /^https:\/\//.test(origin.out) ? { repoUrl: origin.out } : {}) }
   }
   const made = await call(`/companies/${id}/projects`, { ...options, method: 'POST', body: { name: title, workspace } })

@@ -61,8 +61,10 @@ the settings is not shown. When there is more than the page can show, or a file 
 accepted like that: tidy the settings up on the computer, then look again. **Accept this repository** is yours alone, once per repository. It waits while a run works in the folder,
 and asks you to look again when a file changed since you looked.
 
-These wait for the same yes: a repository in a folder that a bot or **Find projects** added; one that jobs worked in
-directly before Botyard kept this record; and one that was damaged or gone while a job worked in the folder. If a repository
+These wait for the same yes: a repository in a folder that a bot or **Find projects** added; one in a folder that jobs
+worked in directly before it was added or before Botyard kept this record; and one that was damaged or gone while a job
+worked in the folder. A repository deeper in a project folder that is not that folder's own gets no git either: add it as
+a project of its own. If a repository
 is not yours, move it away: the project goes on without git.
 
 The paths are `GET` and `POST /api/projects/:id/workspaces/:folder/repository` on the engine and

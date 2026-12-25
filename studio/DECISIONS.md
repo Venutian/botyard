@@ -192,8 +192,8 @@ Botyard's own git was merged with that case open first; this closes it.
   no sandboxed run can write (`server/engine/repositories.mjs`). It is written when a folder is put on a project and when
   you have Botyard start git there. A folder that was written down once keeps its line, also when it is taken off and put back.
 - Before any git of its own, Botyard finds the git folder by reading files, without starting git
-  (`server/lib/repositories.mjs`, `crew/repositories.py`). If it is not the one written down (a new one, one in a folder
-  above, another one put in its place), no git is started there and the words say so. This sits in the one place Botyard's git
+  (`server/lib/repositories.mjs`, `crew/repositories.py`). If it is not in the place written down (a new one, one in a
+  folder above, one a `.git` file leads to somewhere else), no git is started there and the words say so. This sits in the one place Botyard's git
   goes through, so the service, the crew's scripts and the changed-files tool all ask, on every call. The repository's own
   linked worktrees and submodules pass. So does a partial clone, and it fetches what it is missing.
 - Jobs in such a folder go on in the folder itself, as in one without git. Making job folders, landing, fetch and push wait. A
@@ -206,9 +206,14 @@ Botyard's own git was merged with that case open first; this closes it.
 - A path in a git file is followed as the system opens it, not tidied up as text: `link/../x` is another place than `x`
   when the link leads elsewhere, and a run can make one.
 - A repository in a folder a bot or a script puts on a project waits too, the ones **Find projects** adds among them: a bot can
-  call as a script. A folder you add yourself does not wait.
-- A yard from before this writes down what each folder has at its next start. A folder that has a repository and that jobs
-  have worked in directly waits for you, because a run may have made it. So does one that was not on the disk then.
+  call as a script. A folder you add yourself is written down with the repository it has, and does not wait, unless jobs
+  worked in it, or in a project folder it is in, directly: then a run may have made that repository. A bot's own folder
+  does not count: it is often the one all projects are in.
+- A repository deeper in a project folder that is not that folder's own (several repositories in one folder) gets no git
+  until you add it as a project of its own. It is then a folder you add, as above. A repository that waits can be added
+  too: its new project's page asks for the yes.
+- A yard from before this writes down what each folder has at its next start. A repository in a folder that jobs have
+  worked in directly waits for you, because a run may have made it. So does one that was not on the disk then.
 - A repository that is damaged or gone gets no git either. When a job works in the folder meanwhile, it waits for you
   once it is back: the path is the same, the repository may not be.
 - When the record cannot be read, no git is run at all and no job is started in a project folder itself. Botyard runs otherwise.
@@ -217,7 +222,10 @@ Why: a list of dangerous settings was tried, and each round found one more: a fi
 hooks in settings, a fetch for a missing object. Git adds new ones. Who made the repository is one question with one answer.
 The page you accept on has such a list, to sort what it shows; a setting that is not on it is shown too, under the others.
 
-**What stays open.** Your own git in that folder. A run that is not sandboxed (macOS, Windows, or the sandbox switched off) can
+**What stays open.** Your own git in that folder. The record is a path: another repository put at the same path is taken for
+the one written down, but where a job worked in the folder while there was none. A bot's chats and its jobs in no project
+run in the bot's own folder. When that is above a project's folder or is that folder, and is the run's to write, such a run
+can have made a repository there before the folder was written down, which is then taken for yours. A run that is not sandboxed (macOS, Windows, or the sandbox switched off) can
 write the record itself. On macOS and Windows Botyard cannot tell which program made a call, so a run that calls the map's own
 port, or holds the phone's key, is taken for you there, as for every other page that is yours alone. A repository you accept, or added yourself, is trusted as a whole: the pins below still hold for it, the
 list of what a sandboxed run can leave in one is under "What a sandboxed run cannot leave for git outside to run". Between
@@ -376,8 +384,8 @@ settings define (a filter of your account, git-lfs as usually installed, still r
 (`worktree add`): a project folder that was no repository can have been made into one by a run. The price: a filter set
 in a project's own settings (git-crypt, git-lfs installed for that one project) does not run there, so the job's folder
 holds those files as git stores them. An `includeIf` can match the new folder and not the old one, so the filters of every
-file the settings can include are switched off, whatever its condition. **The "Uncommitted changes" tool** on the Tools page, whose folder can be any one
-you pick, a repository a run made among them: it runs git through the same place (`crew/tools/git-changes/changes.mjs`),
+file the settings can include are switched off, whatever its condition. **The "Uncommitted changes" tool** on the Tools page, whose folder can be any project
+folder you pick or one in it, with settings a run wrote among them: it runs git through the same place (`crew/tools/git-changes/changes.mjs`),
 with no transport allowed, names the filters it left out, and may show their files as changed.
 
 Open, because neither a mount nor that one place closes all of them:

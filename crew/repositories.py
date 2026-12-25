@@ -138,6 +138,10 @@ def why_no_git(folder, outside=False):
         git = str(entry.get('git') or NONE)
         if same_repository(found, git):
             return ''
+        # One deeper in the project folder, which is not the one that folder uses: no yes on that project's page is for it.
+        if found and (find_git(near) or {}).get('at') != found['at']:
+            return (f"Botyard runs no git in {found['at']}: the repository there is not the one of the project folder it is in "
+                    f"({near}), so a run may have made it. If it is yours, add {found['at']} as a project of its own.")
         if not found:
             return f'{near} is not a git repository.' if git == NONE else f'{near} has no git repository any more: {git} is gone.'
         if same_repository(dict(found, whole=True), git):

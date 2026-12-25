@@ -6,8 +6,9 @@
  * had before there was a record, and when the owner accepts. An entry is never dropped with its project: a folder taken
  * off and put back is still the folder a job may have worked in.
  *
- * What is not written down as the owner's: a repository in a folder a job has worked in directly (it may have made it),
- * and one in a folder a bot or a crew script puts on a project (a bot can call as a script, and only the owner accepts).
+ * What is not written down as the owner's: a repository in a folder a job of a project has worked in directly (it may
+ * have made it), and one in a folder a bot or a crew script puts on a project (a bot can call as a script, and only the
+ * owner accepts). A bot's own folder marks nothing: it is often the folder all projects are in.
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -39,24 +40,18 @@ function save(dir, next) {
   fs.renameSync(tmp, file)
 }
 
-/** The folders runs work in directly, not in a job's folder of their own: as a job's workspace, or as the bot's own folder. */
-function workedIn(store) {
-  const spaces = store.objects('SELECT raw FROM workspaces').filter((w) => w.mode === 'shared_workspace' && w.cwd).map((w) => real(w.cwd))
-  // A job in no project, and a chat, run in the folder its bot is given. The home folder itself is not given to write.
-  const bots = store.objects('SELECT raw FROM agents WHERE id IN (SELECT agent_id FROM runs)').map((a) => a.adapterConfig?.cwd)
-    .filter((cwd) => typeof cwd === 'string' && path.isAbsolute(cwd)).map(real).filter((cwd) => !inside(real(os.homedir()), cwd))
-  return [...new Set([...spaces, ...bots])]
-}
+/** The project folders jobs have worked in directly. `own`: the folders made for one job too, which a run writes all of. */
+const workedIn = (store, { own = false } = {}) => [...new Set(store.objects('SELECT raw FROM workspaces').filter((w) => w.cwd && (own || w.mode === 'shared_workspace')).map((w) => real(w.cwd)))]
 
 /** What to write down for a folder that has no entry yet. */
-function entryFor(store, folder, { trusted = true, now }) {
+function entryFor(store, folder, { trusted = true, added = false, now }) {
   // Not on the disk now (a drive that is not in): what is there later was not seen.
   if (!fs.existsSync(folder)) return { git: NONE, why: 'away', at: iso(now) }
   const found = findGit(folder)
   if (!found) return { git: NONE, at: iso(now) }
   if (!trusted) return { git: NONE, why: 'added', at: iso(now) }
   // A run writes under the folder it works in: a repository there, or a folder under it, may be its own making.
-  if (workedIn(store).some((w) => inside(folder, w) || inside(found.common, w))) return { git: NONE, why: 'jobs', at: iso(now) }
+  if (workedIn(store, { own: added }).some((w) => inside(folder, w) || inside(found.common, w))) return { git: NONE, why: 'jobs', at: iso(now) }
   return { git: found.whole ? found.common : NONE, at: iso(now) }
 }
 
@@ -79,7 +74,7 @@ export function writeDown(store, cwd, { actor, started = false, now = Date.now()
   // A folder inside one that is written down, using the same repository: nothing new to see.
   const near = recordedFor(folder, all)
   const found = findGit(folder)
-  save(dir, { ...all, [folder]: near && sameRepository(found, near.git) ? { git: found.common, at: iso(now) } : entryFor(store, folder, { trusted: owner, now }) })
+  save(dir, { ...all, [folder]: near && sameRepository(found, near.git) ? { git: found.common, at: iso(now) } : entryFor(store, folder, { trusted: owner, added: true, now }) })
 }
 
 /** Every project's folder the store knows, archived ones too. */

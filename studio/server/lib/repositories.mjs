@@ -165,6 +165,9 @@ const DOUBTS = {
 /** The words for a record nobody can read. No git runs until it is put right. */
 export const brokenWords = (dir) => `Botyard runs no git: ${recordFile(dir)}, where it writes down which repositories are yours, cannot be read. Put it back from a backup, or move it away and restart Botyard to have it written again.`
 
+/** The words for a repository deeper in a project folder, which is not the one that folder uses: no yes on that project's page is for it. */
+const deeperWords = (folder, found) => `Botyard runs no git in ${found.at}: the repository there is not the one of the project folder it is in (${folder}), so a run may have made it. If it is yours, add ${found.at} as a project of its own.`
+
 /** The words for a project folder whose repository is not the one written down. */
 export function waitingWords({ folder, git, why = '' }, found) {
   if (!found) return git === NONE ? `${folder} is not a git repository.` : `${folder} has no git repository any more: ${git} is gone.`
@@ -184,7 +187,10 @@ export function whyNoGit(cwd, { outside = false } = {}) {
   if (broken) return brokenWords(broken.dir)
   const found = findGit(cwd)
   const near = records.map((r) => recordedFor(cwd, r.folders)).filter(Boolean).sort((a, b) => b.folder.length - a.folder.length)[0]
-  if (near) return sameRepository(found, near.git) ? '' : waitingWords(near, found)
+  if (near) {
+    if (sameRepository(found, near.git)) return ''
+    return found && findGit(near.folder)?.at !== found.at ? deeperWords(near.folder, found) : waitingWords(near, found)
+  }
   // In no project: a worktree of a project's repository somewhere else on the disk, or nothing git could read.
   if (!found || records.some((r) => Object.values(r.folders).some((f) => sameRepository(found, f?.git)))) return ''
   // The checkout this very code runs from, when it is no project: no run is given it, and git there is no more than this is.
@@ -192,6 +198,9 @@ export function whyNoGit(cwd, { outside = false } = {}) {
   if (records.some((r) => r.state === 'unwritten')) return 'Botyard runs no git yet: which repositories are yours is written down when it starts. Restart Botyard once.'
   return outside ? '' : `Botyard runs no git in ${real(cwd)}: it is in no project folder. Add the folder to a project first.`
 }
+
+/** Is this folder the top of a whole repository? Then the owner may put it on a project: where git waits, that project's page asks for the yes. */
+export const topOfOne = (cwd) => { const found = findGit(cwd); return Boolean(found?.whole) && found.at === real(cwd) }
 
 /** Throws GitWaits when Botyard may not run git in `cwd`. */
 export function mustBeKnown(cwd, options) {

@@ -73,7 +73,7 @@ test('the yes is the owner\'s: git works after it and the next job gets a folder
   assert.ok(y.store.row("SELECT 1 AS yes FROM activity WHERE action = 'project.repository_accepted'"), 'and it is in the record of what was done')
 })
 
-test('what was accepted is that repository: one put in its place waits again', async (t) => {
+test('what was accepted is that repository: one that a .git file leads to somewhere else waits again', async (t) => {
   const y = await waits(t)
   const { seen } = (await y.call('GET', place(y))).body
   assert.equal((await y.call('POST', place(y), { accept: true, seen })).status, 200)

@@ -166,6 +166,13 @@ class RunMade(unittest.TestCase):
         done = subprocess.run(['node', '--input-type=module', '-e', code], env=dict(env, BOTYARD_HOME=self.home), capture_output=True, text=True, timeout=60)
         self.assertEqual(json.loads(done.stdout or done.stderr), mine)
 
+    def test_a_repository_deeper_in_a_project_folder_is_not_said_to_have_its_yes_on_that_projects_page(self):
+        self.write_down(work='none', app='none')
+        self.planted('app')
+        inner = self.planted('work', 'api')
+        self.assertTrue(repositories.why_no_git(self.folder('work', 'api', 'src')).endswith(f'add {inner} as a project of its own.'))
+        self.assertIn("on the project's page", repositories.why_no_git(self.folder('app', 'src')))
+
     @unittest.skipUnless(hasattr(os, 'mkfifo'), 'no pipes in the file system here')
     def test_a_pipe_a_run_left_is_not_waited_for(self):
         self.write_down(app='none')

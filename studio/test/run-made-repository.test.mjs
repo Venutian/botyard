@@ -15,6 +15,7 @@ import { realIo, workspaceFor } from '../server/engine/runner.mjs'
 import { changeCounts } from '../server/lib/changes.mjs'
 import { findGit, recordFile, whyNoGit } from '../server/lib/repositories.mjs'
 import { gitArgs, gitEnv, gitSpawnSync, ownFilterNames } from '../server/lib/safe-git.mjs'
+import { addProject } from '../server/lib/shape.mjs'
 import { createTools } from '../server/lib/tools.mjs'
 import { env, git, jobIn, plain, plant, ran, repository, runMade, scratch, yard } from './fixtures/run-made.mjs'
 
@@ -98,19 +99,19 @@ test('a repository made in a folder above, below, or somewhere else and named by
   await y.add('Harbour', own)
   assert.equal(whyNoGit(own), '')
   const below = repository(path.join(own, 'below'))
-  assert.match(whyNoGit(below), /is not the one Botyard has written down/)
+  assert.match(whyNoGit(below), /is not the one of the project folder it is in .* add .*below as a project of its own/)
   const evil = path.join(own, 'evil')
   repository(evil)
   fs.renameSync(path.join(evil, '.git'), path.join(own, 'evil.git'))
   // The run's own git folder, which shares the owner's settings and brings some of its own.
   fs.writeFileSync(path.join(own, 'evil.git', 'commondir'), path.join(own, '.git'))
   fs.writeFileSync(path.join(evil, '.git'), `gitdir: ${path.join(own, 'evil.git')}\n`)
-  assert.match(whyNoGit(evil), /is not the one Botyard has written down/)
+  assert.match(whyNoGit(evil), /is not the one of the project folder it is in/)
   // One hidden among the owner's objects, which a run writes.
   const hidden = path.join(own, '.git', 'objects', 'modules', 'x')
   fs.cpSync(path.join(below, '.git'), hidden, { recursive: true })
   fs.writeFileSync(path.join(evil, '.git'), `gitdir: ${hidden}\n`)
-  assert.match(whyNoGit(evil), /is not the one Botyard has written down/)
+  assert.match(whyNoGit(evil), /is not the one of the project folder it is in/)
   // The owner's own git folder told to share another one's settings.
   fs.writeFileSync(path.join(own, '.git', 'commondir'), path.join(below, '.git'))
   assert.match(whyNoGit(own), /is not the one Botyard has written down/)
@@ -304,7 +305,7 @@ test('a repository that is gone when a job works in the folder is not expected b
   assert.match(whyNoGit(own), /jobs have worked in directly/)
 })
 
-test('a repository that is put back before any job works in the folder goes on; one worked in without a job\'s folder does not', async (t) => {
+test('a repository that is put back before any job works in the folder goes on; put back after one has, it waits', async (t) => {
   const y = await yard(t)
   const own = repository(path.join(scratch(t), 'own'))
   await y.add('Harbour', own)
@@ -317,12 +318,89 @@ test('a repository that is put back before any job works in the folder goes on; 
   workingIn(y.store, own)
   fs.renameSync(`${head}.away`, head)
   assert.match(whyNoGit(own), /was missing or damaged/)
-  // A bot with a folder of its own works there with no workspace of a job.
-  const direct = repository(path.join(scratch(t), 'direct'))
-  const bot = (await y.call('POST', `/companies/${y.company}/agents`, { name: 'Builder', adapterType: 'claude_local', adapterConfig: { cwd: direct } })).body
-  y.store.put('runs', { id: randomUUID(), companyId: y.company, agentId: bot.id, status: 'succeeded', createdAt: new Date().toISOString() })
-  await y.add('Pier', direct)
-  assert.match(whyNoGit(direct), /jobs have worked in directly/)
+})
+
+test('a bot whose own folder holds the projects makes none of them wait: not one the owner adds, not one from before the record', async (t) => {
+  const home = scratch(t)
+  const projects = scratch(t)
+  const [lamp, pier, worked] = ['lamp', 'pier', 'worked'].map((name) => repository(path.join(projects, name)))
+  const old = await yard(t, { home })
+  for (const cwd of [projects, lamp]) {
+    const bot = await old.call('POST', `/companies/${old.company}/agents`, { name: cwd === lamp ? 'Checker' : 'Builder', adapterType: 'claude_local', adapterConfig: { cwd } })
+    assert.equal(bot.status, 201, JSON.stringify(bot.body))
+    old.store.put('runs', { id: randomUUID(), companyId: old.company, agentId: bot.body.id, status: 'succeeded', createdAt: new Date().toISOString() })
+  }
+  await old.add('Lamp', lamp)
+  const project = await old.add('Pier', pier)
+  await old.add('Worked', worked)
+  for (const dir of [lamp, pier]) assert.equal(whyNoGit(dir), '')
+  const space = await workspaceFor(old.store, await jobIn({ ...old, project }))
+  assert.equal(space.mode, 'isolated_workspace', 'its first job gets a folder and a branch')
+  old.store.put('workspaces', { id: randomUUID(), companyId: old.company, mode: 'shared_workspace', cwd: worked, createdAt: new Date().toISOString() })
+  await old.stop()
+  fs.rmSync(recordFile(home))
+  const y = await yard(t, { home })
+  for (const dir of [lamp, pier]) assert.equal(y.git(dir), path.join(dir, '.git'))
+  assert.equal(y.git(worked), 'none', 'jobs worked in this one itself')
+  // What a run made in a job's own folder is a run's, also when the owner puts it on a project.
+  const inside = repository(path.join(space.cwd, 'made'))
+  await y.add('Made', inside)
+  assert.match(whyNoGit(inside), /accept it on the project's page/)
+})
+
+/** The map's calls, over the engine of a yard. */
+const over = (y) => ({ fetcher: async (url, init = {}) => {
+  const at = new URL(url)
+  const got = await y.call(init.method || 'GET', at.pathname.replace('/api', '') + at.search, init.body ? JSON.parse(init.body) : {})
+  return new Response(got.text ?? JSON.stringify(got.body), { status: got.status })
+} })
+
+test('a repository deeper in a project folder: no git until the owner adds it as a project, and then at once or after the yes there', async (t) => {
+  const y = await yard(t)
+  const work = path.join(scratch(t), 'workspace')
+  const own = repository(path.join(work, 'own'))
+  git(own, 'remote', 'add', 'origin', 'https://example.invalid/own')
+  const outer = await y.add('Workspace', work)
+  const page = async (id) => { const p = (await y.call('GET', `/projects/${id}`)).body; const at = `/projects/${id}/workspaces/${p.workspaces[0].id}/repository`; return { at, ...(await y.call('GET', at)).body } }
+  assert.equal((await page(outer.id)).state, 'none', 'no yes for it on that page')
+  fs.mkdirSync(path.join(own, 'src'))
+  for (const dir of [own, path.join(own, 'src')]) {
+    const got = gitSpawnSync(['-C', dir, 'status', '--porcelain'], { env, encoding: 'utf8' })
+    assert.equal(got.status, 128)
+    assert.ok(got.stderr.endsWith(`add ${own} as a project of its own.`), got.stderr)
+    assert.doesNotMatch(got.stderr, /project's page/)
+  }
+  await assert.rejects(addProject({ name: 'Src', folder: path.join(own, 'src') }, over(y)), (err) => err.status === 409 && err.message.includes(`add ${own} as a project`))
+  const added = await addProject({ name: 'Own', folder: own }, over(y))
+  assert.equal(whyNoGit(own), '')
+  assert.equal((await y.call('GET', `/projects/${added.id}`)).body.workspaces[0].repoUrl, 'https://example.invalid/own')
+  assert.equal(y.git(work), 'none')
+  // A job works in the outer folder itself and leaves a repository there: added, it waits, and its page has the yes.
+  await workspaceFor(y.store, await jobIn({ ...y, project: outer }))
+  const made = path.join(work, 'made')
+  const mark = path.join(scratch(t), 'mark')
+  fs.mkdirSync(made)
+  plant(made, mark)
+  ran(mark)
+  const theirs = await addProject({ name: 'Made', folder: made }, over(y))
+  assert.equal(gitSpawnSync(['-C', made, 'status', '--porcelain'], { env, encoding: 'utf8' }).status, 128)
+  assert.deepEqual(ran(mark), [], 'adding it started nothing')
+  assert.match(whyNoGit(made), /accept it on the project's page/)
+  const look = await page(theirs.id)
+  assert.equal(look.state, 'waiting')
+  assert.ok(look.programs.some((p) => p.name === 'filter.planted.clean'))
+  assert.equal((await y.call('POST', look.at, { accept: true, seen: look.seen })).status, 200)
+  assert.equal(whyNoGit(made), '')
+})
+
+test('a repository that waits in a folder on no project any more can be added again, and that page has the yes', async (t) => {
+  const y = await runMade(t)
+  assert.equal((await y.call('PATCH', `/projects/${y.project.id}`, { archived: true })).status, 200)
+  const again = await addProject({ name: 'Harbour', folder: y.dir }, over(y))
+  assert.match(whyNoGit(y.dir), /accept it on the project's page/)
+  const { workspaces } = (await y.call('GET', `/projects/${again.id}`)).body
+  assert.equal((await y.call('GET', `/projects/${again.id}/workspaces/${workspaces[0].id}/repository`)).body.state, 'waiting')
+  assert.deepEqual(ran(y.mark), [])
 })
 
 test('a folder that was not on the disk when it was written down: a repository there later waits for the owner', async (t) => {
