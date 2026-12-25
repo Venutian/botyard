@@ -215,7 +215,7 @@ const binds = (words) => words.filter((x) => /bind/.test(x)).length
 /** How a place is mounted for the run: the last word on it, or on the nearest folder above it. */
 const mounted = (words, place) => { let got = ''; words.forEach((x, i) => { if (/^--(ro-)?bind(-try)?$/.test(x) && (words[i + 2] === place || place.startsWith(`${words[i + 2]}/`))) got = x.startsWith('--ro') ? 'read-only' : 'written' }); return got }
 
-test('more repositories than can be held one by one: the rest are read-only as a whole, the layout stays one bubblewrap builds, and the log says so', () => {
+test('more repositories than can be held one by one: the rest are read-only as a whole, the layout stays one bubblewrap builds, and the log says so', { skip: process.platform !== 'linux' && 'a run is held on Linux only' }, () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'many-repositories-')))
   for (const [n, name] of [[300, 'some'], [1500, 'plenty']]) {
     const root = path.join(dir, name)

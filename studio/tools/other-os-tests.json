@@ -49,6 +49,8 @@
     "sample-yard.test.mjs": "uses Unix permission bits",
     "sandbox-live.test.mjs": "starts real child processes (git, shells, the service)",
     "sandbox.test.mjs": "starts real child processes (git, shells, the service); writes or compares #!/bin/sh scripts; uses Unix permission bits",
+    "sandbox-repositories.test.mjs": "its made-up disk has / in its paths, which Windows writes with \\; the rest needs bubblewrap, which is on Linux only",
+    "left-in-git.test.mjs": "starts real child processes (git, shells, the service); creates symbolic links, which need a privilege on Windows",
     "setup.test.mjs": "writes or compares #!/bin/sh scripts; uses Unix permission bits",
     "status-readers.test.mjs": "starts real child processes (git, shells, the service)",
     "store-connectors.test.mjs": "uses Unix permission bits",
