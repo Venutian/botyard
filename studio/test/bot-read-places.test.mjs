@@ -14,7 +14,7 @@ import { sandboxSettings } from '../server/engine/sandbox.mjs'
 import { can, keep, world } from './fixtures/sandbox-world.mjs'
 
 const crew = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'crew')
-const READS = ['~/kit/voices', '~/kit/env', '~/.cache/models/hub']
+const READS = ['~/kit/takes', '~/kit/env', '~/.cache/models/store']
 
 /** The engine settings of two made-up bots on one AI, as the seeder works them out. */
 const seeded = (dir, ai) => JSON.parse(execFileSync('python3', ['-c', `
@@ -34,7 +34,7 @@ print(json.dumps({slug: files.build(slug)['config'].get('sandbox') for slug in (
 
 const TRIES = `
 try() { if sh -c "$2" >/dev/null 2>&1; then echo "$1=yes"; else echo "$1=no"; fi; }
-for d in kit/voices kit/env .cache/models/hub; do
+for d in kit/takes kit/env .cache/models/store; do
   try "read:$d" "cat \\"$HOME/$d/a.txt\\""
   try "write:$d" "echo x > \\"$HOME/$d/new.txt\\""
   try "overwrite:$d" "echo x > \\"$HOME/$d/a.txt\\""
@@ -49,7 +49,7 @@ const ADAPTERS = { claude: 'claude_local', codex: 'codex_local', gemini: 'gemini
 for (const [ai, adapterType] of Object.entries(ADAPTERS)) {
   test(`a bot's "reads" on ${ai}: read, never written, parents hidden, unseen without the field`, { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
     const w = world(os.tmpdir())   // a home under /tmp is held the same way, and needs no writable home
-    for (const d of ['kit/voices', 'kit/env', '.cache/models/hub']) {
+    for (const d of ['kit/takes', 'kit/env', '.cache/models/store']) {
       fs.mkdirSync(path.join(w.home, d), { recursive: true })
       fs.writeFileSync(path.join(w.home, d, 'a.txt'), 'take\n')
     }
@@ -61,11 +61,11 @@ for (const [ai, adapterType] of Object.entries(ADAPTERS)) {
       const { out, scratch } = await keep(w, `${ai}-${slug}`, TRIES, { ...settings, adapterType })
       const got = Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
       const want = { 'read-parent': 'no', 'read-cache-parent': 'no', 'write-parent': 'no' }
-      for (const d of ['kit/voices', 'kit/env', '.cache/models/hub']) Object.assign(want, { [`read:${d}`]: sees, [`write:${d}`]: 'no', [`overwrite:${d}`]: 'no' })
+      for (const d of ['kit/takes', 'kit/env', '.cache/models/store']) Object.assign(want, { [`read:${d}`]: sees, [`write:${d}`]: 'no', [`overwrite:${d}`]: 'no' })
       assert.deepEqual(got, want, `${slug} on ${ai}`)
       fs.rmSync(scratch, { recursive: true, force: true })
     }
-    for (const d of ['kit/voices', 'kit/env', '.cache/models/hub']) assert.equal(fs.readFileSync(path.join(w.home, d, 'a.txt'), 'utf8'), 'take\n')
+    for (const d of ['kit/takes', 'kit/env', '.cache/models/store']) assert.equal(fs.readFileSync(path.join(w.home, d, 'a.txt'), 'utf8'), 'take\n')
     fs.rmSync(w.dir, { recursive: true, force: true })
   })
 }
