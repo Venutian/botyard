@@ -247,6 +247,15 @@ class Command(Owner):
         self.assertEqual([m for m, *_ in self.engine.sent if m != 'GET'], [])
         self.assertEqual(self.engine.agents, {})
 
+    def test_apply_changes_nothing_when_the_seed_record_cannot_be_written(self):
+        # A folder where the new record is filled before it takes the old one's place: writing it fails.
+        os.makedirs(self.m.seeded_file() + '.tmp')
+        before = self.snapshot()
+        with self.assertRaises(self.m.RecordUnwritable):
+            self.run_mode('apply')
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual([m for m, *_ in self.engine.sent if m != 'GET'], [])
+
     def test_apply_makes_the_crew_clean_and_a_later_audit_exits_zero(self):
         self.m.signed_in = lambda ai: True
         code, out = self.run_mode('apply')
