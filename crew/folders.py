@@ -294,6 +294,27 @@ def engine_sandbox(config, env=None):
     return [os.path.expanduser(str(p)) for each in (settings, kind, own) for p in each.get('write') or []]
 
 
+def sandbox_shows(adapter, config, folder, env=None):
+    """Whether Botyard's sandbox shows a run of this bot the folder: it hides the home but for the places the owner's
+    settings and the bot's own list (studio/server/engine/sandbox.mjs). True where no sandbox hides it."""
+    try:
+        settings = _load(os.path.join(botyard_home.places(env)['config'], 'runs.json')).get('sandbox')
+    except (OSError, ValueError, AttributeError):
+        settings = None
+    own = config.get('sandbox')
+    if settings is False or own is False:
+        return True
+    settings = settings if isinstance(settings, dict) else {}
+    own = own if isinstance(own, dict) else {}
+    kind = (settings.get('tools') or {}).get(adapter) or {}
+    now = {**settings, **kind, **own}
+    home = os.path.realpath(botyard_home.user_home(env))
+    if now.get('on') is False or now.get('home') == 'read' or not inside(folder, home):
+        return True
+    shown = [str(p) for each in (settings, kind, own) for key in ('read', 'write') for p in each.get(key) or []]
+    return any(inside(folder, os.path.realpath(home + p[1:] if p == '~' or p.startswith('~/') else p)) for p in shown)
+
+
 def needs_owner_codex(codex_home, owner):
     """Whether a run with this CODEX_HOME is given `owner` (~/.codex): it is that folder, or the sign-in there is a
     link into it. The same condition as needsOwnerCodex in studio/server/engine/sandbox.mjs."""
@@ -418,6 +439,8 @@ def needs(bot, db, policy, env=None):
         folder = os.path.realpath(os.path.expanduser(folder))
         why = 'a folder its bot file says it reads ("reads")'
         out += [{'kind': 'exists', 'path': folder, 'why': why}, {'kind': 'read', 'path': folder, 'probe': os.path.join(folder, 'x'), 'why': why}]
+        if not sandbox_shows(bot['adapter'], bot.get('config') or {}, folder, env):
+            out.append({'kind': 'hidden', 'path': folder, 'why': why, 'fix': 'setup-bots.py (its sandbox does not show this folder yet)'})
     skill = os.path.join(botyard_home.places(env)['crew'], 'codex-safe', 'skills', 'botyard')
     if bot['adapter'] == 'opencode_local':
         if os.path.isdir(skill):
@@ -504,6 +527,9 @@ def faults(env=None, db=None, hours=6, logs=True):
             elif kind == 'exists':
                 if not os.path.exists(path):
                     result.faults.append(f'{name}: {path} does not exist ({why})')
+            elif kind == 'hidden':
+                if os.path.exists(path):
+                    result.faults.append(f"{name}: cannot read {path} ({why}); fix: {need['fix']}")
             elif need.get('virtual') or os.path.exists(path):
                 ok = policy.write(need['probe']) if kind == 'write' else policy.read(need['probe'])
                 if ok is False:
