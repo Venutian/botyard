@@ -143,8 +143,9 @@ try {
       plan = sandboxPlan({
         cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
         runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
-        held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null,
+        held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null, job: String(spec.env?.[RUN_VARS.jobId] || ''),
       })
+      for (const line of plan.notes) write('stderr', `${line}\n`)
       holding = plan.clear
       dropping = plan.drop
       claimHeld(holding)

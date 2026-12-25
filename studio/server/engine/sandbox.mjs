@@ -33,7 +33,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { GIT_WORKTREES } from './names.mjs'
+import { lift, searcher } from './find-repositories.mjs'
+import { GIT_WORKTREES, JOB_MARK, YARD_FOLDER } from './names.mjs'
 
 /** Places that hold keys, passwords and sign-ins. Never shown to a run, whatever else is shown around them. */
 export const SECRETS = [
@@ -269,6 +270,11 @@ function newHolds({ exists, isDir, isLink, canon, written, outer }) {
     own: (p) => { if (exists(p)) there(p, 'own'); else if (!isLink(p) && written(p)) at.set(p, 'own') },
     file: (p, text, mode) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, text, ...(mode ? { mode } : {}) }); at.set(p, 'ro') } },
     folder: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) at.set(p, 'cover') },
+    // The real folder, made where there is none: what git outside puts in it later is seen, and not written.
+    real: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, dir: true }); at.set(p, 'ro') } },
+    has: (p) => at.has(p),
+    // The mounts that cost: bubblewrap reads the whole list of mounts again for each of these.
+    binds: () => { let n = 0; for (const kind of at.values()) if (kind === 'rw' || kind === 'ro' || (Array.isArray(kind) && kind[0].includes('bind'))) n += 1; return n },
     // A folder with one file in it, made where there is none, read-only. One the project fills itself stays open, but in
     // its place. A file or a link of that name is the project's and is left alone.
     kept: (p, name, text) => {
@@ -304,6 +310,7 @@ const LEADS = ['hooks', 'remotes', 'branches', GIT_WORKTREES, 'modules']
  * with an error. It ignores itself, so `status`, `add`, `stash -u` and `clean -fd` pass it by.
  */
 const STOP = { name: 'commondir', file: '.gitignore', text: '# Kept by Botyard: with this folder here, git never takes the project folder for a git folder and runs what is in it.\n*\n' }
+const GIT_NAMES = [...COMMON_WRITES, ...LEADS, 'HEAD', 'config', 'config.worktree', 'commondir', 'description', 'index', 'info', 'packed-refs', 'shallow', 'FETCH_HEAD', 'ORIG_HEAD']
 /** Where a run finds the shared git folder as it is, read-only, inside its own view of it. */
 const REAL = 'held'
 
@@ -322,7 +329,9 @@ function sharedView(holds, g, { exists, isDir, isLink, canon, list }) {
   holds.put(g, ['--tmpfs', g])
   holds.put(path.join(g, REAL), ['--ro-bind', g, path.join(g, REAL)])
   const link = (name, to) => holds.put(path.join(g, name), ['--symlink', to, path.join(g, name)])
-  const names = list(g).filter((n) => n !== REAL && exists(path.join(g, n)))
+  let names = list(g).filter((n) => n !== REAL && exists(path.join(g, n)))
+  // A run in the checkout itself can fill the folder with names, until bubblewrap refuses the layout: then only git's own.
+  if (names.length > 300) names = names.filter((n) => GIT_NAMES.includes(n))
   for (const name of names) {
     const p = path.join(g, name)
     const open = COMMON_WRITES.includes(name) && !isLink(p)
@@ -339,6 +348,17 @@ function sharedView(holds, g, { exists, isDir, isLink, canon, list }) {
 }
 
 /**
+ * The most mounts the git holds of one run may take. Bubblewrap reads the list of mounts again for each, so the time grows
+ * with the square of them (400 take 1.5 seconds, 800 take 5), and past 9000 words it refuses the layout, which would leave the
+ * run with no sandbox at all. So there is a limit, and what does not fit in it is read-only as a whole. Other jobs' folders
+ * are opened for writing only up to MOST_OPEN.
+ */
+export const MOST_HOLDS = 1000
+export const MOST_OPEN = 600
+/** And the ones used last, this many, also past that. */
+const NEWEST_OPEN = 12
+
+/**
  * Host git runs outside any sandbox, so the names in a git folder that can lead it to code are held from the run, as far
  * as a mount can hold them (the list, why each is held as it is and what stays open: studio/DECISIONS.md, "What a
  * sandboxed run cannot leave for git outside to run, and what it still can").
@@ -349,8 +369,14 @@ function sharedView(holds, g, { exists, isDir, isLink, canon, list }) {
  * - A git folder whose own working tree the run writes (a plain checkout, a submodule): git makes its index, HEAD and
  *   lock files at the top of it, so it stays writable, and each name that leads to code is held by itself. A run can
  *   still make it unusable, so the folder around it is kept from being taken in its place (STOP).
+ *
+ * That goes for the run's own repository, for each place opened for it, and for every repository that is there when it starts
+ * deeper in one of those (`roots`): a run in the folder that holds all the projects has all of them below it. The jobs'
+ * folders of those repositories are held too: their `.git` file, and their own folder under `worktrees`.
+ * @returns `lend`: the git folders in which a new job folder may be made for the run (second-worktree.mjs); `unread`,
+ *   `crowded` and `others`: what is read-only as a whole, because it was not looked through or did not fit.
  */
-function gitHolds(holds, { git, own, write }, { exists, isDir, isLink, canon, list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
+function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => false }, { exists, isDir, isLink, canon, look, list = (d) => { try { return fs.readdirSync(d) } catch { return [] } } }) {
   const written = (p) => write.some((w) => inside(p, w))
   const text = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } }
   const direct = new Set()
@@ -364,71 +390,84 @@ function gitHolds(holds, { git, own, write }, { exists, isDir, isLink, canon, li
     holds.way(tree)
     holds.ro(f)
   }
-  const trees = []
+  const trees = new Set()
+  /** Other jobs' folders (linked worktrees), each with its folder under `worktrees` when that is the run's to write. */
+  const linked = new Map()
+  const isGit = (g) => isDir(g) && ['HEAD', 'config', 'objects'].some((n) => exists(path.join(g, n)))
+  /** The git folder of a folder whose `.git` is a file, put with the others. */
+  const byFile = (tree) => {
+    trees.add(tree)
+    const at = gitFoldersOf(tree)
+    if (at.common && written(canon(at.common))) { if (at.own === at.common) direct.add(canon(at.own)); else sort(canon(at.common)) }
+  }
   for (const w of write) {
     const g = path.basename(w) === '.git' ? w : path.join(w, '.git')
     // Also one an earlier run left without its HEAD: the next could write its settings, and then put HEAD back.
-    if (isDir(g) && ['HEAD', 'config', 'objects'].some((n) => exists(path.join(g, n)))) sort(canon(g))
-    else if (exists(g) && !isDir(g)) {
-      trees.push(path.dirname(g))
-      const at = gitFoldersOf(path.dirname(g))
-      if (at.common && written(canon(at.common))) { if (at.own === at.common) direct.add(canon(at.own)); else sort(canon(at.common)) }
-    } else if (exists(path.join(w, 'HEAD')) && exists(path.join(w, 'objects'))) common.add(w)
+    if (isGit(g)) sort(canon(g))
+    else if (exists(g) && !isDir(g)) byFile(path.dirname(g))
+    else if (exists(path.join(w, 'HEAD')) && exists(path.join(w, 'objects'))) common.add(w)
   }
 
   // The names each git folder a working tree uses can lead git to code by. A missing one is stood in for, or the run
   // could make it: an empty `config.worktree` says nothing, and `commondir` naming its own folder changes nothing
   // (an empty one would stop git).
-  const each = (g, linked) => {
+  const each = (g, linkedOwn) => {
     holds.file(path.join(g, 'config.worktree'), '')
-    if (linked) for (const name of ['commondir', 'gitdir']) holds.ro(path.join(g, name))
+    if (linkedOwn) for (const name of ['commondir', 'gitdir']) holds.ro(path.join(g, name))
     else {
       holds.file(path.join(g, 'commondir'), '.\n')
       holds.file(path.join(g, 'config'), '')
-      for (const name of [...LEADS, path.join('objects', 'info')]) holds.folder(path.join(g, name))
+      for (const name of [...LEADS, path.join('objects', 'info')]) holds[name === GIT_WORKTREES ? 'real' : 'folder'](path.join(g, name))
     }
     // The folder is held, also where there is none yet: a submodule's git folder made by the run would be used by the next
     // `git submodule update` outside, hooks and all. In a worktree's own folder an empty one must not stay behind: git
     // takes it for a submodule and does not remove the worktree.
     const modules = path.join(g, 'modules')
-    if (linked && !isLink(modules) && !list(modules).length) holds.clear.push(modules)
+    if (linkedOwn && !isLink(modules) && !list(modules).length) holds.clear.push(modules)
     holds.folder(modules)
     submodules(modules)
   }
   // A submodule's git folder is a git folder like any other; its name may hold slashes. `core.worktree` names its tree.
-  const submodules = (dir, depth = 0) => {
-    for (const name of depth < 6 ? list(dir) : []) {
-      const m = path.join(dir, name)
-      if (!isDir(m) || isLink(m)) continue
-      if (!exists(path.join(m, 'HEAD'))) { submodules(m, depth + 1); continue }
+  const modulesIn = (dir, depth = 0) => (depth < 6 ? list(dir) : []).flatMap((name) => {
+    const m = path.join(dir, name)
+    if (!isDir(m) || isLink(m)) return []
+    return exists(path.join(m, 'HEAD')) ? [m] : modulesIn(m, depth + 1)
+  })
+  const treeOf = (m) => { const tree = /^\s*worktree\s*=\s*"?([^"\n]+)"?\s*$/m.exec(text(path.join(m, 'config'))); return tree ? canon(path.resolve(m, tree[1])) : '' }
+  const submodules = (dir) => {
+    for (const m of modulesIn(dir)) {
       holds.open(m)
       each(m, false)
-      const tree = /^\s*worktree\s*=\s*"?([^"\n]+)"?\s*$/m.exec(text(path.join(m, 'config')))
-      if (tree) gitFile(canon(path.resolve(m, tree[1])))
+      if (treeOf(m)) gitFile(treeOf(m))
     }
   }
-  // The folders under `worktrees`: writable only for a tree the run writes, and those files held in them.
+  /** The folder of one job under `worktrees`, written by the run, and the files that lead git elsewhere held in it. */
+  const openOne = (a, tree) => {
+    if (a) { holds.open(a); each(a, true) }
+    if (tree) gitFile(tree)
+  }
+  // The folders under `worktrees`: the run's own is written. Those of other trees it writes come after everything else.
   const worktrees = (g) => {
     for (const name of list(path.join(g, GIT_WORKTREES))) {
       const a = path.join(g, GIT_WORKTREES, name)
       if (!isDir(a) || isLink(a)) continue
       const dot = text(path.join(a, 'gitdir')).trim()
       const tree = dot ? canon(path.dirname(path.resolve(a, dot))) : ''
-      if (a !== own && !(tree && exists(tree) && written(tree))) continue
-      holds.open(a)
-      each(a, true)
-      if (tree) gitFile(tree)
+      if (a === own || write.includes(tree)) openOne(a, tree)
+      else if (tree && exists(tree) && written(tree)) linked.set(tree, a)
     }
   }
-  for (const g of direct) {
-    if (!written(g)) continue
+  const lend = []
+  const openDirect = (g) => {
+    if (!written(g)) return
     holds.way(g)
     if (path.basename(g) === '.git') holds.kept(path.join(path.dirname(g), STOP.name), STOP.file, STOP.text)
     each(g, false)
     worktrees(g)
+    if (path.basename(g) === '.git' && !isLink(path.join(g, GIT_WORKTREES))) lend.push(g)
   }
-  for (const g of common) {
-    if (direct.has(g) || !written(g)) continue
+  const openCommon = (g) => {
+    if (direct.has(g) || !written(g)) return
     holds.way(g)
     sharedView(holds, g, { exists, isDir, isLink, canon, list })
     holds.folder(path.join(g, 'objects', 'info'))
@@ -436,7 +475,98 @@ function gitHolds(holds, { git, own, write }, { exists, isDir, isLink, canon, li
     for (const p of write) if (p !== g && inside(p, g) && exists(path.join(p, '.git'))) holds.open(p)
     worktrees(g)
   }
+
+  // The repositories that are deeper in the run's folder and in each folder opened for it (find-repositories.mjs).
+  const shut = []
+  const inShut = (p) => shut.some((s) => inside(p, s)) && !write.some((w) => inside(p, w) && shut.some((s) => inside(w, s) && w !== s))
+  /** Read-only as a whole. What the run writes inside it for another reason is put back. */
+  const close = (p) => {
+    if (inShut(p)) return
+    shut.push(p)
+    holds.lock(p)
+    for (const w of write) if (w !== p && inside(w, p)) holds.open(w)
+  }
+  const found = new Set()
+  const deeper = (at, search) => {
+    const got = search(at, (dir) => {
+      const g = path.join(dir, '.git')
+      if (!isDir(g)) { const f = gitFoldersOf(dir); if (f.own !== f.common && !write.includes(dir)) { if (!linked.has(dir)) linked.set(dir, ''); return false } }
+      return true
+    })
+    for (const dir of got.repositories) if (dir !== at && !linked.has(dir) && !write.includes(dir)) found.add(dir)
+    for (const dir of got.bare) if (dir !== at) found.add(dir)
+    return got.unread
+  }
+  const unread = []
+  for (const root of roots) if (path.basename(root) !== '.git') unread.push(...deeper(root, look({ skip: (p) => roots.includes(p) || skip(p) })))
+  for (const p of unread) close(p)
+  for (const g of direct) openDirect(g)
+  for (const g of common) openCommon(g)
   for (const tree of trees) gitFile(tree)
+
+  // Each of the rest is held name by name as long as there is room, the ones nearest the top first, and read-only as a
+  // whole after that. When not even that fits, it is the folder above them.
+  const crowded = []
+  const near = (a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1)
+  const room = () => MOST_HOLDS - holds.binds()
+  const fit = (places) => {
+    const left = [...places].filter((p) => !inShut(p))
+    if (left.length <= room() / 2) return left.sort(near)
+    for (const root of [...roots].sort((a, b) => near(b, a))) {
+      const mine = left.filter((p) => inside(p, root) && !inShut(p))
+      if (mine.length) for (const p of lift(mine, root, Math.max(1, Math.floor(room() / 4)))) { if (!left.includes(p)) crowded.push(p); close(p) }
+    }
+    return left.filter((p) => !inShut(p)).sort(near)
+  }
+  const byRepository = (dirs, after = 0) => {
+    dirs.forEach((dir, i) => {
+      if (inShut(dir)) return
+      const g = path.join(dir, '.git')
+      const cost = 14 + 14 * modulesIn(path.join(exists(g) && isDir(g) ? g : dir, 'modules')).length
+      if (cost + (dirs.length - i) * 2 + after > room()) { close(dir); crowded.push(dir); return }
+      if (isGit(g)) { if (!direct.has(canon(g))) { sort(canon(g)); if (direct.has(canon(g))) openDirect(canon(g)); else openCommon(canon(g)) } }
+      else if (exists(g) && !isDir(g)) {
+        // A submodule's git folder is held with the repository it is in.
+        const [d, c] = [new Set(direct), new Set(common)]
+        byFile(dir)
+        for (const n of direct) if (!d.has(n) && !holds.has(n)) openDirect(n)
+        for (const n of common) if (!c.has(n) && !holds.has(n)) openCommon(n)
+        gitFile(dir)
+      } else if (!exists(g) && !common.has(dir)) { common.add(dir); openCommon(dir) }
+    })
+  }
+  const top = fit(found)
+  byRepository(top, linked.size)
+  // Other jobs' folders: this job's own from before first, then the ones used last. Past the room there is, read-only.
+  const used = (a) => { try { return fs.statSync(path.join(a, 'index')).mtimeMs } catch { return 0 } }
+  const mine = (a) => Boolean(job && a) && text(path.join(a, JOB_MARK)).trim() === job
+  const done = new Set()
+  const inTrees = look({ skip })
+  let others = 0
+  const openTree = ({ tree, a, most, after }) => {
+    if (inShut(tree)) return
+    if (most - holds.binds() < after + 12) { others += 1; close(tree); return }
+    found.clear()
+    const left = deeper(tree, inTrees)
+    if (left.includes(tree)) { others += 1; close(tree); return }
+    for (const p of left) { close(p); unread.push(p) }
+    openOne(a, tree)
+    byRepository([...found].sort(near), after)
+  }
+  // Again as long as one that was opened had another in it.
+  for (;;) {
+    const all = [...linked].filter(([tree]) => !done.has(tree) && !inShut(tree)).map(([tree, a]) => ({ tree, a, mine: mine(a), used: a ? used(a) : 0 }))
+      .sort((x, y) => Number(y.mine) - Number(x.mine) || y.used - x.used)
+    if (!all.length) break
+    for (const { tree } of all) done.add(tree)
+    const first = all.filter((t, i) => t.mine || i < NEWEST_OPEN)
+    const rest = all.slice(first.length)
+    first.forEach((t, i) => openTree({ ...t, most: MOST_HOLDS, after: Math.min(2 * (all.length - i), room() / 2) }))
+    const fits = new Set(fit(rest.map((t) => t.tree)))
+    others += rest.length - fits.size
+    rest.filter((t) => fits.has(t.tree)).forEach((t, i) => openTree({ ...t, most: MOST_OPEN, after: 2 * (fits.size - i) }))
+  }
+  return { lend: lend.filter((g) => !inShut(path.join(path.dirname(g), YARD_FOLDER, 'worktrees'))), unread, crowded, others }
 }
 
 /**
@@ -542,12 +672,14 @@ export function clearHeld(folders = []) {
  * @param input.dataDir Botyard's home; input.runDir the run's own folder there; input.scratch its temp folder
  * @param input.extraRead / input.extraWrite places the engine knows the run needs (its instructions file)
  * @param input.hide the places boundary.hiddenFor lists (keys, the owner's hidden places)
+ * @param input.job the job the run works on: job folders made for it before in another repository are its own
  * @param input.held set for a tool whose own sandbox is left to this one (`{ write }`, the folders that sandbox let it write)
  * @returns {{ words: string[], write: string[], read: string[], hidden: string[], make: object[], clear: string[], drop: string[], network: string, home: string, env: object }}
  *   `drop`: the run's own copies of Claude's global files, taken away when the run ends
+ *   `lend`: the git folders a new job folder may be made in for the run; `notes`: lines for the run's log
  */
 export function sandboxPlan(input, deps = {}) {
-  const { cwd, env = {}, command = '', adapterType = '', dataDir = '', runDir = '', scratch = '', extraRead = [], extraWrite = [], hide = [], held = null, settings = sandboxSettings() } = input
+  const { cwd, env = {}, command = '', adapterType = '', dataDir = '', runDir = '', scratch = '', extraRead = [], extraWrite = [], hide = [], held = null, job = '', settings = sandboxSettings() } = input
   const home = input.home || env.HOME || os.homedir()
   const exists = deps.exists || fs.existsSync
   const isDir = deps.isDir || ((p) => { try { return fs.statSync(p).isDirectory() } catch { return false } })
@@ -701,7 +833,9 @@ export function sandboxPlan(input, deps = {}) {
   const outer = (p) => done.filter(([k, d]) => k === 'w' && inside(p, d)).map(([, d]) => d).sort((a, b) => a.length - b.length)[0]
   const keeps = newHolds({ exists, isDir, isLink, canon, written: (p) => written(p) && !veiled(p), outer })
   const own = cwd && !deps.gitDir ? gitFoldersOf(cwd).own : ''
-  gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write] }, { exists, isDir, isLink, canon, list: deps.list })
+  // The folders looked through for repositories: the run's own, each one opened for it, and the crew's. Not its tool's.
+  const roots = [...new Set([cwd && path.resolve(cwd), ...[...settings.write, ...extraWrite, ...(held?.write || [])].map((p) => at(p) || p), dataDir && path.join(dataDir, 'crew')].filter((p) => p && isDir(p)).map(canon))].filter((p) => write.has(p) && !veiled(p))
+  const git_ = gitHolds(keeps, { git: git && canon(git), own: own && canon(own), write: [...write], roots, job, skip: (p) => veiled(p) || p === dataDir }, { exists, isDir, isLink, canon, list: deps.list, look: deps.look || searcher })
   const shared = git ? path.join(canon(git), 'config') : ''
   if (held) codexHolds(keeps, { mine: env.CODEX_HOME ? canon(env.CODEX_HOME) : '', theirs: ownerCodex ? canon(path.join(home, '.codex')) : '' }, { list: deps.list })
   for (const dir of claudeDirs) if (writes(dir)) claudeHolds(keeps, dir, { exists, isLink, list: deps.list })
@@ -723,7 +857,17 @@ export function sandboxPlan(input, deps = {}) {
   // The ways out of the run through the desktop session are not passed in.
   const outEnv = { ...env }
   for (const key of ['SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'GNOME_KEYRING_CONTROL', ...(settings.sessionBus ? [] : ['DBUS_SESSION_BUS_ADDRESS'])]) delete outEnv[key]
-  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', gitOwn: own, make: [...keeps.make, ...copies.filter((c) => c.copy).map((c) => ({ path: c.copy, text: c.text, mode: 0o600 }))], clear: keeps.clear, drop: copies.flatMap((c) => (c.copy ? [c.copy] : [])), network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
+  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', gitOwn: own, make: [...keeps.make, ...copies.filter((c) => c.copy).map((c) => ({ path: c.copy, text: c.text, mode: 0o600 }))], clear: keeps.clear, lend: git_.lend, notes: gitNotes(git_), drop: copies.flatMap((c) => (c.copy ? [c.copy] : [])), network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
+}
+
+/** What the git holds took from the run beyond the usual, in lines for its log. */
+function gitNotes({ unread, crowded, others }) {
+  const some = (list) => `${list.slice(0, 20).join(', ')}${list.length > 20 ? ` and ${list.length - 20} more` : ''}`
+  return [
+    ...(unread.length ? [`Read-only in this run, because Botyard could not look through all of it for git repositories: ${some(unread)}.`] : []),
+    ...(crowded.length ? [`Read-only in this run, because there are more git repositories here than can be held one by one: ${some(crowded)}.`] : []),
+    ...(others ? [`${others} other job folder${others === 1 ? ' is' : 's are'} read-only in this run (the ones used longest ago): there are too many to hold each open.`] : []),
+  ]
 }
 
 /** The one line a run's record carries about how it was held. */
@@ -784,7 +928,7 @@ export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, no
   let ok = false
   let why = ''
   try {
-    const got = run(bwrap, [...words, '--', 'true'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 15_000 })
+    const got = run(bwrap, [...words, '--', 'true'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 15_000 + 10 * words.length })
     ok = got.status === 0
     if (!ok) why = String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim().split('\n')[0].slice(0, 300)
   } catch (err) { why = String(err?.message || err).slice(0, 300) }

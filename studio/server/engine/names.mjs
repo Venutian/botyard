@@ -67,6 +67,8 @@ export const worktreeDir = (repo, name) => path.join(repo, YARD_FOLDER, 'worktre
 
 /** Git's own folder for its linked worktrees, inside a repository's git folder. */
 export const GIT_WORKTREES = 'worktrees'
+/** In a job folder's own folder there: the job it was made for, when a run asked for it (second-worktree.mjs). */
+export const JOB_MARK = 'botyard-job'
 
 // ── the engine's own variables and folders ──────────────────────────────────────────
 

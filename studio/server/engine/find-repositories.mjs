@@ -1,0 +1,92 @@
+/**
+ * The repositories that are there when a run starts, inside a folder it may write (sandbox.mjs holds each of them).
+ *
+ * Read from folder listings alone, without starting git: a folder with a `.git` in it, or a bare repository. Folders are
+ * looked through level by level, links are not followed, and a git folder is not looked into. Folders that tools fill
+ * (HEAVY: installed packages, build output) come last, one by one.
+ *
+ * What bounds it: MOST_FOLDERS folders and MOST_MS. What was not looked through by then is not left open: it is handed
+ * back as `unread`, and the sandbox makes it read-only for the run, so a run that fills a folder with a million others gains
+ * nothing by it. A folder that cannot be listed is `unread` too: its owner, which the run is, could open it again.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+
+export const MOST_FOLDERS = 300_000
+export const MOST_MS = 60_000
+/** At most this many folders are named as not looked through; more are said by the folder above them. */
+export const MOST_UNREAD = 60
+const HEAVY = new Set(['node_modules', '.venv', 'venv', '__pycache__', 'target', 'build', 'dist', 'Library', 'Pods', '.gradle', '.next'])
+
+const depth = (p) => p.split('/').length
+
+/**
+ * At most `most` folders that hold all of `places`: the deepest are said by the folder above them, level by level. When even
+ * the folders directly in `root` are more than that, it is `root`.
+ */
+export function lift(places, root, most) {
+  let out = new Set(places)
+  while (out.size > most) {
+    let deepest = 0
+    for (const p of out) deepest = Math.max(deepest, depth(p))
+    if (deepest <= depth(root) + 1) return [root]
+    out = new Set([...out].map((p) => (depth(p) === deepest ? path.dirname(p) : p)))
+  }
+  // One inside another is said by the outer one.
+  return [...out].filter((p) => { for (let d = path.dirname(p); d.length >= root.length && d !== path.dirname(d); d = path.dirname(d)) if (out.has(d)) return false; return true })
+}
+
+const realList = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+
+/**
+ * A search with one bound for all it is asked. `look(root, enter)` gives `{ repositories, bare, unread }`: folders with a
+ * `.git`, bare repositories, and folders not looked through. `skip(dir)` leaves out a folder the run does not see.
+ * `enter(dir)` is asked for a folder with a `.git` below the root: false where what is in it is looked through later or not at all.
+ */
+export function searcher({ skip = () => false, most = MOST_FOLDERS, ms = MOST_MS, list = realList, now = Date.now } = {}) {
+  const until = now() + ms
+  let looked = 0
+  let over = false
+  return (root, enter = () => true) => {
+    const out = { repositories: [], bare: [], unread: [] }
+    const heavy = []
+    /** Everything under `top`, level by level. What is left when the bound is reached. */
+    const under = (top, last) => {
+      let level = [top]
+      while (level.length) {
+        const next = []
+        for (let i = 0; i < level.length; i++) {
+          over ||= looked >= most || (looked % 256 === 0 && now() > until)
+          if (over) return [...level.slice(i), ...next]
+          looked += 1
+          const dir = level[i]
+          let entries
+          try { entries = list(dir) } catch (err) {
+            if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') out.unread.push(dir)
+            continue
+          }
+          const named = new Map(entries.map((e) => [e.name, e]))
+          if (named.has('.git')) {
+            out.repositories.push(dir)
+            if (dir !== root && !enter(dir)) continue
+          } else if (named.has('HEAD') && named.get('objects')?.isDirectory() && named.get('refs')?.isDirectory()) {
+            out.bare.push(dir)
+            continue
+          }
+          for (const e of entries) {
+            if (e.name === '.git' || !e.isDirectory()) continue
+            const p = path.join(dir, e.name)
+            if (!skip(p)) (!last && HEAVY.has(e.name) ? heavy : next).push(p)
+          }
+        }
+        level = next
+      }
+      return []
+    }
+    const left = under(root, false)
+    // A folder that tools fill is said as a whole: read-only packages are less in the way than a read-only project.
+    for (const h of heavy) if (over || under(h, true).length) left.push(h)
+    out.unread = lift([...out.unread, ...left], root, MOST_UNREAD)
+    return out
+  }
+}

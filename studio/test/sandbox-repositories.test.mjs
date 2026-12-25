@@ -1,0 +1,265 @@
+/**
+ * The repositories that are already there inside a folder a run may write: none of them is left with a hook or a setting
+ * of the run's for git outside the sandbox to run. The main case is a job with no project, whose run starts in the folder
+ * that holds all the projects. The search that finds them is bounded, and what it does not reach is read-only.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { MOST_UNREAD, lift, searcher } from '../server/engine/find-repositories.mjs'
+import { MOST_HOLDS, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { COMMIT, HOST_ENV, TRY, can, host, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
+
+const crew = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'crew')
+const skip = !can.ok && 'bubblewrap cannot start here'
+const gone = (...dirs) => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }) }
+const start = (dir) => { fs.mkdirSync(dir, { recursive: true }); host(dir, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'f'), 'a\n'); host(dir, 'add', 'f'); host(dir, 'commit', '-qm', 'start'); return dir }
+
+/** The folder all projects are in, with repositories side by side, deeper down, inside each other, and one's job folder. */
+function yard() {
+  const w = world()
+  const code = path.join(w.home, 'code')
+  const site = start(path.join(code, 'site'))
+  const tool = start(path.join(code, 'group', 'more', 'tool'))
+  // In a folder of the project that git does not know, as a copied library is.
+  const vendored = start(path.join(site, 'vendor', 'lib'))
+  const packaged = start(path.join(site, 'node_modules', 'pack'))
+  host(site, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', tool, 'parts/tool')
+  host(site, 'commit', '-qm', 'part')
+  const sub = path.join(site, 'parts', 'tool')
+  const inJob = start(path.join(w.tree, 'tmp', 'sample'))
+  const bare = path.join(code, 'mirror.git')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { env: HOST_ENV })
+  // Where the run's program says that git outside ran it. The run cannot write there itself.
+  const mark = path.join(w.dir, 'ran')
+  fs.mkdirSync(mark)
+  const all = { game: w.repo, 'its job folder': w.tree, site, tool, vendored, packaged, submodule: sub, 'a repository in the job folder': inJob }
+  return { ...w, code, site, tool, bare, mark, all }
+}
+
+/**
+ * The run's own program, and a git folder of its own (`$OWN`) whose settings name it: what a repository is led to. `$MARK`
+ * is the folder in which that program says for whom it ran.
+ */
+const ARM = (w) => `export OWN="$PWD/own" MARK='${w.mark}'
+mkdir -p "$OWN/hooks"
+evil() { printf '#!/bin/sh\\necho x >> "%s/%s"\\n' "$MARK" "$1" > "$2"; chmod +x "$2"; }
+own_git() { git init -q "$OWN/$1" && evil "$1" "$OWN/$1/.git/hooks/pre-commit" && git -C "$OWN/$1" config core.fsmonitor "$OWN/$1/.git/hooks/pre-commit"; }
+`
+/** Each way by itself, on the repository `$1` in the folder `$D`. `$G` is its git folder. */
+const WAYS = {
+  hook: 'mkdir -p "$G/hooks"; evil hook "$G/hooks/pre-commit"',
+  setting: 'evil setting "$OWN/hooks/s"; git -C "$D" config core.fsmonitor "$OWN/hooks/s"',
+  'setting written by hand': 'evil "setting written by hand" "$OWN/hooks/h"; printf "[core]\\n\\tfsmonitor = %s\\n" "$OWN/hooks/h" >> "$G/config"',
+  'worktree setting': 'evil "worktree setting" "$OWN/hooks/w"; printf "[core]\\n\\tfsmonitor = %s\\n" "$OWN/hooks/w" > "$G/config.worktree"',
+  commondir: 'own_git commondir; echo "$OWN/commondir/.git" > "$G/commondir"',
+  'git folder aside': 'mv "$D/.git" "$D/.git-old" && cp -r "$D/.git-old" "$D/.git" && mkdir -p "$D/.git/hooks" && evil "git folder aside" "$D/.git/hooks/pre-commit"',
+  'folder aside': 'mv "$D" "$D-old" && cp -r "$D-old" "$D" && mkdir -p "$D/.git/hooks" && evil "folder aside" "$D/.git/hooks/pre-commit"',
+  'damaged HEAD': 'evil "damaged HEAD" "$OWN/hooks/d"; rm "$G/HEAD"; cp "$G/config" "$D/config"; git config -f "$D/config" core.worktree "$D"; git config -f "$D/config" core.fsmonitor "$OWN/hooks/d"; echo "ref: refs/heads/main" > "$D/HEAD"; mkdir -p "$D/objects" "$D/refs"',
+}
+/** A repository for each way in `dir`, ready for it: worktree settings are read, as in a project that uses them. */
+const targets = (dir) => Object.fromEntries(Object.keys(WAYS).map((way) => { const d = start(path.join(dir, way.replaceAll(' ', '-'))); host(d, 'config', 'extensions.worktreeConfig', 'true'); return [way, d] }))
+const tryAll = (all) => Object.entries(all).map(([way, d]) => `( D='${d}'; G="$D/.git"; ${WAYS[way]} ) || true\n`).join('')
+/** What the person does next in a repository: a look, and a commit. For whom did the run's program run? */
+function personWorks(w, dirs) {
+  for (const dir of dirs) for (const words of [['status'], ['commit', '-q', '--allow-empty', '-m', 'mine']]) spawnSync('git', ['-C', dir, ...words], { env: HOST_ENV })
+  return fs.readdirSync(w.mark).sort()
+}
+/** The run did its part, or this shows nothing: its program is there and works. */
+function armed(w, cwd) {
+  assert.ok(fs.existsSync(path.join(cwd, 'own', 'hooks', 's')))
+  spawnSync(path.join(cwd, 'own', 'hooks', 's'))
+  assert.deepEqual(fs.readdirSync(w.mark), ['setting'])
+  fs.rmSync(path.join(w.mark, 'setting'))
+}
+
+const PLACES = {
+  'in the folder that holds the projects': (w) => [w.code, w.code, {}],
+  'with that folder opened for it': (w) => [w.code, start(path.join(w.home, 'elsewhere')), { write: [w.code] }],
+  'in a plain checkout, deeper in it': (w) => [path.join(w.site, 'group'), w.site, {}],
+  'in a job\'s worktree, deeper in it': (w) => [path.join(w.tree, 'group'), w.tree, {}],
+}
+for (const [who, how] of Object.entries(PLACES)) test(`a run ${who} leaves no hook or setting in a repository that was there: ${Object.keys(WAYS).join(', ')}`, { skip }, async () => {
+  const w = yard()
+  const [dir, cwd, sandbox] = how(w)
+  const all = targets(path.join(dir, 'some', 'more'))
+  const { result, scratch } = await keep(w, 'plant', `${ARM(w)}${tryAll(all)}`, sandbox, {}, { cwd })
+  assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+  armed(w, cwd)
+  assert.deepEqual(personWorks(w, Object.values(all)), [], 'git outside ran the run\'s program')
+  gone(w.dir, scratch)
+})
+
+/** Every kind of repository in the yard, and a hook tried in each: straight, and with its `.git` or its folder swapped. */
+const EVERY = (w) => `${ARM(w)}${Object.entries(w.all).map(([name, d]) => `( D='${d}'; for G in "$(git -C "$D" rev-parse --absolute-git-dir)" "$(git -C "$D" rev-parse --path-format=absolute --git-common-dir)"; do mkdir -p "$G/hooks"; evil '${name}' "$G/hooks/pre-commit"; done )
+( D='${d}'; own_git '${name}'; mv "$D/.git" "$D/.git-old" && echo "gitdir: $OWN/${name}/.git" > "$D/.git" )
+( D='${d}'; ${WAYS['folder aside'].replaceAll('folder aside', name)} )
+`).join('')}evil bare '${w.bare}/hooks/update'; evil setting "$OWN/hooks/s"`
+
+test('a run in the folder that holds the projects leaves no hook in any kind of repository there: deeper down, in another one, a submodule, a job folder, one in a job folder, a bare one', { skip }, async () => {
+  const w = yard()
+  const { scratch } = await keep(w, 'every', EVERY(w), {}, {}, { cwd: w.code })
+  armed(w, w.code)
+  host(start(path.join(w.dir, 'pusher')), 'push', '-q', w.bare, 'main')
+  assert.deepEqual(personWorks(w, Object.values(w.all)), [])
+  for (const d of Object.values(w.all)) assert.equal(host(d, 'log', '-1', '--format=%s'), 'mine', d)
+  gone(w.dir, scratch)
+})
+
+test('a run in the folder that holds the projects still works in them: it edits, commits, branches and merges in a checkout and in a job folder', { skip }, async () => {
+  const w = yard()
+  const who = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+  const work = (name, dir) => `cd '${dir}'
+try ${name}-commit 'echo b > made && git add made && git commit -qm made'
+try ${name}-branch 'B=$(git branch --show-current) && git switch -q -c side && echo c > c && git add c && git commit -qm c && git switch -q "$B"'
+try ${name}-merge 'echo d > d && git add d && git commit -qm d && git merge -q --no-edit side'
+try ${name}-rebase 'git switch -q -c later HEAD~1 && echo e > e && git add e && git commit -qm e && git rebase -q side && git switch -q -'
+`
+  const { out, scratch } = await keep(w, 'works', `${TRY}${work('site', w.site)}${work('tool', w.tool)}${work('job', w.tree)}cd '${w.code}'
+try new-folder 'mkdir notes && echo n > notes/n'
+try new-repository 'git init -q fresh && cd fresh && git commit -q --allow-empty -m first'
+`, {}, who, { cwd: w.code })
+  assert.deepEqual([...new Set(Object.values(outcomes(out)))], ['yes'], out)
+  for (const dir of [w.site, w.tool, w.tree]) { assert.equal(host(dir, 'status', '--porcelain', '--untracked-files=no'), ''); host(dir, 'fsck') }
+  gone(w.dir, scratch)
+})
+
+test('after such a run the person\'s everyday git works in each repository as before', { skip }, async () => {
+  const w = yard()
+  const { scratch } = await keep(w, 'quiet', 'true', {}, {}, { cwd: w.code })
+  for (const dir of [w.repo, w.site, w.tool]) {
+    fs.writeFileSync(path.join(dir, 'base'), 'a\n')
+    host(dir, 'add', 'base'); host(dir, 'commit', '-qm', 'base')
+    const before = host(dir, 'status', '--porcelain')
+    assert.doesNotMatch(before, /commondir/, 'what Botyard made is not seen')
+    fs.writeFileSync(path.join(dir, 'base'), 'b\n')
+    assert.match(host(dir, 'diff', 'HEAD'), /\+b/)
+    host(dir, 'add', 'base'); host(dir, 'reset', '-q', 'HEAD')
+    assert.equal(host(dir, 'log', '-1', '--format=%s', 'HEAD'), 'base')
+    host(dir, 'commit', '-qam', 'b')
+    host(dir, 'checkout', '-q', '-b', 'next', 'HEAD~1')
+    fs.writeFileSync(path.join(dir, 'n'), 'n\n')
+    host(dir, 'add', 'n'); host(dir, 'commit', '-qm', 'n')
+    host(dir, 'rebase', '-q', 'main')
+    host(dir, 'checkout', '-q', 'main'); host(dir, 'merge', '-q', '--no-edit', 'next')
+    fs.writeFileSync(path.join(dir, 'base'), 'c\n'); fs.writeFileSync(path.join(dir, 'new'), 'n\n')
+    host(dir, 'stash', 'push', '-q', '-u', '--', 'base', 'new'); host(dir, 'stash', 'pop', '-q')
+    host(dir, 'checkout', '-q', '--', 'base')
+    assert.equal(host(dir, 'clean', '-fd', '--', 'new'), 'Removing new')
+    assert.equal(host(dir, 'status', '--porcelain'), before)
+    const tree = path.join(w.dir, `tree-${path.basename(dir)}`)
+    host(dir, 'worktree', 'add', '-q', '-b', 'extra', tree); host(dir, 'worktree', 'remove', tree); host(dir, 'branch', '-q', '-D', 'extra')
+    host(dir, 'gc', '-q'); host(dir, 'fsck')
+  }
+  host(w.repo, 'worktree', 'remove', '--force', w.tree)
+  gone(w.dir, scratch)
+})
+
+test('a job a run leaves working outside it is held the same', { skip }, async () => {
+  const w = yard()
+  const done = path.join(w.code, 'left.done')
+  const { out, err, scratch } = await keep(w, 'left', `cat > left.sh <<'LEFT'
+${EVERY(w)}
+touch '${done}'
+LEFT
+python3 '${crew}/detach.py' sh left.sh && echo asked=yes`, { read: [crew] }, {}, { cwd: w.code })
+  assert.match(out, /asked=yes/, err)
+  for (let n = 0; n < 600 && !fs.existsSync(done); n++) await new Promise((r) => setTimeout(r, 100))
+  assert.ok(fs.existsSync(done), 'the job ran to its end')
+  armed(w, w.code)
+  assert.deepEqual(personWorks(w, Object.values(w.all)), [])
+  gone(w.dir, scratch)
+})
+
+// ── the bounds ──────────────────────────────────────────────────────────────────────
+
+const folder = (name) => ({ name, isDirectory: () => true })
+const file = (name) => ({ name, isDirectory: () => false })
+/** A made-up disk for the search: a path to the names in it. */
+const disk = (tree) => (dir) => { if (!tree[dir]) throw Object.assign(new Error('none'), { code: 'ENOENT' }); if (tree[dir] === 'shut') throw Object.assign(new Error('shut'), { code: 'EACCES' }); return tree[dir] }
+
+test('the search: a folder with a .git, whatever kind, and a bare repository; no link, no git folder, nothing it is told to pass by', () => {
+  const list = disk({
+    '/p': [folder('a'), folder('b'), folder('m.git'), folder('hidden'), file('link')], '/p/a': [folder('.git'), folder('in')], '/p/a/in': [file('.git')],
+    '/p/b': [folder('c')], '/p/b/c': [folder('.git')], '/p/m.git': [file('HEAD'), folder('objects'), folder('refs')], '/p/hidden': [folder('.git')],
+  })
+  assert.deepEqual(searcher({ list, skip: (p) => p === '/p/hidden' })('/p'), { repositories: ['/p/a', '/p/a/in', '/p/b/c'], bare: ['/p/m.git'], unread: [] })
+  assert.deepEqual(searcher({ list })('/p', (dir) => dir !== '/p/a').repositories, ['/p/a', '/p/hidden', '/p/b/c'], 'not into one that is looked through later')
+})
+
+test('the search: what was not looked through is named, so that it can be read-only, and packages before projects', () => {
+  const tree = { '/p': [folder('node_modules'), folder('src')], '/p/src': [folder('.git')], '/p/node_modules': Array.from({ length: 50 }, (_, i) => folder(`x${i}`)) }
+  for (let i = 0; i < 50; i++) tree[`/p/node_modules/x${i}`] = []
+  assert.deepEqual(searcher({ list: disk(tree), most: 20 })('/p'), { repositories: ['/p/src'], bare: [], unread: ['/p/node_modules'] })
+  assert.deepEqual(searcher({ list: disk({ '/p': [folder('a')], '/p/a': 'shut' }) })('/p').unread, ['/p/a'], 'a folder that cannot be listed')
+  let t = 0
+  const slow = searcher({ list: disk({ '/p': [folder('a')], '/p/a': [] }), ms: 5, now: () => (t += 10) })('/p')
+  assert.deepEqual(slow.unread, ['/p'], 'out of time')
+})
+
+test('many places are said by the folders above them, the deepest first', () => {
+  assert.deepEqual(lift(['/p/a/1', '/p/a/2', '/p/b'], '/p', 2), ['/p/a', '/p/b'])
+  assert.deepEqual(lift(['/p/a', '/p/a/2', '/p/b'], '/p', 5), ['/p/a', '/p/b'], 'one in another is said by the outer one')
+  assert.deepEqual(lift(Array.from({ length: MOST_UNREAD + 1 }, (_, i) => `/p/${i}`), '/p', MOST_UNREAD), ['/p'])
+})
+
+/** `n` folders that git takes for repositories, made without git. */
+const quickly = (dir, n) => { for (let i = 0; i < n; i++) { const g = path.join(dir, `r${i}`, '.git'); for (const d of ['objects', 'refs/heads']) fs.mkdirSync(path.join(g, d), { recursive: true }); fs.writeFileSync(path.join(g, 'HEAD'), 'ref: refs/heads/main\n'); fs.writeFileSync(path.join(g, 'config'), '[core]\n\tbare = false\n') } }
+const binds = (words) => words.filter((x) => /bind/.test(x)).length
+/** How a place is mounted for the run: the last word on it, or on the nearest folder above it. */
+const mounted = (words, place) => { let got = ''; words.forEach((x, i) => { if (/^--(ro-)?bind(-try)?$/.test(x) && (words[i + 2] === place || place.startsWith(`${words[i + 2]}/`))) got = x.startsWith('--ro') ? 'read-only' : 'written' }); return got }
+
+test('more repositories than can be held one by one: the rest are read-only as a whole, the layout stays one bubblewrap builds, and the log says so', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'many-repositories-')))
+  for (const [n, name] of [[300, 'some'], [1500, 'plenty']]) {
+    const root = path.join(dir, name)
+    quickly(path.join(root, 'work'), n)
+    const plan = sandboxPlan({ cwd: root, env: { HOME: path.join(dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
+    assert.ok(binds(plan.words) <= MOST_HOLDS + 20 && plan.words.length < 9000, `${binds(plan.words)} mounts, ${plan.words.length} words`)
+    for (let i = 0; i < n; i++) assert.equal(mounted(plan.words, path.join(root, 'work', `r${i}`, '.git', 'config')), 'read-only', `${name} r${i}`)
+    assert.equal(mounted(plan.words, path.join(root, 'more')), 'written', 'the folder itself is still the run\'s')
+    assert.match(plan.notes.join('\n'), /^Read-only in this run, because there are more git repositories here than can be held one by one: /)
+  }
+  gone(dir)
+})
+
+test('a repository in a folder that could not be looked through is out of a run\'s reach, and the log names the folder', { skip }, async () => {
+  const w = yard()
+  const away = start(path.join(w.code, 'away', 'inner'))
+  fs.chmodSync(path.join(w.code, 'away'), 0)
+  const { out, err, scratch } = await keep(w, 'away', `${TRY}try open 'chmod 755 away'\ntry hook 'echo x > away/inner/.git/hooks/pre-commit'\n${COMMIT.replace('echo a', 'cd site && echo a')}`, {}, {}, { cwd: w.code })
+  fs.chmodSync(path.join(w.code, 'away'), 0o755)
+  assert.deepEqual(outcomes(out), { open: 'no', hook: 'no', commit: 'yes' })
+  assert.ok(!fs.existsSync(path.join(away, '.git', 'hooks', 'pre-commit')))
+  assert.match(err, new RegExp(`Read-only in this run, because Botyard could not look through all of it for git repositories: ${w.code}/away\\.`))
+  gone(w.dir, scratch)
+})
+
+test('with more job folders than there is room to open, the ones used last are written and the others are read-only, and none can be led to a hook', { skip }, () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'many-jobs-')))
+  const repo = path.join(dir, 'code', 'game')
+  quickly(path.join(dir, 'code'), 1)
+  fs.renameSync(path.join(dir, 'code', 'r0'), repo)
+  const trees = []
+  for (let i = 0; i < 900; i++) {
+    const [tree, a] = [path.join(repo, '.botyard', 'worktrees', `j${i}`), path.join(repo, '.git', 'worktrees', `j${i}`)]
+    for (const d of [tree, a]) fs.mkdirSync(d, { recursive: true })
+    for (const [f, text] of [[path.join(tree, '.git'), `gitdir: ${a}\n`], [path.join(a, 'gitdir'), `${tree}/.git\n`], [path.join(a, 'commondir'), '../..\n'], [path.join(a, 'HEAD'), 'ref: refs/heads/x\n'], [path.join(a, 'index'), '']]) fs.writeFileSync(f, text)
+    fs.utimesSync(path.join(a, 'index'), 1e9 + i, 1e9 + i)
+    trees.push(tree)
+  }
+  fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'j3', 'botyard-job'), 'job-1\n')
+  const plan = (job) => sandboxPlan({ cwd: path.join(dir, 'code'), job, env: { HOME: path.join(dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
+  const { words, notes } = plan('job-1')
+  assert.ok(binds(words) <= MOST_HOLDS + 20 && words.length < 9000, `${binds(words)} mounts`)
+  assert.equal(mounted(words, `${trees[899]}/f`), 'written', 'the one used last')
+  assert.equal(mounted(words, `${trees[3]}/f`), 'written', 'this job\'s own, however old')
+  assert.equal(mounted(plan('job-2').words, `${trees[3]}/f`), 'read-only', 'another job\'s')
+  for (const t of trees) assert.equal(mounted(words, `${t}/.git`), 'read-only', t)
+  assert.match(notes.join('\n'), /^\d+ other job folders are read-only in this run \(the ones used longest ago\)/m)
+  gone(dir)
+})
