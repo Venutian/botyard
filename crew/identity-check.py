@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import git_identity  # noqa: E402
+import safe_git  # noqa: E402
 
 
 def good(mail, env=None):
@@ -26,7 +27,7 @@ def good(mail, env=None):
 
 
 def config_value(args, key, cwd=None):
-    done = subprocess.run(['git', *(['-C', cwd] if cwd else []), 'config', *args, key], capture_output=True, text=True)
+    done = subprocess.run(safe_git.command(*(['-C', cwd] if cwd else []), 'config', *args, key), capture_output=True, text=True)
     return done.stdout.strip()
 
 
@@ -38,7 +39,7 @@ def sandbox_path(env):
 
 
 def worktrees(repo):
-    done = subprocess.run(['git', '-C', repo, 'worktree', 'list', '--porcelain'], capture_output=True, text=True)
+    done = subprocess.run(safe_git.command('-C', repo, 'worktree', 'list', '--porcelain'), capture_output=True, text=True)
     paths = [line[9:] for line in done.stdout.splitlines() if line.startswith('worktree ')]
     return paths or [repo]
 

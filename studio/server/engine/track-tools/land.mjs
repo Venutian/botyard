@@ -30,13 +30,14 @@
  * open one reused) that closes the issue, and the step waits for GitHub's checks on it. A failed check is a finding.
  * Nothing is merged: the request is finished when the owner merges the pull request.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { causeWords, checkOnMain, installDependencies, whoseFailure } from './land-cause.mjs'
 import { loweredWords, removedTests, removedWords } from './land-tests.mjs'
 import { testLimitMs, testLimitWords } from './test-limit.mjs'
+import { gitEnv, gitExecSync, gitSpawnSync } from '../../lib/safe-git.mjs'
 
 const env = process.env
 // The commit id, from a value that may say more around it (`1f7431e on its-branch`).
@@ -64,8 +65,8 @@ function done(out) {
 const refuse = (findings) => done({ verdict: 'fail', findings })
 /** Not the work's to fix (the folder is in the way, main fails by itself): the step is tried again later, not sent back. */
 const hold = (why, findings, more = {}) => done({ verdict: 'fail', findings, wait: { why, ...more } })
-const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-const ok = (...args) => spawnSync('git', ['-C', repo, ...args], { stdio: 'ignore' }).status === 0
+const git = (...args) => gitExecSync(['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const ok = (...args) => gitSpawnSync(['-C', repo, ...args], { stdio: 'ignore' }).status === 0
 
 if (!/^[0-9a-f]{7,40}$/i.test(commit)) refuse(`No commit to land: "${commit.slice(0, 60)}" is not one.`)
 if (!repo || !fs.existsSync(repo)) refuse('The project has no folder to land in.')
@@ -89,7 +90,7 @@ if (asPr) {
 }
 
 // The merge, made apart first: conflicts are findings for the builder, and the checks run on what main will be.
-const tree = spawnSync('git', ['-C', repo, 'merge-tree', '--write-tree', '--name-only', main, commit], { encoding: 'utf8' })
+const tree = gitSpawnSync(['-C', repo, 'merge-tree', '--write-tree', '--name-only', main, commit], { encoding: 'utf8' })
 // Only git's own "it conflicts" (exit 1, with the files) is a conflict. Any other failure means git could not make
 // the merge at all (a repository it may not write to, a broken object): that is not the builder's to fix, and saying
 // "it conflicts" sends work back for a merge that is clean. (In 30 days to 11 Dec 2026, 67 of 126 commits a check
@@ -121,7 +122,7 @@ try {
   if (!failed && fs.existsSync(path.join(place, 'tools', 'test-floor.mjs'))) run(process.execPath, ['tools/test-floor.mjs'], 'The test floor (tools/test-floor.mjs)')
   if (!failed && testCommand) run('/bin/sh', ['-c', testCommand], `The tests (${testCommand})`)
 } finally {
-  spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', place], { stdio: 'ignore' })
+  gitSpawnSync(['-C', repo, 'worktree', 'remove', '--force', place], { stdio: 'ignore' })
   fs.rmSync(place, { recursive: true, force: true })
 }
 // Whose failure: the same check on main as it stands. What main fails by itself is not the builder's to fix.
@@ -137,9 +138,9 @@ if (failed) {
 }
 if (asPr) await openPr()
 
-const merged = spawnSync('git', ['-C', repo, 'merge', '--no-ff', '--no-edit', '-m', `Merge: ${title}`, commit], { encoding: 'utf8' })
+const merged = gitSpawnSync(['-C', repo, 'merge', '--no-ff', '--no-edit', '-m', `Merge: ${title}`, commit], { encoding: 'utf8', ownerHooks: true })
 if (merged.status !== 0) {
-  spawnSync('git', ['-C', repo, 'merge', '--abort'], { stdio: 'ignore' })
+  gitSpawnSync(['-C', repo, 'merge', '--abort'], { stdio: 'ignore' })
   const said = `git merge failed: ${`${merged.stdout}\n${merged.stderr}`.trim().slice(-1500)}`
   if (/would be overwritten by merge/.test(said)) hold('folder', said)
   refuse(said)
@@ -152,7 +153,7 @@ done({
 
 /** gh, with the owner's sign-in kept inside it. */
 function gh(...args) {
-  const r = spawnSync(GH, args, { encoding: 'utf8', timeout: 120_000, env: { ...env, GH_PROMPT_DISABLED: '1' } })
+  const r = spawnSync(GH, args, { encoding: 'utf8', timeout: 120_000, cwd: repo || undefined, env: { ...env, GH_PROMPT_DISABLED: '1', ...gitEnv(repo || process.cwd(), env) } })
   return { ok: r.status === 0, out: String(r.stdout || '').trim(), err: String(r.stderr || r.error?.message || '').trim() }
 }
 const sleep = (sec) => new Promise((resolve) => setTimeout(resolve, sec * 1000))
@@ -163,10 +164,10 @@ const sleep = (sec) => new Promise((resolve) => setTimeout(resolve, sec * 1000))
  */
 async function openPr() {
   const remote = String(env.BOTYARD_IN_PR_REMOTE || 'origin').trim()
-  const had = spawnSync('git', ['-C', repo, 'ls-remote', remote, `refs/heads/${prBranch}`], { encoding: 'utf8', timeout: 120_000 })
+  const had = gitSpawnSync(['-C', repo, 'ls-remote', remote, `refs/heads/${prBranch}`], { encoding: 'utf8', timeout: 120_000 })
   if (had.status !== 0) refuse(`The remote "${remote}" could not be read: ${String(had.stderr || '').trim().slice(-600)}`)
   const was = String(had.stdout || '').split(/\s/)[0] || ''
-  const push = spawnSync('git', ['-C', repo, 'push', ...(was ? [`--force-with-lease=refs/heads/${prBranch}:${was}`] : []), remote, `${commit}:refs/heads/${prBranch}`], { encoding: 'utf8', timeout: 600_000 })
+  const push = gitSpawnSync(['-C', repo, 'push', ...(was ? [`--force-with-lease=refs/heads/${prBranch}:${was}`] : []), remote, `${commit}:refs/heads/${prBranch}`], { encoding: 'utf8', timeout: 600_000, ownerHooks: true })
   if (push.status !== 0) refuse(`The push to ${prBranch} failed: ${`${push.stdout}\n${push.stderr}`.trim().slice(-1500)}`)
   let url = gh('pr', 'list', '--repo', prRepo, '--head', prBranch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""').out
   if (!url) {

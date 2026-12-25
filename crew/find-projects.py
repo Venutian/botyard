@@ -41,6 +41,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import botyard_home  # noqa: E402
+import safe_git  # noqa: E402
 
 RULES = os.path.join(HERE, 'find-project-rules.json')
 NAME_RULE = os.path.join(os.path.dirname(HERE), 'studio', 'server', 'engine', 'project-name-rule.json')
@@ -128,7 +129,7 @@ def repos(owner=None):
 
 def git(folder, *args):
     try:
-        done = subprocess.run(['git', '-C', folder, *args], capture_output=True, text=True, timeout=20)
+        done = subprocess.run(safe_git.command('-C', folder, *args), capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return ''
     return done.stdout.strip() if done.returncode == 0 else ''

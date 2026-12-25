@@ -17,6 +17,7 @@ import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { crewDir, keysDir, studioRoot } from './home.mjs'
 import { findCommand } from './timetable.mjs'
+import { gitArgs } from './safe-git.mjs'
 
 const CHECK_MS = 8_000
 const REMEMBER_MS = 30_000
@@ -190,7 +191,7 @@ async function check(p) {
   const built = p.exists(path.join(p.studio, 'dist', 'index.html'))
   const python = process.platform === 'win32' ? 'python' : 'python3'
   const [git, py, gh, ghAuth, providers, ...tools] = await Promise.all([
-    p.which('git') ? p.run('git', ['--version']) : null,
+    p.which('git') ? p.run('git', gitArgs(['--version'])) : null,
     p.which(python) ? p.run(python, ['--version']) : null,
     p.which('gh') ? p.run('gh', ['--version']) : null,
     p.which('gh') ? p.run('gh', ['auth', 'status']) : null,

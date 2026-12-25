@@ -29,6 +29,7 @@ import path from 'node:path'
 import { guardFolder } from './guard.mjs'
 import { call, companyId } from './engine.mjs'
 import { homeShort } from './home.mjs'
+import { gitArgs } from './safe-git.mjs'
 
 export const DEFAULT_LABEL = 'botyard'
 export const DEFAULT_CAP = 3
@@ -122,7 +123,7 @@ const run = (cmd, args, opts = {}) => new Promise((resolve) => {
 /** The project's GitHub repo, from its folder's origin remote; '' when it has none. */
 export async function repoOfFolder(folder, exec = run) {
   if (!folder || !path.isAbsolute(folder)) return ''
-  const got = await exec('git', ['-C', folder, 'remote', 'get-url', 'origin'])
+  const got = await exec('git', gitArgs(['-C', folder, 'remote', 'get-url', 'origin']))
   return got.ok ? repoFromUrl(got.out) : ''
 }
 
@@ -262,12 +263,12 @@ async function onGitHub({ request, taken, folder, git, fetched }) {
   if (!folder || !path.isAbsolute(folder)) return { yes: false }
   const main = String(trip.track?.main || trip.main || 'main').replace(/[^\w./-]/g, '')
   const commit = String(trip.commit || (trip.steps || []).map((s) => s.latest?.snapshot?.leaves?.commit).filter(Boolean).at(-1) || '').replace(/[^0-9a-f]/gi, '')
-  if (!fetched.has(folder)) fetched.set(folder, await git('git', ['-C', folder, 'fetch', '--quiet', 'origin', main]))
+  if (!fetched.has(folder)) fetched.set(folder, await git('git', gitArgs(['-C', folder, 'fetch', '--quiet', 'origin', main])))
   if (!fetched.get(folder).ok) return { yes: false, why: `git could not fetch origin: ${publicWords(fetched.get(folder).err, 200)}` }
-  if (commit && (await git('git', ['-C', folder, 'merge-base', '--is-ancestor', commit, `origin/${main}`])).ok) return { yes: true, how: `the change is in ${main} on GitHub (commit ${commit.slice(0, 10)})` }
+  if (commit && (await git('git', gitArgs(['-C', folder, 'merge-base', '--is-ancestor', commit, `origin/${main}`]))).ok) return { yes: true, how: `the change is in ${main} on GitHub (commit ${commit.slice(0, 10)})` }
   const base = Date.parse(taken.at || '')
   const since = Number.isFinite(base) ? new Date(base - 86_400_000).toISOString() : '2000-01-01T00:00:00Z'
-  const log = await git('git', ['-C', folder, 'log', `origin/${main}`, `--since=${since}`, '--format=%s', '-n', '2000'])
+  const log = await git('git', gitArgs(['-C', folder, 'log', `origin/${main}`, `--since=${since}`, '--format=%s', '-n', '2000']))
   const line = `Merge: ${String(request.title || taken.title || '').replace(/\s+/g, ' ').slice(0, 120)}`
   if (log.ok && line.length > 8 && log.out.split('\n').some((s) => s.trim() === line)) return { yes: true, how: `the change is in ${main} on GitHub` }
   return { yes: false }

@@ -18,6 +18,9 @@ import shlex
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import safe_git  # noqa: E402
+
 # GitHub's account-bound no-reply form. The shape alone never passes a check: use is_studio().
 FORM = re.compile(r'^[0-9]+\+[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})@users\.noreply\.github\.com$')
 SAFE = FORM  # old name, kept for callers that only ask about the shape
@@ -32,7 +35,7 @@ def owner_global_email(env=None):
     clean = {k: v for k, v in {**os.environ, **env}.items() if k not in NOT_OWNER and not k.startswith('GIT_CONFIG_KEY_')
              and not k.startswith('GIT_CONFIG_VALUE_')}
     try:
-        return subprocess.run(['git', 'config', '--global', 'user.email'], capture_output=True, text=True, timeout=10,
+        return subprocess.run(safe_git.command('config', '--global', 'user.email'), capture_output=True, text=True, timeout=10,
                               env=clean, cwd=clean.get('HOME') or None).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ''

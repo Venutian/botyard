@@ -45,6 +45,7 @@ import { MOST_LIMIT_RETRIES, aiNamed, limitRefusal, limitWaitLine, refusedUntil,
 import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
+import { gitArgs } from '../lib/safe-git.mjs'
 
 const run = promisify(execFile)
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -92,7 +93,7 @@ export const realIo = {
   },
   // Windows has no signals: the keeper and its tool are ended as one tree.
   stop(pid) { if (process.platform === 'win32') stopTree(pid); else try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ } },
-  git: (cwd, args, { timeout = 60_000 } = {}) => run('git', ['-C', cwd, ...args], { timeout }).then((r) => r.stdout.trim()),
+  git: (cwd, args, { timeout = 60_000 } = {}) => run('git', gitArgs(['-C', cwd, ...args]), { timeout }).then((r) => r.stdout.trim()),
   /** Is this computer on the internet (reach.mjs)? Asked only after a run failed with a sign that it is not. */
   online: createReach(),
   /** May a free run of this kind start now (free-pace.mjs)? '' to go, else why the pace holds it. */

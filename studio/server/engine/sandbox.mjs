@@ -339,8 +339,9 @@ function sharedView(holds, g, { exists, isDir, isLink, canon, list }) {
 }
 
 /**
- * Host git runs outside any sandbox, so nothing in a git folder that can lead it to code is the run's to write (the
- * list, and why each is held as it is: studio/DECISIONS.md, "A sandboxed run cannot lead your own git to its code").
+ * Host git runs outside any sandbox, so the names in a git folder that can lead it to code are held from the run, as far
+ * as a mount can hold them (the list, why each is held as it is and what stays open: studio/DECISIONS.md, "What a
+ * sandboxed run cannot leave for git outside to run, and what it still can").
  *
  * - A git folder the run only shares (its folder is a linked worktree): what a commit writes and the worktree's own folder
  *   under `worktrees` are open, and the rest is out of reach (sharedView). A mount on a single file is gone once git

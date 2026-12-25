@@ -17,9 +17,9 @@
  * prints `{ removed, unnamed, lowered }` as JSON and ends with status 1 when a removed test file is not named or a floor
  * is lowered with no test file removed, 2 when git could not answer. The landing step (land.mjs) and any other landing (a yard's own scripts) call the same check.
  */
-import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gitSpawnSync } from '../../lib/safe-git.mjs'
 
 /** A test file, by the names the common runners look for: `x.test.mjs`, `x.spec.ts`, `test_x.py`, `x_test.go`. */
 const TEST_FILE = [/\.(?:test|spec)\.[a-z0-9]+$/i, /^test_[^/]+\.(?:py|gd)$/i, /_test\.(?:py|go|gd)$/i]
@@ -62,7 +62,7 @@ export function loweredOf(before, after) {
  * lowers while it deletes no test file: `{ removed, unnamed, lowered }`, or `{ error }` when git could not answer.
  */
 export function removedTests({ repo, base = 'main', commit }) {
-  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const git = (...args) => gitSpawnSync(['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   const gone = git('diff', '--name-only', '--diff-filter=D', '-M', `${base}...${commit}`)
   if (gone.status !== 0) return { error: String(gone.stderr || '').trim().slice(-400) || `git diff ended with ${gone.status}` }
   const removed = gone.stdout.split('\n').map((l) => l.trim()).filter((f) => f && isTestFile(f))
@@ -83,7 +83,7 @@ export function removedTests({ repo, base = 'main', commit }) {
  * its parent. Returns what removedTests returns.
  */
 export function removedByCommit({ repo, commit }) {
-  const parents = spawnSync('git', ['-C', repo, 'rev-list', '--parents', '-n', '1', commit], { encoding: 'utf8' })
+  const parents = gitSpawnSync(['-C', repo, 'rev-list', '--parents', '-n', '1', commit], { encoding: 'utf8' })
   if (parents.status !== 0) return { error: String(parents.stderr || '').trim().slice(-400) || `git rev-list ended with ${parents.status}` }
   const [, first, second] = parents.stdout.trim().split(/\s+/)
   if (!first) return { removed: [], unnamed: [], lowered: [] }

@@ -5,8 +5,8 @@
  * write to the repositories this reads, so every setting that could make git run a program is
  * pinned off, and only two commits are compared: the working tree is never looked at.
  */
-import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
+import { gitExecFile } from './safe-git.mjs'
 
 const TIME_LIMIT_MS = 8_000
 const MAX_OUTPUT = 8 * 1024 * 1024
@@ -15,15 +15,13 @@ const MAX_COMMITS = 30
 const MAX_FILE_PATCH = 60 * 1024
 const MAX_ALL_PATCHES = 400 * 1024
 const SAFE_REF = /^(?!-)(?!.*\.\.)[\w./-]+$/
-const PINNED = [
-  '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false',
-  '-c', 'log.showSignature=false', '-c', 'diff.noprefix=false', '--no-pager',
-]
+// What this reads is parsed, so the form is pinned too; what keeps git from running programs is in safe-git.mjs.
+const PINNED = ['-c', 'core.quotePath=false', '-c', 'diff.noprefix=false', '--no-pager']
 const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames']
 
 export function git(cwd, args) {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', cwd, ...PINNED, ...args], {
+    gitExecFile(['-C', cwd, ...PINNED, ...args], {
       timeout: TIME_LIMIT_MS,
       maxBuffer: MAX_OUTPUT,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },

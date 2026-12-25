@@ -18,6 +18,10 @@ goes back at most CHECK_ROUNDS times: then it goes to the lead with the checker'
 import os
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import safe_git  # noqa: E402
 
 MOST = 3
 CHECK_ROUNDS = 2
@@ -71,7 +75,7 @@ def branch_of(comments, commit):
 
 
 def _git(repo, *args):
-    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=60)
+    return subprocess.run(safe_git.command('-C', repo, *args), capture_output=True, text=True, timeout=60)
 
 
 def project_repos():

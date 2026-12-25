@@ -50,6 +50,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import safe_git  # noqa: E402
 import free_checks  # noqa: E402
 import git_identity  # noqa: E402  (imported directly: tests stub load())
 import guards  # noqa: E402
@@ -755,7 +756,7 @@ def ask_state(opencode, args, model, session, size, out=None, wait=None):
 def changed_files(run=subprocess.run):
     """The worktree's changed files (git status), at most 20: the state when the model gives none."""
     try:
-        got = run(['git', 'status', '--porcelain'], capture_output=True, text=True, timeout=10)
+        got = run(safe_git.command('status', '--porcelain'), capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return []
     return [line[3:] for line in (got.stdout or '').splitlines() if len(line) > 3][:20]
