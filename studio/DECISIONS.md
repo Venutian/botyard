@@ -390,6 +390,13 @@ with git told to fetch no missing object (and, for a git too old to be told, wit
 name), so where an object is missing it may say so and stop. It names the filters it left out, and may show their files
 as changed.
 
+**A repository that is in no project** is only looked at (**Find projects**, the identity check): git is told to fetch no
+missing object and, for a git too old to be told, is allowed no transport (`crew/safe_git.py`). The check of a report's
+COMMIT line, which reads every repository in the projects folder, is told the same. The allow list alone was tried with
+a remote named by its address and by `remote.origin.vcs`, on git 2.43 only. **Botyard's own `status` and `diff` are not
+told to fetch nothing:** they run in repositories that are yours, and a real partial clone needs the fetch (`git diff`
+between two commits stops at the first missing file without it).
+
 Open, because neither a mount nor that one place closes all of them:
 
 - **A git folder the run builds in a folder below the project's top,** from a plain checkout or a job's worktree: git used inside

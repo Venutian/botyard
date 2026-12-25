@@ -26,7 +26,9 @@ COMMANDS = {'status': STAY_OUT, 'diff': STAY_OUT, 'log': STAY_OUT, 'show': STAY_
             'for-each-ref': [], 'ls-files': [], 'branch': [], 'cherry': [], 'config': [], 'remote': [], 'worktree': []}
 WORKTREE = ('add', 'list', 'prune', 'remove')
 # What may be asked of a repository in no project (one that is only looked at). `log` could fetch a missing commit with a
-# program the repository names, so `run` allows it no transport.
+# program the repository names, so `run` gives it NO_FETCH: fetch no missing object, and (for a git too old to be told)
+# no transport a repository can name. '!' is no transport's name; an empty list still allows the empty name.
+NO_FETCH = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': '!'}
 LOOKS = ('rev-parse', 'remote', 'config', 'log')
 
 
@@ -135,7 +137,7 @@ def run(*args, folder=None, outside=False, **options):
         text = options.get('text')
         return subprocess.CompletedProcess(list(args), 128, '' if text else b'', str(why) if text else str(why).encode())
     if outside:
-        options['env'] = dict(options.get('env') or os.environ, GIT_ALLOW_PROTOCOL='')
+        options['env'] = dict(options.get('env') or os.environ, **NO_FETCH)
     return subprocess.run(words, **options)
 
 

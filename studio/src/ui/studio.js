@@ -1579,7 +1579,7 @@ setView(view) {
       const waiting = waitingCount(this._cards || [])
       const also = (this._alsoHtml || '') + m.trouble.map((t) => `<p class="trouble ${esc(t.level)}"><i class="dot ${esc(t.level)}" aria-hidden="true"></i><span>${esc(t.text)}</span></p>`).join('')
       html = head('Needs you', waiting ? `${waiting} ${waiting === 1 ? 'card waits' : 'cards wait'} for your answer` : 'Your answers and approvals')
-        + (waiting ? asks : `<p class="none">Nothing waits for your answer. The crew is getting on with it.</p>${asks}`)
+        + (waiting ? asks : `<p class="none">${(this._cards || []).some((a) => a.repository && !a.archived) ? 'A repository needs you to look at it, under Also going on.' : 'Nothing waits for your answer. The crew is getting on with it.'}</p>${asks}`)
         + (also ? `<h3>Also going on</h3><div class="also-list">${also}</div>` : '')
         + (m.feed.length ? `<h3>Lately</h3><div class="feed">${m.feed.slice(0, SHOWN_FEED).map((f) => `<p class="event ${esc(f.kind)}"><time>${clock(f.at)}</time><span>${esc(f.text)}</span></p>`).join('')}</div>` : '')
     } else if (this.tab === 'work') {
