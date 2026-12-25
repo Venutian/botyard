@@ -25,7 +25,8 @@ import { HIDE_KEY, canHold, claimHeld, clearHeld, layoutKey, makeHeld, probeFile
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
-import { RUN_VARS } from './names.mjs'
+import { RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
+import { makeLender } from './second-worktree.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
 const BOTYARD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -66,6 +67,9 @@ let sweeping = null
 /** The run's broker for jobs that outlive it (detached.mjs): null where there is no temp folder to hold its requests. */
 let detacher = null
 let detachTimer = null
+/** Who makes the run's job folders in a second repository (second-worktree.mjs): null where no sandbox holds it. */
+let lender = null
+let lendTimer = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
@@ -86,6 +90,7 @@ function finish(exitCode, signal, error = '') {
     // A run the owner cancelled takes its detached jobs with it; one that ran out of time leaves them to finish.
     if (cancelled) for (const u of detacher.units) endUnit(u).catch(() => 0)
   }
+  if (lender) { clearInterval(lendTimer); pollLender(); try { lender.end() } catch { /* put back by the next run there */ } }
   clearHeld(holding)
   for (const file of dropping) { try { fs.rmSync(file, { force: true }) } catch { /* its folder went away */ } }
   if (gitIdentity) {
@@ -116,9 +121,16 @@ const detachLine = (d) => d.refused ? `botyard-detach: refused (${d.refused}).\n
 function pollDetached() {
   try {
     for (const d of detacher.poll()) {
-      if (d.pid) claimHeld(holding, d.pid)
+      if (d.pid) { claimHeld(holding, d.pid); lender?.also(d.pid) }
       write('stderr', detachLine(d))
     }
+  } catch { /* the folder went away */ }
+}
+
+/** Answers the run's requests for a job folder in a second repository. */
+function pollLender() {
+  try {
+    for (const got of lender.poll()) write('stderr', got.why ? `A job folder in a second repository was refused: ${got.why}.\n` : `Botyard made room for a job folder in a second repository: ${got.path}\n`)
   } catch { /* the folder went away */ }
 }
 
@@ -197,9 +209,18 @@ try {
       const box = { plan, limits: spec.limits || {}, can, bwrap: wrap, runsc: plan?.runsc || '', hide }
       detacher = makeDetacher({ dir, runId: spec.runId, env, logDir: path.dirname(spec.resultFile), start: (req, n) => detachedStart(req, { runId: spec.runId, n, ...box }) })
     } catch { detacher = null }
+    if (plan) {
+      const asks = path.join(scratch, WORKTREE_FOLDER)
+      try {
+        fs.mkdirSync(asks, { recursive: true, mode: 0o700 })
+        lender = makeLender({ dir: asks, git: plan.lend, job: String(spec.env?.[RUN_VARS.jobId] || '') })
+        env = { ...env, [RUN_VARS.worktreeDir]: asks }
+      } catch { lender = null }
+    }
   }
   child = spawn(start.command, start.args, { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true, ...start.options })
   if (detacher) detachTimer = setInterval(pollDetached, 1000)
+  if (lender) lendTimer = setInterval(pollLender, 300)
 } catch (err) {
   const why = notStarted(spec.command, err)
   write('stderr', `${why}\n`)

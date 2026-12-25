@@ -695,11 +695,11 @@ export function makeHeld(files = []) {
 }
 
 /** Who holds a folder that must be cleared: one empty file per run in the computer's temp folder, named by its process. */
-const holders = (p) => path.join(os.tmpdir(), `botyard-held-${process.getuid?.() ?? 0}`, encodeURIComponent(p).slice(-200))
+export const holdersOf = (p) => path.join(os.tmpdir(), `botyard-held-${process.getuid?.() ?? 0}`, encodeURIComponent(p).slice(-200))
 
 /** Told before the start: a process (this one, or a job it left working outside the run) holds these folders. */
 export function claimHeld(folders = [], pid = process.pid) {
-  for (const p of folders) { try { fs.mkdirSync(holders(p), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(holders(p), String(pid)), '') } catch { /* then it stays behind, empty */ } }
+  for (const p of folders) { try { fs.mkdirSync(holdersOf(p), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(holdersOf(p), String(pid)), '') } catch { /* then it stays behind, empty */ } }
 }
 
 /**
@@ -713,9 +713,9 @@ export function clearHeld(folders = []) {
 /** This process no longer holds `p`. True when no other that lives does. `claimed`: false too when nobody ever said so. */
 export function freeHeld(p, { claimed = false } = {}) {
   try {
-    fs.rmSync(path.join(holders(p), String(process.pid)), { force: true })
-    if (fs.readdirSync(holders(p)).some((pid) => { try { process.kill(Number(pid), 0); return true } catch (err) { return err.code === 'EPERM' } })) return false
-    fs.rmSync(holders(p), { recursive: true, force: true })
+    fs.rmSync(path.join(holdersOf(p), String(process.pid)), { force: true })
+    if (fs.readdirSync(holdersOf(p)).some((pid) => { try { process.kill(Number(pid), 0); return true } catch (err) { return err.code === 'EPERM' } })) return false
+    fs.rmSync(holdersOf(p), { recursive: true, force: true })
     return true
   } catch { return !claimed }
 }

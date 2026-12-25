@@ -35,6 +35,7 @@ import { leftoverSweeper } from './leftovers.mjs'
 import { ensureRunsSlice, runSettings, unitSweeper } from './boundary.mjs'
 import { memoryReader, noteMemoryHold } from './memory.mjs'
 import { scratchSweeper } from './scratch.mjs'
+import { putBackLeft } from './second-worktree.mjs'
 import { blockerSweeper } from './write.mjs'
 import { DETACHED_MAX_SEC, detachedSweeper, listDetachedUnits } from './detached.mjs'
 import { ensureStudio } from './studio.mjs'
@@ -262,6 +263,8 @@ export async function startEngine({ dataDir, port = null, runs = true, tracks = 
       if (runs) {
         const scratch = await sweepScratch(store, { dataDir: dir, ended: finished, detached: () => listDetachedUnits() })
         if (scratch.removed.length > finished.length) log(`[engine] removed ${scratch.removed.length} run temp folder(s)`)
+        // A job folder in a second repository whose run was killed, or that a detached job used, is put back (second-worktree.mjs).
+        for (const at of putBackLeft()) log(`[engine] put back the git folder of ${at}`)
         if (scratch.failed.length) log(`[engine] could not remove ${scratch.failed.length} run temp folder(s): ${scratch.failed.slice(0, 3).join(', ')}`)
       }
       const left = runs ? sweepLeftovers(store) : []
