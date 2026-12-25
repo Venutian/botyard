@@ -14,7 +14,8 @@ import { gitArgs, gitEnv, gitSpawnSync, submoduleNames } from '../server/lib/saf
 import { createTools } from '../server/lib/tools.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+// '/dev/null', not os.devNull: Git for Windows cannot open the latter (\\.\nul) as a settings file.
+const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
 const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
 /** A repository with a submodule-like folder `parts/lib` recorded at its first commit, and `ignore = all` said of it. */
@@ -127,7 +128,9 @@ test('the "Uncommitted changes" tool starts no program a repository names to fet
   fs.rmSync(path.join(dir, 'old'))
   fs.writeFileSync(path.join(dir, 'new'), `${lines}\nmore\n`)
   git(dir, 'add', '-A')
-  fs.rmSync(path.join(dir, '.git', 'objects', gone.slice(0, 2), gone.slice(2)), { force: true })
+  const object = path.join(dir, '.git', 'objects', gone.slice(0, 2), gone.slice(2))
+  fs.chmodSync(object, 0o666) // git writes it read-only, which stops a delete on Windows
+  fs.rmSync(object)
   for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'],
     ['remote.origin.url', `ext::sh -c ${marking(mark, 'fetch').replace('; cat', '').replaceAll(' ', '% ')}`], ['protocol.ext.allow', 'always']]) git(dir, 'config', key, value)
   spawnSync('git', ['-C', dir, 'status', '--porcelain'], { env, timeout: 20_000 })
@@ -140,6 +143,44 @@ test('the "Uncommitted changes" tool starts no program a repository names to fet
   assert.notEqual(view.run.state, 'running')
   assert.deepEqual(ran(mark), [])
 })
+
+// A repository names its transport, and an alias in its own settings is the program that serves it. "none" and the empty
+// name were each let through by an allow list the tool once gave git.
+for (const [name, url, alias] of [['named "none"', 'none::x', 'remote-none'], ['with an empty name', '::x', 'remote-']]) {
+  test(`the "Uncommitted changes" tool runs no transport ${name} that a repository nested in a project brings`, async (t) => {
+    const dir = scratch(t)
+    const mark = path.join(scratch(t), 'mark')
+    git(dir, 'init', '-q', '-b', 'main')
+    const sub = path.join(dir, 'sub')
+    fs.mkdirSync(sub)
+    git(sub, 'init', '-q', '-b', 'main')
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')
+    fs.writeFileSync(path.join(sub, 'old'), `${lines}\n`)
+    git(sub, 'add', 'old')
+    git(sub, 'commit', '-qm', 'one')
+    git(dir, 'update-index', '--add', '--cacheinfo', `160000,${git(sub, 'rev-parse', 'HEAD')},sub`)
+    const gone = git(sub, 'rev-parse', 'HEAD:old')
+    // A renamed and edited file: to say it was renamed, status reads the old content, which is not there any more.
+    fs.rmSync(path.join(sub, 'old'))
+    fs.writeFileSync(path.join(sub, 'new'), `${lines}\nmore\n`)
+    git(sub, 'add', '-A')
+    const object = path.join(sub, '.git', 'objects', gone.slice(0, 2), gone.slice(2))
+    fs.chmodSync(object, 0o666) // git writes it read-only, which stops a delete on Windows
+    fs.rmSync(object)
+    for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'],
+      ['remote.origin.url', url], ['protocol.allow', 'always'], [`alias.${alias}`, `!${marking(mark, 'fetch')}`]]) git(sub, 'config', key, value)
+    spawnSync('git', ['-C', sub, 'status', '--porcelain'], { env, timeout: 20_000 })
+    assert.ok(ran(mark).includes('fetch'), 'plain git runs it, so the trap is set')
+    fs.rmSync(mark)
+    const yard = createTools({ env: { ...env, BOTYARD_HOME: scratch(t) }, folders: async () => [{ name: 'Lighthouse', folder: dir }] })
+    const { run } = await yard.run('git-changes', { folder: sub })
+    let view = yard.runView(run)
+    for (const end = Date.now() + 30_000; view.run.state === 'running' && Date.now() < end; view = yard.runView(run)) await new Promise((resolve) => setTimeout(resolve, 25))
+    assert.notEqual(view.run.state, 'running')
+    assert.match(view.text, /unable to read|not allowed/, 'git status ran there and stopped at the missing object')
+    assert.deepEqual(ran(mark), [])
+  })
+}
 
 test('making a job\'s folder runs no filter of a repository a run made of the project folder', (t) => {
   const dir = scratch(t)
