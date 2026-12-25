@@ -274,6 +274,18 @@ class Projects(YardCase):
         found = [str(f) for f in check.run(self.yard())['faults']]
         self.assertEqual([line.split(': ', 2)[1:] for line in found], [['Kept', 'no DONE WHEN in its record, so nobody can say when it is finished']], found)
 
+    def test_a_project_needs_a_folder_unless_it_is_frozen_or_says_it_has_none(self):
+        done = 'GOAL: x.\nDONE WHEN: y.'
+        self.projects += [{'id': 'p-ice', 'name': 'Ice', 'description': 'GOAL: x.\nCARE: frozen', 'folders': []},
+                          {'id': 'p-desk', 'name': 'Desk', 'description': done + '\nfolder: None.', 'folders': []},
+                          {'id': 'p-kept', 'name': 'Kept', 'description': done + '\nCARE: keep', 'folders': []},
+                          {'id': 'p-seen', 'name': 'Seen', 'description': done + '\nCARE: watch', 'folders': []},
+                          {'id': 'p-built', 'name': 'Built', 'description': done, 'folders': []},
+                          {'id': 'p-lost', 'name': 'Lost', 'description': done + '\nFolder: none', 'folders': [os.path.join(self.tmp.name, 'nowhere')]}]
+        found = [line.split(': ', 2)[1:] for line in self.found()]
+        nowhere = 'no folder in its record, so a job in it has nowhere to work'
+        self.assertEqual(sorted(found), [['Built', nowhere], ['Kept', nowhere], ['Lost', 'its folder ~/nowhere is missing'], ['Seen', nowhere]])
+
     def test_a_project_with_no_folder_no_goal_no_done_when_or_no_rules_file(self):
         bare = os.path.join(self.tmp.name, 'projects', 'bare')
         os.makedirs(bare)
@@ -416,6 +428,40 @@ class Running(YardCase):
         code, said = self.run_main('--db', os.path.join(self.home, 'studio.db'), '--no-save')
         self.assertEqual((code, said.strip().splitlines()[-1]), (0, 'instructions: ok'))
         self.assertFalse(os.path.exists(os.path.join(self.crew, 'instruction-check.json')))
+
+    def test_a_store_that_cannot_be_read_is_never_ok_and_the_saved_result_stays(self):
+        self.yard()
+        saved = write(os.path.join(self.crew, 'instruction-check.json'), '{"count": 7}')
+        absent = os.path.join(self.tmp.name, 'absent.db')
+        broken = write(os.path.join(self.tmp.name, 'broken.db'), 'not a database\n' * 100)
+        real = check.ask_lead, check.mend
+        check.ask_lead = check.mend = lambda *a, **k: self.fail('asked or mended on a yard nobody read')
+        self.addCleanup(lambda: (setattr(check, 'ask_lead', real[0]), setattr(check, 'mend', real[1])))
+        for db in (absent, broken):
+            code, said = self.run_main('--db', db, '--mend', '--job')
+            self.assertEqual(code, 2, said)
+            self.assertEqual(len(said.strip().splitlines()), 1, said)
+            self.assertIn('instructions: not checked', said)
+            self.assertNotIn('instructions: ok', said)
+            code, said = self.run_main('--db', db, '--json')
+            self.assertEqual(code, 2)
+            self.assertEqual(sorted(json.loads(said)), ['at', 'error'])
+            self.assertIn('could not be read', json.loads(said)['error'])
+            self.assertEqual(check.faults(self.env, db), [json.loads(said)['error']], 'the health check is told too')
+            with open(saved, encoding='utf8') as f:
+                self.assertEqual(f.read(), '{"count": 7}')
+
+    def test_a_store_that_is_read_and_empty_is_checked(self):
+        self.settings, self.projects = {}, []
+        db = os.path.join(self.home, 'studio.db')
+        os.makedirs(self.home)
+        store = sqlite3.connect(db)
+        store.executescript('CREATE TABLE company (issue_prefix TEXT); CREATE TABLE agents (id TEXT, name TEXT, status TEXT, adapter_type TEXT, raw TEXT);'
+                            'CREATE TABLE projects (id TEXT, name TEXT, description TEXT, archived_at TEXT, raw TEXT);'
+                            'CREATE TABLE project_workspaces (project_id TEXT, cwd TEXT, is_primary INTEGER);')
+        store.close()
+        code, said = self.run_main('--db', db, '--no-save')
+        self.assertEqual((code, said.strip()), (0, 'instructions: ok'))
 
     def test_the_lead_gets_one_job_with_every_line_at_most_once_a_week(self):
         sent = []
