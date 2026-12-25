@@ -405,7 +405,8 @@ export function createTools({ env = process.env, shipped = path.join(repoRoot(),
       ended = true
       clearTimeout(entry.limit)
       clearTimeout(entry.kill)
-      live.delete(runId)
+      entry.finished = true
+      // It counts as running until its record says how it ended: in between, the page would show a run that is done as stopped.
       sink.end(() => {
         const state = error ? 'failed' : entry.over ? 'over' : entry.stopping ? 'stopped' : code === 0 ? 'done' : 'failed'
         const says = error ? `It could not be started: ${String(error.message || error).slice(0, 200)}`
@@ -416,6 +417,7 @@ export function createTools({ env = process.env, shipped = path.join(repoRoot(),
         let results = []
         try { results = resultsOf(record, list) } catch (err) { log(`[tools] ${runId}: the results could not be listed: ${err.message}`) }
         try { saveRun({ ...record, state, says, exit: code, signal: sig || null, endedAt: now(), results }) } catch (err) { log(`[tools] ${runId}: the record could not be written: ${err.message}`) }
+        live.delete(runId)
         entry.done?.()
       })
     }
@@ -430,7 +432,7 @@ export function createTools({ env = process.env, shipped = path.join(repoRoot(),
   function stop(runId) {
     if (!RUN_ID.test(String(runId))) throw new ToolError(400, 'That is not a run')
     const entry = live.get(runId)
-    if (!entry) throw new ToolError(409, 'That run is not going any more')
+    if (!entry || entry.finished) throw new ToolError(409, 'That run is not going any more')
     entry.stopping = true
     entry.signal('SIGTERM')
     clearTimeout(entry.kill)
