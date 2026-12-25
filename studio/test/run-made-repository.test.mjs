@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { workingIn, writeAllDown } from '../server/engine/repositories.mjs'
 import { realIo, workspaceFor } from '../server/engine/runner.mjs'
 import { changeCounts } from '../server/lib/changes.mjs'
@@ -188,7 +188,7 @@ test('an ordinary repository, a linked worktree, a submodule and a partial clone
   git(own, 'worktree', 'add', '-q', linked, '-b', 'side')
   git(lib, 'config', 'uploadpack.allowFilter', 'true')
   const partial = path.join(scratch(t), 'partial')
-  execFileSync('git', ['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${lib}`, partial], { env, stdio: 'ignore' })
+  execFileSync('git', ['clone', '-q', '--no-checkout', '--filter=blob:none', pathToFileURL(lib).href, partial], { env, stdio: 'ignore' })
   const places = { Harbour: own, Pier: linked, Buoy: path.join(own, 'parts', 'lib'), Tide: partial }
   for (const [name, folder] of Object.entries(places)) {
     await y.add(name, folder)
