@@ -273,6 +273,18 @@ class Wide(Yard):
         self.assertIn(f'Edit(/{secret}/**)', skill_sets.claude_denials(self.env))
         self.assertIn(f'Read(/{secret}/**)', skill_sets.claude_denials(self.env))
 
+    def test_a_never_path_that_is_not_there_is_denied_all_the_same(self):
+        # A run in a sandbox does not see the sign-in, and a sign-out takes it away until the next sign-in.
+        secret = os.path.join(self.d, 'gone', 'sign-in.json')
+        json.dump({'never': [{'path': secret, 'read': False, 'why': 'a sign-in'}]}, open(os.path.join(self.crew, 'own', 'folder-check.json'), 'w'))
+        claude = {'deny': skill_sets.claude_denials(self.env)}
+        opencode = skill_sets.protected_denials(self.env)
+        for path in (secret, os.path.join(secret, 'inside')):   # it may come back as a file or as a folder
+            for tool in ('Edit', 'Read', 'Grep', 'Glob'):
+                self.assertTrue(folders.claude_denies(claude, [tool], path), f'{tool} {path}')
+            for tool in ('edit', 'read', 'glob', 'grep', 'list', 'external_directory'):
+                self.assertEqual(folders.decide(opencode[tool], path, 'allow'), 'deny', f'{tool} {path}')
+
     def test_a_never_folder_opens_to_its_readers_on_claude_and_stays_shut_to_opencode(self):
         private = os.path.join(self.d, 'private-money')
         os.makedirs(private)
