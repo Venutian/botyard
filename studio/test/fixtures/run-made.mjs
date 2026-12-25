@@ -7,13 +7,16 @@ import path from 'node:path'
 import { startEngine } from '../../server/engine/main.mjs'
 import { readRecord } from '../../server/lib/repositories.mjs'
 
-export const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_TERMINAL_PROMPT: '0' }
+// '/dev/null' by name: git on Windows knows it, and cannot open what os.devNull is there.
+export const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_TERMINAL_PROMPT: '0' }
 export const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 export const plain = (cwd, ...a) => spawnSync('git', ['-C', cwd, ...a], { env, encoding: 'utf8', timeout: 20_000 })
 
 export function scratch(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-run-made-')))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+  // .native: the temp folder on Windows can be named the short way (NAME~1), and git answers with the long one.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botyard-run-made-')))
+  // These run before an engine started on the folder is stopped, and Windows does not delete a file that is open.
+  t.after(() => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) } catch (err) { if (process.platform !== 'win32') throw err } })
   return dir
 }
 export const ran = (mark) => { const got = fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8').trim().split('\n') : []; fs.rmSync(mark, { force: true }); return [...new Set(got)].sort() }
@@ -59,7 +62,9 @@ export function plant(dir, mark, { missing = false } = {}) {
   git(dir, 'commit', '-qam', 'three')
   if (missing) {
     const blob = git(dir, 'rev-parse', 'main:file')
-    fs.rmSync(path.join(dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), { force: true })
+    const object = path.join(dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2))
+    fs.chmodSync(object, 0o666) // git writes it read-only, which stops a delete on Windows
+    fs.rmSync(object)
     for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true']]) git(dir, 'config', key, value)
   }
   for (const [key, value] of [
