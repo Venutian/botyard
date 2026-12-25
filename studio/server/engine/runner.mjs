@@ -30,6 +30,7 @@ import { noteRunStart } from './record.mjs'
 import { hiddenFor, limitsOf, maxRunsOf, runSettings, shownTo } from './boundary.mjs'
 import { crewScripts } from '../lib/home.mjs'
 import { noteRefusedInRun } from './refusals.mjs'
+import { noteLeft } from './left-in-git.mjs'
 import { sandboxSettings } from './sandbox.mjs'
 import { codexWritableRoots, openCodePermission, rulesForRun } from './key-rules.mjs'
 import { identityEnv, yardIdentity } from './git-identity.mjs'
@@ -930,7 +931,10 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
       result = { exitCode: null, lost: true, finishedAt: iso(now) }
     }
     // What the run left is measured as it is booked (breaker.mjs): a commit, a new status, a document, a card.
-    report.finished.push(await measureRun(store, finishRun(store, made, result, { dataDir, now }), { io, dataDir }))
+    const booked = finishRun(store, made, result, { dataDir, now })
+    // It asks git, so the turn does not wait for it (left-in-git.mjs).
+    noteLeft(store, booked, result, now)
+    report.finished.push(await measureRun(store, booked, { io, dataDir }))
   }
   const settings = runSettings(dataDir)
   // A run with no sign of life for the quiet minutes is stopped; its booking on a later turn starts it again once.

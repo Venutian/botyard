@@ -16,6 +16,7 @@ import { Icon, isIcon } from '../ui/Icon';
 import { DESCRIBE } from '../ui/describe';
 import { Button, cardOf, Dot, GlassButton, Group, Hinted, Label, Shortcut, Sign, styles as kit, Txt, Words } from '../ui/kit';
 import { Count, Tag } from '../ui/page';
+import { nothingWaits } from '../cardActs';
 import { clock } from '../ui/time';
 import { NeedsYouCard } from './Studio';
 import { checkForUpdate, UpdateOffer } from './Update';
@@ -386,7 +387,7 @@ export function HomeScreen({ connection, crew, nav, onTalk, leadName, leadUnread
           </Hinted>
         ) : null}
       </View>
-      {calm ? <Txt size={14} color={t.ink2}>Nothing waits for you.</Txt> : null}
+      {calm ? <Txt size={14} color={t.ink2}>{nothingWaits(cards)}</Txt> : null}
       {traySaid ? <Txt size={14} weight={600} color={t.good} accessibilityLiveRegion="polite">{traySaid}</Txt> : null}
       <View style={styles.stack}>
         <TrayBar connection={connection} items={tray} onChange={(next, words) => { setTray(next); if (words) { setTraySaid(words); load(); } }} />

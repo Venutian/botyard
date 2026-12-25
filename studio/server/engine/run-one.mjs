@@ -27,6 +27,7 @@ import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
 import { RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
 import { makeLender } from './second-worktree.mjs'
+import { changedSince } from './find-repositories.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
 const BOTYARD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -70,6 +71,8 @@ let detachTimer = null
 /** Who makes the run's job folders in a second repository (second-worktree.mjs): null where no sandbox holds it. */
 let lender = null
 let lendTimer = null
+/** The repositories there when the run started, once it is held: `{ open, before }` of its plan. */
+let there = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
@@ -91,6 +94,7 @@ function finish(exitCode, signal, error = '') {
     if (cancelled) for (const u of detacher.units) endUnit(u).catch(() => 0)
   }
   if (lender) { clearInterval(lendTimer); pollLender(); try { lender.end() } catch { /* put back by the next run there */ } }
+  const left = repositoriesNow()
   clearHeld(holding)
   for (const file of dropping) { try { fs.rmSync(file, { force: true }) } catch { /* its folder went away */ } }
   if (gitIdentity) {
@@ -99,7 +103,7 @@ function finish(exitCode, signal, error = '') {
       if (back.length) write('stderr', `Botyard put back the repository's shared git identity this run changed (${back.join('; ')}). A run signs its commits through its environment; for a setting of its own it uses git -c name=value.\n`)
     } catch { /* the repository went away */ }
   }
-  const result = { runId: spec.runId, exitCode, signal: signal || null, timedOut, cancelled, error, startedAt, finishedAt: new Date().toISOString(), logBytes: bytes, unit, hidden: hidden.length, ...(unbounded ? { unbounded } : {}), ...(held ? { sandbox: held, sandboxed: heldBy } : {}) }
+  const result = { runId: spec.runId, exitCode, signal: signal || null, timedOut, cancelled, error, startedAt, finishedAt: new Date().toISOString(), logBytes: bytes, unit, hidden: hidden.length, ...(unbounded ? { unbounded } : {}), ...(held ? { sandbox: held, sandboxed: heldBy } : {}), ...(left ? { repositories: left } : {}) }
   log.end(() => {
     // The result is written first, so the engine books the run at once; the scope is ended after.
     fs.writeFileSync(`${spec.resultFile}.tmp`, JSON.stringify(result))
@@ -132,6 +136,15 @@ function pollLender() {
   try {
     for (const got of lender.poll()) write('stderr', got.why ? `A job folder in a second repository was refused: ${got.why}.\n` : `Botyard made room for a job folder in a second repository: ${got.path}\n`)
   } catch { /* the folder went away */ }
+}
+
+/** Which repositories the engine looks into once the run is booked (left-in-git.mjs): null when none changed. */
+function repositoriesNow() {
+  if (!there) return null
+  try {
+    const [changed, made] = [changedSince(there.open, Date.parse(startedAt)), lender?.trees() || []]
+    return changed.length || made.length ? { changed, made, before: there.before.filter((p) => [...changed, ...made].some((t) => p.startsWith(t + path.sep))) } : null
+  } catch (err) { write('stderr', `Botyard could not see what this run changed in git: ${err.message}\n`); return null }
 }
 
 let child
@@ -175,6 +188,7 @@ try {
       const settings = sandboxSettings({ sandbox: box })
       env = plan.env
       const runsc = settings.gvisor && settings.network === 'closed' ? onPath('runsc', process.env) : ''
+      there = plan.repositories
       plan.tool = runsc ? 'gvisor' : 'bubblewrap'
       plan.runsc = runsc
       held = sandboxLine({ tool: plan.tool, network: plan.network, home: plan.home, write: plan.write, sessionBus: plan.sessionBus })

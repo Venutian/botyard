@@ -32,7 +32,7 @@ export type Looked = { role?: BotRole; look?: Look };
 export type Bot = Looked & { id: string; name: string; title: string; status: string; model: string; spentCents: number };
 export type Job = { id: string; ref: string; title: string; status: string; bot: string; project: string; projectId: string; priority: string; updatedAt: string };
 /** `botId` is set on a question a bot asked in its chat: the card opens in that chat (the lead's) or on its page (anyone else's). */
-export type NeedsYou = { /** `other` is a kind this app has no word for yet. */ kind: NeedsKind; id: string; title: string; detail: string; botId?: string; asks?: { id: string; title: string }[]; key?: string; read?: boolean; archived?: boolean; /** The project folder whose repository it is about. */ repository?: { projectId: string; folderId: string } };
+export type NeedsYou = { /** `other` is a kind this app has no word for yet. */ kind: NeedsKind; id: string; title: string; detail: string; botId?: string; asks?: { id: string; title: string }[]; key?: string; read?: boolean; archived?: boolean; /** The project folder whose repository it is about. */ repository?: { projectId: string; folderId: string }; /** Something a run left in a repository that git would run. */ left?: string };
 export type Project = { id: string; name: string };
 export type Usage = { provider: string; window: string; tokens: number; cachedTokens: number };
 export type Session = { title: string; harness: string; project: string };

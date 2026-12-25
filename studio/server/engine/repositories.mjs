@@ -18,6 +18,7 @@ import { readAll } from '../lib/heavy.mjs'
 import { NONE, brokenWords, findGit, ledTo, plainFile, readRecord, real, recordFile, recordedFor, sameRepository, waitingWords } from '../lib/repositories.mjs'
 import { gitSpawnSync } from '../lib/safe-git.mjs'
 import { GIT_WORKTREES, RUN_VARS } from './names.mjs'
+import { leftNow } from './left-in-git.mjs'
 import { Refused, note } from './write.mjs'
 
 const iso = (now) => new Date(now).toISOString()
@@ -378,10 +379,14 @@ const WAITING = new RegExp(`^/companies/${one}/waiting-repositories$`)
 /** Is this the address of that page? Read the way the engine reads it (api.mjs). */
 export const isRepositoryPage = (url) => PAGE.test(new URL(String(url), 'http://engine').pathname.replace(/^\/api(?=\/|$)/, '').replace(/\/+$/, ''))
 
+const LEFT_THERE = new RegExp(`^/companies/${one}/left-in-git$`)
+
 /** The reads of this file, `{ status, body }`, or null for a path that is not one of them. */
 export function readRepositories(store, where, { actor } = {}) {
   const page = PAGE.exec(where)
   if (page) return { status: 200, body: repositoryPage(store, page[1], page[2], { actor }) }
+  // What runs left in a repository for git to run (left-in-git.mjs).
+  if (LEFT_THERE.test(where)) return { status: 200, body: leftNow(store) }
   return WAITING.test(where) ? { status: 200, body: waitingRepositories(store) } : null
 }
 

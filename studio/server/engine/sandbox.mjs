@@ -618,7 +618,8 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     const then = later(kin.map((t) => t.tree))
     kin.forEach((t, i) => openTree(t, then[i], MOST_OPEN))
   }
-  return { lend: lend.filter((g) => !inShut(path.join(path.dirname(g), YARD_FOLDER, 'worktrees'))), unread, crowded, others }
+  const all = [...new Set([...trees, ...linked.keys(), ...kept])].filter((p) => exists(path.join(p, '.git')))
+  return { lend: lend.filter((g) => !inShut(path.join(path.dirname(g), YARD_FOLDER, 'worktrees'))), unread, crowded, others, repositories: { open: all.filter((p) => !inShut(p)), before: [...all, ...shut] } }
 }
 
 /**
@@ -911,7 +912,7 @@ export function sandboxPlan(input, deps = {}) {
   // The ways out of the run through the desktop session are not passed in.
   const outEnv = { ...env }
   for (const key of ['SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'GNOME_KEYRING_CONTROL', ...(settings.sessionBus ? [] : ['DBUS_SESSION_BUS_ADDRESS'])]) delete outEnv[key]
-  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', gitOwn: own, make: [...keeps.make, ...copies.filter((c) => c.copy).map((c) => ({ path: c.copy, text: c.text, mode: 0o600 }))], clear: keeps.clear, lend: git_.lend, notes: gitNotes(git_), drop: copies.flatMap((c) => (c.copy ? [c.copy] : [])), network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
+  return { words, write: keep(write).sort(), read: keep(read).sort(), hidden: hidden.sort(), gitConfig: shared && exists(shared) ? shared : '', gitOwn: own, make: [...keeps.make, ...copies.filter((c) => c.copy).map((c) => ({ path: c.copy, text: c.text, mode: 0o600 }))], clear: keeps.clear, lend: git_.lend, repositories: git_.repositories, notes: gitNotes(git_), drop: copies.flatMap((c) => (c.copy ? [c.copy] : [])), network: settings.network, home: settings.home, sessionBus: Boolean(bus && exists(bus)), env: outEnv }
 }
 
 /** What the git holds took from the run beyond the usual, in lines for its log. */
