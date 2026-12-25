@@ -171,8 +171,9 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   place the run may write that is a repository or its `.git` folder, for submodules, and for a worktree's `.git` file. None
   can be renamed aside and made anew. That goes for every repository that is there when the run starts, however deep, in its own
   folder and in each place you opened: a job with no project starts in the folder all projects are in. They are looked for
-  first (at most 300,000 folders and a minute, `engine/find-repositories.mjs`); what was not looked through, and what is more than
-  bubblewrap can hold, is read-only as a whole, and the run's log says which.
+  first (at most 300,000 folders and a minute in each place, `engine/find-repositories.mjs`); what was not looked through, and what is more than
+  bubblewrap can hold, is read-only as a whole, and the run's log says which. With hundreds of job folders, the ones used longest
+  ago are read-only in the run or shown empty to it; nothing in them changes.
   A worktree in a second repository is made with `crew/repo-worktree.py`: the run asks its keeper for git's folder and makes the
   branch and the files itself (`engine/second-worktree.mjs`). To let a bot whose job is in one project work in another, list that
   project's folder in its settings, not only its `.git`. After a run the engine says on the job and in **Needs you** when a new repository is in an

@@ -355,13 +355,14 @@ function sharedView(holds, g, { exists, isDir, isLink, canon, list, open: opened
 
 /**
  * The most mounts the git holds of one run may take. Bubblewrap reads the list of mounts again for each, so the time grows
- * with the square of them (400 take 1.5 seconds, 800 take 5), and past 9000 words in all it refuses the layout, which would
+ * with the square of them (400 take 1.4 seconds, 820 take 5), and past 9000 words in all it refuses the layout, which would
  * leave the run with no sandbox at all. So both have a limit, and what does not fit is read-only as a whole. Other jobs'
- * folders are opened for writing only up to MOST_OPEN.
+ * folders are opened for writing only up to MOST_OPEN, read-only up to MOST_READ, and shown empty after that.
  */
 export const MOST_HOLDS = 1000
 export const MOST_WORDS = 7000
-export const MOST_OPEN = 600
+export const MOST_OPEN = 500
+export const MOST_READ = 700
 /** And the ones used last, this many, also past that. */
 const NEWEST_OPEN = 12
 
@@ -511,6 +512,17 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     holds.drop((k) => k !== p && inside(k, p) && inShut(k))
     for (const w of write) if (w !== p && inside(w, p) && !inShut(w)) holds.open(w)
   }
+  /** Shown empty: it costs bubblewrap no time, where each read-only folder costs more than the one before. */
+  const empty = (p) => {
+    if (inShut(p)) return
+    if (write.some((w) => w !== p && inside(w, p))) return close(p)
+    kept.delete(p)
+    shut.add(p)
+    holds.drop((k) => inside(k, p))
+    holds.put(p, ['--perms', '0555', '--tmpfs', p])
+    emptied += 1
+  }
+  let emptied = 0
   const found = new Set()
   const deeper = (at, search) => {
     const got = search(at, (dir) => {
@@ -535,11 +547,13 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
   // whole after that. When not even that fits, it is the folder above them. What a hold takes is not guessed but tried,
   // and taken back when it does not leave room to close the ones that are left: a run can prepare the folder for the next.
   const near = (a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1)
+  /** Words that must stay free: for the job folders not looked at yet, which can each be shown empty. */
+  let owed = 0
   const attempt = (hold, after, most = MOST_HOLDS) => {
     const was = [direct, common, trees, linked, kept, shut].map((all) => [all, [...all]])
     const [mounts, lent] = [holds.save(), lend.length]
     hold()
-    if (holds.binds() + after <= most && holds.size() + 3 * after <= MOST_WORDS) return true
+    if (holds.binds() + after <= most && holds.size() + 3 * after + owed <= MOST_WORDS) return true
     holds.load(mounts)
     lend.length = lent
     for (const [all, had] of was) { all.clear(); for (const x of had) if (all instanceof Map) all.set(...x); else all.add(x) }
@@ -583,13 +597,14 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     dirs.forEach((dir, i) => { if (!inShut(dir) && !attempt(() => openRepository(dir), rest[i] + after)) { crowded.push(dir); close(dir) } })
   }
   byRepository(fit(found), Math.min(2 * linked.size, room() / 2))
-  // Other jobs' folders: this job's own from before first, then the ones used last. Past the room there is, read-only.
+  // Other jobs' folders: this job's own from before first, then the ones used last. Past the room there is, read-only, and
+  // past that empty, one by one: with the folder they are all in read-only, no job could get one there (second-worktree.mjs).
   const used = (a) => { try { return fs.statSync(path.join(a, 'index')).mtimeMs } catch { return 0 } }
   const mine = (a) => Boolean(job && a) && text(path.join(a, JOB_MARK)).trim() === job
   const done = new Set()
   const inTrees = look({ skip })
   let others = 0
-  const openTree = ({ tree, a }, after, most) => {
+  const openTree = ({ tree, a }, after, most, read = MOST_HOLDS) => {
     if (inShut(tree)) return
     let left = []
     found.clear()
@@ -598,7 +613,10 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
       left = deeper(tree, inTrees)
       for (const p of left) close(p)
       if (!inShut(tree)) openOne(a, tree)
-    }, after, most)) { others += 1; close(tree); return }
+    }, after, most)) {
+      if (holds.binds() + after < read && holds.size() + 6 + 3 * after + owed <= MOST_WORDS) { others += 1; close(tree) } else empty(tree)
+      return
+    }
     unread.push(...left)
     byRepository([...found].sort(near), after)
   }
@@ -610,6 +628,11 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     for (const { tree } of all) done.add(tree)
     const first = all.filter((t, i) => t.mine || i < NEWEST_OPEN)
     const rest = all.slice(first.length)
+    if (4 * all.length <= MOST_WORDS - holds.size() - 600) {
+      owed = 4 * all.length
+      for (const t of all) { owed -= 4; openTree(t, 0, first.includes(t) ? MOST_HOLDS : MOST_OPEN, MOST_READ) }
+      continue
+    }
     const after = later(all.map((t) => t.tree))
     first.forEach((t, i) => openTree(t, Math.min(after[i], room() / 2)))
     const fits = new Set(fit(rest.map((t) => t.tree)))
@@ -619,7 +642,7 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     kin.forEach((t, i) => openTree(t, then[i], MOST_OPEN))
   }
   const all = [...new Set([...trees, ...linked.keys(), ...kept])].filter((p) => exists(path.join(p, '.git')))
-  return { lend: lend.filter((g) => !inShut(path.join(path.dirname(g), YARD_FOLDER, 'worktrees'))), unread, crowded, others, repositories: { open: all.filter((p) => !inShut(p)), before: [...all, ...shut] } }
+  return { lend: lend.filter((g) => !inShut(path.join(path.dirname(g), YARD_FOLDER, 'worktrees'))), unread, crowded, others, emptied, repositories: { open: all.filter((p) => !inShut(p)), before: [...all, ...shut] } }
 }
 
 /**
@@ -916,12 +939,13 @@ export function sandboxPlan(input, deps = {}) {
 }
 
 /** What the git holds took from the run beyond the usual, in lines for its log. */
-function gitNotes({ unread, crowded, others }) {
+function gitNotes({ unread, crowded, others, emptied }) {
   const some = (list) => `${list.slice(0, 20).join(', ')}${list.length > 20 ? ` and ${list.length - 20} more` : ''}`
   return [
     ...(unread.length ? [`Read-only in this run, because Botyard could not look through all of it for git repositories: ${some(unread)}.`] : []),
     ...(crowded.length ? [`Read-only in this run, because there are more git repositories here than can be held one by one: ${some(crowded)}.`] : []),
     ...(others ? [`${others} other job folder${others === 1 ? ' is' : 's are'} read-only in this run (the ones used longest ago): there are too many to hold each open.`] : []),
+    ...(emptied ? [`${emptied} other job folder${emptied === 1 ? '' : 's'}, used longest ago, ${emptied === 1 ? 'is' : 'are'} shown empty in this run: there are too many to hold each.`] : []),
   ]
 }
 

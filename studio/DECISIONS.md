@@ -387,24 +387,31 @@ does each); `git status --ignored` lists it. The price: `git clean -fdx` in the 
 this one and ends with 1 (`-e commondir` leaves it out). Outside, `git clean -fdx` takes it away, and the next run
 makes it again. A project with a `commondir` folder of its own keeps it, writable, and is held the same.
 
-**Every repository in a folder the run may write** (2026-12-25) is held the same, name by name: the ones deeper in the run's own
-folder and in each folder you opened, bare ones, submodules and the worktrees of each. The main case is a job with no
+**Every repository in a folder the run may write** (2026-12-25) is held too: the ones deeper in the run's own
+folder and in each folder you opened, submodules and the worktrees of each, name by name as a plain checkout is. A bare one
+gets the view a job's worktree gets. The main case is a job with no
 project, whose run starts in the folder all projects are in. They are looked for when the run starts (`engine/find-repositories.mjs`),
 level by level, links not followed, folders that tools fill (`node_modules`, build output) last. Tried from outside, after a
 real run: a hook, a setting by git and by hand, a worktree's setting, a `commondir`, the git folder or the whole project moved
 aside and made anew, a damaged `HEAD` with a git folder at the project's own top. Each fired without this and none does now, from the folder of projects, from a folder
 opened for the run, and deeper in a plain checkout and in a job's worktree.
 
-- *What bounds the search:* 300,000 folders and 60 seconds. What was not looked through, or cannot be read, is read-only in that
+- *What bounds the search:* 300,000 folders and 60 seconds for each folder it looks in (the run's own and each you opened), and as much again
+  for all the job folders together. What was not looked through, or cannot be read, is read-only in that
   run, and its log says which. It costs about 11 microseconds a folder once the disk's list is in memory (100,000 folders:
   a second) and far more the first time after a restart (94,000 folders took 21 seconds on a busy computer).
 - *What bounds the hold:* 1000 mounts and 7000 of bubblewrap's words. Its time goes with the square of the mounts (400 take
   1.4 seconds, 820 take 5), and past 9000 words it refuses the whole layout, which would leave the run with no sandbox. So a hold
   is tried and measured, and one that does not fit is taken back: that repository, or the folder above it, is read-only as a
-  whole. Other jobs' folders are opened up to 600 mounts: this job's own and the twelve used last first, then as many as fit. The rest are
-  read-only. A run can fill a folder to make the next run's hold too big; it then gets a read-only folder, not a gap.
-- *What such a run loses:* in each of these repositories what a plain checkout already lost, and it cannot delete or move a
-  repository that was there when it started. `commondir` and the other empty names are made in each of them, and stay.
+  whole. Other jobs' folders are opened up to 500 mounts: this job's own and the twelve used last first, then as many as fit.
+  The next are read-only, up to 700 mounts, and the oldest are shown empty, which costs almost no time. Their files are there
+  as before outside the run. With the folder they are all in read-only instead, no job could get a new one there. 33 projects
+  with 396 job folders start in 3.4 seconds on a busy computer. A run can fill a folder to make the next run's hold too big; it then gets a read-only folder, not a gap.
+- *What such a run loses:* in each of these repositories it cannot change a setting (so no new remote, and no submodule set up for the
+  first time), add a hook, or make a worktree but through its keeper (below). `git clean -fdx` ends with 1, and `git gc` packs and then ends with an
+  error, because `objects/info` is read-only (both were so before, in a plain checkout). In a bare one it also cannot delete a
+  branch or a tag, or pack. It cannot delete or move a repository that was there when it
+  started. `commondir` and the other empty names are made in each that is not bare, and stay.
 
 **A worktree in a second repository** (`crew/repo-worktree.py`) can no longer be made by the run alone, since `.git/worktrees` is
 read-only and mounts are fixed at the start. The run asks its keeper, outside the sandbox, through a file in its own temp folder
@@ -419,7 +426,7 @@ script says so.
 
 **After a run the engine looks for what no mount can close** (`engine/left-in-git.mjs`): a repository in an index that was not
 there before the run, `exec` lines in a rebase that changed while it worked, a repository that lost its `HEAD`, and a worktree
-made as above whose `.git` file leads elsewhere. It says so in a comment on the job and on a card in "Needs you" until it is gone. The first is read with
+made as above whose `.git` file leads elsewhere. It says so in a comment on the job and on a card in "Needs you" until it is gone, for 30 days at most. The first is read with
 Botyard's own git, so not in a repository that is in no project. A job the run left working is not looked at after the run. It is
 a warning: a run can do the same in a way nobody looks for.
 

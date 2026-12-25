@@ -6,7 +6,8 @@
  * either. So the run asks its keeper (run-one.mjs), which is outside the sandbox: crew/repo-worktree.py writes a request in the
  * run's own temp folder, and the keeper answers beside it.
  *
- * The keeper starts no git, and writes in no folder the run can write but for one rename. It makes the new folder under
+ * The keeper starts no git. In a folder the run can write it does three things: it answers beside the request, moves the new
+ * folder into place by one rename, and clears what is left of one when the run is over. It makes the new folder under
  * `.git/worktrees`, with what git puts there first, moves it to `.git/botyard-open-<name>`, which the run can write (the top of
  * that `.git` is its to write), and leaves a link in its place. The files, the branch and the checkout are made by the run
  * itself, inside its sandbox. So whatever a request says, the run can do nothing with it that it could not do before.

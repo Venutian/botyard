@@ -67,6 +67,25 @@ ${stop.words}try after 'git commit -q --allow-empty -m more'`)
   gone(w.dir, scratch)
 })
 
+test('it is the same in a repository with hundreds of job folders, and the ones shown empty to the run lose nothing', { skip }, async () => {
+  const w = yard()
+  const trees = Array.from({ length: 700 }, (_, i) => {
+    const [tree, a] = [w.made(`j${i}`), w.entry(`j${i}`)]
+    for (const d of [tree, a]) fs.mkdirSync(d, { recursive: true })
+    for (const [f, text] of [[path.join(tree, '.git'), `gitdir: ${a}\n`], [path.join(tree, 'kept'), 'kept\n'], [path.join(a, 'gitdir'), `${tree}/.git\n`], [path.join(a, 'commondir'), '../..\n'], [path.join(a, 'HEAD'), 'ref: refs/heads/main\n'], [path.join(a, 'index'), '']]) fs.writeFileSync(f, text)
+    fs.utimesSync(path.join(a, 'index'), 1e9 + i, 1e9 + i)
+    return tree
+  })
+  const { out, err, scratch } = await w.run('many', `try empty 'test -z "$(ls -A ${trees[0]})"'
+try write 'echo x > ${trees[0]}/x'
+D=$(${MAKE} site LH-12) && cd "$D" || echo made=no
+try commit 'echo b >> f && git commit -qam work'`)
+  assert.deepEqual(outcomes(out), { empty: 'yes', write: 'no', commit: 'yes' }, err)
+  assert.equal(host(w.made('LH-12'), 'log', '--format=%s'), 'work\nstart')
+  for (const t of trees) assert.deepEqual(fs.readdirSync(t).sort(), ['.git', 'kept'], t)
+  gone(w.dir, scratch)
+})
+
 test('it is the same for a job in one project with the second repository opened for it, and its next run works on in the folder', { skip }, async () => {
   const w = yard()
   const more = { sandbox: { write: [w.site] }, spec: { cwd: w.tree } }

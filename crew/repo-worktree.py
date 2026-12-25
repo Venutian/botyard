@@ -94,7 +94,7 @@ def make(repo, name, branch=None, base='main', root=None, dry=False):
     keeper = keeper if os.path.isdir(keeper) else ''
     if os.path.isdir(path):
         if keeper and not os.access(path, os.W_OK):
-            print(f'repo-worktree: {path} is another job\'s folder, and read-only in this run. To change files, make your '
+            print(f'repo-worktree: {path} is another job\'s folder: read-only in this run, or shown empty. To change files, make your '
                   f'own: another NAME, with --base {name} to start from its branch.', file=sys.stderr)
         return path
     if not os.path.isdir(os.path.join(folder, '.git')) and not os.path.isfile(os.path.join(folder, '.git')):

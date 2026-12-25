@@ -110,6 +110,29 @@ test('a run in the folder that holds the projects leaves no hook in any kind of 
   gone(w.dir, scratch)
 })
 
+test('what a run in the folder that holds the projects loses in them, and what it keeps: a checkout, and a bare repository, in which no name is made', { skip }, async () => {
+  const w = yard()
+  host(w.site, 'branch', 'old')
+  host(w.site, 'push', '-q', w.bare, 'main', 'old')
+  const names = fs.readdirSync(w.bare).sort()
+  const { out, err, scratch } = await keep(w, 'loses', `${TRY}cd '${w.site}'
+try setting 'git config user.name x'
+try remote 'git remote add up ../up'
+try worktree 'git worktree add -q ../by-hand -b by-hand'
+try delete 'git branch -q -D old'
+try gc 'git gc -q'
+try clean 'git clean -qfdx'
+cd '${w.bare}'
+try bare-setting 'git config user.name x'
+try bare-delete 'git branch -q -D old'
+try bare-gc 'git gc -q'
+try bare-push 'git -C ../site push -q ../mirror.git main:refs/heads/more'`, {}, {}, { cwd: w.code })
+  assert.deepEqual(outcomes(out), { setting: 'no', remote: 'no', worktree: 'no', delete: 'yes', gc: 'no', clean: 'no', 'bare-setting': 'no', 'bare-delete': 'no', 'bare-gc': 'no', 'bare-push': 'yes' }, err)
+  assert.deepEqual(fs.readdirSync(w.bare).sort(), names)
+  assert.equal(host(w.bare, 'branch', '--format=%(refname:short)'), 'main\nmore\nold')
+  gone(w.dir, scratch)
+})
+
 test('a run in the folder that holds the projects still works in them: it edits, commits, branches and merges in a checkout and in a job folder', { skip }, async () => {
   const w = yard()
   const who = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
@@ -182,7 +205,7 @@ const file = (name) => ({ name, isDirectory: () => false })
 /** A made-up disk for the search: a path to the names in it. */
 const disk = (tree) => (dir) => { if (!tree[dir]) throw Object.assign(new Error('none'), { code: 'ENOENT' }); if (tree[dir] === 'shut') throw Object.assign(new Error('shut'), { code: 'EACCES' }); return tree[dir] }
 
-test('the search: a folder with a .git, whatever kind, and a bare repository; no link, no git folder, nothing it is told to pass by', () => {
+test('the search: a folder with a .git, whatever kind, and a bare repository; a file is not looked into, nor a folder it is told to pass by', () => {
   const list = disk({
     '/p': [folder('a'), folder('b'), folder('m.git'), folder('hidden'), file('link')], '/p/a': [folder('.git'), folder('in')], '/p/a/in': [file('.git')],
     '/p/b': [folder('c')], '/p/b/c': [folder('.git')], '/p/m.git': [file('HEAD'), folder('objects'), folder('refs')], '/p/hidden': [folder('.git')],
@@ -191,7 +214,7 @@ test('the search: a folder with a .git, whatever kind, and a bare repository; no
   assert.deepEqual(searcher({ list })('/p', (dir) => dir !== '/p/a').repositories, ['/p/a', '/p/hidden', '/p/b/c'], 'not into one that is looked through later')
 })
 
-test('the search: what was not looked through is named, so that it can be read-only, and packages before projects', () => {
+test('the search: what was not looked through is named, so that it can be read-only, and folders of packages are looked through last', () => {
   const tree = { '/p': [folder('node_modules'), folder('src')], '/p/src': [folder('.git')], '/p/node_modules': Array.from({ length: 50 }, (_, i) => folder(`x${i}`)) }
   for (let i = 0; i < 50; i++) tree[`/p/node_modules/x${i}`] = []
   assert.deepEqual(searcher({ list: disk(tree), most: 20 })('/p'), { repositories: ['/p/src'], bare: [], unread: ['/p/node_modules'] })
@@ -213,7 +236,7 @@ test('many places are said by the folders above them, the deepest first', () => 
 const quickly = (dir, n) => { for (let i = 0; i < n; i++) { const g = path.join(dir, `r${i}`, '.git'); for (const d of ['objects', 'refs/heads']) fs.mkdirSync(path.join(g, d), { recursive: true }); fs.writeFileSync(path.join(g, 'HEAD'), 'ref: refs/heads/main\n'); fs.writeFileSync(path.join(g, 'config'), '[core]\n\tbare = false\n') } }
 const binds = (words) => words.filter((x) => /bind/.test(x)).length
 /** How a place is mounted for the run: the last word on it, or on the nearest folder above it. */
-const mounted = (words, place) => { let got = ''; words.forEach((x, i) => { if (/^--(ro-)?bind(-try)?$/.test(x) && (words[i + 2] === place || place.startsWith(`${words[i + 2]}/`))) got = x.startsWith('--ro') ? 'read-only' : 'written' }); return got }
+const mounted = (words, place) => { let got = ''; words.forEach((x, i) => { const at = words[i + (x === '--tmpfs' ? 1 : 2)]; if (/^--(tmpfs|(ro-)?bind(-try)?)$/.test(x) && (at === place || place.startsWith(`${at}/`))) got = x === '--tmpfs' ? 'empty' : x.startsWith('--ro') ? 'read-only' : 'written' }); return got }
 
 test('more repositories than can be held one by one: the rest are read-only as a whole, the layout stays one bubblewrap builds, and the log says so', { skip: process.platform !== 'linux' && 'a run is held on Linux only' }, () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'many-repositories-')))
@@ -241,7 +264,7 @@ test('a repository in a folder that could not be looked through is out of a run\
   gone(w.dir, scratch)
 })
 
-test('with more job folders than there is room to open, the ones used last are written and the others are read-only, and none can be led to a hook', { skip }, () => {
+test('with more job folders than there is room to open, the ones used last are written, the next are read-only and the oldest are empty, and the run writes the .git file of none', { skip }, () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'many-jobs-')))
   const repo = path.join(dir, 'code', 'game')
   quickly(path.join(dir, 'code'), 1)
@@ -256,13 +279,19 @@ test('with more job folders than there is room to open, the ones used last are w
   }
   fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'j3', 'botyard-job'), 'job-1\n')
   const plan = (job) => sandboxPlan({ cwd: path.join(dir, 'code'), job, env: { HOME: path.join(dir, 'home'), PATH: '/usr/bin:/bin' }, settings: sandboxSettings({}) })
-  const { words, notes } = plan('job-1')
+  const { words, notes, lend } = plan('job-1')
   assert.ok(binds(words) <= MOST_HOLDS + 20 && words.length < 9000, `${binds(words)} mounts`)
   assert.equal(mounted(words, `${trees[899]}/f`), 'written', 'the one used last')
   assert.equal(mounted(words, `${trees[3]}/f`), 'written', 'this job\'s own, however old')
-  assert.equal(mounted(plan('job-2').words, `${trees[3]}/f`), 'read-only', 'another job\'s')
-  for (const t of trees) assert.equal(mounted(words, `${t}/.git`), 'read-only', t)
+  assert.equal(mounted(plan('job-2').words, `${trees[3]}/f`), 'empty', 'another job\'s')
+  // From the one used last to the oldest: written, then read-only, then empty, and some of each.
+  const kinds = trees.map((t) => mounted(words, `${t}/f`)).reverse().filter((k, i) => i !== 896)
+  assert.deepEqual(kinds.filter((k, i) => k !== kinds[i - 1]), ['written', 'read-only', 'empty'])
+  for (const t of trees) assert.notEqual(mounted(words, `${t}/.git`), 'written', t)
+  assert.equal(mounted(words, `${repo}/.botyard/worktrees/new`), 'written', 'a new one can be made')
+  assert.deepEqual(lend, [path.join(repo, '.git')], 'and asked for')
   assert.match(notes.join('\n'), /^\d+ other job folders are read-only in this run \(the ones used longest ago\)/m)
+  assert.match(notes.join('\n'), /^\d+ other job folders, used longest ago, are shown empty in this run/m)
   gone(dir)
 })
 
