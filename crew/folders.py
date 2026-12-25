@@ -552,10 +552,14 @@ def wide(bot, policy, secrets, personal, result):
     name = bot['name']
     can_write, can_read = [], []
     for item in secrets:
-        if not os.path.exists(item['path']):
-            continue
-        probe = os.path.join(item['path'], 'x') if os.path.isdir(item['path']) else item['path']
-        if policy.write(probe) is True:
+        inner = os.path.join(item['path'], 'x')
+        if os.path.exists(item['path']):
+            probes = [inner if os.path.isdir(item['path']) else item['path']]
+        elif bot['adapter'] in ('claude_local', 'opencode_local'):
+            probes = [item['path'], inner]   # their rules can name a missing path, as a file or a folder
+        else:
+            continue   # a sandbox has nothing to hold at a missing path
+        if any(policy.write(probe) is True for probe in probes):
             # Only the bot's own sign-in, by its whole path: Codex renews it, so the folder that holds it stays writable.
             if item['path'] in policy.own_sign_in:
                 result.gaps.append(f"{name}: can write its own Codex sign-in ({item['path']}), which Codex must write to renew it; "
@@ -563,7 +567,8 @@ def wide(bot, policy, secrets, personal, result):
             else:
                 can_write.append(item)
         if item['read'] is False and not reader(bot, item):
-            seen = policy.read(probe)
+            answers = [policy.read(probe) for probe in probes]
+            seen = True if True in answers else answers[0]
             if seen is True:
                 can_read.append(item)
             elif seen is None:

@@ -406,6 +406,31 @@ def seeded():
     return read_json(seeded_file(), {})
 
 
+class RecordUnwritable(Exception):
+    """The seed record cannot be written, so nothing may be changed: the next seed would take what this one wrote
+    for the owner's edit and put the old text back."""
+
+
+def record_ready():
+    """Raises RecordUnwritable unless the seed record can be written now. Asked before anything changes, with a real
+    write beside the record and a real open of it: a sandbox refuses those while the permission bits look fine."""
+    path = seeded_file()
+    probe = f'{path}.{os.getpid()}.probe'
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(probe, 'w', encoding='utf8') as f:
+            f.write(json.dumps(seeded()))
+        os.remove(probe)
+        # The record itself and the file write() fills before it takes the record's place, opened and left as they are.
+        for there in (path, path + '.tmp'):
+            if os.path.lexists(there):
+                with open(there, 'r+b'):
+                    pass
+    except OSError as err:
+        raise RecordUnwritable(f'Nothing was changed: the record of what was set up, {path}, cannot be written '
+                               f'({err.strerror or err}). Make it and its folder writable, or run setup-bots.py in your own shell.') from err
+
+
 def sha(text):
     return hashlib.sha256(text.encode('utf8')).hexdigest()
 
@@ -506,6 +531,8 @@ def put(bot, existing, boss, dry=False):
     in Botyard. Returns the engine's answer (None on a dry run)."""
     files = crew()
     slug, ai = bot['slug'], bot['ai']
+    if not dry:
+        record_ready()
     state = seeded()
     base = state.get(slug) or {}
     agent = existing.get(bot['name'])
@@ -624,6 +651,7 @@ def switch(slug, agent, dry=False):
         if dry:
             print(f"{spec['name']:15} would be {'resumed' if want else 'paused'}")
             return
+        record_ready()
         soft('POST', f"/agents/{agent['id']}/{'resume' if want else 'pause'}", {})
         why = f" until {spec['needs'].capitalize()} is signed in" if waits else ''
         print(f"{spec['name']:15} {'on' if want else 'off' + why}")
@@ -755,6 +783,7 @@ def put_lane(bot, existing, boss, dry=False):
     if dry:
         print(f"{bot['name']:15} {'would be updated' if agent else 'would be made'} ({bot['adapter']} {bot['config'].get('model')})")
         return None
+    record_ready()
     write(path, text)
     make_room(bot)
     body = body_for(bot, path, existing, boss)
@@ -784,6 +813,7 @@ def seed_lanes(existing, boss, dry=False, only=None):
 def move_thinkers(to, back=None, on_claude_now=()):
     """Moves the Codex bots to Antigravity or back, and those named to cheap Claude when every
     Antigravity model is out too. The Claude bots and their sessions are left alone."""
+    record_ready()
     with open(THINKER, 'w') as f:
         json.dump({'on': to, 'back': back, 'moved': int(time.time()), 'claude': sorted(on_claude_now)}, f)
     existing = {a['name']: a for a in call('GET', f'/companies/{botyard_home.studio_id()}/agents')}
@@ -799,6 +829,8 @@ def move_thinkers(to, back=None, on_claude_now=()):
 def main(only=None, dry=False):
     files = crew()
     company = botyard_home.studio_id()
+    if not dry:
+        record_ready()
     # Hiring approval stays on afterwards so bots cannot add bots; this script is the owner's setup step.
     if not dry:
         soft('PATCH', f'/companies/{company}', {'requireBoardApprovalForNewAgents': False})
@@ -903,6 +935,7 @@ def art_routing_command(mode, free_only=()):
                 main(slug, dry=True)
         print('dry run: nothing written, nothing sent')
         return 0
+    record_ready()
     if change['crew'] is not None:
         write(os.path.join(files.own, 'crew.json'), json.dumps(change['crew'], indent=2, ensure_ascii=False) + '\n')
     for slug, over in change['bots'].items():
@@ -937,21 +970,24 @@ if __name__ == '__main__':
     parser.add_argument('--back', type=int, help='with --think-on gemini: when Codex resets, in epoch seconds')
     parser.add_argument('--on-claude', default='', help='with --think-on gemini: bots on cheap Claude, comma-separated, every Antigravity model being out')
     args = parser.parse_args()
-    if args.api:
-        use(crew(), args.api)
-    if args.list:
-        listing = crew().listing()
-        for row in listing['bots']:
-            # Why a bot is off, in plain words, so a page need not work it out.
-            needs = row.get('needs')
-            row['waits'] = f"Off until {needs.capitalize()} is signed in." if needs and not signed_in(needs) else ''
-        print(json.dumps(listing, indent=1, ensure_ascii=False))
-    elif args.art_routing:
-        sys.exit(art_routing_command(args.art_routing, tuple(args.free_only)))
-    elif args.think_on:
-        move_thinkers(args.think_on, args.back, [n for n in args.on_claude.split(',') if n])
-    else:
-        try:
-            main(args.only, args.dry)
-        except urllib.error.URLError as err:
-            sys.exit(f'The engine at {_api()} did not answer ({getattr(err, "reason", err)}). Start Botyard and run this again.')
+    try:
+        if args.api:
+            use(crew(), args.api)
+        if args.list:
+            listing = crew().listing()
+            for row in listing['bots']:
+                # Why a bot is off, in plain words, so a page need not work it out.
+                needs = row.get('needs')
+                row['waits'] = f"Off until {needs.capitalize()} is signed in." if needs and not signed_in(needs) else ''
+            print(json.dumps(listing, indent=1, ensure_ascii=False))
+        elif args.art_routing:
+            sys.exit(art_routing_command(args.art_routing, tuple(args.free_only)))
+        elif args.think_on:
+            move_thinkers(args.think_on, args.back, [n for n in args.on_claude.split(',') if n])
+        else:
+            try:
+                main(args.only, args.dry)
+            except urllib.error.URLError as err:
+                sys.exit(f'The engine at {_api()} did not answer ({getattr(err, "reason", err)}). Start Botyard and run this again.')
+    except RecordUnwritable as err:
+        sys.exit(str(err))
