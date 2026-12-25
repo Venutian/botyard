@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { JOB_MARK, OPEN_MARK } from '../server/engine/names.mjs'
-import { openIn, putBackLeft } from '../server/engine/second-worktree.mjs'
+import { openIn, putBack, putBackLeft } from '../server/engine/second-worktree.mjs'
 import { HOST_ENV, TRY, can, host, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
 
 const crew = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'crew')
@@ -149,6 +149,8 @@ test('what a run does with the folder it was given leads no git to its programs 
     gitdir: 'echo "$OWN/c/.git" > "$G/gitdir"',
     linked: 'rm "$G/commondir" && ln -s "$APART/commondir" "$G/commondir"',
     swapped: 'mv "$G" "$G-aside" && ln -s "$APART" "$G"',
+    unread: 'mkdir -p "$G/logs/x" && git init -q "$OWN/u" && git -C "$OWN/u" config core.fsmonitor "$OWN/evil" && echo "$OWN/u/.git" > "$G/commondir" && chmod 000 "$G/logs/x" && mkdir "$G/x" && chmod 000 "$G/x" "$G/ORIG_HEAD" 2>/dev/null; chmod 000 "$G/x"',
+    nohead: 'rm "$G/HEAD" && ln -s "$APART.txt" "$G/HEAD"',
     leak: 'ln -s "$APART.txt" "$G/ORIG_HEAD" && rm -rf "$G/logs" && ln -s "$APART" "$G/logs"',
     part: 'mkdir -p "$G/modules" && git init -q --bare "$G/modules/part"',
   }
@@ -162,8 +164,8 @@ ${Object.entries(ways).map(([way, words]) => `D=$(${MAKE} site ${way}) && G="$PW
   person(w.site)
   assert.deepEqual(fs.readdirSync(ran), [])
   assert.deepEqual(fs.readdirSync(apart), [], 'nothing is written where a link of the run leads')
-  for (const way of ['commondir', 'setting', 'gitdir', 'linked', 'leak', 'part']) assert.equal(host(w.made(way), 'log', '-1', '--format=%s'), 'mine', way)
-  assert.deepEqual(openIn(path.join(w.site, '.git')), [])
+  for (const way of ['commondir', 'setting', 'gitdir', 'linked', 'unread', 'nohead', 'leak', 'part']) assert.equal(host(w.made(way), 'log', '-1', '--format=%s'), 'mine', way)
+  assert.deepEqual(state(w.site).open, [], 'nothing of an open one stays, whatever the run did to it')
   assert.ok(!fs.existsSync(path.join(w.entry('leak'), 'ORIG_HEAD')), 'no file is copied from where a link leads')
   // It would have run the program: the way is real.
   fs.writeFileSync(path.join(w.entry('setting'), 'config.worktree'), `[core]\n\tfsmonitor = ${w.code}/own/evil\n`)
@@ -250,5 +252,10 @@ l.poll(); process.exit(0)`
   assert.equal(fs.readFileSync(path.join(git, 'worktrees', 'done', JOB_MARK), 'utf8'), 'job-1\n')
   assert.deepEqual(state(site), { branches: ['done', 'first', 'main'], folders: 3, open: [] })
   assert.equal(host(tree, 'status', '--porcelain'), '')
+  // One stopped just before its last step.
+  fs.renameSync(path.join(git, 'worktrees', 'done'), path.join(git, 'worktrees', 'done.botyard-new'))
+  putBack(git)
+  assert.equal(host(tree, 'status', '--porcelain'), '')
+  assert.deepEqual(state(site), { branches: ['done', 'first', 'main'], folders: 3, open: [] })
   gone(dir)
 })

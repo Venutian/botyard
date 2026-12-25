@@ -49,37 +49,78 @@ const anew = (file, text) => { fs.rmSync(file, { recursive: true, force: true })
 
 // What leads git elsewhere, which the keeper writes itself, and what another program was in the middle of.
 const NOT_TAKEN = new Set(['commondir', 'gitdir', 'config', 'config.worktree', 'hooks', 'modules', JOB_MARK])
+/** What is copied first: with these the folder works. */
+const FIRST = ['HEAD', 'index', 'ORIG_HEAD', 'MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE']
+const NEXT = '.botyard-new'
 const { O_RDONLY, O_NOFOLLOW = 0, O_DIRECTORY = 0, O_NONBLOCK = 0 } = fs.constants
-/** At most this much of one folder: an index and what a rebase keeps, far below it. Past it the folder stays as it is. */
+/** At most this much of one folder: an index and what a rebase keeps, far below it. */
 const MOST_FILES = 50_000
 const MOST_BYTES = 4 * 1024 ** 3
 
+const O_PATH = 0o10000000 // Linux: a handle on a folder nobody may read
+const linux = process.platform === 'linux'
+
 /**
  * Copies the plain files of a folder a run writes, and the folders in it, into a new one. Each is opened by its handle and
- * never through a link, so a run that still writes there cannot have a file read from anywhere else.
+ * never through a link, so a run that still writes there cannot have a file read from anywhere else. What cannot be read is
+ * left out, and past the limits the rest is: whatever a run puts there, the folder is put back.
  */
-function take(from, to, skip = new Set(), left = { files: MOST_FILES, bytes: MOST_BYTES }) {
-  const dir = fs.openSync(from, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+function take(from, to, { names: only, skip = new Set(), left }) {
+  let dir
+  try { dir = fs.openSync(from, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) } catch { return }
   try {
-    const at = process.platform === 'linux' ? `/proc/self/fd/${dir}` : from
-    for (const name of fs.readdirSync(at)) {
+    const at = linux ? `/proc/self/fd/${dir}` : from
+    for (const name of only || fs.readdirSync(at)) {
       if (skip.has(name) || name.endsWith('.lock')) continue
       const what = kind(path.join(at, name))
       if (!['folder', 'other'].includes(what)) continue
-      if ((left.files -= 1) < 0) throw new Error('too many files')
-      if (what === 'folder') { fs.mkdirSync(path.join(to, name)); take(path.join(at, name), path.join(to, name), undefined, left); continue }
+      if ((left.files -= 1) < 0) return
+      if (what === 'folder') { fs.mkdirSync(path.join(to, name)); take(path.join(at, name), path.join(to, name), { left }); continue }
       let file
       try { file = fs.openSync(path.join(at, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK) } catch { continue }
       try {
-        if (!fs.fstatSync(file).isFile()) continue
+        const s = fs.fstatSync(file)
+        if (!s.isFile() || s.size > left.bytes) continue
         const out = fs.openSync(path.join(to, name), 'wx', 0o644)
         try {
           const piece = Buffer.allocUnsafe(1024 * 1024)
-          for (let n; (n = fs.readSync(file, piece)) > 0;) { if ((left.bytes -= n) < 0) throw new Error('too much in it'); fs.writeSync(out, piece, 0, n) }
+          for (let n; left.bytes > 0 && (n = fs.readSync(file, piece)) > 0; left.bytes -= n) fs.writeSync(out, piece, 0, n)
         } finally { fs.closeSync(out) }
       } finally { fs.closeSync(file) }
     }
   } finally { fs.closeSync(dir) }
+}
+
+/** Takes away a folder a run wrote, with folders in it that nobody may read. Links in it are taken away, not followed. */
+function clear(dir) {
+  const open = (p) => {
+    const fd = fs.openSync(p, O_PATH | O_DIRECTORY | O_NOFOLLOW)
+    try {
+      const at = `/proc/self/fd/${fd}`
+      fs.chmodSync(at, 0o700)
+      for (const e of fs.readdirSync(at, { withFileTypes: true })) if (e.isDirectory()) open(path.join(at, e.name))
+    } finally { fs.closeSync(fd) }
+  }
+  if (linux) { try { open(dir) } catch { /* what is left of it says so below */ } }
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
+/** Where the engine finds a folder that was left open: beside the names of the processes that use it, out of a run's reach. */
+const NOTE = 'open'
+const remember = (link) => { try { fs.mkdirSync(holdersOf(link), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(holdersOf(link), NOTE), `${link}\n`) } catch { /* then the next run there puts it back */ } }
+const forget = (link) => fs.rmSync(path.join(holdersOf(link), NOTE), { force: true })
+
+/** The folder that takes the place of an open one: what leads git anywhere first, then what the next command needs, then the rest. */
+function anewFrom(open, next, tree, name) {
+  clear(next)
+  fs.mkdirSync(next)
+  for (const [file, body] of [['gitdir', `${tree}/.git\n`], ['commondir', '../..\n'], [JOB_MARK, `${written(path.join(open, JOB_MARK))}\n`]]) fs.writeFileSync(path.join(next, file), body)
+  const left = { files: MOST_FILES, bytes: MOST_BYTES }
+  take(open, next, { names: FIRST, left })
+  if (!kind(path.join(next, 'HEAD'))) fs.writeFileSync(path.join(next, 'HEAD'), `ref: refs/heads/${name}\n`)
+  take(open, next, { skip: new Set([...NOT_TAKEN, ...FIRST]), left })
+  const aside = path.join(next, `botyard-aside-${Date.now()}`)
+  if (kind(path.join(open, 'modules')) === 'folder') { try { fs.renameSync(path.join(open, 'modules'), aside); if (kind(aside) !== 'folder') fs.rmSync(aside, { force: true }) } catch { /* it stays out */ } }
 }
 
 /**
@@ -91,35 +132,34 @@ function take(from, to, skip = new Set(), left = { files: MOST_FILES, bytes: MOS
  */
 export function putBack(git) {
   const done = []
+  const place = path.join(git, GIT_WORKTREES)
+  // A keeper stopped between its last two steps: the new folder is whole.
+  for (const file of names(place)) {
+    const link = file.endsWith(NEXT) ? path.join(place, file.slice(0, -NEXT.length)) : ''
+    if (link && !kind(link) && freeHeld(link)) { try { fs.renameSync(path.join(place, file), link) } catch { /* another did it */ } }
+  }
   for (const name of openIn(git)) {
     const [link, open, tree] = [inPlace(git, name), opened(git, name), treeOf(git, name)]
-    const next = `${link}.botyard-new`
     if (!freeHeld(link)) continue
+    // Until it is done: whatever stops it, the engine tries again.
+    remember(link)
     try {
-      if (kind(open) !== 'folder' || !kind(path.join(tree, '.git'))) { fs.unlinkSync(link); fs.rmSync(open, { recursive: true, force: true }); continue }
-      fs.rmSync(next, { recursive: true, force: true })
-      fs.mkdirSync(next)
-      // First, so that `git worktree prune` outside leaves it.
-      fs.writeFileSync(path.join(next, 'gitdir'), `${tree}/.git\n`)
-      fs.writeFileSync(path.join(next, 'commondir'), '../..\n')
-      fs.writeFileSync(path.join(next, JOB_MARK), `${written(path.join(open, JOB_MARK))}\n`)
-      take(open, next, NOT_TAKEN)
-      if (!kind(path.join(next, 'HEAD'))) throw new Error('no HEAD')
-      const aside = path.join(next, `botyard-aside-${Date.now()}`)
-      if (kind(path.join(open, 'modules')) === 'folder') { fs.renameSync(path.join(open, 'modules'), aside); if (kind(aside) !== 'folder') fs.rmSync(aside, { force: true }) }
-      fs.unlinkSync(link)
-      fs.renameSync(next, link)
-      fs.rmSync(open, { recursive: true, force: true })
-      done.push(name)
-    } catch { try { fs.rmSync(next, { recursive: true, force: true }) } catch { /* the repository went away */ } }
+      if (kind(open) === 'folder' && kind(path.join(tree, '.git'))) {
+        anewFrom(open, link + NEXT, tree, name)
+        fs.unlinkSync(link)
+        fs.renameSync(link + NEXT, link)
+        done.push(name)
+      } else fs.unlinkSync(link)
+      forget(link)
+    } catch { /* no room, or the repository went away */ }
   }
-  // What `git worktree remove` outside leaves of one that was open: its emptied folder.
-  for (const name of names(git)) if (name.startsWith(OPEN) && !isOpen(git, name.slice(OPEN.length))) { try { fs.rmdirSync(path.join(git, name)) } catch { /* not empty: not ours */ } }
+  // The old folders, and what `git worktree remove` outside leaves of one that was open.
+  for (const file of names(git)) {
+    const name = file.startsWith(OPEN) ? file.slice(OPEN.length) : ''
+    if (name && !isOpen(git, name) && freeHeld(inPlace(git, name))) { try { clear(path.join(git, file)) } catch { /* another time */ } }
+  }
   return done
 }
-
-/** Where the engine finds a folder that was left open: beside the names of the processes that use it, out of a run's reach. */
-const NOTE = 'open'
 
 /** Puts back every folder that was left open and that nothing uses any more. @returns the working trees */
 export function putBackLeft() {
@@ -130,7 +170,9 @@ export function putBackLeft() {
     if (!link) continue
     const git = path.dirname(path.dirname(link))
     for (const name of putBack(git)) done.push(treeOf(git, name))
-    if (!isOpen(git, path.basename(link))) freeHeld(link)
+    if (kind(git) && isOpen(git, path.basename(link))) continue
+    forget(link)
+    freeHeld(link)
   }
   return done
 }
@@ -174,7 +216,7 @@ export function makeLender({ dir, git = [], job = '' }) {
     if (taken) return { why: `the branch ${branch} is already checked out in ${taken[0]}` }
     // Said first: a keeper that ends meanwhile, or the engine, puts back what nobody holds.
     for (const pid of pids) claimHeld([link], pid)
-    try { fs.writeFileSync(path.join(holdersOf(link), NOTE), `${link}\n`) } catch { /* then the next run there puts it back */ }
+    remember(link)
     try { fs.mkdirSync(link) } catch (err) { freeHeld(link); throw err }
     try {
       for (const [file, body] of [['gitdir', `${tree}/.git\n`], ['commondir', '..\n'], ['HEAD', `ref: refs/heads/${branch}\n`], [JOB_MARK, `${job}\n`]]) fs.writeFileSync(path.join(link, file), body, { flag: 'wx' })
