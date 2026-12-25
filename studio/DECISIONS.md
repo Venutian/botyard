@@ -167,6 +167,29 @@ from another project is copied into the tree.
 Why: every copied file is somebody else's to licence and ours to keep current. A dependency says
 whose it is and can be updated; a copy cannot.
 
+## The hold on git folders goes in with its open routes named
+
+(2026-12-24) The sandbox's hold on git folders is merged once the damaged `HEAD` route has been dealt with, though it does
+not reach the goal it was built for: "a held run cannot make the person's own git run code the run wrote". That goal is
+waived as written. Code in a project's own files, a repository the run makes in its folder and `exec` lines in a rebase
+it leaves unfinished cannot be closed by a mount without stopping the work itself. Without the hold a run can do all of
+that and more, so waiting for the rest protects nobody. If the `HEAD` route has no harmless fix either, it is named
+as open, with the evidence, and the hold still goes in.
+
+One route was not waived, because a mount can close it: a run that starts in a folder above several repositories (a job
+with no project, whose bot's folder is the projects folder) had no hold on any of them. Tried: such a run wrote a
+`pre-commit` hook into a repository there, and git outside ran it. The change after this one closed it: the repositories
+that are there when the run starts are held, and a run gets a worktree in a second repository another way, since that hold
+refuses the old one. The engine now also says, after a run, that a new repository is in an index, or that an unfinished
+rebase has `exec` lines. That is a warning, not a guard. How each works, and what stays open, is under "What a sandboxed
+run cannot leave for git outside to run".
+
+Accepted: in a job's worktree a run cannot delete a branch or tag, pack or collect garbage, add a worktree, or check out
+a submodule for the first time. Tidying up is the work of scripts outside the sandbox.
+
+Why: each round closed one name and found another, and what is left is mostly not a name in a git folder at all. A guard
+that says what it does not cover is worth more than one that is still waiting to be complete.
+
 ## A wait ends when its job ends, with or without its done file
 
 A session that waits on a detached job (`botyard-wait`) keeps, in the wait, the scope and pid of each job that can
@@ -340,7 +363,8 @@ running sandbox, so the run could then write the new one. The whole folder read-
 a rebase by locking `packed-refs` at the top of it, and with that refused the next merge failed. In the view the lock is made
 in memory, and packing itself is refused, because the run would then drop branches that only its own copy still had. The
 price: in a run git cannot delete a branch or tag, pack or collect garbage, add a worktree, or check out a submodule for the
-first time (one that is checked out works; a clone at its path does too). Each says so when tried. Anything else a tool makes
+first time (one that is checked out works; a clone at its path does too). Each is refused when tried, in git's own words, which for a
+branch are only `packed-refs.5.new: File exists`. Anything else a tool makes
 at the top of that folder is gone with the run.
 
 **A plain checkout** cannot be held so: git makes the index, `HEAD` and their locks at the top of its folder. There each
@@ -362,6 +386,42 @@ runs nothing. Status, add, commit, diff, log, reset, checkout, merge, rebase, `s
 does each); `git status --ignored` lists it. The price: `git clean -fdx` in the run cleans the rest but says it could not remove
 this one and ends with 1 (`-e commondir` leaves it out). Outside, `git clean -fdx` takes it away, and the next run
 makes it again. A project with a `commondir` folder of its own keeps it, writable, and is held the same.
+
+**Every repository in a folder the run may write** (2026-12-25) is held the same, name by name: the ones deeper in the run's own
+folder and in each folder you opened, bare ones, submodules and the worktrees of each. The main case is a job with no
+project, whose run starts in the folder all projects are in. They are looked for when the run starts (`engine/find-repositories.mjs`),
+level by level, links not followed, folders that tools fill (`node_modules`, build output) last. Tried from outside, after a
+real run: a hook, a setting by git and by hand, a worktree's setting, a `commondir`, the git folder or the whole project moved
+aside and made anew, a damaged `HEAD` with a git folder at the project's own top. Each fired without this and none does now, from the folder of projects, from a folder
+opened for the run, and deeper in a plain checkout and in a job's worktree.
+
+- *What bounds the search:* 300,000 folders and 60 seconds. What was not looked through, or cannot be read, is read-only in that
+  run, and its log says which. It costs about 11 microseconds a folder once the disk's list is in memory (100,000 folders:
+  a second) and far more the first time after a restart (94,000 folders took 21 seconds on a busy computer).
+- *What bounds the hold:* 1000 mounts and 7000 of bubblewrap's words. Its time goes with the square of the mounts (400 take
+  1.4 seconds, 820 take 5), and past 9000 words it refuses the whole layout, which would leave the run with no sandbox. So a hold
+  is tried and measured, and one that does not fit is taken back: that repository, or the folder above it, is read-only as a
+  whole. Other jobs' folders are opened up to 600 mounts: this job's own and the twelve used last first, then as many as fit. The rest are
+  read-only. A run can fill a folder to make the next run's hold too big; it then gets a read-only folder, not a gap.
+- *What such a run loses:* in each of these repositories what a plain checkout already lost, and it cannot delete or move a
+  repository that was there when it started. `commondir` and the other empty names are made in each of them, and stay.
+
+**A worktree in a second repository** (`crew/repo-worktree.py`) can no longer be made by the run alone, since `.git/worktrees` is
+read-only and mounts are fixed at the start. The run asks its keeper, outside the sandbox, through a file in its own temp folder
+(`engine/second-worktree.mjs`). The keeper runs no git. It checks that the repository was there at the start and is the run's to
+write, that the name and the branch are plain names and not in use, and makes git's folder for the worktree under a name at
+the top of that `.git`, which the run could write before, with a link in its place. The branch and the checkout are made by the
+run, inside its sandbox. So a request opens nothing the run could not write. When the run and the jobs it left are over, the folder
+is made anew in its place and only plain files are copied into it: moved, it would stay open to another run that was in it.
+A run that was killed leaves it to the engine's next turn. A request that fails leaves no branch and no folder.
+A yard whose bot settings list only the `.git` of a second repository must list that repository's own folder instead: the
+script says so.
+
+**After a run the engine looks for what no mount can close** (`engine/left-in-git.mjs`): a repository in an index that was not
+there before the run, `exec` lines in a rebase that changed while it worked, a repository that lost its `HEAD`, and a worktree
+made as above whose `.git` file leads elsewhere. It says so in a comment on the job and on a card in "Needs you" until it is gone. The first is read with
+Botyard's own git, so not in a repository that is in no project. A job the run left working is not looked at after the run. It is
+a warning: a run can do the same in a way nobody looks for.
 
 **Botyard's own git** (2026-12-24) goes through one place, `server/lib/safe-git.mjs` (and `crew/safe_git.py` for the crew's
 scripts), because a mount cannot close this: a run can make a repository inside its own folder and add it to the index as a
@@ -393,7 +453,7 @@ as changed.
 **A repository that is in no project** is only looked at (**Find projects**, the identity check): git is told to fetch no
 missing object and, for a git too old to be told, is allowed no transport (`crew/safe_git.py`). The check of a report's
 COMMIT line, which reads every repository in the projects folder, is told the same. The allow list alone was tried with
-a remote named by its address and by `remote.origin.vcs`, on git 2.43 only. **Botyard's own `status` and `diff` are not
+a remote named by its address, by `remote.origin.vcs` and by an empty name, on git 2.43 only. **Botyard's own `status` and `diff` are not
 told to fetch nothing:** they run in repositories that are yours, and a real partial clone needs the fetch (`git diff`
 between two commits stops at the first missing file without it).
 
@@ -404,15 +464,19 @@ Open, because neither a mount nor that one place closes all of them:
   own tree, so there is no name to hold. For one that is itself the git folder, `git config --global
   safe.bareRepository explicit` makes git refuse (tried with 2.43) and is worth setting; it does nothing for a folder
   with a `.git` in it.
-- **A folder you opened that holds a plain checkout:** the run can make a `.git` in that folder, and remove the checkout's own
-  `HEAD`: git in the checkout then goes up to it and runs what its settings name. Holding a `.git` in each folder above would
-  make search tools and editors take your folder of projects for a repository, and a run could no longer make one
-  there. Open the checkouts themselves instead.
-- **In a plain checkout, a project whose top holds a file or a link called `commondir`:** it is the project's, so it is not
+- **A folder that holds a plain checkout, one you opened or the folder all projects are in:** the run can make a `.git` in that folder,
+  and remove the checkout's own `HEAD`: git in the checkout then goes up to it and runs what its settings name (the folder
+  `commondir` stops only a git folder made at the checkout's own top). Holding a `.git` in each folder above would make search
+  tools and editors take your folder of projects for a repository, and a run could no longer make one there. The
+  engine says after the run that the checkout is damaged. Open the checkouts themselves instead where you can.
+- **While a run works, the worktree it was given in a second repository:** its folder in that `.git` is the run's to write until it is
+  put back, so your own git used in that one new worktree can be led until then. Git in the repository itself is not.
+  Botyard runs no git in it before that.
+- **In a plain checkout, also one deeper in a folder you opened, a project whose top holds a file or a link called `commondir`:** it is the project's, so it is not
   replaced, and a damaged `HEAD` still leads git to the project's folder. The same until the run ends when git outside takes
   the made folder away while it works (`git clean -fdx`).
 - **A repository the run makes in its own folder, for git you run yourself.** Botyard's own calls no longer go into it.
-  Your own `git status` or `git diff` in the job's folder still does, as do `git merge` and `git stash` where a
+  When it is in the index the engine says so after the run (above). Your own `git status` or `git diff` in the job's folder still goes in, as do `git merge` and `git stash` where a
   `.gitmodules` says `ignore = none`, and `git submodule update` runs its hooks.
   `git status --ignore-submodules=dirty` does not go in.
 - **A project folder that was no repository, for git you run yourself:** a run working in it can make one, and your own git there
@@ -427,8 +491,8 @@ Open, because neither a mount nor that one place closes all of them:
   removes and makes again is not held.
 - **In a job's own folder under `worktrees`:** `config.worktree`, once git outside replaces it during the run.
 - **An unfinished rebase:** a run can leave one with `exec` lines in its list (`rebase-merge/git-rebase-todo`), which `git rebase
-  --continue` outside runs. `git rebase --abort` does not. It stays open because git itself writes that list at the start of
+  --continue` outside runs. `git rebase --abort` does not. The engine says so after the run (above). It stays open because git itself writes that list at the start of
   every rebase and again after each step: held, no run could rebase. Botyard runs neither.
-- **A `.git` that is a link, and a repository deeper in a folder you opened for writing** (the git folder of the run's own
-  repository, its worktrees and submodules, and of each folder you opened, is held).
+- **A `.git` that is a link, and a repository made after the run started** (by you or another run, in a folder it may write): the
+  hold is on what was there at the start.
 - **The data:** a run can still write any object and move any branch, `main` too, as before.
