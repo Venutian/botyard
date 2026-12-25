@@ -147,6 +147,32 @@ test('what was there before the run is not told as new: a rebase the person star
   assert.equal(ledAway(tree), true)
 })
 
+test('a repository that lost its HEAD in a run is said: git there goes up to one the run can have made, and no mount closes that', { skip: !can.ok && 'bubblewrap cannot start here' }, async (t) => {
+  const w = world()
+  t.after(() => fs.rmSync(w.dir, { recursive: true, force: true }))
+  const code = path.join(w.home, 'code')
+  const site = repository(path.join(code, 'site'))
+  const broken = repository(path.join(code, 'broken'))
+  fs.rmSync(path.join(broken, '.git', 'HEAD'))
+  const mark = path.join(scratch(t), 'mark')
+  const { out, err, result } = await keep(w, 'above', `${TRY}
+printf '#!/bin/sh\\necho ran >> "${mark}"\\n' > evil; chmod +x evil
+try above 'git init -q . && git config core.fsmonitor ${code}/evil && rm site/.git/HEAD'`, {}, {}, { cwd: code })
+  assert.deepEqual(outcomes(out), { above: 'yes' }, err)
+  assert.deepEqual(result.repositories.damaged, [site], 'and not the one that was damaged before')
+  const [found, ...more] = await lookInto(result.repositories)
+  assert.deepEqual([found, more], [{ what: 'damaged', tree: site }, []])
+  assert.match(leftWords(found).words, /Look for a `\.git` in the folders above/)
+  assert.deepEqual(ran(mark), [])
+  plain(site, 'status')
+  assert.deepEqual(ran(mark), ['ran'], 'it is open, as the decisions say')
+  // As the words say.
+  fs.rmSync(path.join(code, '.git'), { recursive: true })
+  fs.writeFileSync(path.join(site, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  assert.deepEqual(await lookInto(result.repositories), [])
+  assert.equal(git(site, 'status', '--porcelain'), '')
+})
+
 test('a list of commands that is a link or too big to read is said to be unread, and no line of another file is shown', async (t) => {
   const site = repository(path.join(scratch(t), 'site'))
   const [todo, other] = [path.join(site, '.git', 'rebase-merge', 'git-rebase-todo'), path.join(scratch(t), 'other')]

@@ -99,6 +99,8 @@ export function searcher({ skip = () => false, most = MOST_FOLDERS, ms = MOST_MS
   }
 }
 
+/** Those of these working trees whose git folder git takes for one. */
+export const wholeOf = (trees) => trees.filter((tree) => { const g = findGit(tree); return g?.at === tree && g.whole })
 const since = (p, at) => { try { return fs.lstatSync(p).ctimeMs >= at } catch { return false } }
 /** What an unfinished rebase has left to do, in this git folder. */
 export const todoOf = (own) => path.join(own, 'rebase-merge', 'git-rebase-todo')

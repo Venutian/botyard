@@ -5,18 +5,19 @@
  * - a repository of its own making in an index, added as a submodule would be: `git status` there enters it, and runs what
  *   its settings name;
  * - an unfinished rebase with `exec` lines: `git rebase --continue` runs them;
+ * - a repository without its `HEAD`: git does not take it for one any more, and uses the next above it, which the run can make;
  * - the job folder it was given in a second repository (second-worktree.mjs), led to another repository by its `.git` file.
  *
  * This is a warning, not a guard: it comes after the run, and a run can do the same in a way that is not looked for. The keeper
  * (run-one.mjs) says which repositories changed while the run worked, from the time on their files, and which ones were
  * there before (the person may have worked there meanwhile too, so no words say who did it); the engine looks into those as it books the run. Files are read as files, and git is asked through
- * lib/safe-git.mjs alone, so a repository that is in no project is not looked into for the first of the three.
+ * lib/safe-git.mjs alone, so a repository that is in no project is not looked into for the first of the four.
  *
  * It is said in a comment on the run's job, and on a card in "Needs you" for as long as it is there.
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { todoOf } from './find-repositories.mjs'
+import { todoOf, wholeOf } from './find-repositories.mjs'
 import { homeShort } from '../lib/home.mjs'
 import { findGit, plainFile } from '../lib/repositories.mjs'
 import { gitExecFile } from '../lib/safe-git.mjs'
@@ -66,14 +67,16 @@ export function ledAway(tree) {
 }
 
 /**
- * What is there now, of what the keeper named: `[{ what: 'repository' | 'rebase' | 'led', tree, at?, runs? }]`.
- * @param left { changed, rebased, before, made }: the working trees whose index changed, those whose rebase did, the repositories there when the run started, and the
+ * What is there now, of what the keeper named: `[{ what: 'repository' | 'rebase' | 'damaged' | 'led', tree, at?, runs? }]`.
+ * @param left { changed, rebased, damaged, before, made }: the working trees whose index changed, those whose rebase did, those git took
+ * for a repository before the run and not after, the repositories there when the run started, and the
  * job folders made for it in a second repository
  */
-export async function lookInto({ changed = [], rebased = [], before = [], made = [] } = {}) {
+export async function lookInto({ changed = [], rebased = [], damaged = [], before = [], made = [] } = {}) {
   const out = []
   const led = made.filter(ledAway)
   for (const tree of led) out.push({ what: 'led', tree })
+  for (const tree of damaged) if (!wholeOf([tree]).length) out.push({ what: 'damaged', tree })
   const own = made.filter((t) => !led.includes(t))
   for (const tree of [...rebased, ...own].slice(0, MOST_LOOKED)) {
     const runs = execLines(tree)
@@ -92,6 +95,7 @@ export async function lookInto({ changed = [], rebased = [], before = [], made =
 async function still({ what, tree, at }) {
   if (what === 'rebase') return execLines(tree)?.length !== 0
   if (what === 'led') return ledAway(tree)
+  if (what === 'damaged') return there(tree) && !wholeOf([tree]).length
   if (!there(path.join(at, '.git'))) return false
   // Git that did not answer has not said that it is gone.
   const names = await nested(tree)
@@ -104,6 +108,8 @@ export function leftWords({ what, tree, at, runs, more }) {
   const where = plain(path.basename(tree), 80)
   if (what === 'rebase') return { title: `An unfinished rebase in ${where} runs commands when it goes on`,
     words: `An unfinished rebase in ${quoted(tree)}. ${runs ? `\`git rebase --continue\` there would run \`${runs}\`${more ? ` and ${more} more` : ''}` : 'Botyard could not read what `git rebase --continue` there would run'}. If you did not start it, end it with \`git rebase --abort\`.` }
+  if (what === 'damaged') return { title: `The repository ${where} is damaged`,
+    words: `Git does not take ${quoted(tree)} for a repository any more, which it was before: its \`HEAD\`, \`objects\` or \`refs\` is gone. Git there uses the next repository above it, and runs what that one names. Look for a \`.git\` in the folders above that is not yours, then put \`HEAD\` back: \`ref: refs/heads/main\`, with your own branch.` }
   if (what === 'led') return { title: `The job folder ${where} leads to another repository`,
     words: `The \`.git\` file of ${quoted(tree)} leads to another repository than the one it was made in. Run no git there. Delete the folder, and make it again if it is needed.` }
   return { title: `A new repository is in the index of ${where}`,

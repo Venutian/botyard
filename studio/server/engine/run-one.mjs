@@ -27,7 +27,7 @@ import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
 import { RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
 import { makeLender } from './second-worktree.mjs'
-import { changedSince } from './find-repositories.mjs'
+import { changedSince, wholeOf } from './find-repositories.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
 const BOTYARD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -71,7 +71,7 @@ let detachTimer = null
 /** Who makes the run's job folders in a second repository (second-worktree.mjs): null where no sandbox holds it. */
 let lender = null
 let lendTimer = null
-/** The repositories there when the run started, once it is held: `{ open, before }` of its plan. */
+/** The repositories there when the run started, once it is held: `{ open, before }` of its plan, and which of the open ones were `whole`. */
 let there = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
@@ -143,7 +143,9 @@ function repositoriesNow() {
   if (!there) return null
   try {
     const [{ changed, rebased }, made] = [changedSince(there.open, Date.parse(startedAt)), lender?.trees() || []]
-    return changed.length || rebased.length || made.length ? { changed, rebased, made, before: there.before.filter((p) => [...changed, ...made].some((t) => p.startsWith(t + path.sep))) } : null
+    const whole = new Set(wholeOf(there.whole))
+    const damaged = there.whole.filter((t) => !whole.has(t))
+    return changed.length || rebased.length || made.length || damaged.length ? { changed, rebased, made, damaged, before: there.before.filter((p) => [...changed, ...made].some((t) => p.startsWith(t + path.sep))) } : null
   } catch (err) { write('stderr', `Botyard could not see what this run changed in git: ${err.message}\n`); return null }
 }
 
@@ -188,7 +190,7 @@ try {
       const settings = sandboxSettings({ sandbox: box })
       env = plan.env
       const runsc = settings.gvisor && settings.network === 'closed' ? onPath('runsc', process.env) : ''
-      there = plan.repositories
+      there = { ...plan.repositories, whole: wholeOf(plan.repositories.open) }
       plan.tool = runsc ? 'gvisor' : 'bubblewrap'
       plan.runsc = runsc
       held = sandboxLine({ tool: plan.tool, network: plan.network, home: plan.home, write: plan.write, sessionBus: plan.sessionBus })
