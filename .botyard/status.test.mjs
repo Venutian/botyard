@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync, existsSync, readdirSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -547,16 +547,25 @@ function stubbed({ studioScript = `console.log(${JSON.stringify(studioOut(5))})\
   commit(y.repo)
   return y
 }
-const worktrees = (repo) => git(repo, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree '))
-const recordIn = (y) => spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: { ...process.env, BOTYARD_HOME: y.home } })
+/** The record's temporary folder is put inside the yard, so what it leaves behind can be listed. */
+const recordEnv = (y) => {
+  const temp = join(y.root, 'temp')
+  mkdirSync(temp, { recursive: true })
+  return { ...process.env, BOTYARD_HOME: y.home, TMPDIR: temp, TEMP: temp, TMP: temp }
+}
+const copiesLeft = (y) => readdirSync(join(y.root, 'temp')).filter((n) => n.startsWith('botyard-record-'))
+const recordIn = (y) => spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: recordEnv(y) })
 const evidenceOf = (y) => JSON.parse(readFileSync(join(y.repo, '.botyard', 'test-evidence.json'), 'utf8'))
 
 test('--record: it tests the commit in a clean copy, not the open edits, and removes the copy', () => {
   const y = stubbed()
   writeFileSync(join(y.repo, 'studio', 'say.mjs'), `console.log(${JSON.stringify(studioOut(0, 5))})\n`)
+  // A bot's run may not write into .git, so the copy must be made by reading it alone.
+  chmodSync(join(y.repo, '.git'), 0o555)
   const out = recordIn(y)
+  chmodSync(join(y.repo, '.git'), 0o755)
   const ev = evidenceOf(y)
-  const left = worktrees(y.repo)
+  const left = copiesLeft(y)
   const edit = readFileSync(join(y.repo, 'studio', 'say.mjs'), 'utf8')
   rmSync(y.root, { recursive: true, force: true })
   assert.equal(out.status, 0, out.stdout + out.stderr)
@@ -564,7 +573,7 @@ test('--record: it tests the commit in a clean copy, not the open edits, and rem
   assert.equal(ev.dirty, false)
   assert.match(ev.suites.studio.summary, /pass 5/)
   assert.equal(ev.packages, undefined)
-  assert.equal(left.length, 1, left.join('\n'))
+  assert.deepEqual(left, [])
   assert.match(edit, /fail 5/, 'the open edit is left as it was')
 })
 
@@ -585,7 +594,7 @@ test('--record: packages are linked from the folder, and an edited package.json 
 
 test('--record: a stopped run ends its suite and removes the copy', { skip: process.platform === 'win32' }, async () => {
   const y = stubbed({ studioScript: `import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.BOTYARD_HOME + '/started', String(process.pid))\nsetTimeout(() => {}, 60000)\n` })
-  const child = spawn(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, stdio: 'ignore', env: { ...process.env, BOTYARD_HOME: y.home } })
+  const child = spawn(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, stdio: 'ignore', env: recordEnv(y) })
   const closed = new Promise((done) => child.on('close', done))
   const marker = join(y.home, 'started')
   const wait = () => new Promise((done) => setTimeout(done, 100))
@@ -595,12 +604,12 @@ test('--record: a stopped run ends its suite and removes the copy', { skip: proc
   const code = await closed
   const alive = () => { try { process.kill(suite, 0); return true } catch { return false } }
   for (let i = 0; i < 100 && alive(); i++) await wait()
-  const left = worktrees(y.repo)
+  const left = copiesLeft(y)
   const survived = alive()
   const kept = existsSync(join(y.repo, '.botyard', 'test-evidence.json'))
   rmSync(y.root, { recursive: true, force: true })
   assert.equal(code, 143)
-  assert.equal(left.length, 1, left.join('\n'))
+  assert.deepEqual(left, [])
   assert.equal(survived, false, 'the suite was ended too')
   assert.equal(kept, false, 'a stopped run keeps no evidence')
 })

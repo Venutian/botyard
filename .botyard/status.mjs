@@ -13,8 +13,8 @@
  *   1 and 2. The studio and crew test suites pass on main. Their commands run minutes, far past the 20 second limit
  *      of a read, so `node .botyard/status.mjs --record` runs them (detached) and counts them with
  *      tools/test-floor.mjs, which holds the counting and, with tools/test-floor.json, the floors. They run in a
- *      clean copy of HEAD (a temporary git worktree, removed afterwards), so open edits in the folder neither stop
- *      the run nor change what it measures. The packages are linked, never installed. It keeps the count lines of
+ *      clean copy of HEAD (a temporary shared clone, which writes nothing into the repository, removed afterwards),
+ *      so open edits in the folder neither stop the run nor change what it measures. The packages are linked, never installed. It keeps the count lines of
  *      each run in .botyard/test-evidence.json with the commit and "clean copy", and the names of the failing
  *      tests (up to 20 a suite) beside them, so a later job can see which test was red instead of only how many.
  *      A read counts those lines again and judges them against the floors committed at HEAD. Evidence for another
@@ -218,10 +218,11 @@ async function record() {
   const temp = mkdtempSync(join(tmpdir(), 'botyard-record-'))
   const copy = join(temp, 'copy')
   const running = {}
-  const remove = () => {
-    git('worktree', 'remove', '--force', copy)
-    rmSync(temp, { recursive: true, force: true, maxRetries: 5 })
-    git('worktree', 'prune')
+  const remove = () => rmSync(temp, { recursive: true, force: true, maxRetries: 5 })
+  /** A shared clone only reads this repository (`git worktree add` writes into .git, which a bot's run may not). */
+  const must = (...args) => {
+    const out = spawnSync('git', args, { cwd: REPO, encoding: 'utf8' })
+    if (out.status !== 0) throw new Error(`git could not make a clean copy of HEAD, so no test was run: ${(out.stderr || '').trim().split('\n').at(-1)}`)
   }
   const stopped = (signal) => {
     stopSuite(running.child)
@@ -233,7 +234,8 @@ async function record() {
   let results
   let floors
   try {
-    if (!head || git('worktree', 'add', '--detach', copy, head) === null) throw new Error('git could not make a clean copy of HEAD, so no test was run')
+    must('clone', '--quiet', '--shared', '--no-checkout', REPO, copy)
+    must('-C', copy, 'checkout', '--quiet', '--detach', head)
     const lib = await import(pathToFileURL(join(copy, 'tools', 'test-floor.mjs')).href)
     floors = lib.readFloors()
     const packages = linkPackages(copy)
