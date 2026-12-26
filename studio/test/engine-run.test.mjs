@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { runStarted } from './fixtures/run-started.mjs'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
 import { wakePrompt } from '../server/engine/prompt.mjs'
@@ -200,7 +201,7 @@ test('a run past its time limit is stopped and said to have timed out; a cancell
   const c = studio({ script: 'sleep 30' })
   createJob(c.store, COMPANY, { title: 'Called off', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
   const going = (await tick(c.store, c.opts())).started[0]
-  await sleep(600)
+  await runStarted(c.dataDir, going.id)
   assert.equal(cancelRun(c.store, going.id, { dataDir: c.dataDir }), true)
   assert.equal((await until(c, (r) => r.finished.find((f) => f.id === going.id), 40000)).status, 'cancelled')
 })
@@ -213,7 +214,7 @@ test('a job cancelled while a run goes on stops that run, and the run cannot ope
   const s = studio({ script: 'sleep 30' })
   const job = createJob(s.store, COMPANY, { title: 'Replaced by the plan', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
   const going = (await tick(s.store, s.opts())).started[0]
-  await sleep(600)
+  await runStarted(s.dataDir, going.id)
   const said = answer(s.store, { method: 'PATCH', url: `/api/issues/${job.id}`, body: { status: 'cancelled' } }, { dataDir: s.dataDir, now: Date.now() })
   assert.equal(said.status, 200)
   assert.equal((await until(s, (r) => r.finished.find((f) => f.id === going.id), 15000)).status, 'cancelled', 'the run on it is stopped')
@@ -228,7 +229,7 @@ test('a job cancelled while a run goes on stops that run, and the run cannot ope
   const own = createJob(s.store, COMPANY, { title: 'Its own call', projectId: 'p-game', assigneeAgentId: 'bot-free' })
   const mine = (await tick(s.store, s.opts())).started.find((r) => r.issueId === own.id)
   assert.ok(mine, 'the second job starts')
-  await sleep(600)
+  await runStarted(s.dataDir, mine.id)
   answer(s.store, { method: 'PATCH', url: `/api/issues/${own.id}`, body: { status: 'cancelled' } }, { dataDir: s.dataDir, now: Date.now(), actor: { agent: 'bot-free', run: mine.id } })
   await sleep(400)
   assert.equal(s.store.object('SELECT raw FROM runs WHERE id = ?', mine.id).status, 'running', 'its own run is not stopped')
