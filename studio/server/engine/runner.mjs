@@ -630,7 +630,9 @@ async function startHeld(store, wake, { dataDir, apiUrl, io = realIo, now = Date
     store.put('agents', { ...store.object('SELECT raw FROM agents WHERE id = ?', agent.id), lastHeartbeatAt: iso(now) })
     noteRunStart(store, made, wake, now)
   })
-  io.startKeeper(specFile)
+  const keeper = io.startKeeper(specFile)
+  // Known from this moment, also while its Node is still starting; the keeper's own note takes this one's place.
+  if (keeper) { try { fs.writeFileSync(spec.pidFile, JSON.stringify({ keeper, startedAt: made.startedAt }), { flag: 'wx' }) } catch { /* the keeper was first */ } }
   return made
 }
 
@@ -914,7 +916,7 @@ export function startOrder({ wake, job }, now = Date.now()) {
   return (START_RANK[job?.priority] ?? START_RANK.medium) - Math.floor(waited / WAIT_LIFTS_MS)
 }
 
-/** How long a run may have no keeper and no result before it is called lost: the keeper needs a moment to start. */
+/** How long after its start a run with no living keeper and no result is called lost. A living keeper never is. */
 const LOST_AFTER_MS = 20_000
 
 /** `stopped`: the owner's Pace is at Stop (pace.mjs), so no new run starts but the owner's own chats. */
@@ -922,13 +924,14 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
   const report = { finished: [], started: [], skipped: [] }
   for (const made of liveRuns(store, "status = 'running'")) {
     const dir = path.join(runsDir(dataDir), made.id)
-    let result = null
-    try { result = JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8')) } catch { /* still going, or lost */ }
+    const resultNow = () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8')) } catch { return null } }
+    let result = resultNow()
     if (!result) {
       let pid = 0
       try { pid = JSON.parse(fs.readFileSync(path.join(dir, 'pid.json'), 'utf8')).keeper } catch { /* not written yet */ }
       if (io.alive(pid) || now - Date.parse(made.startedAt) < LOST_AFTER_MS) continue
-      result = { exitCode: null, lost: true, finishedAt: iso(now) }
+      // Looked at again: a keeper may have written its result and ended between the two looks.
+      result = resultNow() || { exitCode: null, lost: true, finishedAt: iso(now) }
     }
     // What the run left is measured as it is booked (breaker.mjs): a commit, a new status, a document, a card.
     const booked = finishRun(store, made, result, { dataDir, now })

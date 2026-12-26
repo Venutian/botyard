@@ -40,6 +40,14 @@ const onPath = (name, env) => {
 
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const startedAt = new Date().toISOString()
+/** Who keeps the run, and once it is started its tool: written whole, so no reader meets half a file. */
+const known = (more = {}) => {
+  const next = `${spec.pidFile}.tmp`
+  fs.writeFileSync(next, JSON.stringify({ keeper: process.pid, startedAt, ...more }))
+  fs.renameSync(next, spec.pidFile)
+}
+// Before anything slow: a keeper the engine can see alive is never called lost, however long it gets ready.
+try { known() } catch { /* the run's folder went away */ }
 const log = fs.createWriteStream(spec.logFile, { flags: 'a' })
 let seq = 0
 let bytes = 0
@@ -244,7 +252,7 @@ try {
 }
 
 if (child) {
-  fs.writeFileSync(spec.pidFile, JSON.stringify({ keeper: process.pid, tool: child.pid, startedAt, unit }))
+  known({ tool: child.pid, unit })
   /** The tool and everything it started. */
   const stop = (signal) => { stopTree(child.pid, signal); if (unit) signalUnit(unit, signal).catch(() => {}) }
   const grace = () => setTimeout(() => stop('SIGKILL'), Math.max(1, Number(spec.graceSec) || 15) * 1000).unref()
