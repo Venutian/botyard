@@ -117,7 +117,7 @@ def worktree_at_root(command, cwd=None, root=None, depth=0):
         if words[:1] == ['cd'] and len(words) > 1:
             here = os.path.join(here, os.path.expanduser(os.path.expandvars(words[1])))
             continue
-        if depth < 3 and len(words) > 2 and os.path.basename(words[0]) in ('bash', 'sh', 'zsh') and '-c' in words[1:3]:
+        if depth < 3 and len(words) > 2 and os.path.basename(words[0]) in SHELLS and '-c' in words[1:3]:
             if worktree_at_root(words[words.index('-c') + 1], here, root, depth + 1):
                 return True
         if 'git' not in words or 'worktree' not in words:
@@ -191,6 +191,254 @@ def written_paths(command, cwd=None):
     return out
 
 
+# A bot whose settings say it may not edit or commit (the lead, a judge, a checker on Claude) never makes a commit. Claude
+# Code's own deny rule (Bash(git commit:*)) matches only a command's first words, so `git -C dir commit`, a commit after
+# `cd x &&`, or one after a heredoc slipped past it (26 Nov 2026: the lead built and committed two accepted
+# improvements this way, closed them done, and they never landed). Matched on the words the bot typed, wherever git's
+# options or the shell's separators sit; a script the bot runs (crew-land.py) keeps its own git.
+GIT_MAKES_WORK = {'commit', 'commit-tree', 'merge', 'rebase', 'cherry-pick', 'revert', 'am', 'pull'}
+# What a check does to test a build makes no work of its own: a fast-forward, a merge it aborts, a pick it does not commit,
+# a detached worktree (the lead's checks: `git worktree add --detach /tmp/chk`, `git merge --ff-only`).
+CHECKS_ONLY = {'merge': {'--ff-only', '--no-commit', '--abort', '--quit'}, 'cherry-pick': {'-n', '--no-commit', '--abort', '--quit'},
+               'rebase': {'--abort', '--quit'}, 'revert': {'-n', '--no-commit', '--abort', '--quit'}, 'am': {'--abort', '--quit'}}
+GIT_TAKES_VALUE = {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix'}
+NO_COMMIT_TOLD = ('Refused: you never build, so your git makes no commits and no branch worktrees (your rules: the '
+                  'builder does the edits and commits). Brief the build the way your rules say; its job commits and lands. '
+                  'To test a commit: git worktree add --detach, git merge --ff-only or --no-commit, git cherry-pick -n.')
+# A heredoc's opening: `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<\EOF`.
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"\\]?)([\w.-]+)['\"]?")
+# Words that run the command after them, and their options that take the next word.
+LEADS = {'env', 'command', 'nohup', 'setsid', 'time', 'timeout', 'nice', 'ionice', 'stdbuf', 'exec', 'xargs', 'sudo',
+         'if', 'then', 'elif', 'else', 'while', 'until', 'do', '{', '}', '!'}
+LEAD_TAKES_VALUE = {'-s', '--signal', '-k', '--kill-after', '-u', '--unset'}
+
+
+SHELLS = ('bash', 'sh', 'zsh')
+# A script under these is one of the command's own inputs (/dev/stdin, /dev/fd/3), not a file of its own.
+INPUTS = ('/dev/', '/proc/')
+
+
+def bot_spec(slug, crew=None):
+    """The run bot's own file in the crew's bots folder ({} when there is none); a lane of a bot on another AI
+    (`<bot>-on-claude`) is its bot's file with that AI's fallback settings over it."""
+    crew = crew or botyard_home.places()['crew']
+    for name, ai in [(slug, '')] + [(slug[:slug.rfind('-on-')], slug[slug.rfind('-on-') + 4:])] * ('-on-' in slug):
+        try:
+            with open(os.path.join(crew, 'bots', name + '.json'), encoding='utf8') as f:
+                spec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(spec, dict):
+            return {}
+        lane = (spec.get('fallbacks') or {}).get(ai) or {}
+        return {**spec, **{k: v for k, v in lane.items() if k == 'mayNot'}}
+    return {}
+
+
+def may_not_commit(slug, crew=None):
+    """True when commits are taken from this run's bot: mayNot holds 'edit' or 'commit', in the bot's own file or in
+    what the engine says of this run (BOTYARD_MAY_NOT, the owner's choice on the page)."""
+    may_not = bot_spec(slug, crew).get('mayNot') if slug else None
+    told = os.environ.get('BOTYARD_MAY_NOT', '').split(',')
+    return bool({'edit', 'commit'} & set(told + (may_not if isinstance(may_not, list) else [])))
+
+
+def _body_end(text, at, delimiter):
+    """For a heredoc body after the newline at `at`: where its text ends and where its closing line ends."""
+    last = re.compile(r'^[ \t]*%s[ \t]*$' % re.escape(delimiter), re.M).search(text, at + 1)
+    return (last.start(), last.end()) if last else (len(text), len(text))
+
+
+def _closing(text, at):
+    """Where the `$(` opened just before `at` closes (the end of the text when it never does)."""
+    depth, quote, heredocs = 1, '', []
+    while at < len(text):
+        c = text[at]
+        if c == '\\' and quote != "'":
+            at += 1
+        elif quote:
+            quote = '' if c == quote else quote
+        elif c in '\'"':
+            quote = c
+        elif c == '#' and text[at - 1] in ' \t\n;&|(':
+            at = (text + '\n').index('\n', at) - 1
+        elif c == '<' and text[at - 1] != '<' and HEREDOC.match(text, at):
+            heredocs.append(HEREDOC.match(text, at).group(2))
+            at = HEREDOC.match(text, at).end() - 1
+        elif c == '\n' and heredocs:
+            # A heredoc's text holds no quotes or brackets that count.
+            for delimiter in heredocs:
+                at = _body_end(text, at, delimiter)[1]
+            heredocs = []
+        elif c in '()':
+            depth += 1 if c == '(' else -1
+            if not depth:
+                return at
+        at += 1
+    return at
+
+
+def _script_of(args):
+    """The script file a shell with these arguments runs; '' when it takes, or may take, its commands from its input."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ('-', '--'):
+            i += 1
+            break
+        if a[:1] not in ('-', '+'):
+            break
+        if a.startswith('--'):
+            i += 2 if a in ('--rcfile', '--init-file') else 1
+        elif {'s', 'c'} & set(a[1:]):
+            return ''
+        else:
+            i += 2 if {'o', 'O'} & set(a[1:]) else 1
+    script = args[i] if i < len(args) else ''
+    # A bare variable may hold options, or nothing.
+    return '' if script.startswith(INPUTS) or (script.startswith('$') and '/' not in script) else script
+
+
+def _runs_its_input(words, targets):
+    """True when a shell on this line may read a heredoc's text as commands: one with no script file, or one whose
+    script is named twice on the line, so it may be the file the text was just written to."""
+    named = [os.path.normpath(w) for w in words + targets if w]
+    for k, w in enumerate(words):
+        args = words[k + 1:]
+        args = args[:args.index(None)] if None in args else args
+        if w in ('.', 'source') and args[:1] and args[0].startswith(INPUTS):
+            return True
+        if w and os.path.basename(w) in SHELLS:
+            script = _script_of(args)
+            if not script or named.count(os.path.normpath(script)) > 1:
+                return True
+    return False
+
+
+def _read(command):
+    """A shell command as (words, inner): its words, whole, with None where one command ends and the next may start; and
+    the texts the shell runs from inside it (`$(...)`, backticks, a heredoc a shell reads as commands). Comments,
+    redirections and heredoc text are left out."""
+    text = str(command)
+    words, inner, heredocs, targets = [], [], [], []
+    word, quote, target, line, i = None, '', False, 0, 0
+
+    def end_word():
+        nonlocal word, target
+        if word is not None:
+            (targets if target else words).append(word)
+            word, target = None, False
+
+    while i < len(text):
+        c, pair = text[i], text[i:i + 2]
+        if quote == "'":
+            quote, word = ('', word) if c == "'" else (quote, word + c)
+        elif c == '\\':
+            if pair != '\\\n':
+                word = (word or '') + pair[1:]
+            i += 1
+        elif pair == '$(' or c == '`':
+            # The word keeps its place (`-C $(pwd)` is one value); what runs inside is read on its own.
+            start = i + len(pair if c == '$' else c)
+            close = _closing(text, start) if c == '$' else text.find('`', start)
+            close = len(text) if close < 0 else close
+            inner.append(text[start:close])
+            word = (word or '') + '$()'
+            i = close
+        elif quote:
+            quote, word = ('', word) if c == quote else (quote, word + c)
+        elif c in '\'"':
+            quote, word = c, word or ''
+        elif c == '#' and word is None:
+            i = (text + '\n').index('\n', i) - 1
+        elif c in ' \t\r':
+            end_word()
+        elif c in '<>' or pair == '&>':
+            if word is not None and word.isdigit():
+                word = None
+            end_word()
+            heredoc = HEREDOC.match(text, i) if pair == '<<' and text[i:i + 3] != '<<<' else None
+            if heredoc:
+                heredocs.append((heredoc.group(2), bool(heredoc.group(1))))
+                i = heredoc.end() - 1
+            else:
+                while text[i + 1:i + 2] and text[i + 1] in '<>&|':
+                    i += 1
+                target = True
+        elif c in ';&|()\n':
+            end_word()
+            target = False
+            words.append(None)
+            if c == '\n':
+                shell = bool(heredocs) and _runs_its_input(words[line:], targets)
+                for delimiter, quoted in heredocs:
+                    stop, end = _body_end(text, i, delimiter)
+                    body, i = text[i + 1:stop], end
+                    if shell:
+                        inner.append(body)
+                    elif not quoted:
+                        # The shell still runs the substitutions in this text.
+                        inner += _read('"' + body.replace('"', '') + '"')[1]
+                heredocs, targets = [], []
+                line = len(words)
+        else:
+            word = (word or '') + c
+        i += 1
+    end_word()
+    return words, inner
+
+
+def git_makes_work(command, depth=0):
+    """The first git subcommand in a shell command that makes a commit or a branch worktree ('commit', 'worktree add'),
+    or ''. Reads inside `bash -c`, `eval` and `$(...)`; other quoted words and heredoc text are not commands."""
+    if depth > 5:
+        return ''
+    words, inner = _read(command)
+
+    def until_end(at):
+        out = []
+        while at < len(words) and words[at] is not None:
+            out.append(words[at])
+            at += 1
+        return out
+
+    start, led, i = True, False, 0
+    while i < len(words):
+        w = words[i]
+        name = os.path.basename(w or '')
+        if w is None:
+            start, led = True, False
+        elif not start or w == '':
+            pass
+        elif led and w in LEAD_TAKES_VALUE:
+            i += 1
+        elif name in LEADS:
+            led = True
+        elif re.match(r'^([A-Za-z_]\w*\+?=|-)', w) or re.match(r'^\d+(\.\d+)?[smhd]?$', w):
+            pass
+        else:
+            start = False
+            rest = until_end(i + 1)
+            if name in SHELLS:
+                flag = next((k for k, a in enumerate(rest) if re.match(r'^-[a-z]*c$', a)), None)
+                if flag is not None:
+                    inner += rest[flag + 1:flag + 2]
+            elif name == 'eval':
+                inner.append(' '.join(rest))
+            elif name == 'git':
+                j = 0
+                # An unquoted variable before the subcommand may hold options, or nothing.
+                while j < len(rest) and rest[j].startswith(('-', '$')):
+                    j += 2 if rest[j] in GIT_TAKES_VALUE else 1
+                sub, args = (rest[j], rest[j + 1:]) if j < len(rest) else ('', [])
+                if sub in GIT_MAKES_WORK and not set(args) & CHECKS_ONLY.get(sub, set()):
+                    return sub
+                if sub == 'worktree' and args[:1] == ['add'] and not {'--detach', '-d'} & set(args):
+                    return 'worktree add'
+        i += 1
+    return next((found for found in (git_makes_work(text, depth + 1) for text in inner) if found), '')
+
+
 def check(event):
     """The refusal text for this tool call, or None."""
     tool = event.get('tool_name') or ''
@@ -213,6 +461,8 @@ def check(event):
             return MAIN_TOLD
     if tool == 'Bash':
         command = str((event.get('tool_input') or {}).get('command', ''))
+        if may_not_commit(me) and git_makes_work(command):
+            return NO_COMMIT_TOLD
         if 'worktree' in command and worktree_at_root(command, event.get('cwd')):
             return WORKTREE_TOLD
         if any(main_checkout_of(p) for p in written_paths(command, event.get('cwd'))):
