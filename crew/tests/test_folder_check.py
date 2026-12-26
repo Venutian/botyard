@@ -584,6 +584,45 @@ class Refusals(Yard):
                  '/work/p/.yard/worktrees/J-2-check/tmpfile'}
         self.assertEqual(self.found('o4', *[f'bash: {p}: Read-only file system' for p in sorted(paths)]), paths)
 
+    # Throwaway files written only to learn whether a place is open: "no" is the answer that was wanted.
+    WRITE_TESTS = ('/srv/lighthouse/.seeded.json.396.probe', '/srv/lighthouse/settings.probe', '/srv/lighthouse/.config/.w_probe')
+
+    def test_a_refused_write_test_by_a_run_that_went_on_is_no_fault(self):
+        self.good_yard()
+        self.assertEqual(self.found('t1', *[f'bash: {p}: Read-only file system' for p in self.WRITE_TESTS]), set())
+        self.assertEqual(self.found('t2', *[f'bash: {p}: Permission denied' for p in self.WRITE_TESTS], status='running'), set())
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env, everything=True)}, set(self.WRITE_TESTS))
+        self.assertEqual(self.faults(logs=True).faults, [])
+
+    def test_a_refused_write_test_counts_when_the_run_failed_or_ended_silent(self):
+        self.good_yard()
+        texts = [f'bash: {p}: Read-only file system' for p in self.WRITE_TESTS]
+        self.assertEqual(self.found('t3', *texts, status='failed', code=1), set(self.WRITE_TESTS))
+        lines = [('stdout', json.dumps({'type': 'tool_result', 'content': t})) for t in texts]
+        self.add_run('t4', self.log('t4', lines))
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env) if r['run'] == 't4'}, set(self.WRITE_TESTS))
+
+    def test_a_real_file_refused_beside_a_write_test_is_still_listed(self):
+        self.good_yard()
+        real = {'/srv/lighthouse/seeded.json', '/srv/lighthouse/w_probe', '/srv/lighthouse/.probe.json', '/srv/lighthouse/x.probe.py'}
+        texts = [f'bash: {p}: Read-only file system' for p in [*sorted(real), *self.WRITE_TESTS]]
+        self.assertEqual(self.found('t5', *texts), real)
+
+    def test_a_write_tests_name_refused_for_something_other_than_a_write_still_counts(self):
+        self.good_yard()
+        got = self.found('t6', 'permission requested: external_directory (/srv/lighthouse/a.probe); auto-rejecting',
+                         'cannot mount /srv/lighthouse/.w_probe')
+        self.assertEqual(got, {'/srv/lighthouse/a.probe', '/srv/lighthouse/.w_probe'})
+
+    def test_a_desktop_librarys_own_dconf_folder_is_noise(self):
+        self.good_yard()
+        got = self.found('t7', "mkdir: cannot create directory '/run/user/1000/dconf': Read-only file system",
+                         "unable to create file '/run/user/1001/dconf/user': Permission denied",
+                         'bash: /run/user/1000/dconf-notes: Read-only file system',
+                         'bash: /run/user/1000/lighthouse.sock: Read-only file system')
+        self.assertEqual(got, {'/run/user/1000/dconf-notes', '/run/user/1000/lighthouse.sock'})
+        self.assertNotIn('/run/user/1000/dconf', {r['path'] for r in folders.refusals(self.db, self.env, everything=True)})
+
     def test_old_runs_are_left_out_and_the_check_fails_on_a_refusal(self):
         self.good_yard()
         old = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(time.time() - 30 * 3600))
