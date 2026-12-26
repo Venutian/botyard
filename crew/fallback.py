@@ -859,6 +859,8 @@ def move_ahead(call=call, now=None, dry=False, readings=None, totals=True):
                 new = {'on': target, 'from': chain[0], 'until': until, 'why': text, 'at': int(now)}
             lines.append(f"{spec['name']}: {text}")
             if not dry:
+                # Before the move is written down: a bot that cannot be set up again is not noted as moved.
+                bots.record_ready()
                 if new:
                     moves[spec['name']] = new
                 else:
