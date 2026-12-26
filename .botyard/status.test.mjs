@@ -578,17 +578,21 @@ test('--record: it tests the commit in a clean copy, not the open edits, and rem
 })
 
 test('--record: packages are linked from the folder, and an edited package.json is said in the evidence', () => {
-  const y = stubbed({ studioScript: `import { readFileSync } from 'node:fs'\nreadFileSync('node_modules/marker')\nconsole.log(${JSON.stringify(studioOut(5))})\n` })
-  mkdirSync(join(y.repo, 'studio', 'node_modules'))
-  writeFileSync(join(y.repo, 'studio', 'node_modules', 'marker'), 'x')
+  const y = stubbed({ studioScript: `import { readFileSync, mkdirSync } from 'node:fs'\nreadFileSync('node_modules/lantern/marker')\nmkdirSync('node_modules/.vite-temp')\nconsole.log(${JSON.stringify(studioOut(5))})\n` })
+  const modules = join(y.repo, 'studio', 'node_modules')
+  mkdirSync(join(modules, 'lantern'), { recursive: true })
+  writeFileSync(join(modules, 'lantern', 'marker'), 'x')
   writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' }, dependencies: { lantern: '1' } }))
+  // The real packages may be read-only to the run: what it writes there lands in the copy's own folder.
+  chmodSync(modules, 0o555)
   const out = recordIn(y)
+  chmodSync(modules, 0o755)
   const ev = evidenceOf(y)
-  const kept = existsSync(join(y.repo, 'studio', 'node_modules', 'marker'))
+  const kept = existsSync(join(modules, 'lantern', 'marker')) && !existsSync(join(modules, '.vite-temp'))
   const r = read(y)
   assert.equal(out.status, 0, out.stdout + out.stderr)
   assert.match(ev.packages, /studio\/package\.json/)
-  assert.ok(kept, 'removing the copy leaves the linked packages alone')
+  assert.ok(kept, 'the linked packages are left as they were')
   assert.ok(r.json.done.some((d) => d.startsWith('studio:') && d.includes('may not match the commit')), JSON.stringify(r.json.done))
 })
 

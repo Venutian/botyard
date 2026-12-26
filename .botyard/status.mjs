@@ -36,7 +36,7 @@
  *      no fault counted. A missing date or malformed history is not measured.
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, realpathSync, symlinkSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, copyFileSync, realpathSync, symlinkSync, rmSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
@@ -162,6 +162,20 @@ function packagesOf(folder) {
   return null
 }
 
+/** Folders in node_modules that tools write as they run (vite's temp config and cache): the copy makes its own. */
+const CACHES = new Set(['.vite', '.vite-temp', '.cache'])
+
+/** A node_modules of the copy's own with every package linked in it, so a run writes nothing into the real one. */
+function linkEach(from, to) {
+  mkdirSync(to)
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (CACHES.has(entry.name)) continue
+    const target = join(from, entry.name)
+    if (entry.isDirectory() || entry.isSymbolicLink()) symlinkSync(target, join(to, entry.name), 'junction')
+    else copyFileSync(target, join(to, entry.name))
+  }
+}
+
 /**
  * Link the packages into the clean copy, never install them. They were installed from the package files beside them,
  * so a line comes back for each such file that is not what the commit holds: the run then used other packages.
@@ -171,7 +185,7 @@ function linkPackages(copy) {
   for (const folder of ['', 'studio']) {
     const modules = packagesOf(folder)
     if (!modules || !existsSync(join(copy, folder))) continue
-    symlinkSync(modules, join(copy, folder, 'node_modules'), 'junction')
+    linkEach(modules, join(copy, folder, 'node_modules'))
     for (const name of ['package.json', 'package-lock.json']) {
       const wanted = readText(join(copy, folder, name))
       if (wanted !== null && readText(join(dirname(modules), name)) !== wanted) differ.push(folder ? `${folder}/${name}` : name)
@@ -287,7 +301,8 @@ async function suitePart(suite) {
   } catch (e) {
     return { part, measured: false, why: `tools/test-floor.mjs could not count the evidence: ${e.message}` }
   }
-  if (!result.count) return { part, measured: false, why: result.line }
+  // The evidence keeps only count lines, so a run without one is described by what was recorded of it, not by them.
+  if (!result.count) return { part, measured: false, why: `${suite}: no test count found in what the run printed, so the run did not finish: its last lines are in .botyard/test-evidence.json` }
   const note = ev.packages ? ` (${ev.packages})` : ''
   // test-floor.mjs says not ok for a failing test too, so failures are read first: this line names them.
   if (result.count.failed > 0) {
