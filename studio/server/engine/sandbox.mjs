@@ -259,20 +259,46 @@ function newHolds({ exists, isDir, isLink, canon, written, outer }) {
   }
   // A link cannot be mounted on, only what it leads to.
   const there = (p, kind = 'ro') => { const c = canon(p); if (written(c)) { way(path.dirname(c)); at.set(c, kind) } }
+  /** Whether what a run would make at `p` is refused, or stays in memory, already: the nearest place above it is held. */
+  const closed = (p) => {
+    const top = outer(p)
+    if (!top) return true
+    let d = path.dirname(p)
+    while (d !== top && inside(d, top) && !at.has(d)) d = path.dirname(d)
+    return shut(d)
+  }
+  /**
+   * Where a name that is not there would be made, '' where nothing can be. A `.git` file may name a git folder that is
+   * gone (another job's, removed) or never was: a stand-in under a read-only folder, a file or a link that leads out is
+   * one bubblewrap cannot make, and it would refuse the whole layout. A file in the way is held, so the run cannot put a
+   * folder in its place.
+   */
+  const spot = (p) => {
+    let d = path.dirname(p)
+    while (!exists(d) && !isLink(d) && d !== path.dirname(d)) d = path.dirname(d)
+    if (!exists(d)) return ''
+    const c = path.join(canon(d), path.relative(d, p))
+    if (!isDir(d)) { if (!at.has(canon(d)) && !closed(canon(d))) there(d); return '' }
+    return written(c) && !closed(c) ? c : ''
+  }
+  /** The same for one made from outside before the start: also under a read-only folder, when that folder is there. */
+  const outside = (p) => { const d = path.dirname(p); return exists(d) && isDir(d) && canon(d) === d ? p : spot(p) }
+  const unmade = (p, find, hold) => { const c = !isLink(p) && written(p) ? find(p) : ''; if (c) hold(c) }
   return {
     make,
     clear,
     way,
+    spot,
     put: (p, words) => at.set(p, words),
     // Read-only, with what is opened inside it put over it afterwards: it keeps its names as they are.
     lock: (p) => { if (written(p)) { way(path.dirname(p)); at.set(p, 'ro') } },
     open: (p) => { if (exists(p) && !isLink(p) && !shut(p)) at.set(p, 'rw') },
     ro: (p) => { if (exists(p)) there(p) },
-    own: (p) => { if (exists(p)) there(p, 'own'); else if (!isLink(p) && written(p)) at.set(p, 'own') },
-    file: (p, text, mode) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, text, ...(mode ? { mode } : {}) }); at.set(p, 'ro') } },
-    folder: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) at.set(p, 'cover') },
+    own: (p) => { if (exists(p)) there(p, 'own'); else unmade(p, spot, (c) => at.set(c, 'own')) },
+    file: (p, text, mode) => { if (exists(p)) there(p); else unmade(p, outside, (c) => { make.push({ path: c, text, ...(mode ? { mode } : {}) }); at.set(c, 'ro') }) },
+    folder: (p) => { if (exists(p)) there(p); else unmade(p, spot, (c) => at.set(c, 'cover')) },
     // The real folder, made where there is none: what git outside puts in it later is seen, and not written.
-    real: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, dir: true }); at.set(p, 'ro') } },
+    real: (p) => { if (exists(p)) there(p); else unmade(p, outside, (c) => { make.push({ path: c, dir: true }); at.set(c, 'ro') }) },
     has: (p) => at.has(p),
     drop: (which) => { for (const p of [...at.keys()]) if (which(p)) at.delete(p) },
     save: () => [new Map(at), make.length, clear.length],
@@ -483,16 +509,20 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     return closed
   }
   const room = () => Math.min(MOST_HOLDS - holds.binds(), Math.floor((MOST_WORDS - holds.size()) / 3))
-  const openDirect = (g) => {
-    if (!written(g)) return
+  /** The git folder itself, or where a missing one would be made: '' when the run cannot write or make it. */
+  const place = (g) => (!written(g) ? '' : exists(g) ? g : holds.spot(g))
+  const openDirect = (named) => {
+    const g = place(named)
+    if (!g) return
     holds.way(g)
     if (path.basename(g) === '.git') holds.kept(path.join(path.dirname(g), STOP.name), STOP.file, STOP.text)
     each(g, false)
     worktrees(g)
     if (path.basename(g) === '.git' && !isLink(path.join(g, GIT_WORKTREES))) lend.push(g)
   }
-  const openCommon = (g) => {
-    if (direct.has(g) || !written(g)) return
+  const openCommon = (named) => {
+    const g = place(named)
+    if (!g || direct.has(g)) return
     holds.way(g)
     sharedView(holds, g, { exists, isDir, isLink, canon, list, open: (p) => kept.add(p) })
     shut.add(g)
@@ -1070,6 +1100,9 @@ const MOST_CHANGES = 3
  *   trace in the words. Refused twice, with the same words before, between and after: bubblewrap cannot build it here.
  *   Only this refusal is kept.
  *
+ * When something an earlier layout named was removed after it was made, no refusal is believed, also not of a new layout
+ * that is refused every time: what was left behind may be the reason. The answer is `gone`.
+ *
  * The first trial itself can leave something behind (a stand-in for a missing file), so an honest refusal can come after
  * one change.
  * @param make gives `{ words, env, key }`, from the disk as it is now
@@ -1078,22 +1111,31 @@ const MOST_CHANGES = 3
  * @returns canHold's answer about the layout made last
  */
 export async function settleLayout(bwrap, make, { file = '', between = async () => {}, over = () => false, run, now } = {}) {
+  /** The places a layout names that are there once it is made. */
+  const placed = ({ words }) => words.filter((w) => w.startsWith('/') && fs.existsSync(w))
   let layout = make()
+  let there = placed(layout)
+  let removed = false
   let changes = 0
   let again = false
   for (;;) {
     const fit = canHold(bwrap, layout.words, { env: layout.env, key: layout.key, file, run, now, keepRefusal: false })
-    if (fit.ok || fit.silent || fit.cached || over()) return fit
+    if (fit.ok || fit.silent || over()) return fit
+    // Looked at before `between`, which takes back what the layout itself had made.
+    removed ||= !there.every((p) => fs.existsSync(p))
+    if (fit.cached) return removed ? { ...fit, gone: true } : fit
     await between()
     const next = make()
     const same = !fit.gone && next.words.length === layout.words.length && next.words.every((w, i) => w === layout.words[i])
     if (same && again) {
+      if (removed) return { ...fit, gone: true }
       keepAnswer(file, layout.key, { ok: false, why: fit.why, at: now ?? Date.now(), sure: true })
       return fit
     }
     if (!same && ++changes === MOST_CHANGES) return { ...fit, gone: true }
     again = same
     layout = next
+    there = placed(layout)
   }
 }
 

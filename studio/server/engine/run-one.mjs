@@ -261,14 +261,13 @@ try {
   let hide = spec.hide || []
   let wrap = plan ? bwrap : ''
   if (!plan && bwrap && hide.length) {
+    let refused = false
     const fit = await settleLayout(bwrap, () => {
+      // A hidden place that went away cannot be covered. Each time from the whole list: one that is back is hidden again.
+      if (refused) hide = spec.hide.filter((place) => fs.existsSync(place))
       const words = hideWords(hide)
       return { words, env: spec.env, key: `${HIDE_KEY}${layoutKey(bwrap, words)}` }
-    }, {
-      file: probeFile(box?.dataDir),
-      // A hidden place that went away has nothing left to hide, and cannot be covered.
-      between: async () => { hide = hide.filter((place) => fs.existsSync(place)); await hear() },
-    })
+    }, { file: probeFile(box?.dataDir), between: async () => { refused = true; await hear() } })
     if (fit.ok) wrap = bwrap
     else if (unready(fit)) throw stopped(unready(fit))
     else write('stderr', 'Botyard\'s keys are not hidden from this run: bubblewrap cannot start here. Only the tool\'s own rules keep it from them.\n')

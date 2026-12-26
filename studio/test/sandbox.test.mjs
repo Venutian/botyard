@@ -334,6 +334,14 @@ test('a refusal is believed when the same layout fails twice with nothing change
   assert.deepEqual(real.tried, ['/i', '/j', '/j'])
   assert.deepEqual(Object.entries(kept()).filter(([, v]) => !v.ok).map(([k]) => k), ['/j'], 'only what was really refused is kept')
   assert.deepEqual((await ask(['/j'], 99)).tried, [], 'and is not asked again that day')
+  // Something the first layout named is removed, and the new one is refused every time: still not the computer's doing.
+  const named = path.join(dir, 'named')
+  fs.mkdirSync(named)
+  let trials = 0
+  const run = () => { trials += 1; fs.rmSync(named, { recursive: true, force: true }); return { status: 1, stderr: 'bwrap: no\n' } }
+  const lost = await settleLayout('/usr/bin/bwrap', () => { const word = fs.existsSync(named) ? named : '/left'; return { words: ['--tmpfs', word], key: word } }, { file, run, now: 1000 })
+  assert.deepEqual([lost.gone, trials], [true, 3])
+  assert.equal(kept()['/left'], undefined)
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -373,6 +381,47 @@ test('another job\'s worktree removed while a run gets ready: the run is held al
     assert.match(result.sandbox, /^Sandboxed by bubblewrap/, name)
     noRefusal(w)
   }
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('another job\'s git folder gone while its working folder stays: the run is held, gone during the start or before it', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  for (const how of ['rm', 'git', 'before']) {
+    const w = world()
+    const other = path.join(w.repo, '.botyard', 'worktrees', 'w2')
+    const admin = path.join(w.repo, '.git', 'worktrees', 'w2')
+    host(w.repo, 'worktree', 'add', '-q', '-b', 'w2', other)
+    // One file git cannot remove: it drops its own folder of the worktree all the same.
+    const locked = path.join(other, 'locked')
+    fs.mkdirSync(locked)
+    fs.writeFileSync(path.join(locked, 'f'), 'x')
+    fs.chmodSync(locked, 0o555)
+    if (how === 'before') fs.rmSync(admin, { recursive: true })
+    const change = { rm: `rm -r -f '${admin}'`, git: `git -C '${w.repo}' worktree remove --force '${other}' 2>/dev/null`, before: ':' }[how]
+    const { out, err, result } = await keep(w, `admin-${how}`, `${READ_KEY}; mkdir -p '${admin}' 2>/dev/null && echo made`, { bwrap: changing(w, change) }, {}, { cwd: w.repo })
+    assert.ok(fs.existsSync(locked), 'its working folder is still there')
+    assert.equal(out.trim(), 'ran', `${how}: the ssh key stays hidden, and the run cannot make the folder; ${err}`)
+    assert.match(result.sandbox, /^Sandboxed by bubblewrap/, how)
+    assert.equal(fs.existsSync(admin), false, `${how}: no stand-in is left in the repository`)
+    noRefusal(w)
+    fs.chmodSync(locked, 0o755)
+    fs.rmSync(w.dir, { recursive: true, force: true })
+  }
+})
+
+test('a .git file that leads where no folder can be made never costs a run its sandbox', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  // Each as a run could leave it for the next: through a file, through a link out of its folder, through a link to nothing.
+  fs.writeFileSync(path.join(w.repo, 'file'), 'x\n')
+  fs.symlinkSync(path.join(w.home, 'other-repo'), path.join(w.repo, 'out'))
+  fs.symlinkSync(path.join(w.dir, 'nowhere'), path.join(w.repo, 'dangling'))
+  for (const at of ['file', 'out', 'dangling']) {
+    fs.mkdirSync(path.join(w.repo, `by-${at}`))
+    fs.writeFileSync(path.join(w.repo, `by-${at}`, '.git'), `gitdir: ../${at}/deep/git\n`)
+  }
+  const { out, err, result } = await keep(w, 'nowhere', `${READ_KEY}; rm -f file 2>/dev/null; [ -f file ] && echo held`, {}, {}, { cwd: w.repo })
+  assert.equal(out.trim(), 'ran\nheld', err)
+  assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+  noRefusal(w)
   fs.rmSync(w.dir, { recursive: true, force: true })
 })
 
