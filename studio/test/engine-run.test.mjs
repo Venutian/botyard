@@ -12,7 +12,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
-import { wakePrompt } from '../server/engine/prompt.mjs'
+import { mayCommit, wakePrompt } from '../server/engine/prompt.mjs'
 import { FOLDER_SETUP_MS, botEnv, cancelRun, forJob, realIo, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
 import { Refused, addComment, createCard, createJob, patchJob, putDocument, setPaused, settleCard, wake, openChat } from '../server/engine/write.mjs'
 
@@ -290,6 +290,24 @@ test('a free-model bot is started the way OpenCode wants, its rules inside the p
   ])
   assert.equal(read.session, 'ses_abc')
   assert.deepEqual([read.inputTokens, read.cachedInputTokens, read.outputTokens], [43702, 39456, 227])
+})
+
+test('a bot that may not commit is told its worktree is for reading, never to keep its commits there', () => {
+  // 26 Nov 2026: told "Keep every commit on it", the lead built two jobs and never landed them.
+  const lead = { name: 'Lead', adapterConfig: { extraArgs: ['--disallowedTools', 'Bash(git push:*),Edit,Write,NotebookEdit,Bash(git commit:*)'] } }
+  const builder = { name: 'Builder', adapterConfig: { mayNot: ['push'], extraArgs: ['--disallowedTools', 'Bash(git push:*)', '--allowedTools', 'Bash(git commit:*)'] } }
+  assert.equal(mayCommit(lead), false)
+  assert.equal(mayCommit({ name: 'Checker', adapterConfig: { mayNot: ['push', 'commit'] } }), false)
+  assert.equal(mayCommit({ name: 'Reviewer', adapterConfig: { mayNot: ['push', 'edit'] } }), false)
+  assert.equal(mayCommit(builder), true)
+  assert.equal(mayCommit({ name: 'Free', adapterConfig: {} }), true)
+  const job = { identifier: 'LH-3', title: 'Improve: a thing', status: 'todo', description: 'Brief outline: fix it' }
+  const told = wakePrompt({ agent: lead, job, branch: 'LH-3-improve-a-thing' })
+  assert.doesNotMatch(told, /Keep every commit/)
+  assert.match(told, /You make no commits/)
+  const building = wakePrompt({ agent: builder, job, branch: 'LH-3-improve-a-thing' })
+  assert.match(building, /Keep every commit on it/)
+  assert.doesNotMatch(building, /You make no commits/)
 })
 
 test('a free-model run that got past an error and ended its turn is not failed; one that ended on the error is', () => {

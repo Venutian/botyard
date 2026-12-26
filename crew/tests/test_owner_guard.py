@@ -1,7 +1,10 @@
 """Bots never send mail or publish online without the owner's card; pushing to GitHub and website deploys go through."""
 import importlib.util
+import json
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 CREW = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -103,6 +106,76 @@ class OwnerGuard(unittest.TestCase):
         refused = subprocess.run([stand_in, 'submit', '-p', 'ios'], capture_output=True, text=True)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn('owner', refused.stderr)
+
+
+class ABotThatMayNotCommitMakesNoCommit(unittest.TestCase):
+    """26 Nov 2026: Claude Code's Bash(git commit:*) deny matches a command's first words
+    only, so the lead committed two builds after a cd, a heredoc and git -C; they were closed done and never landed."""
+
+    BUILDS = ["git commit -m x", "git -C /x commit -qam y", "cd a && git add . && git commit -m 'z'",
+              "cd x && cat >> ci.yml <<'EOF'\n  - run: npm test\nEOF\ngit add ci.yml && git commit -m 'CI'",
+              "bash -c 'git -c user.name=a commit -m x'", "GIT_AUTHOR_NAME=x git commit", "(cd x; git cherry-pick abc)",
+              "git worktree add -b LH-1-x .botyard/worktrees/LH-1 main", "git merge feature", "git rebase main",
+              "git revert abc", "git am fix.patch", "git pull --ff-only", "/usr/bin/git commit -m x",
+              "timeout 60 git commit -m x", "timeout -s KILL 60 git commit -m x", "echo $(git commit -m x)",
+              'echo "$(git commit -m x)"', 'echo "`git commit -m x`"', "git log # look first\ngit commit -m x",
+              "cat <<EOF > f && git commit -am x\nhi\nEOF", "bash <<'EOF'\ngit commit -m x\nEOF",
+              "bash -lc 'git commit -m x'", "eval 'git commit -m x'", "if git commit -m x; then echo ok; fi",
+              "git \\\n commit -m x", "git commit-tree abc -m x"]
+    CHECKS = ["git log --oneline", "git status; git diff main...b", "echo 'git commit -m x'", "grep -n 'git commit' f",
+              "cat > brief.md <<'EOF'\nThen git commit -m 'x' on the branch.\nEOF", "python3 own/crew-land.py abc --job LH-1",
+              "git worktree add --detach /tmp/chk abc", "git merge --ff-only abc", "git merge --no-commit --no-ff abc; git merge --abort",
+              "git cherry-pick -n abc", "git merge-tree --write-tree main b", "git worktree list",
+              "git log # then git commit", "git log --grep='# git commit'", "cat <<<'git commit'"]
+
+    def setUp(self):
+        saved = {k: os.environ.pop(k, None) for k in ('BOTYARD_MAY_NOT', 'BOTYARD_BOT_SETTINGS')}
+        for k, v in saved.items():
+            self.addCleanup(lambda k=k, v=v: os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v))
+
+    def yard(self):
+        crew = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, crew)
+        os.makedirs(os.path.join(crew, 'bots'))
+        for slug, spec in {'lead': {'ai': 'claude', 'mayNot': ['push', 'commit']}, 'reviewer': {'ai': 'claude', 'mayNot': ['push', 'edit']},
+                           'builder': {'ai': 'claude', 'mayNot': ['push']},
+                           'checker': {'ai': 'free', 'mayNot': ['push', 'commit'], 'fallbacks': {'claude': {'mayNot': ['push', 'edit']}}},
+                           'scout': {'ai': 'free', 'mayNot': ['push', 'commit'], 'fallbacks': {'claude': {'mayNot': ['push']}}}}.items():
+            with open(os.path.join(crew, 'bots', slug + '.json'), 'w') as f:
+                json.dump(spec, f)
+        return crew
+
+    def test_the_commands_that_make_work_are_found_wherever_git_sits(self):
+        for command in self.BUILDS:
+            self.assertTrue(guard.git_makes_work(command), command)
+
+    def test_what_a_check_runs_is_not_work(self):
+        for command in self.CHECKS:
+            self.assertEqual(guard.git_makes_work(command), '', command)
+
+    def test_who_may_not_commit_comes_from_the_bots_own_file_and_its_lane(self):
+        crew = self.yard()
+        for slug, told in (('lead', True), ('reviewer', True), ('builder', False), ('checker-on-claude', True),
+                           ('scout-on-claude', False), ('nobody', False), ('', False)):
+            self.assertEqual(guard.may_not_commit(slug, crew), told, slug)
+
+    def test_the_hook_refuses_the_lead_and_the_judges_and_leaves_builders_alone(self):
+        real = guard.botyard_home.places
+        self.addCleanup(setattr, guard.botyard_home, 'places', real)
+        crew = self.yard()
+        guard.botyard_home.places = lambda: {**real(), 'crew': crew}
+        for bot in ('lead', 'reviewer'):
+            os.environ['BOTYARD_BOT_SETTINGS'] = f'/tmp/x/{bot}.claude.json'
+            self.assertIn('your git makes no commits', bash("cd /tmp/x && git -C . commit -qm 'fix'") or '', bot)
+            self.assertIsNone(bash('git worktree add --detach /tmp/chk abc'), bot)
+        os.environ['BOTYARD_BOT_SETTINGS'] = '/tmp/x/builder.claude.json'
+        os.environ['BOTYARD_MAY_NOT'] = 'push'
+        for command in ("cd /tmp/x && git -C . commit -qm 'fix'", 'git merge main', 'git rebase main', 'git pull'):
+            self.assertIsNone(bash(command), command)
+
+    def test_a_run_the_engine_keeps_from_commits_is_refused_without_a_bot_file(self):
+        os.environ['BOTYARD_MAY_NOT'] = 'push,commit'
+        self.assertIn('your git makes no commits', bash('cd x && git merge feature') or '')
 
 
 if __name__ == '__main__':

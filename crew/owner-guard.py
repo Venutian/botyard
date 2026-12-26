@@ -191,6 +191,137 @@ def written_paths(command, cwd=None):
     return out
 
 
+# A bot whose settings say it may not edit or commit (the lead, a judge, a checker on Claude) never makes a commit. Claude
+# Code's own deny rule (Bash(git commit:*)) matches only a command's first words, so `git -C dir commit`, a commit after
+# `cd x &&`, or one after a heredoc slipped past it (26 Nov 2026: the lead built and committed two accepted
+# improvements this way, closed them done, and they never landed). Matched on the words the bot typed, wherever git's
+# options or the shell's separators sit; a script the bot runs (crew-land.py) keeps its own git.
+GIT_MAKES_WORK = {'commit', 'commit-tree', 'merge', 'rebase', 'cherry-pick', 'revert', 'am', 'pull'}
+# What a check does to test a build makes no work of its own: a fast-forward, a merge it aborts, a pick it does not commit,
+# a detached worktree (the lead's checks: `git worktree add --detach /tmp/chk`, `git merge --ff-only`).
+CHECKS_ONLY = {'merge': {'--ff-only', '--no-commit', '--abort', '--quit'}, 'cherry-pick': {'-n', '--no-commit', '--abort', '--quit'},
+               'rebase': {'--abort', '--quit'}, 'revert': {'-n', '--no-commit', '--abort', '--quit'}, 'am': {'--abort', '--quit'}}
+GIT_TAKES_VALUE = {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix'}
+NO_COMMIT_TOLD = ('Refused: you never build, so your git makes no commits and no branch worktrees (your rules: the '
+                  'builder does the edits and commits). Brief the build the way your rules say; its job commits and lands. '
+                  'To test a commit: git worktree add --detach, git merge --ff-only or --no-commit, git cherry-pick -n.')
+# A heredoc: its word, the rest of its first line (commands still), and its body (text, unless a shell reads it).
+HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+READ_BY_SHELL = re.compile(r'(?:^|[;&|(\n/])[ \t]*(?:ba|z)?sh(?:[ \t]+-\w+)*[ \t]*$')
+# Quoted or escaped text (kept), or a comment (dropped).
+COMMENT = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()])#[^\n]*""", re.S)
+SEPARATORS = {';', '&&', '||', '|', '&', '(', ')', '\n', '`', '$', '{', '}', '!'}
+# Words that run the command after them, and their options that take the next word.
+LEADS = {'env', 'command', 'nohup', 'setsid', 'time', 'timeout', 'nice', 'ionice', 'stdbuf', 'exec', 'xargs', 'sudo',
+         'if', 'then', 'elif', 'else', 'while', 'until', 'do'}
+LEAD_TAKES_VALUE = {'-s', '--signal', '-k', '--kill-after', '-u', '--unset'}
+
+
+def bot_spec(slug, crew=None):
+    """The run bot's own file in the crew's bots folder ({} when there is none); a lane of a bot on another AI
+    (`<bot>-on-claude`) is its bot's file with that AI's fallback settings over it."""
+    crew = crew or botyard_home.places()['crew']
+    for name, ai in [(slug, '')] + [(slug[:slug.rfind('-on-')], slug[slug.rfind('-on-') + 4:])] * ('-on-' in slug):
+        try:
+            with open(os.path.join(crew, 'bots', name + '.json'), encoding='utf8') as f:
+                spec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(spec, dict):
+            return {}
+        lane = (spec.get('fallbacks') or {}).get(ai) or {}
+        return {**spec, **{k: v for k, v in lane.items() if k == 'mayNot'}}
+    return {}
+
+
+def may_not_commit(slug, crew=None):
+    """True when commits are taken from this run's bot: mayNot holds 'edit' or 'commit', in the bot's own file or in
+    what the engine says of this run (BOTYARD_MAY_NOT, the owner's choice on the page)."""
+    may_not = bot_spec(slug, crew).get('mayNot') if slug else None
+    told = os.environ.get('BOTYARD_MAY_NOT', '').split(',')
+    return bool({'edit', 'commit'} & set(told + (may_not if isinstance(may_not, list) else [])))
+
+
+def _words(command):
+    """A shell command's words and separators, without comments and without heredoc bodies that are only text."""
+    def heredoc(m):
+        shell = READ_BY_SHELL.search(m.string[:m.start()])
+        return m.group(3) + ('\n' + m.group(4) if shell else '')
+
+    text = HEREDOC.sub(heredoc, str(command).replace('\\\n', ' '))
+    text = COMMENT.sub(lambda m: m.group(1) or '', text)
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=';&|()')
+        lex.whitespace = ' \t\r'
+        lex.commenters = ''
+        return list(lex)
+    except ValueError:
+        return re.sub(r'(&&|\|\||[;|()\n])', r' \1 ', text).split(' ')
+
+
+def git_makes_work(command, depth=0):
+    """The first git subcommand in a shell command that makes a commit or a branch worktree ('commit', 'worktree add'),
+    or ''. Reads inside `bash -c`, `eval` and `$(...)`; other quoted words and heredoc text are not commands."""
+    if depth > 3:
+        return ''
+    words = _words(command)
+
+    def ends(word):
+        return word in SEPARATORS or (word != '' and set(word) <= set(';&|()'))
+
+    def until_end(at):
+        out = []
+        while at < len(words) and not ends(words[at]):
+            out.append(words[at])
+            at += 1
+        return out
+
+    start, led, i = True, False, 0
+    while i < len(words):
+        w = words[i]
+        inner = []
+        # A substitution inside double quotes is one word to the lexer and a command to the shell.
+        if '$(' in w:
+            inner.append(w[w.index('$(') + 2:])
+        if '`' in w and w != '`':
+            inner += w.split('`')[1::2]
+        name = os.path.basename(w)
+        if ends(w):
+            start, led = True, False
+        elif not start or w == '':
+            pass
+        elif led and w in LEAD_TAKES_VALUE:
+            i += 1
+        elif w in LEADS:
+            led = True
+        elif re.match(r'^([A-Za-z_]\w*=|-)', w) or re.match(r'^\d+(\.\d+)?[smhd]?$', w):
+            pass
+        else:
+            start = False
+            rest = until_end(i + 1)
+            if name in ('bash', 'sh', 'zsh'):
+                flag = next((k for k, a in enumerate(rest) if re.match(r'^-[a-z]*c$', a)), None)
+                if flag is not None:
+                    inner += rest[flag + 1:flag + 2]
+            elif name == 'eval':
+                inner.append(' '.join(rest))
+            elif name == 'git':
+                j = 0
+                while j < len(rest) and rest[j].startswith('-'):
+                    j += 2 if rest[j] in GIT_TAKES_VALUE else 1
+                sub, args = (rest[j], rest[j + 1:]) if j < len(rest) else ('', [])
+                if sub in GIT_MAKES_WORK and not set(args) & CHECKS_ONLY.get(sub, set()):
+                    return sub
+                if sub == 'worktree' and args[:1] == ['add'] and not {'--detach', '-d'} & set(args):
+                    return 'worktree add'
+        for text in inner:
+            found = git_makes_work(text, depth + 1)
+            if found:
+                return found
+        i += 1
+    return ''
+
+
 def check(event):
     """The refusal text for this tool call, or None."""
     tool = event.get('tool_name') or ''
@@ -213,6 +344,8 @@ def check(event):
             return MAIN_TOLD
     if tool == 'Bash':
         command = str((event.get('tool_input') or {}).get('command', ''))
+        if may_not_commit(me) and git_makes_work(command):
+            return NO_COMMIT_TOLD
         if 'worktree' in command and worktree_at_root(command, event.get('cwd')):
             return WORKTREE_TOLD
         if any(main_checkout_of(p) for p in written_paths(command, event.get('cwd'))):
