@@ -43,12 +43,17 @@ const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const startedAt = new Date().toISOString()
 /** Who keeps the run, and once it is started its tool: written whole, so no reader meets half a file. */
 const known = (more = {}) => {
-  const next = `${spec.pidFile}.tmp`
-  fs.writeFileSync(next, JSON.stringify({ keeper: process.pid, startedAt, ...more }))
-  fs.renameSync(next, spec.pidFile)
+  const text = JSON.stringify({ keeper: process.pid, startedAt, ...more })
+  try {
+    fs.writeFileSync(`${spec.pidFile}.tmp`, text)
+    fs.renameSync(`${spec.pidFile}.tmp`, spec.pidFile)
+  } catch {
+    // Windows refuses a rename onto a file that is being read: written in place then. A folder gone is no reason to die.
+    try { fs.writeFileSync(spec.pidFile, text) } catch { /* the run's folder went away */ }
+  }
 }
 // Before anything slow: a keeper the engine can see alive is never called lost, however long it gets ready.
-try { known() } catch { /* the run's folder went away */ }
+known()
 const log = fs.createWriteStream(spec.logFile, { flags: 'a' })
 let seq = 0
 let bytes = 0
