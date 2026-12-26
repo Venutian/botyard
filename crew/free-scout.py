@@ -139,7 +139,7 @@ def answers(bots, model):
     """(True, ''), (False, why) or ('paid', why) for one word first: a model out of its daily allowance or stuck in a queue is
     skipped, not judged, and one the key's plan does not include waits a month."""
     try:
-        out = subprocess.run([bots.OPENCODE, 'run', '-m', model, 'Reply with exactly: pong'], capture_output=True,
+        out = subprocess.run([bots.OPENCODE, 'run', '--title', 'free check', '-m', model, 'Reply with exactly: pong'], capture_output=True,
                              text=True, timeout=90, stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir(),
                              env=at(tempfile.gettempdir()))
     except subprocess.TimeoutExpired:
@@ -168,7 +168,7 @@ def test(bots, model):
     work = tempfile.mkdtemp(prefix='free-scout-')
     start = time.time()
     try:
-        subprocess.run([bots.OPENCODE, 'run', '--dangerously-skip-permissions', '-m', model, TASK], cwd=work, env=at(work),
+        subprocess.run([bots.OPENCODE, 'run', '--title', 'coding test', '--dangerously-skip-permissions', '-m', model, TASK], cwd=work, env=at(work),
                        capture_output=True, text=True, timeout=TEST_MINUTES * 60, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         pass
