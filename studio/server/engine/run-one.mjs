@@ -82,6 +82,10 @@ let lendTimer = null
 /** The repositories there when the run started, once it is held: `{ open, before }` of its plan, and which of the open ones were `whole`. */
 let there = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
+/** Stops the tool, once there is one. */
+let stopTool = null
+// The engine cancels a run by asking its keeper to stop, also while the keeper is still getting ready.
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { if (!cancelled) { cancelled = true; write('stderr', 'Cancelled.\n'); stopTool?.() } })
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
 /**
@@ -157,6 +161,9 @@ function repositoriesNow() {
   } catch (err) { write('stderr', `Botyard could not see what this run changed in git: ${err.message}\n`); return null }
 }
 
+/** Thrown to end the run before its tool is started, with the reason ('' when the log says it already). */
+const stopped = (why) => Object.assign(new Error(why), { stopped: why })
+
 let child
 try {
   // On Windows a tool installed with npm is a .cmd file, started through cmd.exe (start-tool.mjs).
@@ -222,6 +229,10 @@ try {
   unit = inside.unit
   hidden = inside.hidden
   const start = { ...tool, command: inside.command, args: inside.args }
+  // Getting ready can take minutes on a busy computer. One turn of the loop lets a Cancel that came in meanwhile be
+  // heard; nothing waits between this look and the start of the tool.
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  if (cancelled) throw stopped('')
   // The broker for jobs the run starts to outlive it (detached.mjs): a folder in the run's own temp folder, which the
   // sandbox lets the run write, read by this keeper, which is outside the sandbox.
   const scratch = spec.env?.TMPDIR
@@ -246,8 +257,8 @@ try {
   if (detacher) detachTimer = setInterval(pollDetached, 1000)
   if (lender) lendTimer = setInterval(pollLender, 300)
 } catch (err) {
-  const why = notStarted(spec.command, err)
-  write('stderr', `${why}\n`)
+  const why = err.stopped ?? notStarted(spec.command, err)
+  if (why) write('stderr', `${why}\n`)
   finish(null, null, why)
 }
 
@@ -291,6 +302,5 @@ if (child) {
     }
     setTimeout(due, Number(spec.timeoutSec) * 1000).unref()
   }
-  // The engine cancels a run by asking its keeper to stop.
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { if (!cancelled) { cancelled = true; write('stderr', 'Cancelled.\n'); stop('SIGTERM'); grace() } })
+  stopTool = () => { stop('SIGTERM'); grace() }
 }
