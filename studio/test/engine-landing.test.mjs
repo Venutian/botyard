@@ -71,6 +71,34 @@ function runTests(folder, more = {}) {
 }
 const inMain = (dir, commit) => spawnSync('git', ['-C', dir, 'merge-base', '--is-ancestor', commit, 'main']).status === 0
 
+test('the tests step gives a build folder with no packages its own from the lockfile, so a missing install is not sent back as its fault', () => {
+  // A local package with a command stands in for a real one (a type checker), so the install needs no network.
+  const dir = repo()
+  fs.mkdirSync(path.join(dir, 'checker'))
+  fs.writeFileSync(path.join(dir, 'checker', 'package.json'), JSON.stringify({ name: 'checker', version: '1.0.0', bin: { checker: 'run.js' } }))
+  fs.writeFileSync(path.join(dir, 'checker', 'run.js'), '#!/usr/bin/env node\nprocess.exit(0)\n', { mode: 0o755 })
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'app', version: '1.0.0', scripts: { typecheck: 'checker' }, dependencies: { checker: 'file:checker' } }))
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n')
+  assert.equal(spawnSync('npm', ['install', '--package-lock-only', '--no-audit', '--no-fund'], { cwd: dir, shell: process.platform === 'win32' }).status, 0)
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'packages')
+  const command = { BOTYARD_IN_TEST_COMMAND: 'npm run typecheck' }
+
+  const folder = workFolder(dir, 'build-own-packages', { 'mul.mjs': 'export const mul = (a, b) => a * b\n' })
+  const said = runTests(folder, command)
+  assert.equal(said.verdict, 'pass', said.findings)
+  assert.equal(said.numbers, undefined, 'the tests passed on the work itself, not because main fails too')
+  assert.equal(git(folder, 'status', '--porcelain'), '', 'the install leaves nothing to commit')
+  assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false, 'the main checkout is not touched')
+
+  // Packages a folder already has are the builder's: they are used as they are, never installed over.
+  const kept = workFolder(dir, 'build-has-packages', { 'div.mjs': 'export const div = (a, b) => a / b\n' })
+  fs.mkdirSync(path.join(kept, 'node_modules'))
+  fs.writeFileSync(path.join(kept, 'node_modules', 'mine.txt'), 'mine')
+  runTests(kept, { BOTYARD_IN_TEST_COMMAND: 'true' })
+  assert.deepEqual(fs.readdirSync(path.join(kept, 'node_modules')), ['mine.txt'])
+})
+
 test('failing tests are read from the output of the runners in common use, without their times', () => {
   assert.deepEqual(failingTests('✔ adds (1.2ms)\n✖ apps/mobile/test/session.test.ts (125.642745ms)\n✖ failing tests:\n✖ apps/mobile/test/session.test.ts (125.642745ms)'), ['apps/mobile/test/session.test.ts'])
   assert.deepEqual(failingTests('ok 1 - adds\nnot ok 2 - divides by zero\nnot ok 3 - later # TODO not written yet'), ['divides by zero'])

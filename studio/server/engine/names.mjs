@@ -90,6 +90,10 @@ export const defaultDataDir = () => path.join(os.homedir(), '.botyard')
 export const storeFile = (dataDir) => path.join(dataDir, 'studio.db')
 export const runLogsDir = (dataDir) => path.join(dataDir, 'run-logs')
 export const runsDir = (dataDir) => path.join(dataDir, 'runs')
+/** In a run's folder: the engine was asked to stop the run. */
+export const STOP_ASKED = 'stop-asked'
+/** In a run's folder: the engine has booked the run as over, so its keeper starts no tool. */
+export const RUN_CLOSED = 'closed'
 export const filesDir = (dataDir) => path.join(dataDir, 'files')
 /** Secret values: a folder only the owner can read. */
 export const keysDir = (dataDir) => path.join(dataDir, 'keys')

@@ -99,7 +99,7 @@ are used up, the failure goes to the track's ruling step with the reason, never 
 so it never goes to a ruling.
 
 **The tests step, before the checks.** The built-in track's `tests` step (`track-tools/tests.mjs`) runs the test
-command in the builder's folder and follows the same table: when it fails there, main is asked, and work that fails
+command in the builder's folder (which gets its own packages from its lockfile first when it has none) and follows the same table: when it fails there, main is asked, and work that fails
 only what main fails goes on to its checks. Main's result is the one the landing step uses, so the two steps run
 main's tests once between them. On the same month this step failed 22 of 370 tries, 10 of them the same way as for
 other work in the project.
