@@ -35,6 +35,10 @@ const waitFor = async (check, what, ms = 30_000) => {
 function yard(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'slow-start-')))
   const file = (name) => path.join(dir, name)
+  // A home of its own: another test that makes a folder in a shared one changes the layout, which is then tried again.
+  const home = process.env.HOME
+  process.env.HOME = file('home')
+  fs.mkdirSync(file('home'))
   const script = (name, body) => { fs.writeFileSync(file(name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return file(name) }
   const tool = script('tool.sh', `cat > /dev/null
 echo ran >> "${file('tool.ran')}"
@@ -111,6 +115,8 @@ exec "$@"`)
   y.toolRan = () => fs.existsSync(file('tool.ran'))
   y.log = () => { try { return fs.readFileSync(path.join(dataDir, 'run-logs', y.run.logRef), 'utf8') } catch { return '' } }
   t.after(() => {
+    if (home === undefined) delete process.env.HOME
+    else process.env.HOME = home
     y.go()
     try { if (y.keeper) process.kill(y.keeper, 'SIGKILL') } catch { /* ended */ }
     for (const d of [dir, ...scratches]) fs.rmSync(d, { recursive: true, force: true })
@@ -255,7 +261,7 @@ test('a layout bubblewrap cannot build still runs as before and says why', { ski
   const run = await y.booked()
   assert.equal(run.status, 'succeeded', run.error)
   assert.equal(y.toolRan(), true)
-  assert.equal(y.trials(), 1)
+  assert.equal(y.trials(), 2, 'the same layout, refused twice')
   assert.match(y.result().sandbox, /^Not sandboxed: bubblewrap cannot build/)
 })
 
@@ -266,7 +272,7 @@ test('"No such file" about a folder that is still there is a layout it cannot bu
   const run = await y.booked()
   assert.equal(run.status, 'succeeded', run.error)
   assert.equal(y.toolRan(), true)
-  assert.equal(y.trials(), 1)
+  assert.equal(y.trials(), 2, 'the same layout, refused twice')
   assert.match(y.result().sandbox, /^Not sandboxed: bubblewrap cannot build/)
   assert.match(y.log(), /Can't chdir to .*The run starts as before/)
 })

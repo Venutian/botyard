@@ -1002,33 +1002,40 @@ export function layoutKey(bwrap, words, places = {}) {
 
 const readProbes = (file) => { try { const got = JSON.parse(fs.readFileSync(file, 'utf8')); return got && typeof got === 'object' && !Array.isArray(got) ? got : {} } catch { return {} } }
 
+/** An answer is only kept to save a second: a file that cannot be written is never a reason to stop a run. */
+function keepAnswer(file, key, answer) {
+  if (!file || !key) return
+  try {
+    const next = Object.fromEntries(Object.entries({ ...readProbes(file), [key]: answer }).filter(([, v]) => answer.at - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(next))
+    fs.renameSync(`${file}.${process.pid}.tmp`, file)
+  } catch { /* asked again next time */ }
+}
+
+const TRIAL_TIMES = [1, 3]
+/** No answer in time, or no process or memory to spare for one: a busy computer, not a layout it cannot build. */
+const NO_ANSWER = /ETIMEDOUT|\bE(AGAIN|NOMEM|MFILE|NFILE)\b|Cannot allocate memory|Resource temporarily unavailable/
+
+/** Whether a path the layout needs on this computer is missing: what a bind shows, and the folder the run starts in. */
+const namesMissing = (words) => words.some((w, i) => ['--ro-bind', '--bind', '--dev-bind', '--chdir'].includes(w) && !fs.existsSync(words[i + 1]))
+
 /**
  * Whether bubblewrap can build this layout here: a dry start of the same words with `true`, asked once per layout and
  * kept a day. A machine whose bubblewrap cannot (a mount it refuses, user namespaces switched off) runs as before,
  * and the answer says why, for the run's record and the health checklist.
  * Two answers say nothing about the computer and are never kept: a trial that did not answer (`silent`, asked again with
- * three times the time) and a path the layout names that is not on this computer (`gone`: the caller makes the plan
- * again). bubblewrap says "No such file" also for what it cannot build (a folder reached through a link in the hidden
- * home), so its words alone are not enough.
+ * three times the time) and one of a layout that needs a path this computer no longer has (`gone`). Any other refusal may
+ * still come from a change on disk, which one trial cannot tell: a run asks through settleLayout, which says
+ * `keepRefusal: false` here and keeps the refusal itself once it is sure. A refusal kept without `sure` is asked again.
  * @returns {{ ok: boolean, why: string, cached: boolean, silent?: true, gone?: true }}
  */
-const TRIAL_TIMES = [1, 3]
-/** No answer in time, or no process or memory to spare for one: a busy computer, not a layout it cannot build. */
-const NO_ANSWER = /ETIMEDOUT|\bE(AGAIN|NOMEM|MFILE|NFILE)\b|Cannot allocate memory|Resource temporarily unavailable/
-/** What bubblewrap says when a path it was to mount or enter is not there (any more). */
-const PATH_GONE = /^bwrap: Can't (find source path|get type of source|mkdir|create file|make symlink|bind mount|chdir to)\b.*: No such file or directory$/m
-
-/** Whether a path the layout needs on this computer is missing: what a bind shows, and the folder the run starts in. */
-const namesMissing = (words) => words.some((w, i) => ['--ro-bind', '--bind', '--dev-bind', '--chdir'].includes(w) && !fs.existsSync(words[i + 1]))
-
-export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, now = Date.now() } = {}) {
-  const kept = file ? readProbes(file) : {}
-  const hit = key && kept[key]
-  if (hit && now - Number(hit.at) < PROBE_KEEP_MS && !NO_ANSWER.test(hit.why) && (hit.seen || !PATH_GONE.test(hit.why))) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
+export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, now = Date.now(), keepRefusal = true } = {}) {
+  const hit = key && file && readProbes(file)[key]
+  if (hit && now - Number(hit.at) < PROBE_KEEP_MS && (hit.ok || hit.sure)) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
   let ok = false
   let why = ''
   let silent = false
-  let gone = false
   for (const times of TRIAL_TIMES) {
     try {
       // SIGKILL: a trial that is past its time is over, whatever it does with a softer signal.
@@ -1036,7 +1043,6 @@ export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, no
       ok = got.status === 0
       const said = ok ? '' : String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim()
       why = said.split('\n')[0].slice(0, 300)
-      gone = PATH_GONE.test(said) && namesMissing(words)
       silent = !ok && (got.signal === 'SIGKILL' || got.signal === 'SIGTERM' || NO_ANSWER.test(`${got.error?.code} ${said}`))
     } catch (err) {
       why = String(err?.message || err).slice(0, 300)
@@ -1044,16 +1050,51 @@ export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, no
     }
     if (!silent) break
   }
-  if (silent || gone) return { ok, why, cached: false, ...(silent ? { silent } : { gone }) }
-  if (file && key) {
-    try {
-      const next = Object.fromEntries(Object.entries({ ...kept, [key]: { ok, why, at: now, ...(PATH_GONE.test(why) ? { seen: true } : {}) } }).filter(([, v]) => now - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(next))
-      fs.renameSync(`${file}.${process.pid}.tmp`, file)
-    } catch { /* the answer is only kept to save a second; never a reason to stop a run */ }
-  }
+  if (silent) return { ok, why, cached: false, silent }
+  if (!ok && namesMissing(words)) return { ok, why, cached: false, gone: true }
+  if (ok || keepRefusal) keepAnswer(file, key, { ok, why, at: now, ...(ok ? {} : { sure: true }) })
   return { ok, why, cached: false }
+}
+
+/** How many times a layout may turn out to have changed under its trial before the run is given up. */
+const MOST_CHANGES = 3
+
+/**
+ * Tries a run's layout until the answer is about this computer and not about something that changed on it meanwhile.
+ * Every word of a layout is made from what was on disk a moment before (what is shown, the covers inside another job's git
+ * folder, a file or a folder at a hidden place), and what bubblewrap says when that is no longer so depends on where it
+ * stumbles. So its message is not read: after a refusal the layout is made again.
+ *
+ * - It came out different: the disk changed, and the new one is tried. After MOST_CHANGES of those: `gone`.
+ * - It came out the same: it is tried once more, because a folder removed for the trial and put back after it leaves no
+ *   trace in the words. Refused twice, with the same words before, between and after: bubblewrap cannot build it here.
+ *   Only this refusal is kept.
+ *
+ * The first trial itself can leave something behind (a stand-in for a missing file), so an honest refusal can come after
+ * one change.
+ * @param make gives `{ words, env, key }`, from the disk as it is now
+ * @param between runs before each new layout: takes back what the last one made, and may throw to end the run
+ * @param over true when the run has nothing left to start for: the last answer is given as it is
+ * @returns canHold's answer about the layout made last
+ */
+export async function settleLayout(bwrap, make, { file = '', between = async () => {}, over = () => false, run, now } = {}) {
+  let layout = make()
+  let changes = 0
+  let again = false
+  for (;;) {
+    const fit = canHold(bwrap, layout.words, { env: layout.env, key: layout.key, file, run, now, keepRefusal: false })
+    if (fit.ok || fit.silent || fit.cached || over()) return fit
+    await between()
+    const next = make()
+    const same = !fit.gone && next.words.length === layout.words.length && next.words.every((w, i) => w === layout.words[i])
+    if (same && again) {
+      keepAnswer(file, layout.key, { ok: false, why: fit.why, at: now ?? Date.now(), sure: true })
+      return fit
+    }
+    if (!same && ++changes === MOST_CHANGES) return { ...fit, gone: true }
+    again = same
+    layout = next
+  }
 }
 
 /** The layouts this machine's bubblewrap refused in the last day, newest first (for the health checklist). */

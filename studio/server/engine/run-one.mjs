@@ -21,7 +21,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bounded, canBound, endUnit, hideWords, signalUnit } from './boundary.mjs'
 import { heldMs, heldState } from './hold-runs.mjs'
-import { HIDE_KEY, canHold, claimHeld, clearHeld, layoutKey, makeHeld, probeFile, sandboxLine, sandboxPlan, sandboxSettings } from './sandbox.mjs'
+import { HIDE_KEY, claimHeld, clearHeld, layoutKey, makeHeld, probeFile, sandboxLine, sandboxPlan, sandboxSettings, settleLayout } from './sandbox.mjs'
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
@@ -177,12 +177,10 @@ const scratchGone = () => {
 }
 const NO_SCRATCH = `Not started: this run's temporary folder is gone (${spec.env?.TMPDIR}). Start the job again.`
 
-/** How many times a sandbox is tried while a path it names goes away under it. */
-const TRIES = 3
 /** Why the run is not started when the trial says nothing about what this computer can hold ('' when it does). */
 const unready = (fit) => {
   if (fit.silent) return `Not started: bubblewrap did not answer, so the sandbox could not be tried (${fit.why}). The computer is very busy: start the job again later.`
-  return fit.gone ? `Not started: a folder the sandbox shows kept going away while this run got ready (${fit.why}). Start the job again.` : ''
+  return fit.gone ? `Not started: files or folders the sandbox is made from kept going away or changing while this run got ready (${fit.why}). Start the job again.` : ''
 }
 /** A turn of the loop between tries, so a Cancel that came in meanwhile ends the run here. */
 const hear = async () => {
@@ -208,8 +206,8 @@ try {
     else {
       // Made before the plan: a run that gets the crew folder read-only cannot make its one writable folder itself.
       if (Array.isArray(spec.argsWhenHeld) && box.dataDir) { try { fs.mkdirSync(path.join(box.dataDir, 'crew', 'bot-writes'), { recursive: true }) } catch { /* no place to make it */ } }
-      let fit
-      for (let n = 1; ; n++) {
+      let unmade = []
+      const layout = () => {
         plan = sandboxPlan({
           cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
           runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
@@ -218,16 +216,20 @@ try {
         holding = plan.clear
         dropping = plan.drop
         claimHeld(holding)
-        const unmade = makeHeld(plan.make)
-        if (unmade.length) write('stderr', `Not held read-only in this run, because it could not be made: ${unmade.join(', ')}.\n`)
-        // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
-        fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) })
-        // A planned path went away (another job's folder removed): planned again from what is there now.
-        if (!fit.gone || scratchGone() || n === TRIES) break
-        clearHeld(holding)
-        for (const file of dropping) fs.rmSync(file, { force: true })
-        await hear()
+        unmade = makeHeld(plan.make)
+        return { words: plan.words, env: plan.env, key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) }
       }
+      // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why. One that the
+      // disk changed under (another job's folder removed) is made again from what is there now.
+      const fit = await settleLayout(bwrap, layout, {
+        file: probeFile(box.dataDir), over: scratchGone,
+        between: async () => {
+          clearHeld(holding)
+          for (const file of dropping) fs.rmSync(file, { force: true })
+          await hear()
+        },
+      })
+      if (unmade.length) write('stderr', `Not held read-only in this run, because it could not be made: ${unmade.join(', ')}.\n`)
       for (const line of plan.notes) write('stderr', `${line}\n`)
       if (!fit.ok) {
         // Refused because the run's folder was taken away: that says nothing about this computer, and never drops the sandbox.
@@ -258,14 +260,14 @@ try {
   let hide = spec.hide || []
   let wrap = plan ? bwrap : ''
   if (!plan && bwrap && hide.length) {
-    let fit
-    for (let n = 1; ; n++) {
+    const fit = await settleLayout(bwrap, () => {
       const words = hideWords(hide)
-      fit = canHold(bwrap, words, { env: spec.env, file: probeFile(box?.dataDir), key: `${HIDE_KEY}${layoutKey(bwrap, words)}` })
-      if (!fit.gone || n === TRIES) break
-      hide = hide.filter((place) => fs.existsSync(place))
-      await hear()
-    }
+      return { words, env: spec.env, key: `${HIDE_KEY}${layoutKey(bwrap, words)}` }
+    }, {
+      file: probeFile(box?.dataDir),
+      // A hidden place that went away has nothing left to hide, and cannot be covered.
+      between: async () => { hide = hide.filter((place) => fs.existsSync(place)); await hear() },
+    })
     if (fit.ok) wrap = bwrap
     else if (unready(fit)) throw stopped(unready(fit))
     else write('stderr', 'Botyard\'s keys are not hidden from this run: bubblewrap cannot start here. Only the tool\'s own rules keep it from them.\n')
