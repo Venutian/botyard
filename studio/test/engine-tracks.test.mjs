@@ -7,7 +7,7 @@ import path from 'node:path'
 import { openStore } from '../server/engine/store.mjs'
 import { putDocument } from '../server/engine/write.mjs'
 import {
-  BUILD_TRACK, SAMPLE_TRACK, startOf, answerGate, checkTrack, getRequest, pauseTrip, rerunTrip, resumeTrip, saveTrack, startRequest, stopTrip, tickTracks, trackIo, tripView, verdictOf, rulingCommit,
+  BUILD_TRACK, SAMPLE_TRACK, startOf, baseOf, answerGate, checkTrack, getRequest, pauseTrip, rerunTrip, resumeTrip, saveTrack, startRequest, stopTrip, tickTracks, trackIo, tripView, verdictOf, rulingCommit,
 } from '../server/engine/tracks.mjs'
 
 const OWNER = { user: 'local-board' }
@@ -1333,4 +1333,80 @@ test('a ruling that sends a job back to where it was cut gets a new job, not the
   await does('rule', { verdict: 'FAIL. Both rounds are worse.\nStart from commit abc0001.' })
   assert.notEqual(next().id, first)
   assert.equal(next().startFrom, 'abc0001')
+})
+
+/** A build whose newest try was cut from e54e3a7 and left nothing, then a ruling, then a scored look that fails. */
+async function cancelledBuildRuled(verdict) {
+  const { store, dataDir } = yard()
+  const LOOK = {
+    key: 'look', title: 'Build, rule, review', inputs: ['brief'],
+    steps: [
+      { id: 'build', kind: 'bot', bot: 'Builder', words: 'Build.', needs: ['brief'], leaves: ['commit', 'report'] },
+      { id: 'rule', kind: 'bot', bot: 'Judge', ruling: true, words: 'Decide.', leaves: ['verdict'] },
+      { id: 'review', kind: 'bot', bot: 'Checker', words: 'Score.', needs: ['commit'], leaves: ['verdict'] },
+    ],
+    lines: [{ from: 'build', to: 'review', on: 'pass' }, { from: 'build', to: 'rule', on: 'fail' }, { from: 'rule', to: 'review', on: 'pass' }, { from: 'rule', to: 'build', on: 'fail', rounds: 3, then: 'rule' }, { from: 'review', to: 'build', on: 'fail', rounds: 3, then: 'rule' }],
+  }
+  saveTrack(store, 'co', LOOK, { now: T0, actor: OWNER })
+  const io = fakeIo({})
+  startRequest(store, 'co', { track: 'look', title: 'Paint the lamp', projectId: 'p1', inputs: { brief: 'b', base: 'e54e3a7' } }, { now: T0, actor: OWNER })
+  let n = 0
+  const tick = () => tickTracks(store, { dataDir, io, now: T0 + (n += 1) * 1000 })
+  await tick()
+  const tripId = store.row('SELECT id FROM trips').id
+  const next = () => store.object('SELECT raw FROM jobs WHERE id = ?', workingJob(store, tripId, 'build'))
+  const does = async (step, docs) => { botDoes(store, workingJob(store, tripId, step), docs, T0 + n * 1000); await tick() }
+  store.put('jobs', { ...next(), status: 'cancelled' })
+  await tick()
+  await does('rule', { verdict })
+  return { does, next, store, tripId }
+}
+
+const LOOK_FAIL = { verdict: 'FAIL: the sky is flat' + PROOF }
+
+test('a review that fails the commit a ruling passed starts the next round from that commit, not an older one', async () => {
+  const { does, next, store, tripId } = await cancelledBuildRuled('PASS on 8789fbae587d801e00a901fc3a38186c165d5b94')
+  await does('review', LOOK_FAIL)
+  assert.equal(next().startFrom, '8789fbae587d801e00a901fc3a38186c165d5b94')
+  assert.equal(baseOf(store, tripId, 'build'), '8789fbae587d801e00a901fc3a38186c165d5b94')
+})
+
+test('a later build try that leaves work of its own replaces the commit a ruling passed', async () => {
+  const { does, next, store, tripId } = await cancelledBuildRuled('PASS on 8789fbae')
+  await does('review', LOOK_FAIL)
+  await does('build', { commit: 'ddd4444', report: 'Lightened.' })
+  await does('review', LOOK_FAIL)
+  assert.equal(baseOf(store, tripId, 'build'), 'ddd4444')
+  assert.equal(sentBackFrom(store, next().id) || next().startFrom, 'ddd4444')
+})
+
+test('between a passing and a failing ruling that both name a commit, the newer one sets the start', async () => {
+  const passLast = await cancelledBuildRuled('FAIL. Not yet.\nStart from commit c0ffee12.')
+  passLast.store.put('jobs', { ...passLast.next(), status: 'cancelled' })
+  await passLast.does('build', {})
+  await passLast.does('rule', { verdict: 'PASS on 8789fbae' })
+  assert.equal(baseOf(passLast.store, passLast.tripId, 'build'), '8789fbae')
+  const failLast = await cancelledBuildRuled('PASS on 8789fbae')
+  await failLast.does('review', LOOK_FAIL)
+  failLast.store.put('jobs', { ...failLast.next(), status: 'cancelled' })
+  await failLast.does('build', {})
+  await failLast.does('rule', { verdict: 'FAIL. Worse.\nStart from commit c0ffee12.' })
+  assert.equal(baseOf(failLast.store, failLast.tripId, 'build'), 'c0ffee12')
+})
+
+test('a passing ruling that names no commit, or one on another step\'s work, leaves the next start as it was', async () => {
+  const { does, store, tripId } = await buildCheckRule()
+  await does('check', { verdict: 'FAIL: too dark' + PROOF })
+  await does('build', { commit: 'bbb2222', report: 'Again.' })
+  const at = new Date(T0 + 60_000).toISOString()
+  const ruling = (id, stepId, verdict) => store.put('trip_steps', { id, tripId, stepId, tryNumber: 1, status: 'stale', snapshot: { verdict: 'pass', leaves: { verdict } }, createdAt: at })
+  ruling('bare', 'rule', 'PASS. Good work.')
+  assert.equal(baseOf(store, tripId, 'build'), 'bbb2222')
+  // The check is not a ruling, so what it passed is not a ruled start.
+  ruling('check-says', 'check', 'PASS on 8789fbae')
+  assert.equal(baseOf(store, tripId, 'build'), 'bbb2222')
+  // The ruling's fail line leads to the build only: what it passes says nothing about where the check starts.
+  ruling('named', 'rule', 'PASS on 8789fbae')
+  assert.equal(baseOf(store, tripId, 'check'), '')
+  assert.equal(baseOf(store, tripId, 'build'), '8789fbae')
 })

@@ -1318,24 +1318,30 @@ function commitLeft(store, tripId, stepId, since = '') {
 }
 
 /**
- * The newest failing ruling on a step (its fail line leads back to it) whose words name the commit to start from, on a
- * line of its own ("Start from commit 43a1b9d1"): `{ sha, at }`, else null.
+ * The newest ruling on a step's work (its fail line leads back to the step) that names a commit for it: `{ sha, at }`,
+ * else null. A PASS names the commit it passed (rulingCommit): a review that then sends that work back goes on from
+ * it, though the try that made it left no commit. A FAIL names the start on a line of its own ("Start from commit
+ * 43a1b9d1").
  */
 function ruledStart(store, tripId, stepId) {
   const trip = store.object('SELECT raw FROM trips WHERE id = ?', tripId)
   const version = trip && versionOf(store, trip.trackId, trip.version)
   const rulings = new Set((version?.steps || []).filter((s) => s.ruling && version.lines.some((l) => l.from === s.id && l.to === stepId && (l.on === 'fail' || l.on === 'always'))).map((s) => s.id))
   for (const row of rulings.size ? rowsOf(store, tripId).reverse() : []) {
-    if (!rulings.has(row.stepId) || verdictOf(row.snapshot?.leaves?.verdict) !== 'fail') continue
-    const said = `${row.snapshot.findings || ''}\n${row.snapshot.leaves.verdict}`
-    const sha = [...said.matchAll(/^start from commit [`*]*([0-9a-f]{7,40})\b/gim)].map((m) => m[1]).find((word) => /\d/.test(word))
+    if (!rulings.has(row.stepId)) continue
+    const verdict = row.snapshot?.leaves?.verdict
+    let sha = rulingCommit(verdict)
+    if (!sha && verdictOf(verdict) === 'fail') {
+      const said = `${row.snapshot.findings || ''}\n${verdict}`
+      sha = [...said.matchAll(/^start from commit [`*]*([0-9a-f]{7,40})\b/gim)].map((m) => m[1]).find((word) => /\d/.test(word))
+    }
     if (sha) return { sha, at: String(row.createdAt || '') }
   }
   return null
 }
 
 /**
- * The commit the next round of a step goes on from: the one a failing ruling on it named, until a later try leaves
+ * The commit the next round of a step goes on from: the one the newest ruling on it named, until a later try leaves
  * work of its own; else the newest passing try's commit, else the newest commit any
  * try left (a build that reported NOT MET still holds the work its fix round continues; cut from main, the round
  * starts without it). A commit the repository lacks is handled where the branch is cut: it falls back to
