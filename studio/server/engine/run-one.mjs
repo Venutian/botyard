@@ -25,8 +25,9 @@ import { HIDE_KEY, canHold, claimHeld, clearHeld, layoutKey, makeHeld, probeFile
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
-import { RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
+import { RUN_CLOSED, RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
 import { makeLender } from './second-worktree.mjs'
+import { SCRATCH_PREFIX } from './scratch.mjs'
 import { changedSince, wholeOf } from './find-repositories.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
@@ -40,6 +41,19 @@ const onPath = (name, env) => {
 
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const startedAt = new Date().toISOString()
+/** Who keeps the run, and once it is started its tool: written whole, so no reader meets half a file. */
+const known = (more = {}) => {
+  const text = JSON.stringify({ keeper: process.pid, startedAt, ...more })
+  try {
+    fs.writeFileSync(`${spec.pidFile}.tmp`, text)
+    fs.renameSync(`${spec.pidFile}.tmp`, spec.pidFile)
+  } catch {
+    // Windows refuses a rename onto a file that is being read: written in place then. A folder gone is no reason to die.
+    try { fs.writeFileSync(spec.pidFile, text) } catch { /* the run's folder went away */ }
+  }
+}
+// Before anything slow: a keeper the engine can see alive is never called lost, however long it gets ready.
+known()
 const log = fs.createWriteStream(spec.logFile, { flags: 'a' })
 let seq = 0
 let bytes = 0
@@ -74,6 +88,10 @@ let lendTimer = null
 /** The repositories there when the run started, once it is held: `{ open, before }` of its plan, and which of the open ones were `whole`. */
 let there = null
 const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
+/** Stops the tool, once there is one. */
+let stopTool = null
+// The engine cancels a run by asking its keeper to stop, also while the keeper is still getting ready.
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { if (!cancelled) { cancelled = true; write('stderr', 'Cancelled.\n'); stopTool?.() } })
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
 /**
@@ -149,6 +167,16 @@ function repositoriesNow() {
   } catch (err) { write('stderr', `Botyard could not see what this run changed in git: ${err.message}\n`); return null }
 }
 
+/** Thrown to end the run before its tool is started, with the reason ('' when the log says it already). */
+const stopped = (why) => Object.assign(new Error(why), { stopped: why })
+
+/** The run's own temp folder is gone: the engine removes it once the run is over (scratch.mjs). */
+const scratchGone = () => {
+  const dir = String(spec.env?.TMPDIR || '')
+  return path.basename(dir).startsWith(SCRATCH_PREFIX) && !fs.existsSync(dir)
+}
+const NO_SCRATCH = `Not started: this run's temporary folder is gone (${spec.env?.TMPDIR}). Start the job again.`
+
 let child
 try {
   // On Windows a tool installed with npm is a .cmd file, started through cmd.exe (start-tool.mjs).
@@ -181,6 +209,8 @@ try {
       // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
       const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) })
       if (!fit.ok) {
+        // Refused because the run's folder was taken away: that says nothing about this computer, and never drops the sandbox.
+        if (scratchGone()) throw stopped(NO_SCRATCH)
         held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
         write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)
         plan = null
@@ -214,6 +244,12 @@ try {
   unit = inside.unit
   hidden = inside.hidden
   const start = { ...tool, command: inside.command, args: inside.args }
+  // Getting ready can take minutes on a busy computer. One turn of the loop lets a Cancel that came in meanwhile be
+  // heard; nothing waits between this look and the start of the tool.
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  if (cancelled) throw stopped('')
+  if (fs.existsSync(path.join(path.dirname(spec.resultFile), RUN_CLOSED))) throw stopped('Not started: the engine had already closed this run.')
+  if (scratchGone()) throw stopped(NO_SCRATCH)
   // The broker for jobs the run starts to outlive it (detached.mjs): a folder in the run's own temp folder, which the
   // sandbox lets the run write, read by this keeper, which is outside the sandbox.
   const scratch = spec.env?.TMPDIR
@@ -238,13 +274,13 @@ try {
   if (detacher) detachTimer = setInterval(pollDetached, 1000)
   if (lender) lendTimer = setInterval(pollLender, 300)
 } catch (err) {
-  const why = notStarted(spec.command, err)
-  write('stderr', `${why}\n`)
+  const why = err.stopped ?? notStarted(spec.command, err)
+  if (why) write('stderr', `${why}\n`)
   finish(null, null, why)
 }
 
 if (child) {
-  fs.writeFileSync(spec.pidFile, JSON.stringify({ keeper: process.pid, tool: child.pid, startedAt, unit }))
+  known({ tool: child.pid, unit })
   /** The tool and everything it started. */
   const stop = (signal) => { stopTree(child.pid, signal); if (unit) signalUnit(unit, signal).catch(() => {}) }
   const grace = () => setTimeout(() => stop('SIGKILL'), Math.max(1, Number(spec.graceSec) || 15) * 1000).unref()
@@ -283,6 +319,5 @@ if (child) {
     }
     setTimeout(due, Number(spec.timeoutSec) * 1000).unref()
   }
-  // The engine cancels a run by asking its keeper to stop.
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { if (!cancelled) { cancelled = true; write('stderr', 'Cancelled.\n'); stop('SIGTERM'); grace() } })
+  stopTool = () => { stop('SIGTERM'); grace() }
 }
