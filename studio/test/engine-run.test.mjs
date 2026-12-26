@@ -10,9 +10,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { runStarted } from './fixtures/run-started.mjs'
 import { openStore } from '../server/engine/store.mjs'
 import { readOutput } from '../server/engine/adapters.mjs'
-import { wakePrompt } from '../server/engine/prompt.mjs'
+import { mayCommit, wakePrompt } from '../server/engine/prompt.mjs'
 import { FOLDER_SETUP_MS, botEnv, cancelRun, forJob, realIo, tick, whoHolds, workspaceFor } from '../server/engine/runner.mjs'
 import { Refused, addComment, createCard, createJob, patchJob, putDocument, setPaused, settleCard, wake, openChat } from '../server/engine/write.mjs'
 
@@ -200,7 +201,7 @@ test('a run past its time limit is stopped and said to have timed out; a cancell
   const c = studio({ script: 'sleep 30' })
   createJob(c.store, COMPANY, { title: 'Called off', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
   const going = (await tick(c.store, c.opts())).started[0]
-  await sleep(600)
+  await runStarted(c.dataDir, going.id)
   assert.equal(cancelRun(c.store, going.id, { dataDir: c.dataDir }), true)
   assert.equal((await until(c, (r) => r.finished.find((f) => f.id === going.id), 40000)).status, 'cancelled')
 })
@@ -213,7 +214,7 @@ test('a job cancelled while a run goes on stops that run, and the run cannot ope
   const s = studio({ script: 'sleep 30' })
   const job = createJob(s.store, COMPANY, { title: 'Replaced by the plan', projectId: 'p-game', assigneeAgentId: 'bot-builder' })
   const going = (await tick(s.store, s.opts())).started[0]
-  await sleep(600)
+  await runStarted(s.dataDir, going.id)
   const said = answer(s.store, { method: 'PATCH', url: `/api/issues/${job.id}`, body: { status: 'cancelled' } }, { dataDir: s.dataDir, now: Date.now() })
   assert.equal(said.status, 200)
   assert.equal((await until(s, (r) => r.finished.find((f) => f.id === going.id), 15000)).status, 'cancelled', 'the run on it is stopped')
@@ -228,7 +229,7 @@ test('a job cancelled while a run goes on stops that run, and the run cannot ope
   const own = createJob(s.store, COMPANY, { title: 'Its own call', projectId: 'p-game', assigneeAgentId: 'bot-free' })
   const mine = (await tick(s.store, s.opts())).started.find((r) => r.issueId === own.id)
   assert.ok(mine, 'the second job starts')
-  await sleep(600)
+  await runStarted(s.dataDir, mine.id)
   answer(s.store, { method: 'PATCH', url: `/api/issues/${own.id}`, body: { status: 'cancelled' } }, { dataDir: s.dataDir, now: Date.now(), actor: { agent: 'bot-free', run: mine.id } })
   await sleep(400)
   assert.equal(s.store.object('SELECT raw FROM runs WHERE id = ?', mine.id).status, 'running', 'its own run is not stopped')
@@ -290,6 +291,24 @@ test('a free-model bot is started the way OpenCode wants, its rules inside the p
   ])
   assert.equal(read.session, 'ses_abc')
   assert.deepEqual([read.inputTokens, read.cachedInputTokens, read.outputTokens], [43702, 39456, 227])
+})
+
+test('a bot that may not commit is told its worktree is for reading, never to keep its commits there', () => {
+  // 26 Nov 2026: told "Keep every commit on it", the lead built two jobs and never landed them.
+  const lead = { name: 'Lead', adapterConfig: { extraArgs: ['--disallowedTools', 'Bash(git push:*),Edit,Write,NotebookEdit,Bash(git commit:*)'] } }
+  const builder = { name: 'Builder', adapterConfig: { mayNot: ['push'], extraArgs: ['--disallowedTools', 'Bash(git push:*)', '--allowedTools', 'Bash(git commit:*)'] } }
+  assert.equal(mayCommit(lead), false)
+  assert.equal(mayCommit({ name: 'Checker', adapterConfig: { mayNot: ['push', 'commit'] } }), false)
+  assert.equal(mayCommit({ name: 'Reviewer', adapterConfig: { mayNot: ['push', 'edit'] } }), false)
+  assert.equal(mayCommit(builder), true)
+  assert.equal(mayCommit({ name: 'Free', adapterConfig: {} }), true)
+  const job = { identifier: 'LH-3', title: 'Improve: a thing', status: 'todo', description: 'Brief outline: fix it' }
+  const told = wakePrompt({ agent: lead, job, branch: 'LH-3-improve-a-thing' })
+  assert.doesNotMatch(told, /Keep every commit/)
+  assert.match(told, /You make no commits/)
+  const building = wakePrompt({ agent: builder, job, branch: 'LH-3-improve-a-thing' })
+  assert.match(building, /Keep every commit on it/)
+  assert.doesNotMatch(building, /You make no commits/)
 })
 
 test('a free-model run that got past an error and ended its turn is not failed; one that ended on the error is', () => {

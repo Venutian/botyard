@@ -32,6 +32,20 @@ export function instructionsOf(agent) {
 }
 
 /**
+ * Whether the bot's own settings let it commit. A bot that may not edit or commit (the lead, a judge), by what the page
+ * keeps or by a Claude bot's own deny list, is told its worktree is for reading, never to keep its commits there
+ * (26 Nov 2026: told "Keep every commit on it", the lead built two accepted improvements itself and closed them done,
+ * and they never landed).
+ */
+export function mayCommit(agent) {
+  const { mayNot, extraArgs } = agent?.adapterConfig || {}
+  if (Array.isArray(mayNot) && (mayNot.includes('commit') || mayNot.includes('edit'))) return false
+  const args = Array.isArray(extraArgs) ? extraArgs.map(String) : []
+  const at = args.indexOf('--disallowedTools')
+  return !(at >= 0 && /(^|,)\s*Bash\(git commit(:\*)?\)\s*(,|$)/.test(args[at + 1] || ''))
+}
+
+/**
  * The prompt for one run.
  * @param {{ agent, company, job, wake, branch, comments, cards, resumed, inline, folder, projectFolder }} input
  *   `comments` and `cards` are only what is new since the bot's last run on this job. `folder` is where the
@@ -57,7 +71,8 @@ export function wakePrompt({ agent, company = {}, job, wake = {}, branch = '', s
     `- why: ${WHY[wake.reason] || wake.reason || 'you were asked to run'}`,
     `- job: ${job.identifier} ${job.title}`,
     `- status: ${job.status}, priority ${job.priority || 'medium'}`,
-    ...(branch ? [`- branch: you are in this job's own worktree, on branch \`${branch}\`. Keep every commit on it; do not switch, rename or re-point it.`] : []),
+    ...(branch && mayCommit(agent) ? [`- branch: you are in this job's own worktree, on branch \`${branch}\`. Keep every commit on it; do not switch, rename or re-point it.`] : []),
+    ...(branch && !mayCommit(agent) ? [`- folder: you are in this job's own worktree (branch \`${branch}\`) to read the project. You make no commits: a change this job asks for goes to the bot your rules name for building.`] : []),
     ...(startFrom && !startMissing ? [`- start: this job's branch was cut from ${startFrom}, as its brief asks. Build on that; do not go back to the main line.`] : []),
     ...(startMissing ? [`- start: the brief says to start from ${startMissing}, but this repository has no such commit, so the branch was cut from the project's main line. Find the commit (git fetch, or the branch its brief names) before you build, and say in your report where you started from.`] : []),
     ...(noGit ? [`- repository: ${noGit} So you work in the project's folder itself, with no branch of your own. Carry on with the job there and say in your report that the repository waits for the owner; no bot can accept it.`] : []),
