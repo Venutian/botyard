@@ -200,7 +200,8 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   machine: a trial that does not answer is tried once more with three times the time. Nor is one where something on disk changed
   while the run got ready (another job's folder removed): after a refusal the layout is made again, and a different one is
   tried in its place. Only the same layout refused twice, with nothing changed around it, is one the machine cannot build,
-  and only that refusal is kept. When there is still no answer, or the layout has changed three times, the run is not
+  and only that refusal is kept. When there is still no answer, the layout has changed three times, or it is still refused
+  after something it named was removed, the run is not
   started and says why. Each run's record says how it
   was held ("Sandboxed by bubblewrap: …", or "Not sandboxed: …" with why), and the health checklist has a **Run
   sandbox** row that says plainly when runs are not sandboxed. This is the system refusing, not a rule the bot is
