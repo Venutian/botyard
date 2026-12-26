@@ -202,6 +202,7 @@ class FollowUp(unittest.TestCase):
         open(self.done, 'w').close()
         os.utime(self.done, (self.T, self.T))
         self.status, self.runs, self.posts, self.minute = 'in_progress', [self.run_at(-5, 'succeeded')], [], 0
+        self.holder = 'a1'
 
     def run_at(self, minute, status, ident='r1'):
         at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self.T + minute * 60))
@@ -211,7 +212,8 @@ class FollowUp(unittest.TestCase):
         if method == 'POST':
             self.posts.append((self.minute, path, body))
             return {'status': 'queued'}
-        return self.runs if path.endswith('/runs') else {'identifier': 'LH-1', 'status': self.status}
+        return self.runs if path.endswith('/runs') else {'identifier': 'LH-1', 'status': self.status,
+                                                         'assigneeAgentId': self.holder}
 
     def until(self, minute):
         import contextlib, io
@@ -262,6 +264,21 @@ class FollowUp(unittest.TestCase):
         self.assertEqual(len(said), 1)
         self.assertEqual((said[0][0], said[0][1]['wake']), (430, False))
         self.assertIn('woken 7 times', said[0][1]['body'])
+
+    def test_a_job_handed_to_another_bot_does_not_wake_the_old_one_again(self):
+        self.until(0)
+        self.runs.append(self.run_at(1, 'failed', 'r2'))
+        self.holder = 'a2'
+        self.until(12)
+        self.assertEqual(self.wakes(), [0])
+        self.holder = 'a1'
+        self.until(500)
+        self.assertEqual(self.wakes(), [0], 'the wait was dropped, not only held back')
+
+    def test_a_bot_that_waits_on_a_job_it_does_not_hold_is_still_woken_again(self):
+        self.holder = 'a2'  # a checker's or reviewer's wait: registered by a1 on a2's job
+        self.until(12)
+        self.assertEqual(self.wakes(), [0, 10])
 
     def test_a_new_wait_from_the_woken_session_replaces_the_old_one(self):
         self.until(0)

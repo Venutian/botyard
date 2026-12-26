@@ -20,8 +20,8 @@ doneFiles, doneFile (the first, for older readers), startedAt, note}. It leaves 
 there it always means "still waiting", and is kept in waits-woken.json until a run picks the work up: a wake the
 engine only queued or skipped, or whose run failed, is sent again after longer and longer (AGAIN_AFTER), and after
 the last one a comment on the job says so. A wait is dropped when a run that started after its done files ended
-without failing (a second wake would only re-read the whole session to find nothing new), when its job is closed
-or registers a new wait, or when it is a day old.
+without failing (a second wake would only re-read the whole session to find nothing new), when its job is closed,
+handed to another bot or registers a new wait, or when it is a day old.
 A deliberate end is an ordinary finished run with the job left in_progress: the engine counts only failed
 or timed-out runs against a job's retries, so nothing is retried or blocked, and the session writes the
 state of the wait in one comment so the wake finds it.
@@ -295,7 +295,9 @@ def send(api, wait, body):
 def follow(wait, api, now, dry=False):
     """A wait already woken: None once it is finished with, else what to keep of it."""
     job = api('GET', f"/issues/{wait['issueId']}")
-    if job.get('status') in CLOSED:
+    # Handed on since the first wake: it is the new holder's work. (The holder is not the bot that registered:
+    # a checker may wait on a job it does not hold.)
+    if job.get('status') in CLOSED or job.get('assigneeAgentId') != wait.get('holder'):
         return None
     runs = sorted(api('GET', f"/issues/{wait['issueId']}/runs"), key=lambda r: r['createdAt'])
     if runs and runs[-1]['status'] in ('queued', 'running'):
@@ -392,7 +394,7 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
                 if (runs and runs[-1]['status'] in ('queued', 'running')) or not end_dead(wait, dead, job, runs, api, dry):
                     keep.append(wait)  # the session is still ending its run (or a dry pass): the next pass ends it
                 else:
-                    woken.append({**wait, 'wokenAt': now, 'tries': 1, 'doneAt': now})
+                    woken.append({**wait, 'wokenAt': now, 'tries': 1, 'doneAt': now, 'holder': job.get('assigneeAgentId')})
                 continue
             runs = sorted(api('GET', f"/issues/{wait['issueId']}/runs"), key=lambda r: r['createdAt'])
             if runs and runs[-1]['status'] in ('queued', 'running'):
@@ -412,7 +414,7 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
                 keep.append(wait)
                 continue
             fresh = send(api, wait, body)
-            woken.append({**wait, 'wokenAt': now, 'tries': 1, 'doneAt': last_done or now})
+            woken.append({**wait, 'wokenAt': now, 'tries': 1, 'doneAt': last_done or now, 'holder': job.get('assigneeAgentId')})
             name = job.get('identifier', wait['issueId'])
             if fresh:
                 print('woke', name, 'on a FRESH session (heavy_job_done was refused)')
