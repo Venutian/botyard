@@ -109,6 +109,53 @@ test('a job that waited on another goes on when that one is done, and also when 
   await engine.stop()
 })
 
+test('a job put aside in the backlog, or in review, is released from closed jobs too, and stays where it is with no wake', async () => {
+  const { blockerSweeper } = await import('../server/engine/write.mjs')
+  const engine = await startEngine({ dataDir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-backlog-')), 'data'), runs: false, log: () => {} })
+  const call = (method, url, body) => engine.handle({ method, url, body, headers: {} })
+  const ok = async (method, url, body) => { const out = await call(method, url, body); assert.ok(out.status < 300, `${method} ${url} → ${out.status} ${JSON.stringify(out.body)}`); return out.body }
+  const id = (await ok('GET', '/api/companies'))[0].id
+  const bot = await ok('POST', `/api/companies/${id}/agents`, { name: 'Bob', adapterType: 'claude_local' })
+  const make = (title, status = 'backlog') => ok('POST', `/api/companies/${id}/issues`, { title, status, assigneeAgentId: bot.id })
+  const [done, cancelled, one, two] = [await make('Done later', 'todo'), await make('Cancelled later', 'todo'), await make('Open one', 'todo'), await make('Open two', 'todo')]
+  const waits = { done: await make('Waits on done'), cancelled: await make('Waits on cancelled'), mixed: await make('Waits on both'), review: await make('In review', 'in_review') }
+  await ok('PATCH', `/api/issues/${waits.done.id}`, { blockedByIssueIds: [done.id] })
+  await ok('PATCH', `/api/issues/${waits.cancelled.id}`, { blockedByIssueIds: [cancelled.id] })
+  await ok('PATCH', `/api/issues/${waits.mixed.id}`, { blockedByIssueIds: [done.id, one.id] })
+  await ok('PATCH', `/api/issues/${waits.review.id}`, { blockedByIssueIds: [done.id] })
+  await ok('PATCH', `/api/issues/${one.id}`, { status: 'in_progress' })
+
+  const store = engine.store
+  const row = (j) => store.object('SELECT raw FROM jobs WHERE id = ?', j.id)
+  const wakes = () => store.objects('SELECT raw FROM wakes').filter((w) => Object.values(waits).some((j) => j.id === w.payload?.issueId)).length
+  const comments = async (j) => (await ok('GET', `/api/issues/${j.id}/comments`)).map((c) => c.body).join('\n')
+  const listed = async (j) => (await ok('GET', `/api/companies/${id}/issues`)).find((r) => r.id === j.id).blockedBy.map((b) => [b.id, b.status])
+  const before = wakes()
+
+  await ok('PATCH', `/api/issues/${done.id}`, { status: 'done' })
+  await ok('PATCH', `/api/issues/${cancelled.id}`, { status: 'cancelled' })
+  assert.deepEqual([row(waits.done).status, await listed(waits.done)], ['backlog', []])
+  assert.deepEqual([row(waits.cancelled).status, await listed(waits.cancelled)], ['backlog', []])
+  assert.match(await comments(waits.cancelled), /was cancelled: it will not be finished/)
+  assert.deepEqual([row(waits.mixed).status, await listed(waits.mixed)], ['backlog', [[one.id, 'in_progress']]], 'the one that stays says how it stands today')
+  assert.deepEqual([row(waits.review).status, await listed(waits.review)], ['in_review', []])
+  assert.equal(wakes(), before, 'nobody is woken for a job put aside')
+
+  // Linked before the fix: closed jobs still listed as they stood when the link was made.
+  const stale = (j) => ({ id: j.id, identifier: j.identifier, title: j.title, status: 'in_progress' })
+  store.put('jobs', { ...row(waits.done), blockedBy: [stale(done)] })
+  store.put('jobs', { ...row(waits.cancelled), blockedBy: [stale(cancelled)] })
+  store.put('jobs', { ...row(waits.mixed), blockedBy: [stale(done), { ...stale(two), status: 'todo' }] })
+  store.put('jobs', { ...row(waits.review), blockedBy: [stale(done)] })
+  store.put('jobs', { ...row(two), status: 'blocked' })
+  assert.deepEqual(blockerSweeper({ every: 0 })(store).sort(), Object.values(waits).map((j) => j.identifier).sort())
+  assert.deepEqual([await listed(waits.done), await listed(waits.cancelled), await listed(waits.review)], [[], [], []])
+  assert.deepEqual(await listed(waits.mixed), [[two.id, 'blocked']])
+  assert.deepEqual(Object.values(waits).map((j) => row(j).status), ['backlog', 'backlog', 'backlog', 'in_review'])
+  assert.equal(wakes(), before, 'the sweep wakes nobody for a job put aside either')
+  await engine.stop()
+})
+
 test('the sweep releases a job left waiting on a job that is already closed', async () => {
   const { blockerSweeper } = await import('../server/engine/write.mjs')
   const engine = await startEngine({ dataDir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'engine-sweep-')), 'data'), runs: false, log: () => {} })

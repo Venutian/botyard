@@ -251,18 +251,24 @@ export function patchJob(store, id, body = {}, { now = Date.now(), actor } = {})
   // on a job a ruling had closed as already in main).
   const closed = (status) => status === 'done' || status === 'cancelled'
   if (closed(next.status) && !closed(job.status)) {
-    for (const waiting of store.objects("SELECT raw FROM jobs WHERE status IN ('blocked', 'todo', 'in_progress')")) {
+    for (const waiting of store.objects(OPEN_JOBS)) {
       if (!(waiting.blockedBy || []).some((b) => b.id === job.id)) continue
-      const left = waiting.blockedBy.filter((b) => b.id !== job.id)
+      const left = waiting.blockedBy.filter((b) => b.id !== job.id).map((b) => ({ ...b, status: statusOf(store, b.id) ?? b.status }))
       store.put('jobs', { ...waiting, blockedBy: left, status: waiting.status === 'blocked' && !left.length ? 'todo' : waiting.status, updatedAt: iso(now) })
       if (next.status === 'cancelled') addComment(store, waiting.id, { body: `${job.identifier} (${job.title}), which this job waited on, was cancelled: it will not be finished. Go on without it, or say what this job needs instead.` }, { now, actor: { user: 'engine:jobs' }, quiet: true })
-      if (!left.length && waiting.assigneeAgentId) wake(store, waiting.assigneeAgentId, { issueId: waiting.id, source: 'automation', reason: 'issue_assigned' }, { now, actor })
+      if (!left.length && waiting.assigneeAgentId && WOKEN.has(waiting.status)) wake(store, waiting.assigneeAgentId, { issueId: waiting.id, source: 'automation', reason: 'issue_assigned' }, { now, actor })
     }
   }
   return next
 }
 
 // ── comments ────────────────────────────────────────────────────────────────────────
+
+// Every open job lets go of a closed blocker, so no list shows it waiting on finished work. Only these are woken: a job
+// put aside (backlog, in review) keeps its status, and whoever starts it does so in their own time.
+const OPEN_JOBS = "SELECT raw FROM jobs WHERE status IN ('backlog', 'todo', 'in_progress', 'in_review', 'blocked')"
+const WOKEN = new Set(['blocked', 'todo', 'in_progress'])
+const statusOf = (store, id) => store.object('SELECT raw FROM jobs WHERE id = ?', id)?.status
 
 /**
  * Jobs that wait on a job already closed go on. patchJob releases them when the blocker closes; this finds the ones
@@ -275,16 +281,16 @@ export function blockerSweeper({ every = 5 * 60_000 } = {}) {
     if (now - last < every) return []
     last = now
     const out = []
-    for (const waiting of store.objects("SELECT raw FROM jobs WHERE status IN ('blocked', 'todo', 'in_progress')")) {
+    for (const waiting of store.objects(OPEN_JOBS)) {
       const list = waiting.blockedBy || []
       if (!list.length) continue
-      const state = (b) => store.object('SELECT raw FROM jobs WHERE id = ?', b.id)?.status
+      const state = (b) => statusOf(store, b.id)
       const gone = list.filter((b) => ['done', 'cancelled', undefined].includes(state(b)))
       if (!gone.length) continue
       const left = list.filter((b) => !gone.includes(b)).map((b) => ({ ...b, status: state(b) }))
       store.put('jobs', { ...waiting, blockedBy: left, status: waiting.status === 'blocked' && !left.length ? 'todo' : waiting.status, updatedAt: iso(now) })
       addComment(store, waiting.id, { body: `No longer waits on ${gone.map((b) => b.identifier || b.id).join(', ')}: ${gone.length === 1 ? 'that job is' : 'those jobs are'} closed.${left.length ? '' : ' Go on.'}` }, { now, actor: { user: 'engine:jobs' }, quiet: true })
-      if (!left.length && waiting.assigneeAgentId) wake(store, waiting.assigneeAgentId, { issueId: waiting.id, source: 'automation', reason: 'issue_assigned' }, { now, actor: { user: 'engine:jobs' } })
+      if (!left.length && waiting.assigneeAgentId && WOKEN.has(waiting.status)) wake(store, waiting.assigneeAgentId, { issueId: waiting.id, source: 'automation', reason: 'issue_assigned' }, { now, actor: { user: 'engine:jobs' } })
       out.push(waiting.identifier)
     }
     return out
