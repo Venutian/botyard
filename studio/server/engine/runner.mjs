@@ -43,7 +43,7 @@ import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MOST_NO_MODEL_RETRIES, noModelInARow } from './model-wait.mjs'
 import { limitWaitOf } from './limit-wait.mjs'
 import { MOST_LIMIT_RETRIES, aiNamed, limitRefusal, limitWaitLine, refusedUntil, retryAfterLimit } from './limit-refusal.mjs'
-import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, STOP_ASKED, YARD_FOLDER } from './names.mjs'
+import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, STOP_ASKED, RUN_CLOSED, YARD_FOLDER } from './names.mjs'
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
 import { gitArgs } from '../lib/safe-git.mjs'
@@ -691,6 +691,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     ...(result.sandbox ? { sandbox: result.sandbox } : {}),
   }
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', made.issueId)
+  // Said to the run's keeper, should it still be getting ready: a run that is over starts no tool (run-one.mjs).
+  try { fs.writeFileSync(path.join(runsDir(dataDir), made.id, RUN_CLOSED), '') } catch { /* no folder: no keeper to tell */ }
   store.tx(() => {
     store.put('runs', done)
     const wake = store.object('SELECT raw FROM wakes WHERE id = ?', made.wakeupRequestId || '')

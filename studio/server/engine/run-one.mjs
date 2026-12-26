@@ -25,7 +25,7 @@ import { HIDE_KEY, canHold, claimHeld, clearHeld, layoutKey, makeHeld, probeFile
 import { launchable, notStarted, stopTree } from './start-tool.mjs'
 import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
-import { RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
+import { RUN_CLOSED, RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
 import { makeLender } from './second-worktree.mjs'
 import { changedSince, wholeOf } from './find-repositories.mjs'
 
@@ -233,6 +233,7 @@ try {
   // heard; nothing waits between this look and the start of the tool.
   await new Promise((resolve) => setTimeout(resolve, 10))
   if (cancelled) throw stopped('')
+  if (fs.existsSync(path.join(path.dirname(spec.resultFile), RUN_CLOSED))) throw stopped('Not started: the engine had already closed this run.')
   // The broker for jobs the run starts to outlive it (detached.mjs): a folder in the run's own temp folder, which the
   // sandbox lets the run write, read by this keeper, which is outside the sandbox.
   const scratch = spec.env?.TMPDIR
