@@ -279,6 +279,28 @@ test('the dry start: asked once per layout and kept a day; a refusal says bubble
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('a refusal is "gone" only when a path the layout names is missing here; otherwise it is kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-gone-'))
+  const file = probeFile(dir)
+  const there = path.join(dir, 'there')
+  const away = path.join(dir, 'away')
+  fs.mkdirSync(there)
+  const says = (line) => () => ({ status: 1, stderr: `bwrap: ${line}: No such file or directory\n` })
+  // A destination that only the sandbox has is not a missing path.
+  const words = ['--ro-bind', there, path.join(there, 'held'), '--bind-try', away, away, '--chdir', there]
+  const run = says(`Can't chdir to ${there}`)
+  assert.equal(canHold('/usr/bin/bwrap', words, { key: 'linked', file, run, now: 1000 }).gone, undefined)
+  assert.equal(canHold('/usr/bin/bwrap', words, { key: 'linked', file, run, now: 2000 }).cached, true)
+  for (const lost of [['--ro-bind', away, away], ['--bind', away, away], ['--chdir', away]]) {
+    assert.equal(canHold('/usr/bin/bwrap', lost, { key: 'lost', file, run: says(`Can't find source path ${away}`), now: 3000 }).gone, true, lost[0])
+  }
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).lost, undefined, 'not kept')
+  // One kept before the paths were looked at is asked again.
+  fs.writeFileSync(file, JSON.stringify({ old: { ok: false, why: `bwrap: Can't find source path ${away}: No such file or directory`, at: 1000 } }))
+  assert.equal(canHold('/usr/bin/bwrap', [], { key: 'old', file, run: () => ({ status: 0 }), now: 2000 }).ok, true)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 test('a trial that runs out of time is not a refusal: it is not kept, and is tried again with more time', { skip: process.platform !== 'linux' && 'the stand-in is a shell script' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-slow-'))
   const slow = path.join(dir, 'bwrap')

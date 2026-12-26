@@ -42,7 +42,8 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done","ses
   // Asked to try the layout (`-- true`), it says it is at it and waits for the word; the word "gone" makes it refuse
   // as bubblewrap does when a folder it was to show is not there. Asked to run the tool, it runs it.
   // It refuses, as bubblewrap does, a layout that names a folder that is not there. The other words: "vanish" removes
-  // the listed folder at the first trial, "killed" ends it without an answer, "refused" is a layout it cannot build.
+  // the listed folder at the first trial, "gone" removes another listed folder at every trial, "linked" cannot enter a
+  // folder that is there, "killed" ends it without an answer, "refused" is a layout it cannot build.
   const bwrap = script('bwrap', `missing=""
 while [ "$1" != "--" ]; do
   case "$1" in --ro-bind|--bind) [ -e "$2" ] || missing="$2";; esac
@@ -56,7 +57,12 @@ if [ "$*" = "true" ]; then
   if grep -q killed "${file('go')}"; then kill -9 $$; fi
   if grep -q refused "${file('go')}"; then echo "bwrap: Can't remount readonly on /newroot/home: Invalid argument" >&2; exit 1; fi
   if [ -n "$missing" ]; then echo "bwrap: Can't find source path $missing: No such file or directory" >&2; exit 1; fi
-  if grep -q gone "${file('go')}"; then echo "bwrap: Can't find source path: No such file or directory" >&2; exit 1; fi
+  if grep -q linked "${file('go')}"; then echo "bwrap: Can't chdir to ${file('extra')}: No such file or directory" >&2; exit 1; fi
+  if grep -q gone "${file('go')}"; then
+    for d in "${file('extra')}" "${file('extra2')}" "${file('extra3')}"; do
+      if [ -d "$d" ]; then rmdir "$d"; echo "bwrap: Can't find source path $d: No such file or directory" >&2; exit 1; fi
+    done
+  fi
   exit 0
 fi
 exec "$@"`)
@@ -66,8 +72,9 @@ exec "$@"`)
   store.put('agents', { id: 'bot', companyId: COMPANY, name: 'Builder', title: 'Builds', status: 'idle', adapterType: 'claude_local', adapterConfig: { command: tool, model: 'test-model', timeoutSec: 60, graceSec: 1, instructionsFilePath: file('builder.md') }, runtimeConfig: {} })
   const dataDir = file('data')
   fs.mkdirSync(path.join(dataDir, 'config'), { recursive: true })
-  fs.mkdirSync(file('extra'))
-  fs.writeFileSync(path.join(dataDir, 'config', 'runs.json'), JSON.stringify({ sandbox: { on: true, read: [file('extra')] }, bounded: false }))
+  const listed = ['extra', 'extra2', 'extra3'].map(file)
+  for (const d of listed) fs.mkdirSync(d)
+  fs.writeFileSync(path.join(dataDir, 'config', 'runs.json'), JSON.stringify({ sandbox: { on: true, read: listed }, bounded: false }))
   createJob(store, COMPANY, { title: 'A slow one', assigneeAgentId: 'bot' })
 
   const y = { dir, store, dataDir, file, keeper: 0 }
@@ -217,7 +224,7 @@ test('a folder that goes away while the run gets ready makes a new plan, and the
   assert.doesNotMatch(y.log(), /Not sandboxed/)
 })
 
-test('a plan that keeps naming a path that is not there stops the run after three tries', { skip }, async (t) => {
+test('folders that keep going away stop the run after three tries', { skip }, async (t) => {
   const y = yard(t)
   await y.start()
   y.go('gone')
@@ -250,4 +257,16 @@ test('a layout bubblewrap cannot build still runs as before and says why', { ski
   assert.equal(y.toolRan(), true)
   assert.equal(y.trials(), 1)
   assert.match(y.result().sandbox, /^Not sandboxed: bubblewrap cannot build/)
+})
+
+test('"No such file" about a folder that is still there is a layout it cannot build: the run runs as before', { skip }, async (t) => {
+  const y = yard(t)
+  await y.start()
+  y.go('linked')
+  const run = await y.booked()
+  assert.equal(run.status, 'succeeded', run.error)
+  assert.equal(y.toolRan(), true)
+  assert.equal(y.trials(), 1)
+  assert.match(y.result().sandbox, /^Not sandboxed: bubblewrap cannot build/)
+  assert.match(y.log(), /Can't chdir to .*The run starts as before/)
 })

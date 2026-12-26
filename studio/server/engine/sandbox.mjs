@@ -1007,7 +1007,9 @@ const readProbes = (file) => { try { const got = JSON.parse(fs.readFileSync(file
  * kept a day. A machine whose bubblewrap cannot (a mount it refuses, user namespaces switched off) runs as before,
  * and the answer says why, for the run's record and the health checklist.
  * Two answers say nothing about the computer and are never kept: a trial that did not answer (`silent`, asked again with
- * three times the time) and a path of the layout that is not there (`gone`: the caller makes the plan again).
+ * three times the time) and a path the layout names that is not on this computer (`gone`: the caller makes the plan
+ * again). bubblewrap says "No such file" also for what it cannot build (a folder reached through a link in the hidden
+ * home), so its words alone are not enough.
  * @returns {{ ok: boolean, why: string, cached: boolean, silent?: true, gone?: true }}
  */
 const TRIAL_TIMES = [1, 3]
@@ -1016,10 +1018,13 @@ const NO_ANSWER = /ETIMEDOUT|\bE(AGAIN|NOMEM|MFILE|NFILE)\b|Cannot allocate memo
 /** What bubblewrap says when a path it was to mount or enter is not there (any more). */
 const PATH_GONE = /^bwrap: Can't (find source path|get type of source|mkdir|create file|make symlink|bind mount|chdir to)\b.*: No such file or directory$/m
 
+/** Whether a path the layout needs on this computer is missing: what a bind shows, and the folder the run starts in. */
+const namesMissing = (words) => words.some((w, i) => ['--ro-bind', '--bind', '--dev-bind', '--chdir'].includes(w) && !fs.existsSync(words[i + 1]))
+
 export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, now = Date.now() } = {}) {
   const kept = file ? readProbes(file) : {}
   const hit = key && kept[key]
-  if (hit && now - Number(hit.at) < PROBE_KEEP_MS && !NO_ANSWER.test(hit.why) && !PATH_GONE.test(hit.why)) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
+  if (hit && now - Number(hit.at) < PROBE_KEEP_MS && !NO_ANSWER.test(hit.why) && (hit.seen || !PATH_GONE.test(hit.why))) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
   let ok = false
   let why = ''
   let silent = false
@@ -1031,7 +1036,7 @@ export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, no
       ok = got.status === 0
       const said = ok ? '' : String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim()
       why = said.split('\n')[0].slice(0, 300)
-      gone = PATH_GONE.test(said)
+      gone = PATH_GONE.test(said) && namesMissing(words)
       silent = !ok && (got.signal === 'SIGKILL' || got.signal === 'SIGTERM' || NO_ANSWER.test(`${got.error?.code} ${said}`))
     } catch (err) {
       why = String(err?.message || err).slice(0, 300)
@@ -1042,7 +1047,7 @@ export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, no
   if (silent || gone) return { ok, why, cached: false, ...(silent ? { silent } : { gone }) }
   if (file && key) {
     try {
-      const next = Object.fromEntries(Object.entries({ ...kept, [key]: { ok, why, at: now } }).filter(([, v]) => now - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))
+      const next = Object.fromEntries(Object.entries({ ...kept, [key]: { ok, why, at: now, ...(PATH_GONE.test(why) ? { seen: true } : {}) } }).filter(([, v]) => now - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(next))
       fs.renameSync(`${file}.${process.pid}.tmp`, file)
