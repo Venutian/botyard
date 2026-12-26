@@ -21,6 +21,7 @@
  * gVisor (`runsc`) is used on top when it is installed and the owner switches it on (`gvisor: true`): the tool then
  * talks to gVisor's own kernel, not this computer's. Without bubblewrap the run starts as before and the health page
  * says so. Neither does one whose bubblewrap cannot build the layout (canHold: a dry start, kept a day per layout).
+ * A busy computer is neither: a trial that does not answer, or a path that keeps going away, stops the run.
  *
  * Settings: `sandbox` in `config/runs.json` ({ on, home, network, read, write, gvisor, sessionBus, bwrap, tools: {
  * <adapter type>: { the same } } }), and `sandbox` in a bot's own settings over that. `on: false` switches it off.
@@ -1005,19 +1006,40 @@ const readProbes = (file) => { try { const got = JSON.parse(fs.readFileSync(file
  * Whether bubblewrap can build this layout here: a dry start of the same words with `true`, asked once per layout and
  * kept a day. A machine whose bubblewrap cannot (a mount it refuses, user namespaces switched off) runs as before,
  * and the answer says why, for the run's record and the health checklist.
- * @returns {{ ok: boolean, why: string, cached: boolean }}
+ * Two answers say nothing about the computer and are never kept: a trial that did not answer (`silent`, asked again with
+ * three times the time) and a path of the layout that is not there (`gone`: the caller makes the plan again).
+ * @returns {{ ok: boolean, why: string, cached: boolean, silent?: true, gone?: true }}
  */
+const TRIAL_TIMES = [1, 3]
+/** No answer in time, or no process or memory to spare for one: a busy computer, not a layout it cannot build. */
+const NO_ANSWER = /ETIMEDOUT|\bE(AGAIN|NOMEM|MFILE|NFILE)\b|Cannot allocate memory|Resource temporarily unavailable/
+/** What bubblewrap says when a path it was to mount or enter is not there (any more). */
+const PATH_GONE = /^bwrap: Can't (find source path|get type of source|mkdir|create file|make symlink|bind mount|chdir to)\b.*: No such file or directory$/m
+
 export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, now = Date.now() } = {}) {
   const kept = file ? readProbes(file) : {}
   const hit = key && kept[key]
-  if (hit && now - Number(hit.at) < PROBE_KEEP_MS) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
+  if (hit && now - Number(hit.at) < PROBE_KEEP_MS && !NO_ANSWER.test(hit.why) && !PATH_GONE.test(hit.why)) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
   let ok = false
   let why = ''
-  try {
-    const got = run(bwrap, [...words, '--', 'true'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 15_000 + 10 * words.length })
-    ok = got.status === 0
-    if (!ok) why = String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim().split('\n')[0].slice(0, 300)
-  } catch (err) { why = String(err?.message || err).slice(0, 300) }
+  let silent = false
+  let gone = false
+  for (const times of TRIAL_TIMES) {
+    try {
+      // SIGKILL: a trial that is past its time is over, whatever it does with a softer signal.
+      const got = run(bwrap, [...words, '--', 'true'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: times * (15_000 + 10 * words.length), killSignal: 'SIGKILL' })
+      ok = got.status === 0
+      const said = ok ? '' : String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim()
+      why = said.split('\n')[0].slice(0, 300)
+      gone = PATH_GONE.test(said)
+      silent = !ok && (got.signal === 'SIGKILL' || got.signal === 'SIGTERM' || NO_ANSWER.test(`${got.error?.code} ${said}`))
+    } catch (err) {
+      why = String(err?.message || err).slice(0, 300)
+      silent = NO_ANSWER.test(`${err?.code} ${why}`)
+    }
+    if (!silent) break
+  }
+  if (silent || gone) return { ok, why, cached: false, ...(silent ? { silent } : { gone }) }
   if (file && key) {
     try {
       const next = Object.fromEntries(Object.entries({ ...kept, [key]: { ok, why, at: now } }).filter(([, v]) => now - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))

@@ -41,10 +41,21 @@ echo ran >> "${file('tool.ran')}"
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done","session_id":"0b0e7c7e-1111-4222-8333-444455556666","usage":{"input_tokens":1,"output_tokens":1}}'`)
   // Asked to try the layout (`-- true`), it says it is at it and waits for the word; the word "gone" makes it refuse
   // as bubblewrap does when a folder it was to show is not there. Asked to run the tool, it runs it.
-  const bwrap = script('bwrap', `while [ "$1" != "--" ]; do shift; done; shift
+  // It refuses, as bubblewrap does, a layout that names a folder that is not there. The other words: "vanish" removes
+  // the listed folder at the first trial, "killed" ends it without an answer, "refused" is a layout it cannot build.
+  const bwrap = script('bwrap', `missing=""
+while [ "$1" != "--" ]; do
+  case "$1" in --ro-bind|--bind) [ -e "$2" ] || missing="$2";; esac
+  shift
+done; shift
 if [ "$*" = "true" ]; then
   touch "${file('preparing')}"
   while [ ! -f "${file('go')}" ]; do sleep 0.05; done
+  echo tried >> "${file('trials')}"
+  if grep -q vanish "${file('go')}" && [ -d "${file('extra')}" ]; then rmdir "${file('extra')}"; missing="${file('extra')}"; fi
+  if grep -q killed "${file('go')}"; then kill -9 $$; fi
+  if grep -q refused "${file('go')}"; then echo "bwrap: Can't remount readonly on /newroot/home: Invalid argument" >&2; exit 1; fi
+  if [ -n "$missing" ]; then echo "bwrap: Can't find source path $missing: No such file or directory" >&2; exit 1; fi
   if grep -q gone "${file('go')}"; then echo "bwrap: Can't find source path: No such file or directory" >&2; exit 1; fi
   exit 0
 fi
@@ -55,7 +66,8 @@ exec "$@"`)
   store.put('agents', { id: 'bot', companyId: COMPANY, name: 'Builder', title: 'Builds', status: 'idle', adapterType: 'claude_local', adapterConfig: { command: tool, model: 'test-model', timeoutSec: 60, graceSec: 1, instructionsFilePath: file('builder.md') }, runtimeConfig: {} })
   const dataDir = file('data')
   fs.mkdirSync(path.join(dataDir, 'config'), { recursive: true })
-  fs.writeFileSync(path.join(dataDir, 'config', 'runs.json'), JSON.stringify({ sandbox: { on: true }, bounded: false }))
+  fs.mkdirSync(file('extra'))
+  fs.writeFileSync(path.join(dataDir, 'config', 'runs.json'), JSON.stringify({ sandbox: { on: true, read: [file('extra')] }, bounded: false }))
   createJob(store, COMPANY, { title: 'A slow one', assigneeAgentId: 'bot' })
 
   const y = { dir, store, dataDir, file, keeper: 0 }
@@ -87,6 +99,8 @@ exec "$@"`)
   y.go = (word = '') => fs.writeFileSync(file('go'), word)
   y.keeperEnded = () => waitFor(() => !realIo.alive(y.keeper), 'the end of the keeper')
   y.booked = () => waitFor(async () => { await y.tick(); const [run] = y.runs(); return run.status !== 'running' && run }, 'the booking')
+  y.trials = () => fs.readFileSync(file('trials'), 'utf8').split('\n').filter(Boolean).length
+  y.result = () => JSON.parse(fs.readFileSync(y.spec.resultFile, 'utf8'))
   y.toolRan = () => fs.existsSync(file('tool.ran'))
   y.log = () => { try { return fs.readFileSync(path.join(dataDir, 'run-logs', y.run.logRef), 'utf8') } catch { return '' } }
   t.after(() => {
@@ -190,4 +204,50 @@ test('a run cancelled while its keeper is still starting up is booked as cancell
   await ended
   await y.tick(Date.parse(run.startedAt) + 21_000)
   assert.equal(y.runs()[0].status, 'cancelled')
+})
+
+test('a folder that goes away while the run gets ready makes a new plan, and the run is held by it', { skip }, async (t) => {
+  const y = yard(t)
+  await y.start()
+  y.go('vanish')
+  const run = await y.booked()
+  assert.equal(run.status, 'succeeded', run.error)
+  assert.equal(y.trials(), 2)
+  assert.match(y.result().sandbox, /^Sandboxed by bubblewrap/)
+  assert.doesNotMatch(y.log(), /Not sandboxed/)
+})
+
+test('a plan that keeps naming a path that is not there stops the run after three tries', { skip }, async (t) => {
+  const y = yard(t)
+  await y.start()
+  y.go('gone')
+  const run = await y.booked()
+  assert.equal(y.toolRan(), false)
+  assert.equal(run.status, 'failed')
+  assert.match(run.error, /kept going away .*Start the job again/)
+  assert.equal(y.trials(), 3)
+  assert.doesNotMatch(y.log(), /The run starts as before/)
+})
+
+test('a trial that ends without an answer is tried once more, then stops the run', { skip }, async (t) => {
+  const y = yard(t)
+  await y.start()
+  y.go('killed')
+  const run = await y.booked()
+  assert.equal(y.toolRan(), false)
+  assert.equal(run.status, 'failed')
+  assert.match(run.error, /did not answer.*start the job again/)
+  assert.equal(y.trials(), 2)
+  assert.doesNotMatch(y.log(), /The run starts as before/)
+})
+
+test('a layout bubblewrap cannot build still runs as before and says why', { skip }, async (t) => {
+  const y = yard(t)
+  await y.start()
+  y.go('refused')
+  const run = await y.booked()
+  assert.equal(run.status, 'succeeded', run.error)
+  assert.equal(y.toolRan(), true)
+  assert.equal(y.trials(), 1)
+  assert.match(y.result().sandbox, /^Not sandboxed: bubblewrap cannot build/)
 })

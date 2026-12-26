@@ -279,6 +279,26 @@ test('the dry start: asked once per layout and kept a day; a refusal says bubble
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('a trial that runs out of time is not a refusal: it is not kept, and is tried again with more time', { skip: process.platform !== 'linux' && 'the stand-in is a shell script' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-slow-'))
+  const slow = path.join(dir, 'bwrap')
+  fs.writeFileSync(slow, '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 })
+  const file = probeFile(dir)
+  const limits = []
+  // The stand-in really runs and is really stopped at its limit, a hundredth of the real one.
+  const run = (command, args, options) => { limits.push(options.timeout); return spawnSync(command, args, { ...options, timeout: options.timeout / 100 }) }
+  const got = canHold(slow, [], { key: 'slow', file, run, now: 1000 })
+  assert.equal(got.ok, false)
+  assert.equal(got.silent, true, got.why)
+  assert.deepEqual(limits, [15_000, 45_000])
+  assert.equal(fs.existsSync(file), false, 'not kept')
+  // An answer of this kind that was kept before is asked again.
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify({ slow: { ok: false, why: 'spawnSync /usr/bin/bwrap ETIMEDOUT', at: 1000 } }))
+  assert.deepEqual(canHold(slow, [], { key: 'slow', file, run: () => ({ status: 0 }), now: 2000 }), { ok: true, why: '', cached: false })
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 test('a bubblewrap that cannot build the layout never fails the run: it runs as before, and the record and health say why', { skip: process.platform !== 'linux' }, async () => {
   const w = world()
   const fake = path.join(w.dir, 'bwrap-refuses')

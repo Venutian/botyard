@@ -196,7 +196,10 @@ group and outlive it. `engine/boundary.mjs` gives each run one place that holds 
   gVisor (`runsc`), when installed and switched on, is added for runs with no network. Each layout is first tried
   with a dry start (`bwrap … true`), once per layout a day (`state/sandbox-probe.json`): a machine whose bubblewrap
   cannot build it (a mount it refuses, user namespaces switched off) runs the bot as before rather than failing it,
-  and says so. Each run's record says how it
+  and says so. A busy computer is not such a
+  machine: a trial that does not answer is tried once more with three times the time, and a path of the layout
+  that has gone away makes a new layout (three tries at most). If that does not help, the run is not started and says
+  why; neither answer is kept. Each run's record says how it
   was held ("Sandboxed by bubblewrap: …", or "Not sandboxed: …" with why), and the health checklist has a **Run
   sandbox** row that says plainly when runs are not sandboxed. This is the system refusing, not a rule the bot is
   asked to follow.

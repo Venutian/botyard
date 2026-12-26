@@ -177,6 +177,19 @@ const scratchGone = () => {
 }
 const NO_SCRATCH = `Not started: this run's temporary folder is gone (${spec.env?.TMPDIR}). Start the job again.`
 
+/** How many times a sandbox is tried while a path it names goes away under it. */
+const TRIES = 3
+/** Why the run is not started when the trial says nothing about what this computer can hold ('' when it does). */
+const unready = (fit) => {
+  if (fit.silent) return `Not started: bubblewrap did not answer, so the sandbox could not be tried (${fit.why}). The computer is very busy: start the job again later.`
+  return fit.gone ? `Not started: a folder the sandbox shows kept going away while this run got ready (${fit.why}). Start the job again.` : ''
+}
+/** A turn of the loop between tries, so a Cancel that came in meanwhile ends the run here. */
+const hear = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  if (cancelled) throw stopped('')
+}
+
 let child
 try {
   // On Windows a tool installed with npm is a .cmd file, started through cmd.exe (start-tool.mjs).
@@ -195,22 +208,31 @@ try {
     else {
       // Made before the plan: a run that gets the crew folder read-only cannot make its one writable folder itself.
       if (Array.isArray(spec.argsWhenHeld) && box.dataDir) { try { fs.mkdirSync(path.join(box.dataDir, 'crew', 'bot-writes'), { recursive: true }) } catch { /* no place to make it */ } }
-      plan = sandboxPlan({
-        cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
-        runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
-        held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null, job: String(spec.env?.[RUN_VARS.jobId] || ''),
-      })
+      let fit
+      for (let n = 1; ; n++) {
+        plan = sandboxPlan({
+          cwd: spec.cwd, env: spec.env, command: found.command, args: found.args, adapterType: box.adapterType || '', dataDir: box.dataDir || '',
+          runDir: path.dirname(spec.resultFile), scratch: spec.env?.TMPDIR || '', extraRead: [BOTYARD, ...(box.extraRead || [])], hide: spec.hide || [], settings: sandboxSettings({ sandbox: box }),
+          held: Array.isArray(spec.argsWhenHeld) ? { write: box.heldWrite || [] } : null, job: String(spec.env?.[RUN_VARS.jobId] || ''),
+        })
+        holding = plan.clear
+        dropping = plan.drop
+        claimHeld(holding)
+        const unmade = makeHeld(plan.make)
+        if (unmade.length) write('stderr', `Not held read-only in this run, because it could not be made: ${unmade.join(', ')}.\n`)
+        // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
+        fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) })
+        // A planned path went away (another job's folder removed): planned again from what is there now.
+        if (!fit.gone || scratchGone() || n === TRIES) break
+        clearHeld(holding)
+        for (const file of dropping) fs.rmSync(file, { force: true })
+        await hear()
+      }
       for (const line of plan.notes) write('stderr', `${line}\n`)
-      holding = plan.clear
-      dropping = plan.drop
-      claimHeld(holding)
-      const unmade = makeHeld(plan.make)
-      if (unmade.length) write('stderr', `Not held read-only in this run, because it could not be made: ${unmade.join(', ')}.\n`)
-      // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
-      const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) })
       if (!fit.ok) {
         // Refused because the run's folder was taken away: that says nothing about this computer, and never drops the sandbox.
         if (scratchGone()) throw stopped(NO_SCRATCH)
+        if (unready(fit)) throw stopped(unready(fit))
         held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
         write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)
         plan = null
@@ -233,11 +255,19 @@ try {
   if (tool !== found) write('stderr', 'The tool\'s own sandbox is off for this run: the run is held by Botyard\'s sandbox.\n')
   // With no sandbox around the run (switched off, or refused here), the hidden places are still hidden where this
   // machine's bubblewrap can do that much: asked once per list, like the sandbox's own layout.
-  const hide = spec.hide || []
+  let hide = spec.hide || []
   let wrap = plan ? bwrap : ''
   if (!plan && bwrap && hide.length) {
-    const words = hideWords(hide)
-    if (canHold(bwrap, words, { env: spec.env, file: probeFile(box?.dataDir), key: `${HIDE_KEY}${layoutKey(bwrap, words)}` }).ok) wrap = bwrap
+    let fit
+    for (let n = 1; ; n++) {
+      const words = hideWords(hide)
+      fit = canHold(bwrap, words, { env: spec.env, file: probeFile(box?.dataDir), key: `${HIDE_KEY}${layoutKey(bwrap, words)}` })
+      if (!fit.gone || n === TRIES) break
+      hide = hide.filter((place) => fs.existsSync(place))
+      await hear()
+    }
+    if (fit.ok) wrap = bwrap
+    else if (unready(fit)) throw stopped(unready(fit))
     else write('stderr', 'Botyard\'s keys are not hidden from this run: bubblewrap cannot start here. Only the tool\'s own rules keep it from them.\n')
   }
   const inside = bounded(tool.command, tool.args, { runId: spec.runId, limits: spec.limits || {}, hide, can, bwrap: wrap, sandbox: plan, runsc: plan?.runsc || '' })
