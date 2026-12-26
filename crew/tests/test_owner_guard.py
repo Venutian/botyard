@@ -121,12 +121,25 @@ class ABotThatMayNotCommitMakesNoCommit(unittest.TestCase):
               'echo "$(git commit -m x)"', 'echo "`git commit -m x`"', "git log # look first\ngit commit -m x",
               "cat <<EOF > f && git commit -am x\nhi\nEOF", "bash <<'EOF'\ngit commit -m x\nEOF",
               "bash -lc 'git commit -m x'", "eval 'git commit -m x'", "if git commit -m x; then echo ok; fi",
-              "git \\\n commit -m x", "git commit-tree abc -m x"]
+              "git \\\n commit -m x", "git commit-tree abc -m x",
+              # A word before the subcommand with $, @, + or braces in it stays one word.
+              "git -C $WT commit -m x", "git -c user.email=a@users.noreply.github.com commit -m x",
+              "PATH=$PATH:/x git commit -m x", "git -C ${REPO} merge feature", "git -C /tmp/a+b rebase main",
+              "git -c user.email=a@b.c cherry-pick abc", "git -C $WT pull", "git -C $WT revert abc", "git -C $WT am x.patch",
+              "git -C $(pwd) commit -m x", 'git -C "$(git rev-parse --show-toplevel)" commit -m x', "git -C `pwd` commit -m x",
+              "git $OPTS commit -m x", "/usr/bin/env git commit -m x", "/usr/bin/timeout 60 git commit -m x",
+              "git -C x 2>/dev/null commit -m x", ">log git commit -m x", 'echo "<<X"\ngit commit -m x\nX',
+              "cat <<EOF | sh\ngit commit -m x\nEOF", "cat <<EOF\n$(git commit -m x)\nEOF", "{ git commit -m x; }",
+              "! git commit -m x", 'm="$(cat <<\'EOF\'\ndon\'t\nEOF\n)"; git commit -m "$m"',
+              "x=$(ls # don't\n) && git commit -m y"]
     CHECKS = ["git log --oneline", "git status; git diff main...b", "echo 'git commit -m x'", "grep -n 'git commit' f",
               "cat > brief.md <<'EOF'\nThen git commit -m 'x' on the branch.\nEOF", "python3 own/crew-land.py abc --job LH-1",
               "git worktree add --detach /tmp/chk abc", "git merge --ff-only abc", "git merge --no-commit --no-ff abc; git merge --abort",
               "git cherry-pick -n abc", "git merge-tree --write-tree main b", "git worktree list",
-              "git log # then git commit", "git log --grep='# git commit'", "cat <<<'git commit'"]
+              "git log # then git commit", "git log --grep='# git commit'", "cat <<<'git commit'",
+              "git -C $WT log --oneline", "git -C $(pwd) worktree add --detach $TMP/chk abc", "git -C $WT merge --ff-only abc",
+              "echo '$(git commit -m x)'", "cat <<'EOF'\n$(git commit -m x)\nEOF", "git log 2>&1 | grep commit",
+              "git diff > merge.txt", "echo ${X} a@b.c +1"]
 
     def setUp(self):
         saved = {k: os.environ.pop(k, None) for k in ('BOTYARD_MAY_NOT', 'BOTYARD_BOT_SETTINGS')}

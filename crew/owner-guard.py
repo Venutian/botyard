@@ -205,15 +205,11 @@ GIT_TAKES_VALUE = {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exe
 NO_COMMIT_TOLD = ('Refused: you never build, so your git makes no commits and no branch worktrees (your rules: the '
                   'builder does the edits and commits). Brief the build the way your rules say; its job commits and lands. '
                   'To test a commit: git worktree add --detach, git merge --ff-only or --no-commit, git cherry-pick -n.')
-# A heredoc: its word, the rest of its first line (commands still), and its body (text, unless a shell reads it).
-HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
-READ_BY_SHELL = re.compile(r'(?:^|[;&|(\n/])[ \t]*(?:ba|z)?sh(?:[ \t]+-\w+)*[ \t]*$')
-# Quoted or escaped text (kept), or a comment (dropped).
-COMMENT = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()])#[^\n]*""", re.S)
-SEPARATORS = {';', '&&', '||', '|', '&', '(', ')', '\n', '`', '$', '{', '}', '!'}
+# A heredoc's opening: `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<\EOF`.
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"\\]?)([\w.-]+)['\"]?")
 # Words that run the command after them, and their options that take the next word.
 LEADS = {'env', 'command', 'nohup', 'setsid', 'time', 'timeout', 'nice', 'ionice', 'stdbuf', 'exec', 'xargs', 'sudo',
-         'if', 'then', 'elif', 'else', 'while', 'until', 'do'}
+         'if', 'then', 'elif', 'else', 'while', 'until', 'do', '{', '}', '!'}
 LEAD_TAKES_VALUE = {'-s', '--signal', '-k', '--kill-after', '-u', '--unset'}
 
 
@@ -242,36 +238,125 @@ def may_not_commit(slug, crew=None):
     return bool({'edit', 'commit'} & set(told + (may_not if isinstance(may_not, list) else [])))
 
 
-def _words(command):
-    """A shell command's words and separators, without comments and without heredoc bodies that are only text."""
-    def heredoc(m):
-        shell = READ_BY_SHELL.search(m.string[:m.start()])
-        return m.group(3) + ('\n' + m.group(4) if shell else '')
+def _body_end(text, at, delimiter):
+    """For a heredoc body after the newline at `at`: where its text ends and where its closing line ends."""
+    last = re.compile(r'^[ \t]*%s[ \t]*$' % re.escape(delimiter), re.M).search(text, at + 1)
+    return (last.start(), last.end()) if last else (len(text), len(text))
 
-    text = HEREDOC.sub(heredoc, str(command).replace('\\\n', ' '))
-    text = COMMENT.sub(lambda m: m.group(1) or '', text)
-    try:
-        lex = shlex.shlex(text, posix=True, punctuation_chars=';&|()')
-        lex.whitespace = ' \t\r'
-        lex.commenters = ''
-        return list(lex)
-    except ValueError:
-        return re.sub(r'(&&|\|\||[;|()\n])', r' \1 ', text).split(' ')
+
+def _closing(text, at):
+    """Where the `$(` opened just before `at` closes (the end of the text when it never does)."""
+    depth, quote, heredocs = 1, '', []
+    while at < len(text):
+        c = text[at]
+        if c == '\\' and quote != "'":
+            at += 1
+        elif quote:
+            quote = '' if c == quote else quote
+        elif c in '\'"':
+            quote = c
+        elif c == '#' and text[at - 1] in ' \t\n;&|(':
+            at = (text + '\n').index('\n', at) - 1
+        elif c == '<' and text[at - 1] != '<' and HEREDOC.match(text, at):
+            heredocs.append(HEREDOC.match(text, at).group(2))
+            at = HEREDOC.match(text, at).end() - 1
+        elif c == '\n' and heredocs:
+            # A heredoc's text holds no quotes or brackets that count.
+            for delimiter in heredocs:
+                at = _body_end(text, at, delimiter)[1]
+            heredocs = []
+        elif c in '()':
+            depth += 1 if c == '(' else -1
+            if not depth:
+                return at
+        at += 1
+    return at
+
+
+def _read(command):
+    """A shell command as (words, inner): its words, whole, with None where one command ends and the next may start; and
+    the texts the shell runs from inside it (`$(...)`, backticks, a heredoc a shell reads). Comments, redirections and
+    heredoc text are left out."""
+    text = str(command)
+    words, inner, heredocs = [], [], []
+    word, quote, target, line, i = None, '', False, 0, 0
+
+    def end_word():
+        nonlocal word, target
+        if word is not None:
+            if not target:
+                words.append(word)
+            word, target = None, False
+
+    while i < len(text):
+        c, pair = text[i], text[i:i + 2]
+        if quote == "'":
+            quote, word = ('', word) if c == "'" else (quote, word + c)
+        elif c == '\\':
+            if pair != '\\\n':
+                word = (word or '') + pair[1:]
+            i += 1
+        elif pair == '$(' or c == '`':
+            # The word keeps its place (`-C $(pwd)` is one value); what runs inside is read on its own.
+            start = i + len(pair if c == '$' else c)
+            close = _closing(text, start) if c == '$' else text.find('`', start)
+            close = len(text) if close < 0 else close
+            inner.append(text[start:close])
+            word = (word or '') + '$()'
+            i = close
+        elif quote:
+            quote, word = ('', word) if c == quote else (quote, word + c)
+        elif c in '\'"':
+            quote, word = c, word or ''
+        elif c == '#' and word is None:
+            i = (text + '\n').index('\n', i) - 1
+        elif c in ' \t\r':
+            end_word()
+        elif c in '<>' or pair == '&>':
+            if word is not None and word.isdigit():
+                word = None
+            end_word()
+            heredoc = HEREDOC.match(text, i) if pair == '<<' and text[i:i + 3] != '<<<' else None
+            if heredoc:
+                heredocs.append((heredoc.group(2), bool(heredoc.group(1))))
+                i = heredoc.end() - 1
+            else:
+                while text[i + 1:i + 2] and text[i + 1] in '<>&|':
+                    i += 1
+                target = True
+        elif c in ';&|()\n':
+            end_word()
+            target = False
+            words.append(None)
+            if c == '\n':
+                shell = any(w and os.path.basename(w) in ('bash', 'sh', 'zsh') for w in words[line:])
+                for delimiter, quoted in heredocs:
+                    stop, end = _body_end(text, i, delimiter)
+                    body, i = text[i + 1:stop], end
+                    if shell:
+                        inner.append(body)
+                    elif not quoted:
+                        # The shell still runs the substitutions in this text.
+                        inner += _read('"' + body.replace('"', '') + '"')[1]
+                heredocs = []
+                line = len(words)
+        else:
+            word = (word or '') + c
+        i += 1
+    end_word()
+    return words, inner
 
 
 def git_makes_work(command, depth=0):
     """The first git subcommand in a shell command that makes a commit or a branch worktree ('commit', 'worktree add'),
     or ''. Reads inside `bash -c`, `eval` and `$(...)`; other quoted words and heredoc text are not commands."""
-    if depth > 3:
+    if depth > 5:
         return ''
-    words = _words(command)
-
-    def ends(word):
-        return word in SEPARATORS or (word != '' and set(word) <= set(';&|()'))
+    words, inner = _read(command)
 
     def until_end(at):
         out = []
-        while at < len(words) and not ends(words[at]):
+        while at < len(words) and words[at] is not None:
             out.append(words[at])
             at += 1
         return out
@@ -279,22 +364,16 @@ def git_makes_work(command, depth=0):
     start, led, i = True, False, 0
     while i < len(words):
         w = words[i]
-        inner = []
-        # A substitution inside double quotes is one word to the lexer and a command to the shell.
-        if '$(' in w:
-            inner.append(w[w.index('$(') + 2:])
-        if '`' in w and w != '`':
-            inner += w.split('`')[1::2]
-        name = os.path.basename(w)
-        if ends(w):
+        name = os.path.basename(w or '')
+        if w is None:
             start, led = True, False
         elif not start or w == '':
             pass
         elif led and w in LEAD_TAKES_VALUE:
             i += 1
-        elif w in LEADS:
+        elif name in LEADS:
             led = True
-        elif re.match(r'^([A-Za-z_]\w*=|-)', w) or re.match(r'^\d+(\.\d+)?[smhd]?$', w):
+        elif re.match(r'^([A-Za-z_]\w*\+?=|-)', w) or re.match(r'^\d+(\.\d+)?[smhd]?$', w):
             pass
         else:
             start = False
@@ -307,19 +386,16 @@ def git_makes_work(command, depth=0):
                 inner.append(' '.join(rest))
             elif name == 'git':
                 j = 0
-                while j < len(rest) and rest[j].startswith('-'):
+                # An unquoted variable before the subcommand may hold options, or nothing.
+                while j < len(rest) and rest[j].startswith(('-', '$')):
                     j += 2 if rest[j] in GIT_TAKES_VALUE else 1
                 sub, args = (rest[j], rest[j + 1:]) if j < len(rest) else ('', [])
                 if sub in GIT_MAKES_WORK and not set(args) & CHECKS_ONLY.get(sub, set()):
                     return sub
                 if sub == 'worktree' and args[:1] == ['add'] and not {'--detach', '-d'} & set(args):
                     return 'worktree add'
-        for text in inner:
-            found = git_makes_work(text, depth + 1)
-            if found:
-                return found
         i += 1
-    return ''
+    return next((found for found in (git_makes_work(text, depth + 1) for text in inner) if found), '')
 
 
 def check(event):
