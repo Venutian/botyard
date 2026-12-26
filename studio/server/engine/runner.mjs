@@ -43,7 +43,7 @@ import { MOST_OFFLINE_RETRIES, createReach, noNetworkSign } from './reach.mjs'
 import { MOST_NO_MODEL_RETRIES, noModelInARow } from './model-wait.mjs'
 import { limitWaitOf } from './limit-wait.mjs'
 import { MOST_LIMIT_RETRIES, aiNamed, limitRefusal, limitWaitLine, refusedUntil, retryAfterLimit } from './limit-refusal.mjs'
-import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, YARD_FOLDER } from './names.mjs'
+import { MAY_NOT_VAR, NO_FREE_MODEL, PASS_PREFIX, PROVIDER_QUOTA, PROVIDER_KEYS, isHidden, keysDir, runLogsDir, runVars, runsDir, worktreeDir, STOP_ASKED, RUN_CLOSED, YARD_FOLDER } from './names.mjs'
 import { PACE_ASKED_VAR, createPaceAsker, paceGateOf, MODEL_LOOK_BACK_MS, modelRest, paceKind } from './free-pace.mjs'
 import { listCost, readPrices } from './prices.mjs'
 import { gitArgs } from '../lib/safe-git.mjs'
@@ -630,7 +630,9 @@ async function startHeld(store, wake, { dataDir, apiUrl, io = realIo, now = Date
     store.put('agents', { ...store.object('SELECT raw FROM agents WHERE id = ?', agent.id), lastHeartbeatAt: iso(now) })
     noteRunStart(store, made, wake, now)
   })
-  io.startKeeper(specFile)
+  const keeper = io.startKeeper(specFile)
+  // Known from this moment, also while its Node is still starting; the keeper's own note takes this one's place.
+  if (keeper) { try { fs.writeFileSync(spec.pidFile, JSON.stringify({ keeper, startedAt: made.startedAt }), { flag: 'wx' }) } catch { /* the keeper was first */ } }
   return made
 }
 
@@ -689,6 +691,8 @@ export function finishRun(store, made, result, { dataDir, now = Date.now() } = {
     ...(result.sandbox ? { sandbox: result.sandbox } : {}),
   }
   const job = store.object('SELECT raw FROM jobs WHERE id = ?', made.issueId)
+  // Said to the run's keeper, should it still be getting ready: a run that is over starts no tool (run-one.mjs).
+  try { fs.writeFileSync(path.join(runsDir(dataDir), made.id, RUN_CLOSED), '') } catch { /* no folder: no keeper to tell */ }
   store.tx(() => {
     store.put('runs', done)
     const wake = store.object('SELECT raw FROM wakes WHERE id = ?', made.wakeupRequestId || '')
@@ -881,7 +885,13 @@ function answerInChat(store, made, job, status, said, now) {
 export function cancelRun(store, runId, { dataDir, io = realIo } = {}) {
   const made = store.object('SELECT raw FROM runs WHERE id = ?', runId)
   if (!made || made.status !== 'running') return false
-  try { io.stop(JSON.parse(fs.readFileSync(path.join(runsDir(dataDir), runId, 'pid.json'), 'utf8')).keeper) } catch { return false }
+  const dir = path.join(runsDir(dataDir), runId)
+  try {
+    const { keeper } = JSON.parse(fs.readFileSync(path.join(dir, 'pid.json'), 'utf8'))
+    // A keeper still starting up is ended by the signal itself and leaves no result: the tick reads this instead.
+    fs.writeFileSync(path.join(dir, STOP_ASKED), '')
+    io.stop(keeper)
+  } catch { return false }
   return true
 }
 
@@ -914,7 +924,7 @@ export function startOrder({ wake, job }, now = Date.now()) {
   return (START_RANK[job?.priority] ?? START_RANK.medium) - Math.floor(waited / WAIT_LIFTS_MS)
 }
 
-/** How long a run may have no keeper and no result before it is called lost: the keeper needs a moment to start. */
+/** How long after its start a run with no living keeper and no result is called lost. A living keeper never is. */
 const LOST_AFTER_MS = 20_000
 
 /** `stopped`: the owner's Pace is at Stop (pace.mjs), so no new run starts but the owner's own chats. */
@@ -922,13 +932,14 @@ export async function tick(store, { dataDir, apiUrl, io = realIo, now = Date.now
   const report = { finished: [], started: [], skipped: [] }
   for (const made of liveRuns(store, "status = 'running'")) {
     const dir = path.join(runsDir(dataDir), made.id)
-    let result = null
-    try { result = JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8')) } catch { /* still going, or lost */ }
+    const resultNow = () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8')) } catch { return null } }
+    let result = resultNow()
     if (!result) {
       let pid = 0
       try { pid = JSON.parse(fs.readFileSync(path.join(dir, 'pid.json'), 'utf8')).keeper } catch { /* not written yet */ }
       if (io.alive(pid) || now - Date.parse(made.startedAt) < LOST_AFTER_MS) continue
-      result = { exitCode: null, lost: true, finishedAt: iso(now) }
+      // Looked at again: a keeper may have written its result and ended between the two looks.
+      result = resultNow() || { exitCode: null, lost: true, cancelled: fs.existsSync(path.join(dir, STOP_ASKED)), finishedAt: iso(now) }
     }
     // What the run left is measured as it is booked (breaker.mjs): a commit, a new status, a document, a card.
     const booked = finishRun(store, made, result, { dataDir, now })
