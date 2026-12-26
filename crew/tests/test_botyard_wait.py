@@ -107,7 +107,8 @@ class Wake(unittest.TestCase):
         wait.register(self.done, env=ENV)
         open(self.done, 'w').close()
         wait.wake_pass(api=self.api)
-        self.assertEqual(self.posts[0][1], {'source': 'automation', 'reason': 'retry_failed_run', 'failedRunId': 'r9'})
+        self.assertEqual(self.posts[0][1], {'source': 'automation', 'reason': 'retry_failed_run', 'failedRunId': 'r9',
+                                              'payload': {'issueId': 'j1'}})
 
     def test_old_id_shape_still_works(self):
         self.runs = [{'id': 'r8', 'createdAt': '1', 'status': 'failed'}]
@@ -124,7 +125,7 @@ class Wake(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             wait.wake_pass(dry=True, api=self.api)
-        self.assertIn('{"source": "automation", "reason": "retry_failed_run", "failedRunId": "R1"}', out.getvalue())
+        self.assertIn('{"source": "automation", "reason": "retry_failed_run", "failedRunId": "R1", "payload": {"issueId": "j1"}}', out.getvalue())
         print(out.getvalue().strip())
 
     def test_a_bad_registration_does_not_stop_a_good_one(self):
@@ -186,6 +187,118 @@ class Wake(unittest.TestCase):
         wait.wake_pass(api=self.api)
         self.assertEqual(wait.load(), [])
         self.assertEqual(self.posts, [])
+
+
+class FollowUp(unittest.TestCase):
+    """A woken wait is kept until a run picks the finished work up; a wake that made none is sent again."""
+
+    T = 1_800_000_000.0
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        wait.FILE = os.path.join(self.dir, 'waits.json')
+        self.done = os.path.join(self.dir, 'job.done')
+        wait.register(self.done, env=ENV, now=self.T - 60)
+        open(self.done, 'w').close()
+        os.utime(self.done, (self.T, self.T))
+        self.status, self.runs, self.posts, self.minute = 'in_progress', [self.run_at(-5, 'succeeded')], [], 0
+        self.holder = 'a1'
+
+    def run_at(self, minute, status, ident='r1'):
+        at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self.T + minute * 60))
+        return {'runId': ident, 'createdAt': at, 'startedAt': at, 'status': status}
+
+    def api(self, method, path, body=None):
+        if method == 'POST':
+            self.posts.append((self.minute, path, body))
+            return {'status': 'queued'}
+        return self.runs if path.endswith('/runs') else {'identifier': 'LH-1', 'status': self.status,
+                                                         'assigneeAgentId': self.holder}
+
+    def until(self, minute):
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            while self.minute <= minute:
+                wait.wake_pass(api=self.api, now=self.T + self.minute * 60)
+                self.minute += 1
+
+    def wakes(self):
+        return [m for m, path, _ in self.posts if path.endswith('/wakeup')]
+
+    def test_a_wake_that_makes_no_run_is_sent_again_ten_minutes_later(self):
+        self.until(12)
+        self.assertEqual(self.wakes(), [0, 10])
+
+    def test_a_failed_run_is_woken_again_with_the_job_named_and_a_good_one_ends_it(self):
+        self.until(0)
+        self.runs.append(self.run_at(1, 'failed', 'r2'))  # no_free_model
+        self.until(10)
+        self.assertEqual(self.posts[-1][2], {'source': 'automation', 'reason': 'retry_failed_run', 'failedRunId': 'r2',
+                                             'payload': {'issueId': 'j1'}})
+        self.runs.append(self.run_at(11, 'succeeded', 'r3'))
+        self.until(500)
+        self.assertEqual(self.wakes(), [0, 10])
+
+    def test_a_run_still_going_or_queued_is_left_alone(self):
+        self.until(0)
+        for status in ('queued', 'running'):
+            self.runs = [self.run_at(1, status, 'r2')]
+            self.until(self.minute + 100)
+        self.assertEqual(self.wakes(), [0])
+        self.runs = [self.run_at(1, 'failed', 'r2')]
+        self.until(self.minute)
+        self.assertEqual(len(self.wakes()), 2, 'still registered: it failed, so it is woken again')
+
+    def test_a_closed_job_is_not_woken_again(self):
+        self.until(0)
+        self.status = 'done'
+        self.until(100)
+        self.assertEqual(self.wakes(), [0])
+
+    def test_after_the_sixth_try_one_comment_says_so_and_it_stops(self):
+        self.until(23 * 60)
+        wakes = self.wakes()
+        self.assertEqual(wakes, [0, 10, 30, 70, 130, 210, 310])
+        self.assertLessEqual(len([m for m in wakes if m < 60]), 4)
+        said = [(m, body) for m, path, body in self.posts if path == '/issues/j1/comments']
+        self.assertEqual(len(said), 1)
+        self.assertEqual((said[0][0], said[0][1]['wake']), (430, False))
+        self.assertIn('woken 7 times', said[0][1]['body'])
+
+    def test_a_job_handed_to_another_bot_does_not_wake_the_old_one_again(self):
+        self.until(0)
+        self.runs.append(self.run_at(1, 'failed', 'r2'))
+        self.holder = 'a2'
+        self.until(12)
+        self.assertEqual(self.wakes(), [0])
+        self.holder = 'a1'
+        self.until(500)
+        self.assertEqual(self.wakes(), [0], 'the wait was dropped, not only held back')
+
+    def test_a_bot_that_waits_on_a_job_it_does_not_hold_is_still_woken_again(self):
+        self.holder = 'a2'  # a checker's or reviewer's wait: registered by a1 on a2's job
+        self.until(12)
+        self.assertEqual(self.wakes(), [0, 10])
+
+    def test_a_new_wait_from_the_woken_session_replaces_the_old_one(self):
+        self.until(0)
+        second = os.path.join(self.dir, 'second.done')
+        w = wait.register(second, env=ENV, now=self.T + 60)
+        self.assertEqual(w['doneFiles'], [second])
+        self.until(100)
+        self.assertEqual(self.wakes(), [0])
+
+    def test_a_wait_registered_while_the_pass_runs_is_not_lost(self):
+        other = os.path.join(self.dir, 'other.done')
+        api = self.api
+
+        def registering(method, path, body=None):
+            if method == 'POST':
+                wait.register(other, env={'BOTYARD_JOB_ID': 'j2', 'BOTYARD_BOT_ID': 'a2'}, now=self.T)
+            return api(method, path, body)
+        self.api = registering
+        self.until(0)
+        self.assertEqual([w['issueId'] for w in wait.load()], ['j2'])
 
 
 def log(path, commands):

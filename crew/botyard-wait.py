@@ -16,13 +16,17 @@ it, so its done file never comes (waits registered for jobs that died that way n
 --not-mine registers it anyway, for a file something other than this run writes.
 
 Sessions use it as `botyard-wait` (install.sh links it onto ~/.local/bin). A registration is {issueId, agentId,
-doneFiles, doneFile (the first, for older readers), startedAt, note}. It is woken at most once, and dropped when its
-job is closed or a day old, or when the session has already run since the last done file appeared (something else
-woke it: a second wake would only re-read the whole session to find nothing new).
+doneFiles, doneFile (the first, for older readers), startedAt, note}. It leaves waits.json when it is woken, so
+there it always means "still waiting", and is kept in waits-woken.json until a run picks the work up: a wake the
+engine only queued or skipped, or whose run failed, is sent again after longer and longer (AGAIN_AFTER), and after
+the last one a comment on the job says so. A wait is dropped when a run that started after its done files ended
+without failing (a second wake would only re-read the whole session to find nothing new), when its job is closed,
+handed to another bot or registers a new wait, or when it is a day old.
 A deliberate end is an ordinary finished run with the job left in_progress: the engine counts only failed
 or timed-out runs against a job's retries, so nothing is retried or blocked, and the session writes the
 state of the wait in one comment so the wake finds it.
 """
+import copy
 import json
 import os
 import subprocess
@@ -41,6 +45,9 @@ FILE = botyard_home.state('waits.json')
 DEAD_LOG = botyard_home.state('dead-waits.jsonl')  # one line per wait ended because its job had gone: the deaths stay countable
 MAX_AGE = 24 * 3600
 CLOSED = ('done', 'cancelled')
+# Minutes after a wake before the next, while no run has picked the work up; after the last wait it is given up.
+AGAIN_AFTER = (10, 20, 40, 60, 80, 100, 120)
+FAILED = ('failed', 'timed_out')
 
 
 def load(path=None):
@@ -51,14 +58,19 @@ def load(path=None):
         return []
 
 
-def save(waits):
+def woken_path():
+    """The waits already woken, kept apart so that what counts the waits in waits.json never counts these."""
+    return os.path.join(os.path.dirname(FILE), 'waits-woken.json')
+
+
+def save(waits, path=None):
     os.makedirs(os.path.dirname(FILE), exist_ok=True)
     # A new file under a name nothing can have planted: a bot may write this folder, and the wake pass is not held.
     handle, tmp = tempfile.mkstemp(dir=os.path.dirname(FILE), suffix='.tmp')
     with os.fdopen(handle, 'w') as f:
         json.dump(waits, f, indent=1)
     os.chmod(tmp, 0o644)
-    os.replace(tmp, FILE)
+    os.replace(tmp, path or FILE)
 
 
 def settle():
@@ -158,7 +170,9 @@ def wake_request(wait, last_run):
     starts a fresh one (the engine resets the task session for that reason). After a failed or timed-out run it is the exact retry resume_phased
     sends; after an ordinary finished run it is a wake on the job under its own reason."""
     if last_run and last_run['status'] in ('failed', 'timed_out'):
-        return {'source': 'automation', 'reason': 'retry_failed_run', 'failedRunId': run_id(last_run)}
+        # The engine reads the job from the request only: without it the wake is skipped ("A wake needs a job").
+        return {'source': 'automation', 'reason': 'retry_failed_run', 'failedRunId': run_id(last_run),
+                'payload': {'issueId': wait['issueId']}}
     return {'source': 'automation', 'reason': 'heavy_job_done', 'payload': {'issueId': wait['issueId']}}
 
 
@@ -265,6 +279,49 @@ def dead_reason(wait, dead):
     return ' '.join(parts), code, log
 
 
+def send(api, wait, body):
+    """Posts the wake; True when the engine refused heavy_job_done and it went as issue_assigned (a fresh session)."""
+    try:
+        api('POST', f"/agents/{wait['agentId']}/wakeup", body)
+    except urllib.error.HTTPError as err:
+        if err.code not in (400, 422) or body['reason'] != 'heavy_job_done':
+            raise
+        api('POST', f"/agents/{wait['agentId']}/wakeup",
+            {'source': 'automation', 'reason': 'issue_assigned', 'payload': body['payload']})
+        return True
+    return False
+
+
+def follow(wait, api, now, dry=False):
+    """A wait already woken: None once it is finished with, else what to keep of it."""
+    job = api('GET', f"/issues/{wait['issueId']}")
+    # Handed on since the first wake: it is the new holder's work. (The holder is not the bot that registered:
+    # a checker may wait on a job it does not hold.)
+    if job.get('status') in CLOSED or job.get('assigneeAgentId') != wait.get('holder'):
+        return None
+    runs = sorted(api('GET', f"/issues/{wait['issueId']}/runs"), key=lambda r: r['createdAt'])
+    if runs and runs[-1]['status'] in ('queued', 'running'):
+        return wait
+    if any(r['status'] not in FAILED and (_when(r.get('startedAt') or r.get('createdAt')) or 0) > wait['doneAt'] for r in runs):
+        return None
+    tries = wait['tries']
+    if now - wait['wokenAt'] < AGAIN_AFTER[min(tries, len(AGAIN_AFTER)) - 1] * 60:
+        return wait
+    name = job.get('identifier', wait['issueId'])
+    if dry:
+        print('would give up on' if tries >= len(AGAIN_AFTER) else 'would wake again', name)
+        return wait
+    if tries >= len(AGAIN_AFTER):
+        api('POST', f"/issues/{wait['issueId']}/comments", {'wake': False, 'body':
+            f"The work this job waited for is over ({', '.join(files_of(wait))}), but the bot was woken {tries} times "
+            f"and no run got through. It is not woken again. Wake the job by hand when its bot can run."})
+        print('gave up on', name, 'after', tries, 'wakes')
+        return None
+    send(api, wait, wake_request(wait, runs[-1] if runs else None))
+    print('woke', name, 'again, try', tries + 1)
+    return {**wait, 'wokenAt': now, 'tries': tries + 1}
+
+
 def end_dead(wait, dead, job, runs, api, dry=False):
     """Wakes the session of a wait that can never finish, with the reason, and says so on the job without waking it twice."""
     why, code, log = dead_reason(wait, dead)
@@ -280,13 +337,7 @@ def end_dead(wait, dead, job, runs, api, dry=False):
             wait['said'] = True
         except (urllib.error.URLError, OSError) as err:
             print('could not say why on', name, ':', err)
-    try:
-        api('POST', f"/agents/{wait['agentId']}/wakeup", body)
-    except urllib.error.HTTPError as err:
-        if err.code not in (400, 422) or body['reason'] != 'heavy_job_done':
-            raise
-        api('POST', f"/agents/{wait['agentId']}/wakeup",
-            {'source': 'automation', 'reason': 'issue_assigned', 'payload': body['payload']})
+    send(api, wait, body)
     count_death(wait, name, dead, code, log)
     print('ended the dead wait of', name, ':', why)
     return True
@@ -306,14 +357,27 @@ def count_death(wait, name, dead, code, log, now=None):
 
 
 def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.path.getmtime, alive=job_alive):
-    """Wakes each registered session whose done files all exist, once; ends a wait whose detached jobs have gone
-    without writing a done file, or whose done file's folder has gone; and drops stale or closed ones."""
+    """Wakes each registered session whose done files all exist; ends a wait whose detached jobs have gone without
+    writing a done file, or whose done file's folder has gone; wakes again the ones whose wake came to nothing; and
+    drops stale or closed ones."""
     api = api or call
     now = now or time.time()
     if not dry:
         settle()
-    keep = []
-    for wait in load():
+    seen = load()
+    waiting = {w.get('issueId') for w in seen}
+    keep, woken = [], []
+    for wait in load(woken_path()):
+        try:
+            if now - wait['startedAt'] > MAX_AGE or wait['issueId'] in waiting:  # too old, or it waits for something new
+                continue
+            left = follow(wait, api, now, dry)
+        except Exception as err:  # one bad registration must not stop the others or the save
+            print('could not follow up a wake', wait.get('issueId'), 'kept for the next pass:', repr(err))
+            left = wait
+        if left:
+            woken.append(left)
+    for wait in copy.deepcopy(seen):
         if now - wait['startedAt'] > MAX_AGE:
             continue
         try:
@@ -329,6 +393,8 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
                 runs = sorted(api('GET', f"/issues/{wait['issueId']}/runs"), key=lambda r: r['createdAt'])
                 if (runs and runs[-1]['status'] in ('queued', 'running')) or not end_dead(wait, dead, job, runs, api, dry):
                     keep.append(wait)  # the session is still ending its run (or a dry pass): the next pass ends it
+                else:
+                    woken.append({**wait, 'wokenAt': now, 'tries': 1, 'doneAt': now, 'holder': job.get('assigneeAgentId')})
                 continue
             runs = sorted(api('GET', f"/issues/{wait['issueId']}/runs"), key=lambda r: r['createdAt'])
             if runs and runs[-1]['status'] in ('queued', 'running'):
@@ -347,16 +413,13 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
                 print('would wake', wait['agentId'], json.dumps(body))
                 keep.append(wait)
                 continue
-            try:
-                api('POST', f"/agents/{wait['agentId']}/wakeup", body)
-            except urllib.error.HTTPError as err:
-                if err.code not in (400, 422) or body['reason'] != 'heavy_job_done':
-                    raise
-                api('POST', f"/agents/{wait['agentId']}/wakeup",
-                    {'source': 'automation', 'reason': 'issue_assigned', 'payload': {'issueId': wait['issueId']}})
-                print('woke', job.get('identifier', wait['issueId']), 'on a FRESH session (heavy_job_done was refused)')
-                continue
-            print('woke', job.get('identifier', wait['issueId']), 'on', ', '.join(files))
+            fresh = send(api, wait, body)
+            woken.append({**wait, 'wokenAt': now, 'tries': 1, 'doneAt': last_done or now, 'holder': job.get('assigneeAgentId')})
+            name = job.get('identifier', wait['issueId'])
+            if fresh:
+                print('woke', name, 'on a FRESH session (heavy_job_done was refused)')
+            else:
+                print('woke', name, 'on', ', '.join(files))
         except (urllib.error.URLError, OSError) as err:
             print('could not check a wait:', err)
             keep.append(wait)
@@ -364,6 +427,9 @@ def wake_pass(dry=False, now=None, api=None, exists=os.path.exists, mtime=os.pat
             print('could not handle wait', wait.get('issueId'), 'kept for the next pass:', repr(err))
             keep.append(wait)
     if not dry:
+        save(woken, woken_path())
+        new = [w for w in load() if w not in seen]  # registered while this pass ran: never written over
+        keep = [w for w in keep if w['issueId'] not in {n['issueId'] for n in new}] + new
         save(keep)
     return keep
 
