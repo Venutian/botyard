@@ -117,7 +117,7 @@ def worktree_at_root(command, cwd=None, root=None, depth=0):
         if words[:1] == ['cd'] and len(words) > 1:
             here = os.path.join(here, os.path.expanduser(os.path.expandvars(words[1])))
             continue
-        if depth < 3 and len(words) > 2 and os.path.basename(words[0]) in ('bash', 'sh', 'zsh') and '-c' in words[1:3]:
+        if depth < 3 and len(words) > 2 and os.path.basename(words[0]) in SHELLS and '-c' in words[1:3]:
             if worktree_at_root(words[words.index('-c') + 1], here, root, depth + 1):
                 return True
         if 'git' not in words or 'worktree' not in words:
@@ -213,6 +213,11 @@ LEADS = {'env', 'command', 'nohup', 'setsid', 'time', 'timeout', 'nice', 'ionice
 LEAD_TAKES_VALUE = {'-s', '--signal', '-k', '--kill-after', '-u', '--unset'}
 
 
+SHELLS = ('bash', 'sh', 'zsh')
+# A script under these is one of the command's own inputs (/dev/stdin, /dev/fd/3), not a file of its own.
+INPUTS = ('/dev/', '/proc/')
+
+
 def bot_spec(slug, crew=None):
     """The run bot's own file in the crew's bots folder ({} when there is none); a lane of a bot on another AI
     (`<bot>-on-claude`) is its bot's file with that AI's fallback settings over it."""
@@ -273,19 +278,55 @@ def _closing(text, at):
     return at
 
 
+def _script_of(args):
+    """The script file a shell with these arguments runs; '' when it takes, or may take, its commands from its input."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ('-', '--'):
+            i += 1
+            break
+        if a[:1] not in ('-', '+'):
+            break
+        if a.startswith('--'):
+            i += 2 if a in ('--rcfile', '--init-file') else 1
+        elif {'s', 'c'} & set(a[1:]):
+            return ''
+        else:
+            i += 2 if {'o', 'O'} & set(a[1:]) else 1
+    script = args[i] if i < len(args) else ''
+    # A bare variable may hold options, or nothing.
+    return '' if script.startswith(INPUTS) or (script.startswith('$') and '/' not in script) else script
+
+
+def _runs_its_input(words, targets):
+    """True when a shell on this line may read a heredoc's text as commands: one with no script file, or one whose
+    script is named twice on the line, so it may be the file the text was just written to."""
+    named = [os.path.normpath(w) for w in words + targets if w]
+    for k, w in enumerate(words):
+        args = words[k + 1:]
+        args = args[:args.index(None)] if None in args else args
+        if w in ('.', 'source') and args[:1] and args[0].startswith(INPUTS):
+            return True
+        if w and os.path.basename(w) in SHELLS:
+            script = _script_of(args)
+            if not script or named.count(os.path.normpath(script)) > 1:
+                return True
+    return False
+
+
 def _read(command):
     """A shell command as (words, inner): its words, whole, with None where one command ends and the next may start; and
-    the texts the shell runs from inside it (`$(...)`, backticks, a heredoc a shell reads). Comments, redirections and
-    heredoc text are left out."""
+    the texts the shell runs from inside it (`$(...)`, backticks, a heredoc a shell reads as commands). Comments,
+    redirections and heredoc text are left out."""
     text = str(command)
-    words, inner, heredocs = [], [], []
+    words, inner, heredocs, targets = [], [], [], []
     word, quote, target, line, i = None, '', False, 0, 0
 
     def end_word():
         nonlocal word, target
         if word is not None:
-            if not target:
-                words.append(word)
+            (targets if target else words).append(word)
             word, target = None, False
 
     while i < len(text):
@@ -329,7 +370,7 @@ def _read(command):
             target = False
             words.append(None)
             if c == '\n':
-                shell = any(w and os.path.basename(w) in ('bash', 'sh', 'zsh') for w in words[line:])
+                shell = bool(heredocs) and _runs_its_input(words[line:], targets)
                 for delimiter, quoted in heredocs:
                     stop, end = _body_end(text, i, delimiter)
                     body, i = text[i + 1:stop], end
@@ -338,7 +379,7 @@ def _read(command):
                     elif not quoted:
                         # The shell still runs the substitutions in this text.
                         inner += _read('"' + body.replace('"', '') + '"')[1]
-                heredocs = []
+                heredocs, targets = [], []
                 line = len(words)
         else:
             word = (word or '') + c
@@ -378,7 +419,7 @@ def git_makes_work(command, depth=0):
         else:
             start = False
             rest = until_end(i + 1)
-            if name in ('bash', 'sh', 'zsh'):
+            if name in SHELLS:
                 flag = next((k for k, a in enumerate(rest) if re.match(r'^-[a-z]*c$', a)), None)
                 if flag is not None:
                     inner += rest[flag + 1:flag + 2]

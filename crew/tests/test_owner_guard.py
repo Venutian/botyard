@@ -131,7 +131,16 @@ class ABotThatMayNotCommitMakesNoCommit(unittest.TestCase):
               "git -C x 2>/dev/null commit -m x", ">log git commit -m x", 'echo "<<X"\ngit commit -m x\nX',
               "cat <<EOF | sh\ngit commit -m x\nEOF", "cat <<EOF\n$(git commit -m x)\nEOF", "{ git commit -m x; }",
               "! git commit -m x", 'm="$(cat <<\'EOF\'\ndon\'t\nEOF\n)"; git commit -m "$m"',
-              "x=$(ls # don't\n) && git commit -m y"]
+              "x=$(ls # don't\n) && git commit -m y",
+              # A heredoc a shell takes its commands from, and the substitutions of an unquoted one given to a script.
+              "sh <<'EOF'\ngit commit -m x\nEOF", "bash -s <<'EOF'\ngit commit -m x\nEOF",
+              "bash -s -- a b <<'EOF'\ngit commit -m x\nEOF", "bash -eo pipefail <<'EOF'\ngit commit -m x\nEOF",
+              "bash /dev/stdin <<'EOF'\ngit commit -m x\nEOF", "bash /dev/fd/3 3<<'EOF'\ngit commit -m x\nEOF", "source /dev/stdin <<'EOF'\ngit commit -m x\nEOF",
+              "bash $OPTS <<'EOF'\ngit commit -m x\nEOF", "cat <<'EOF' | bash\ngit commit -m x\nEOF",
+              "bash x.sh <<'EOF' | sh\ngit commit -m x\nEOF", "bash x.sh && bash <<'EOF'\ngit commit -m x\nEOF",
+              "cat <<'EOF' > x.sh && bash x.sh\ngit commit -m x\nEOF", "tee x.sh <<'EOF'; sh ./x.sh\ngit commit -m x\nEOF",
+              "bash job-update.sh --status done <<EOF\n$(git commit -m x)\nEOF",
+              "bash job-update.sh --status done <<EOF\nran `git commit -m x`\nEOF"]
     CHECKS = ["git log --oneline", "git status; git diff main...b", "echo 'git commit -m x'", "grep -n 'git commit' f",
               "cat > brief.md <<'EOF'\nThen git commit -m 'x' on the branch.\nEOF", "python3 own/crew-land.py abc --job LH-1",
               "git worktree add --detach /tmp/chk abc", "git merge --ff-only abc", "git merge --no-commit --no-ff abc; git merge --abort",
@@ -139,7 +148,13 @@ class ABotThatMayNotCommitMakesNoCommit(unittest.TestCase):
               "git log # then git commit", "git log --grep='# git commit'", "cat <<<'git commit'",
               "git -C $WT log --oneline", "git -C $(pwd) worktree add --detach $TMP/chk abc", "git -C $WT merge --ff-only abc",
               "echo '$(git commit -m x)'", "cat <<'EOF'\n$(git commit -m x)\nEOF", "git log 2>&1 | grep commit",
-              "git diff > merge.txt", "echo ${X} a@b.c +1"]
+              "git diff > merge.txt", "echo ${X} a@b.c +1",
+              # A shell running a script file: the heredoc is that script's text (a report that closes a job).
+              "bash p/job-update.sh --status done <<'MD'\nThe build runs `git commit` next.\nMD",
+              "bash p/job-update.sh --issue-id \"$JOB\" --status done <<'MD'\ngit commit and\ngit merge main come next.\nMD",
+              "bash -eu -o pipefail \"$SKILLS/job-update.sh\" --status done <<'MD' 2>&1 | tail -1\ngit commit\nMD",
+              "bash x.sh && cat > brief.md <<'EOF'\ngit commit -m x\nEOF",
+              "bash p/job-update.sh --status done <<EOF\ngit commit is the builder's.\nEOF"]
 
     def setUp(self):
         saved = {k: os.environ.pop(k, None) for k in ('BOTYARD_MAY_NOT', 'BOTYARD_BOT_SETTINGS')}
