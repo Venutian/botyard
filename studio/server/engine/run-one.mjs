@@ -27,6 +27,7 @@ import { identityIn, putBack, sharedConfigOf } from './git-identity.mjs'
 import { DETACH_FOLDER, detachedStart, makeDetacher } from './detached.mjs'
 import { RUN_CLOSED, RUN_VARS, WORKTREE_FOLDER } from './names.mjs'
 import { makeLender } from './second-worktree.mjs'
+import { SCRATCH_PREFIX } from './scratch.mjs'
 import { changedSince, wholeOf } from './find-repositories.mjs'
 
 /** Botyard's own program folder: a run's tool may be one of its scripts (acp-run.mjs), so the run reads it. */
@@ -164,6 +165,13 @@ function repositoriesNow() {
 /** Thrown to end the run before its tool is started, with the reason ('' when the log says it already). */
 const stopped = (why) => Object.assign(new Error(why), { stopped: why })
 
+/** The run's own temp folder is gone: the engine removes it once the run is over (scratch.mjs). */
+const scratchGone = () => {
+  const dir = String(spec.env?.TMPDIR || '')
+  return path.basename(dir).startsWith(SCRATCH_PREFIX) && !fs.existsSync(dir)
+}
+const NO_SCRATCH = `Not started: this run's temporary folder is gone (${spec.env?.TMPDIR}). Start the job again.`
+
 let child
 try {
   // On Windows a tool installed with npm is a .cmd file, started through cmd.exe (start-tool.mjs).
@@ -196,6 +204,8 @@ try {
       // A layout this machine's bubblewrap cannot build never stops a run: it runs as before, and says why.
       const fit = canHold(bwrap, plan.words, { env: plan.env, file: probeFile(box.dataDir), key: layoutKey(bwrap, plan.words, { cwd: spec.cwd ? path.resolve(spec.cwd) : '', scratch: spec.env?.TMPDIR || '', run: path.dirname(spec.resultFile), gitOwn: plan.gitOwn, id: String(spec.runId || '') }) })
       if (!fit.ok) {
+        // Refused because the run's folder was taken away: that says nothing about this computer, and never drops the sandbox.
+        if (scratchGone()) throw stopped(NO_SCRATCH)
         held = sandboxLine({ why: `bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'})` })
         write('stderr', `Not sandboxed: bubblewrap cannot build the sandbox here (${fit.why || 'no reason given'}). The run starts as before.\n`)
         plan = null
@@ -234,6 +244,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 10))
   if (cancelled) throw stopped('')
   if (fs.existsSync(path.join(path.dirname(spec.resultFile), RUN_CLOSED))) throw stopped('Not started: the engine had already closed this run.')
+  if (scratchGone()) throw stopped(NO_SCRATCH)
   // The broker for jobs the run starts to outlive it (detached.mjs): a folder in the run's own temp folder, which the
   // sandbox lets the run write, read by this keeper, which is outside the sandbox.
   const scratch = spec.env?.TMPDIR
