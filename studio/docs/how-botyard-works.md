@@ -44,6 +44,9 @@ The phone's door passes nothing on raw. Each thing a phone may ask is written ou
 3. The bot's AI tool is started in that folder by a small **keeper** process of its own. The keeper
    outlives the engine: restarting Botyard never stops a bot in the middle of its work, and the
    engine books the run when it comes back.
+   Getting a run ready can take minutes on a busy computer. The keeper is known by its pid from the start, so
+   a run is called lost only when its keeper is gone. A keeper starts no tool for a run that was cancelled or
+   closed meanwhile, or whose temp folder is gone.
    On Linux the tool is started inside a boundary of its own (a systemd scope,
    `botyard-run-<run id>.scope`): whatever it starts stays inside however it detaches, and when the
    tool ends everything still there is stopped. See "A run's boundary" below.
