@@ -9,8 +9,9 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { runStarted } from './fixtures/run-started.mjs'
 import { openStore } from '../server/engine/store.mjs'
-import { tick } from '../server/engine/runner.mjs'
+import { realIo, tick } from '../server/engine/runner.mjs'
 import { createJob } from '../server/engine/write.mjs'
 import { budgetHold, budgetsOf, forgetLooks, isFreeModel, lastSign, quietRuns } from '../server/engine/watch.mjs'
 
@@ -122,19 +123,22 @@ test('a track request over its budget holds every step of it', () => {
 test('a run with no sign of life is stopped and started again once on the same job; the second time the job is blocked', async () => {
   // The tool says one line, then sleeps without a word and without using the processor.
   const s = studio({ script: 'echo \'{"type":"system","subtype":"init","session_id":"s-1","model":"m"}\'\nsleep 30', runs: { quietMinutes: 1 } })
+  // The tool uses no processor. The real reading would be that of everything running beside it: with no limits on the
+  // run (bounded: false) it shares the test run's control group.
+  const opts = (now) => ({ ...s.opts(now), io: { ...realIo, cpuOf: () => 0 } })
   const job = createJob(s.store, COMPANY, { title: 'Map', projectId: 'p', assigneeAgentId: 'paid' })
-  let report = await tick(s.store, s.opts())
+  let report = await tick(s.store, opts())
   assert.equal(report.started.length, 1)
   const first = report.started[0].id
-  await sleep(600)
+  await runStarted(s.dataDir, first)
   // The first look at it now: from here on, its log and its processor time are what keep it alive.
-  await tick(s.store, s.opts())
+  await tick(s.store, opts())
   // An hour on: no line and no processor time since it started.
   const later = Date.now() + 61 * 60_000
-  report = await tick(s.store, s.opts(later))
+  report = await tick(s.store, opts(later))
   assert.deepEqual(report.quiet, [first])
   let booked1
-  for (let n = 0; n < 400 && !booked1; n++) { await sleep(100); report = await tick(s.store, s.opts(later)); booked1 = report.finished.find((r) => r.id === first) }
+  for (let n = 0; n < 400 && !booked1; n++) { await sleep(100); report = await tick(s.store, opts(later)); booked1 = report.finished.find((r) => r.id === first) }
   assert.equal(booked1.status, 'cancelled')
   assert.equal(booked1.errorCode, 'quiet')
   assert.match(booked1.error, /no sign of life for \d+ minutes/)
@@ -143,22 +147,22 @@ test('a run with no sign of life is stopped and started again once on the same j
   let second
   for (let n = 0; n < 400 && !second; n++) {
     second = s.store.objects('SELECT raw FROM runs WHERE job_id = ? AND id != ?', job.id, first)[0]
-    if (!second) { await sleep(100); await tick(s.store, s.opts(later)) }
+    if (!second) { await sleep(100); await tick(s.store, opts(later)) }
   }
   assert.ok(second, 'it was started again')
   assert.equal(second.triggerDetail, 'restart_quiet_run')
-  await sleep(400)
-  await tick(s.store, s.opts(later))
+  await runStarted(s.dataDir, second.id)
+  await tick(s.store, opts(later))
   const muchLater = later + 61 * 60_000
-  report = await tick(s.store, s.opts(muchLater))
+  report = await tick(s.store, opts(muchLater))
   assert.deepEqual(report.quiet, [second.id])
   let booked2
-  for (let n = 0; n < 400 && !booked2; n++) { await sleep(100); report = await tick(s.store, s.opts(muchLater)); booked2 = report.finished.find((r) => r.id === second.id) }
+  for (let n = 0; n < 400 && !booked2; n++) { await sleep(100); report = await tick(s.store, opts(muchLater)); booked2 = report.finished.find((r) => r.id === second.id) }
   assert.equal(booked2.errorCode, 'quiet')
   const after = s.store.object('SELECT raw FROM jobs WHERE id = ?', job.id)
   assert.equal(after.status, 'blocked', 'not started a third time: the lead decides')
   assert.match(s.store.objects('SELECT raw FROM comments WHERE job_id = ?', job.id).at(-1).body, /the second time on this job today\. Not started again/)
-  report = await tick(s.store, s.opts(muchLater))
+  report = await tick(s.store, opts(muchLater))
   assert.equal(report.started.length, 0)
 })
 

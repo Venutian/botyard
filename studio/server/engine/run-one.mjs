@@ -52,8 +52,6 @@ const known = (more = {}) => {
     try { fs.writeFileSync(spec.pidFile, text) } catch { /* the run's folder went away */ }
   }
 }
-// Before anything slow: a keeper the engine can see alive is never called lost, however long it gets ready.
-known()
 const log = fs.createWriteStream(spec.logFile, { flags: 'a' })
 let seq = 0
 let bytes = 0
@@ -92,6 +90,9 @@ const endGraceMs = Math.max(0, Number(spec.limits?.endGraceSec ?? 30)) * 1000
 let stopTool = null
 // The engine cancels a run by asking its keeper to stop, also while the keeper is still getting ready.
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { if (!cancelled) { cancelled = true; write('stderr', 'Cancelled.\n'); stopTool?.() } })
+// Before anything slow: a keeper the engine can see alive is never called lost, however long it gets ready. After the
+// line above, because the engine signals a keeper it can see: one that does not listen yet dies and leaves no result.
+known()
 /** Stop everything the tool left in its scope. Asked once; later callers wait for the same end. */
 const sweep = () => (sweeping ||= endUnit(unit).catch(() => 0))
 /**

@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { openStore } from '../server/engine/store.mjs'
 import { cancelRun, finishRun, realIo, tick } from '../server/engine/runner.mjs'
 import { holdRuns } from '../server/engine/hold-runs.mjs'
@@ -275,4 +276,27 @@ test('"No such file" about a folder that is still there is a layout it cannot bu
   assert.equal(y.trials(), 2, 'the same layout, refused twice')
   assert.match(y.result().sandbox, /^Not sandboxed: bubblewrap cannot build/)
   assert.match(y.log(), /Can't chdir to .*The run starts as before/)
+})
+
+test('a keeper signalled the moment it can be seen still books its run as cancelled', { skip }, async (t) => {
+  const y = yard(t)
+  // Loaded into the keeper ahead of its program: the stop signal arrives as soon as pid.json is in place, which is the
+  // earliest a Cancel can reach it.
+  fs.writeFileSync(y.file('stop-at-once.mjs'), `import fs from 'node:fs'
+const rename = fs.renameSync
+fs.renameSync = (from, to) => { rename(from, to); if (String(to).endsWith('pid.json')) { fs.renameSync = rename; process.kill(process.pid, 'SIGTERM') } }
+`)
+  const program = fileURLToPath(new URL('../server/engine/run-one.mjs', import.meta.url))
+  y.io.startKeeper = (specFile) => {
+    const child = spawn(process.execPath, ['--import', pathToFileURL(y.file('stop-at-once.mjs')).href, program, specFile], { stdio: 'ignore' })
+    y.keeper = child.pid
+    return child.pid
+  }
+  y.go()
+  await y.tick()
+  y.run = y.runs()[0]
+  const result = path.join(y.dataDir, 'runs', y.run.id, 'result.json')
+  await waitFor(() => fs.existsSync(result), 'the keeper\'s result', 15_000)
+  assert.equal(JSON.parse(fs.readFileSync(result, 'utf8')).cancelled, true)
+  assert.equal(y.toolRan(), false)
 })
