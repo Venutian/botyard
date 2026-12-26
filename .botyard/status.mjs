@@ -14,9 +14,10 @@
  *      of a read, so `node .botyard/status.mjs --record` runs them (detached) and counts them with
  *      tools/test-floor.mjs, which holds the counting and, with tools/test-floor.json, the floors. They run in a
  *      clean copy of HEAD (a temporary shared clone, which writes nothing into the repository, removed afterwards),
- *      so open edits in the folder neither stop the run nor change what it measures. The packages are linked, never installed. It keeps the count lines of
- *      each run in .botyard/test-evidence.json with the commit and "clean copy", and the names of the failing
- *      tests (up to 20 a suite) beside them, so a later job can see which test was red instead of only how many.
+ *      so open edits in the folder neither stop the run nor change what it measures. The packages are linked, never
+ *      installed. It keeps the count lines of each run in .botyard/test-evidence.json with the commit and "clean
+ *      copy", and the names of the failing tests (up to 20 a suite) beside them, so a later job can see which test
+ *      was red instead of only how many.
  *      A read counts those lines again and judges them against the floors committed at HEAD. Evidence for another
  *      commit, or taken with changes, is not measured.
  *      The text says whether the commit is in main yet: a worktree result is never called a main pass.
