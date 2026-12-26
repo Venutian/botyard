@@ -642,8 +642,8 @@ WORDS = re.compile(r'auto-rejecting|Read-only file system|writable roots|mount|O
 # The kinds a refused write shows as (a refused read is another matter: nothing was made).
 WRITES = ('read-only', 'writable-roots', 'not-permitted', 'denied')
 STILL_RUNNING = ('running', 'queued')
-# A path no bot's job has a say in: the package manager's lock, devices.
-NOISE = re.compile(r'^/(?:var/lib/dpkg|var/cache|proc|sys|dev)(?:/|$)')
+# A path no bot's job has a say in: the package manager's lock, devices, the folder a desktop library opens for its settings by itself.
+NOISE = re.compile(r'^/(?:var/lib/dpkg|var/cache|proc|sys|dev|run/user/\d+/dconf)(?:/|$)')
 # What another program keeps to itself straight under the temporary folder (a `find /tmp` walks into each): no job's folder is one,
 # only a run's own scratch folder is.
 OTHERS_TMP = re.compile(r'^/(?:var/)?tmp/(?!botyard-run-)[^/]+$')
@@ -777,6 +777,12 @@ def sandbox_tests_own(path, own, identifier):
     return bool(identifier) and bool(re.match(rf'(?:{roots})/botyard-run-{re.escape(identifier.lower())}-[^/-]+/.', path))
 
 
+def write_test(path):
+    """A throwaway file written only to learn whether a place is open (x.probe, .w_probe): "no" is the answer it wanted."""
+    name = os.path.basename(path)
+    return name.endswith('.probe') or (name.startswith('.') and name.endswith('_probe'))
+
+
 def refusals(db, env=None, hours=6, now=None, everything=False):
     """Every refusal in the runs of the last `hours`: [{agent, adapter, run, job, kind, path, silent, started, others}]. A run that ended with exit 0,
     no report and no comment of its own, whose last tool call was refused, is `silent`: a success that did nothing.
@@ -787,7 +793,8 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
     refusal: its job has to be told.
 
     Also left out, unless `everything`, are two refusals this computer never made: a refused write in a place it does not have (a test's
-    sandbox had that place), and one below the own job folder's tmp/ or the own scratch folder by a run that went on."""
+    sandbox had that place), and one below the own job folder's tmp/ or the own scratch folder by a run that went on. So is a refused write
+    test (`write_test`) by a run that went on: it lost no work."""
     now = now or time.time()
     cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now - hours * 3600))
     logs = botyard_home.places(env)['run_logs']
@@ -811,7 +818,7 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
             # "Writable roots" are a sandbox's own words: in the log of a bot that has none, they are a document it read.
             if kind == 'writable-roots' and adapters.get(agent) not in SANDBOXED:
                 continue
-            others, not_this_computers = '', False
+            others, not_this_computers, only_asked = '', False, False
             if kind in WRITES:
                 if own is None:
                     row = db.execute('SELECT w.cwd, j.identifier FROM jobs j LEFT JOIN workspaces w ON w.id = j.execution_workspace_id WHERE j.id = ?',
@@ -819,7 +826,8 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
                     own, identifier = (row[0] or '', row[1] or '') if row else ('', '')
                 others = others_folder(path, own, folders_known)
                 not_this_computers = not is_here(top_folder(path)) or (went_on and sandbox_tests_own(path, own, identifier))
-            if (not_this_computers or (others and went_on)) and not everything:
+                only_asked = went_on and write_test(path)
+            if (not_this_computers or only_asked or (others and went_on)) and not everything:
                 continue
             out.append({'agent': names.get(agent, agent), 'adapter': adapters.get(agent, ''), 'run': rid, 'job': job, 'kind': kind, 'path': path, 'silent': silent,
                         'started': started, 'others': others})
