@@ -5,8 +5,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync, existsSync, readdirSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,6 +47,10 @@ function yard({ dock = ['attention', 'work', 'status'], screens = ['jobs', 'stat
 }
 
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' }).stdout.trim()
+const commit = (repo) => {
+  git(repo, 'add', '-A')
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'stubs')
+}
 /** What node --test and unittest print at the end of a run. */
 const studioOut = (pass, fail = 0) => `ℹ tests ${pass + fail}\nℹ pass ${pass}\nℹ fail ${fail}`
 const crewOut = (n, bad = 0) => `Ran ${n} tests in 3.2s\n\n${bad ? `FAILED (failures=${bad})` : 'OK'}`
@@ -322,6 +326,7 @@ function record({ studio, crewPasses }) {
   writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' } }))
   mkdirSync(join(y.repo, 'crew', 'tests'), { recursive: true })
   writeFileSync(join(y.repo, 'crew', 'tests', 'test_a.py'), `import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertTrue(${crewPasses ? 'True' : 'False'})\n    def test_b(self): pass\n`)
+  commit(y.repo)
   const out = spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: { ...process.env, BOTYARD_HOME: y.home } })
   rmSync(y.root, { recursive: true, force: true })
   return out
@@ -460,6 +465,7 @@ test('--record: the evidence file keeps the failing test names beside the counts
   writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' } }))
   mkdirSync(join(y.repo, 'crew', 'tests'), { recursive: true })
   writeFileSync(join(y.repo, 'crew', 'tests', 'test_a.py'), `import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertTrue(False)\n    def test_b(self): raise ValueError('boom')\n    def test_c(self): pass\n`)
+  commit(y.repo)
   const out = spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: { ...process.env, BOTYARD_HOME: y.home } })
   const ev = JSON.parse(readFileSync(join(y.repo, '.botyard', 'test-evidence.json'), 'utf8'))
   rmSync(y.root, { recursive: true, force: true })
@@ -511,4 +517,103 @@ test('an evidence file in the old format, with no failures list, still reads', (
   assert.equal(r.code, 0)
   assert.match(partOf(r.json, 'studio: 1 tests failed').what, /^studio: 1 tests failed in the run \(119 passed, floor 100\)$/)
   assert.ok(r.json.done.some((d) => d.startsWith('crew:')))
+})
+
+test('a clean copy\'s evidence for HEAD is measured whatever open edits the folder holds; a lowered floor there does not count', () => {
+  const edit = (repo) => {
+    writeFileSync(join(repo, 'App.tsx'), readFileSync(join(repo, 'App.tsx'), 'utf8') + '// open edit\n')
+    writeFileSync(join(repo, 'tools', 'test-floor.json'), JSON.stringify({ studio: 1, crew: 1 }))
+  }
+  const r = read(yard({ floors: { studio: 200, crew: 50 }, evidence: { cleanCopy: true, ...ran(studioOut(120), crewOut(60)) }, afterCommit: edit }))
+  assert.match(partOf(r.json, 'studio:').what, /120 tests passed, under the floor of 200/)
+  assert.ok(r.json.done.some((d) => d.startsWith('crew: 60 tests passed (floor 50)')), JSON.stringify(r.json))
+})
+
+test('a clean copy\'s evidence for another commit, or taken with changes, is still not measured', () => {
+  const other = read(yard({ evidence: { head: 'a'.repeat(40), cleanCopy: true, ...ran(studioOut(120), crewOut(60)) } }))
+  assert.match(partOf(other.json, 'Studio test suite').what, /evidence is for commit aaaaaaaa/)
+  const changed = read(yard({ evidence: { dirty: true, cleanCopy: true, ...ran(studioOut(120), crewOut(60)) } }))
+  assert.match(partOf(changed.json, 'Studio test suite').what, /uncommitted changes/)
+})
+
+/** A yard whose two stub suites are committed. */
+function stubbed({ studioScript = `console.log(${JSON.stringify(studioOut(5))})\n` } = {}) {
+  const y = yard({ floors: { studio: 1, crew: 1 } })
+  writeFileSync(join(y.repo, '.gitignore'), 'node_modules\n')
+  writeFileSync(join(y.repo, 'studio', 'say.mjs'), studioScript)
+  writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' } }))
+  mkdirSync(join(y.repo, 'crew', 'tests'), { recursive: true })
+  writeFileSync(join(y.repo, 'crew', 'tests', 'test_a.py'), 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n')
+  commit(y.repo)
+  return y
+}
+/** The record's temporary folder is put inside the yard, so what it leaves behind can be listed. */
+const recordEnv = (y) => {
+  const temp = join(y.root, 'temp')
+  mkdirSync(temp, { recursive: true })
+  return { ...process.env, BOTYARD_HOME: y.home, TMPDIR: temp, TEMP: temp, TMP: temp }
+}
+const copiesLeft = (y) => readdirSync(join(y.root, 'temp')).filter((n) => n.startsWith('botyard-record-'))
+const recordIn = (y) => spawnSync(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, encoding: 'utf8', timeout: 60000, env: recordEnv(y) })
+const evidenceOf = (y) => JSON.parse(readFileSync(join(y.repo, '.botyard', 'test-evidence.json'), 'utf8'))
+
+test('--record: it tests the commit in a clean copy, not the open edits, and removes the copy', () => {
+  const y = stubbed()
+  writeFileSync(join(y.repo, 'studio', 'say.mjs'), `console.log(${JSON.stringify(studioOut(0, 5))})\n`)
+  // A bot's run may not write into .git, so the copy must be made by reading it alone.
+  chmodSync(join(y.repo, '.git'), 0o555)
+  const out = recordIn(y)
+  chmodSync(join(y.repo, '.git'), 0o755)
+  const ev = evidenceOf(y)
+  const left = copiesLeft(y)
+  const edit = readFileSync(join(y.repo, 'studio', 'say.mjs'), 'utf8')
+  rmSync(y.root, { recursive: true, force: true })
+  assert.equal(out.status, 0, out.stdout + out.stderr)
+  assert.equal(ev.cleanCopy, true)
+  assert.equal(ev.dirty, false)
+  assert.match(ev.suites.studio.summary, /pass 5/)
+  assert.equal(ev.packages, undefined)
+  assert.deepEqual(left, [])
+  assert.match(edit, /fail 5/, 'the open edit is left as it was')
+})
+
+test('--record: packages are linked from the folder, and an edited package.json is said in the evidence', () => {
+  const y = stubbed({ studioScript: `import { readFileSync, mkdirSync } from 'node:fs'\nreadFileSync('node_modules/lantern/marker')\nmkdirSync('node_modules/.vite-temp')\nconsole.log(${JSON.stringify(studioOut(5))})\n` })
+  const modules = join(y.repo, 'studio', 'node_modules')
+  mkdirSync(join(modules, 'lantern'), { recursive: true })
+  writeFileSync(join(modules, 'lantern', 'marker'), 'x')
+  writeFileSync(join(y.repo, 'studio', 'package.json'), JSON.stringify({ scripts: { test: 'node say.mjs' }, dependencies: { lantern: '1' } }))
+  // The real packages may be read-only to the run: what it writes there lands in the copy's own folder.
+  chmodSync(modules, 0o555)
+  const out = recordIn(y)
+  chmodSync(modules, 0o755)
+  const ev = evidenceOf(y)
+  const kept = existsSync(join(modules, 'lantern', 'marker')) && !existsSync(join(modules, '.vite-temp'))
+  const r = read(y)
+  assert.equal(out.status, 0, out.stdout + out.stderr)
+  assert.match(ev.packages, /studio\/package\.json/)
+  assert.ok(kept, 'the linked packages are left as they were')
+  assert.ok(r.json.done.some((d) => d.startsWith('studio:') && d.includes('may not match the commit')), JSON.stringify(r.json.done))
+})
+
+test('--record: a stopped run ends its suite and removes the copy', { skip: process.platform === 'win32' }, async () => {
+  const y = stubbed({ studioScript: `import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.BOTYARD_HOME + '/started', String(process.pid))\nsetTimeout(() => {}, 60000)\n` })
+  const child = spawn(process.execPath, [join(y.repo, '.botyard', 'status.mjs'), '--record'], { cwd: y.repo, stdio: 'ignore', env: recordEnv(y) })
+  const closed = new Promise((done) => child.on('close', done))
+  const marker = join(y.home, 'started')
+  const wait = () => new Promise((done) => setTimeout(done, 100))
+  for (let i = 0; i < 300 && !(existsSync(marker) && readFileSync(marker, 'utf8')); i++) await wait()
+  const suite = Number(readFileSync(marker, 'utf8'))
+  child.kill('SIGTERM')
+  const code = await closed
+  const alive = () => { try { process.kill(suite, 0); return true } catch { return false } }
+  for (let i = 0; i < 100 && alive(); i++) await wait()
+  const left = copiesLeft(y)
+  const survived = alive()
+  const kept = existsSync(join(y.repo, '.botyard', 'test-evidence.json'))
+  rmSync(y.root, { recursive: true, force: true })
+  assert.equal(code, 143)
+  assert.deepEqual(left, [])
+  assert.equal(survived, false, 'the suite was ended too')
+  assert.equal(kept, false, 'a stopped run keeps no evidence')
 })
