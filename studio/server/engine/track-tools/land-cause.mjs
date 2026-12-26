@@ -96,8 +96,9 @@ export function whoseFailure(main, merged, { strip = [] } = {}) {
 }
 
 /**
- * A trial tree is a bare checkout: its dependencies come from its own lockfile (npm ci, scripts off), never from a
- * main checkout. A repo with no lockfile, or a tree that has them, is left as it is; a failed install shows in the tests.
+ * A trial tree is a bare checkout, and a builder's folder often is too: its dependencies come from its own lockfile
+ * (npm ci, scripts off), never from a main checkout. A repo with no lockfile, or a tree that has them, is left as it is;
+ * a failed install shows in the tests.
  * (Without them, landings are refused because the merged tree's tests cannot find the repo's own packages.)
  * BOTYARD_LAND_INSTALL=0 turns it off.
  */

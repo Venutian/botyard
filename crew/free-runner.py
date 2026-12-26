@@ -461,7 +461,9 @@ def probe(opencode, model, timeout=ASK_SECONDS):
     HOW.pop(model, None)
     FAILED.pop(model, None)
     try:
-        child = subprocess.Popen([opencode, 'run', '--print-logs', '-m', model, 'Reply with exactly: pong'],
+        # With no title OpenCode asks a model of its own choice to name the session, and that one's refusal would be
+        # read here as the asked model's.
+        child = subprocess.Popen([opencode, 'run', '--print-logs', '--title', 'ping', '-m', model, 'Reply with exactly: pong'],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL,
                                  cwd='/tmp', env={**os.environ, 'PWD': '/tmp'}, start_new_session=True)
     except OSError:
