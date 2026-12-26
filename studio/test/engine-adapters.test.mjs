@@ -53,6 +53,39 @@ test('the engine starts Claude, Codex, Gemini and free-model bots, and no others
   assert.deepEqual(words('/a/relay.py --flag "two words" \'three more words\' last'), ['/a/relay.py', '--flag', 'two words', 'three more words', 'last'])
 })
 
+test('the free tool\'s command names the session itself, new or resumed, and a bot\'s own title is kept alone', () => {
+  const args = (adapterConfig, session) => commandFor({ adapterType: 'opencode_local', adapterConfig }, { model: 'x/m', session, cwd: '/work' }).args
+  for (const session of [null, 'ses_1']) {
+    const out = args({}, session)
+    assert.equal(out.filter((a) => a === '--title').length, 1, out.join(' '))
+    assert.match(out[out.indexOf('--title') + 1], /^[^-]/, 'the title has a value')
+  }
+  for (const extraArgs of [['--title', 'Mine'], ['--title=Mine']]) {
+    assert.deepEqual(args({ extraArgs }).filter((a) => a.startsWith('--title') || a === 'Mine'), extraArgs)
+  }
+})
+
+test('a free-model run is not stopped by a refused naming call, and is stopped when the model it asked is refused', async (t) => {
+  const s = await studio(t)
+  // Named opencode, so the engine reads its log for a used-up allowance. Like the real one, it asks another model
+  // for a session title unless it is given one, and here that model is out of allowance.
+  const tool = s.script('opencode', `#!/bin/sh
+cat > /dev/null
+case " $* " in *" --title "*) ;; *) echo 'level=ERROR agent=title error="quota exceeded"' >&2; sleep 3;; esac
+if [ "$ASKED" = refused ]; then echo 'level=ERROR error="quota exceeded"' >&2; sleep 30; fi
+echo '{"type":"step_finish","sessionID":"ses_1","part":{"tokens":{"input":1,"output":1}}}'
+`)
+  const go = async (name, env) => {
+    const bot = await s.ok('POST', `/api/companies/${s.id}/agents`, { name, adapterType: 'opencode_local', adapterConfig: { command: tool, model: 'x/m', timeoutSec: 60, graceSec: 1, env } })
+    return s.runOn(bot, await s.ok('POST', `/api/companies/${s.id}/issues`, { title: `For ${name}`, projectId: s.project.id, assigneeAgentId: bot.id }))
+  }
+  const healthy = await go('Healthy', {})
+  assert.equal(healthy.status, 'succeeded', healthy.error || '')
+  const out = await go('Out Of Allowance', { ASKED: 'refused' })
+  assert.equal(out.status, 'failed')
+  assert.match(out.error, /No free model answers now/)
+})
+
 test('Codex is started as one exec with the prompt on stdin, in its sandbox unless told otherwise, and a resumed run names its thread', () => {
   const bot = (adapterConfig) => ({ adapterType: 'codex_local', adapterConfig })
   const fresh = commandFor(bot({ command: '/opt/codex', model: 'gpt-5.5', modelReasoningEffort: 'high', extraArgs: ['--skip-git-repo-check'] }), { model: 'gpt-5.5', session: '' })

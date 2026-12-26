@@ -46,6 +46,10 @@ function claude(agent, { model, session, instructionsFile, mcpConfig, readDirs =
 /** OpenCode, through the crew's runner (which picks a free model that answers). Its rules for Botyard's keys are in its settings file (runner.mjs). */
 function opencode(agent, { model, session, cwd }) {
   const c = agent.adapterConfig || {}
+  const extra = list(c.extraArgs)
+  // Without a title OpenCode asks another, small model to name a new session. A refusal of that side call lands in
+  // the same log as the asked model's own, and would stop a healthy run.
+  const titled = extra.some((a) => a === '--title' || a.startsWith('--title='))
   return {
     command: c.command || 'opencode',
     args: [
@@ -54,7 +58,8 @@ function opencode(agent, { model, session, cwd }) {
       ...(model ? ['--model', model] : []),
       ...(c.variant ? ['--variant', String(c.variant)] : []),
       '--dir', cwd,
-      ...list(c.extraArgs),
+      ...(titled ? [] : ['--title', 'Botyard run']),
+      ...extra,
     ],
   }
 }
