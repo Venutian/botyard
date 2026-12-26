@@ -229,7 +229,7 @@ test('a job cancelled while a run goes on stops that run, and the run cannot ope
   const own = createJob(s.store, COMPANY, { title: 'Its own call', projectId: 'p-game', assigneeAgentId: 'bot-free' })
   const mine = (await tick(s.store, s.opts())).started.find((r) => r.issueId === own.id)
   assert.ok(mine, 'the second job starts')
-  await sleep(600)
+  await runStarted(s.dataDir, mine.id)
   answer(s.store, { method: 'PATCH', url: `/api/issues/${own.id}`, body: { status: 'cancelled' } }, { dataDir: s.dataDir, now: Date.now(), actor: { agent: 'bot-free', run: mine.id } })
   await sleep(400)
   assert.equal(s.store.object('SELECT raw FROM runs WHERE id = ?', mine.id).status, 'running', 'its own run is not stopped')
