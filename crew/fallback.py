@@ -95,7 +95,7 @@ def free_works(bots, model):
     if not bots.OPENCODE:
         return False
     try:
-        out = subprocess.run([bots.OPENCODE, 'run', '-m', model, 'Reply with exactly: pong'], capture_output=True,
+        out = subprocess.run([bots.OPENCODE, 'run', '--title', 'free check', '-m', model, 'Reply with exactly: pong'], capture_output=True,
                              text=True, timeout=30, stdin=subprocess.DEVNULL, cwd='/tmp',
                              env={**os.environ, 'PWD': '/tmp'})
     except (OSError, subprocess.TimeoutExpired):
