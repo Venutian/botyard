@@ -722,7 +722,8 @@ def refused_in(text, unquoted=False, heeded=False):
 
 def scan_log(path):
     """What one run's log holds: ([(kind, path)], whether the last tool output of the run was a refusal, the set of those seen only in
-    quoted log text or on a line where the program said it ignored them). Only an event's strings are judged quoted: a raw stream line may be half of an event, with the run's own refusal."""
+    quoted log text or on a line where the program said it ignored them). Only an event's strings are judged quoted: a raw stream line may be
+    half of an event, with the run's own refusal."""
     found, last, own = [], False, set()
     try:   # most logs hold none of the words: they are not parsed
         with open(path, encoding='utf8', errors='replace') as f:
