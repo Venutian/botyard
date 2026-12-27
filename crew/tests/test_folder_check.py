@@ -658,6 +658,56 @@ class Refusals(Yard):
         self.add_run('q5', self.log('q5', [('stdout', self.QUOTED[0]), ('stdout', 'went on')]), summary='done')
         self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env) if r['run'] == 'q5'}, {'/srv/lighthouse/old'})
 
+    # A cache the program could do without: it says so on the line, and goes on.
+    MARKER = '/srv/lighthouse/models/.no_exist/0a1b/chat_template.json'
+    REF = '/srv/lighthouse/models/refs/main'
+    NOT_CACHED = ('Could not cache non-existence of file. Will ignore error and continue. Error: '
+                  f"[Errno 30] Read-only file system: '{MARKER}'")
+    NOT_WRITTEN = f"Ignored error while writing commit hash to {REF}: [Errno 30] Read-only file system: '{REF}'."
+
+    def all_found(self):
+        return {r['path'] for r in folders.refusals(self.db, self.env, everything=True)}
+
+    def test_a_refusal_the_program_said_it_will_ignore_is_left_out(self):
+        self.good_yard()
+        self.assertEqual(self.found('i1', self.NOT_CACHED, 'bash: /srv/lighthouse/web: Permission denied'), {'/srv/lighthouse/web'})
+
+    def test_an_ignored_error_while_writing_is_left_out(self):
+        self.good_yard()
+        self.assertEqual(self.found('i2', self.NOT_WRITTEN, 'bash: /srv/lighthouse/web: Permission denied'), {'/srv/lighthouse/web'})
+
+    def test_only_the_programs_own_words_just_before_the_refusal_count_as_ignored(self):
+        self.good_yard()
+        paths = [f'/srv/lighthouse/{n}' for n in ('a', 'b', 'c', 'd')]
+        got = self.found('i3', f"warning: ignored: [Errno 30] Read-only file system: '{paths[0]}'",
+                         f"Read-only file system: '{paths[1]}'. Will ignore error and continue",
+                         f"{self.NOT_CACHED}; then rm: Permission denied: '{paths[2]}'",
+                         f"{self.NOT_WRITTEN} cp: Read-only file system: '{paths[3]}'")
+        self.assertEqual(got, set(paths))
+
+    def test_an_ignored_refusal_counts_when_the_run_failed_or_ended_silent(self):
+        self.good_yard()
+        both = {self.MARKER, self.REF}
+        self.assertEqual(self.found('i4', self.NOT_CACHED, self.NOT_WRITTEN, status='failed', code=1), both)
+        lines = [('stdout', json.dumps({'type': 'tool_result', 'content': t})) for t in (self.NOT_CACHED, self.NOT_WRITTEN)]
+        self.add_run('i5', self.log('i5', lines))
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env) if r['run'] == 'i5'}, both)
+
+    def test_the_same_path_refused_on_a_line_without_those_words_still_counts(self):
+        self.good_yard()
+        self.assertEqual(self.found('i6', self.NOT_CACHED, f'bash: {self.MARKER}: Read-only file system'), {self.MARKER})
+
+    def test_everything_still_lists_an_ignored_refusal(self):
+        self.good_yard()
+        self.assertEqual(self.found('i7', self.NOT_CACHED, self.NOT_WRITTEN), set())
+        self.assertEqual(self.all_found(), {self.MARKER, self.REF})
+
+    def test_words_cut_off_a_long_lines_stretch_do_not_hide_a_refusal(self):
+        self.good_yard()
+        far = 'Will ignore error and continue. Error: ' + 'a ' * 600 + "Read-only file system: '/srv/lighthouse/far'"
+        near = 'a ' * 600 + self.NOT_CACHED
+        self.assertEqual(self.found('i8', far, near), {'/srv/lighthouse/far'})
+
     def test_a_desktop_librarys_own_dconf_folder_is_noise(self):
         self.good_yard()
         got = self.found('t7', "mkdir: cannot create directory '/run/user/1000/dconf': Read-only file system",
