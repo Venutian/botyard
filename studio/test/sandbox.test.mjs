@@ -16,7 +16,7 @@ import { bounded, shownTo } from '../server/engine/boundary.mjs'
 import { realGit } from '../server/engine/evals.mjs'
 import { realIo } from '../server/engine/runner.mjs'
 import { changeDetail } from '../server/lib/changes.mjs'
-import { CLAUDE_FILES, canHold, claimHeld, clearHeld, gitFolderOf, layoutKey, needsOwnerCodex, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings } from '../server/engine/sandbox.mjs'
+import { CLAUDE_FILES, canHold, claimHeld, clearHeld, gitFolderOf, layoutKey, needsOwnerCodex, placeOf, probeFile, refusedLayouts, sandboxHealth, sandboxLine, sandboxPlan, sandboxSettings, settleLayout } from '../server/engine/sandbox.mjs'
 import { COMMIT, HOST_ENV, TRY, can, host, keep, outcomes, world } from './fixtures/sandbox-world.mjs'
 import { jobFolders, othersFolder, refusedWrites, sandboxProbe, writesThatCount } from '../server/lib/health.mjs'
 
@@ -276,6 +276,198 @@ test('the dry start: asked once per layout and kept a day; a refusal says bubble
   assert.equal(refusedLayouts(file, { now: 1000 + 25 * 3600_000 }).length, 1)
   assert.equal(canHold('/usr/bin/bwrap', [], { key: 'other', file, run: () => ({ status: 0 }), now: 5000 }).ok, true)
   assert.deepEqual(canHold('/usr/bin/bwrap', [], { run: () => { throw new Error('spawn EACCES') } }), { ok: false, why: 'spawn EACCES', cached: false })
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('a refusal is "gone" only when a path the layout names is missing here; otherwise it is kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-gone-'))
+  const file = probeFile(dir)
+  const there = path.join(dir, 'there')
+  const away = path.join(dir, 'away')
+  fs.mkdirSync(there)
+  const says = (line) => () => ({ status: 1, stderr: `bwrap: ${line}: No such file or directory\n` })
+  // A destination that only the sandbox has is not a missing path.
+  const words = ['--ro-bind', there, path.join(there, 'held'), '--bind-try', away, away, '--chdir', there]
+  const run = says(`Can't chdir to ${there}`)
+  assert.equal(canHold('/usr/bin/bwrap', words, { key: 'linked', file, run, now: 1000 }).gone, undefined)
+  assert.equal(canHold('/usr/bin/bwrap', words, { key: 'linked', file, run, now: 2000 }).cached, true)
+  for (const lost of [['--ro-bind', away, away], ['--bind', away, away], ['--chdir', away]]) {
+    assert.equal(canHold('/usr/bin/bwrap', lost, { key: 'lost', file, run: says(`Can't find source path ${away}`), now: 3000 }).gone, true, lost[0])
+  }
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).lost, undefined, 'not kept')
+  // One kept before the paths were looked at is asked again.
+  fs.writeFileSync(file, JSON.stringify({ old: { ok: false, why: `bwrap: Can't find source path ${away}: No such file or directory`, at: 1000 } }))
+  assert.equal(canHold('/usr/bin/bwrap', [], { key: 'old', file, run: () => ({ status: 0 }), now: 2000 }).ok, true)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('a refusal is believed when the same layout fails twice with nothing changed around it, and only then kept', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-settle-'))
+  const file = probeFile(dir)
+  const kept = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return {} } }
+  // `plans` are the layouts made one after the other (the last again and again), `fails` how often bubblewrap refuses.
+  const ask = async (plans, fails, more = {}) => {
+    const tried = []
+    let made = 0
+    const make = () => { const word = plans[Math.min(made++, plans.length - 1)]; return { words: ['--tmpfs', word], key: word } }
+    // A message no list of messages knows: only the layouts count.
+    const run = (_, words) => { tried.push(words[1]); return tried.length <= fails ? { status: 1, stderr: 'bwrap: words nobody has seen before\n' } : { status: 0 } }
+    const fit = await settleLayout('/usr/bin/bwrap', make, { file, run, now: 1000, ...more })
+    return { fit, tried }
+  }
+  const back = await ask(['/back'], 1)
+  assert.equal(back.fit.ok, true, 'gone for the trial and back after it: the same layout, which works')
+  assert.deepEqual(back.tried, ['/back', '/back'])
+  const other = await ask(['/a', '/b'], 1)
+  assert.equal(other.fit.ok, true)
+  assert.deepEqual(other.tried, ['/a', '/b'])
+  assert.equal(kept()['/a'], undefined, 'a refusal from a change on disk is not kept')
+  const late = await ask(['/c', '/c', '/d'], 2)
+  assert.equal(late.fit.ok, true, 'changed during the second trial of the same layout')
+  assert.deepEqual(late.tried, ['/c', '/c', '/d'])
+  const never = await ask(['/e', '/f', '/g', '/h'], 99)
+  assert.equal(never.fit.gone, true)
+  assert.deepEqual(never.tried, ['/e', '/f', '/g'])
+  assert.deepEqual(Object.values(kept()).filter((v) => !v.ok), [], 'nor is one that kept changing')
+  const real = await ask(['/i', '/j'], 99)
+  assert.deepEqual([real.fit.ok, real.fit.gone, real.fit.why], [false, undefined, 'bwrap: words nobody has seen before'])
+  assert.deepEqual(real.tried, ['/i', '/j', '/j'])
+  assert.deepEqual(Object.entries(kept()).filter(([, v]) => !v.ok).map(([k]) => k), ['/j'], 'only what was really refused is kept')
+  assert.deepEqual((await ask(['/j'], 99)).tried, [], 'and is not asked again that day')
+  // Something the first layout named is removed, and the new one is refused every time: still not the computer's doing.
+  const named = path.join(dir, 'named')
+  fs.mkdirSync(named)
+  let trials = 0
+  const run = () => { trials += 1; fs.rmSync(named, { recursive: true, force: true }); return { status: 1, stderr: 'bwrap: no\n' } }
+  const lost = await settleLayout('/usr/bin/bwrap', () => { const word = fs.existsSync(named) ? named : '/left'; return { words: ['--tmpfs', word], key: word } }, { file, run, now: 1000 })
+  assert.deepEqual([lost.gone, trials], [true, 3])
+  assert.equal(kept()['/left'], undefined)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+/**
+ * The real bubblewrap behind a script that changes something on disk at the first trial: `before` it, and `after` it.
+ */
+function changing(w, before, after = ':') {
+  const wrapper = path.join(w.dir, 'bwrap-changing')
+  fs.writeFileSync(wrapper, `#!/bin/sh
+[ -f '${w.dir}/changed' ] && exec bwrap "$@"
+touch '${w.dir}/changed'
+${before}
+bwrap "$@"; code=$?
+${after}
+exit $code
+`, { mode: 0o755 })
+  return wrapper
+}
+const READ_KEY = 'cat "$HOME/.ssh/id_test"; echo ran'
+const noRefusal = (w) => assert.deepEqual(refusedLayouts(probeFile(path.join(w.home, '.botyard'))), [], 'nothing is kept as a refusal')
+
+test('another job\'s worktree removed while a run gets ready: the run is held all the same', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  const other = path.join(w.repo, '.botyard', 'worktrees', 'w2')
+  const admin = path.join(w.repo, '.git', 'worktrees', 'w2')
+  const cases = {
+    removed: [`git -C '${w.repo}' worktree remove --force '${other}'`],
+    // Put back before anyone looks: the layout comes out the same as the one that was refused.
+    back: [`mv '${other}' '${w.dir}/tree'; mv '${admin}' '${w.dir}/admin'`, `mv '${w.dir}/tree' '${other}'; mv '${w.dir}/admin' '${admin}'`],
+  }
+  for (const [name, [before, after]] of Object.entries(cases)) {
+    host(w.repo, 'worktree', 'add', '-q', '-B', 'w2', other)
+    fs.rmSync(path.join(w.dir, 'changed'), { force: true })
+    const { out, err, result } = await keep(w, name, READ_KEY, { bwrap: changing(w, before, after) }, {}, { cwd: w.repo })
+    assert.ok(fs.existsSync(path.join(w.dir, 'changed')), 'the layout was tried')
+    assert.equal(out.trim(), 'ran', `${name}: the ssh key stays hidden; ${err}`)
+    assert.match(result.sandbox, /^Sandboxed by bubblewrap/, name)
+    noRefusal(w)
+  }
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('another job\'s git folder gone while its working folder stays: the run is held, gone during the start or before it', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  for (const how of ['rm', 'git', 'before']) {
+    const w = world()
+    const other = path.join(w.repo, '.botyard', 'worktrees', 'w2')
+    const admin = path.join(w.repo, '.git', 'worktrees', 'w2')
+    host(w.repo, 'worktree', 'add', '-q', '-b', 'w2', other)
+    // One file git cannot remove: it drops its own folder of the worktree all the same.
+    const locked = path.join(other, 'locked')
+    fs.mkdirSync(locked)
+    fs.writeFileSync(path.join(locked, 'f'), 'x')
+    fs.chmodSync(locked, 0o555)
+    if (how === 'before') fs.rmSync(admin, { recursive: true })
+    const change = { rm: `rm -r -f '${admin}'`, git: `git -C '${w.repo}' worktree remove --force '${other}' 2>/dev/null`, before: ':' }[how]
+    const { out, err, result } = await keep(w, `admin-${how}`, `${READ_KEY}; mkdir -p '${admin}' 2>/dev/null && echo made`, { bwrap: changing(w, change) }, {}, { cwd: w.repo })
+    assert.ok(fs.existsSync(locked), 'its working folder is still there')
+    assert.equal(out.trim(), 'ran', `${how}: the ssh key stays hidden, and the run cannot make the folder; ${err}`)
+    assert.match(result.sandbox, /^Sandboxed by bubblewrap/, how)
+    assert.equal(fs.existsSync(admin), false, `${how}: no stand-in is left in the repository`)
+    noRefusal(w)
+    fs.chmodSync(locked, 0o755)
+    fs.rmSync(w.dir, { recursive: true, force: true })
+  }
+})
+
+test('a .git file that leads where no folder can be made never costs a run its sandbox', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  // Each as a run could leave it for the next: through a file, through a link out of its folder, through a link to nothing.
+  fs.writeFileSync(path.join(w.repo, 'file'), 'x\n')
+  fs.symlinkSync(path.join(w.home, 'other-repo'), path.join(w.repo, 'out'))
+  fs.symlinkSync(path.join(w.dir, 'nowhere'), path.join(w.repo, 'dangling'))
+  for (const at of ['file', 'out', 'dangling']) {
+    fs.mkdirSync(path.join(w.repo, `by-${at}`))
+    fs.writeFileSync(path.join(w.repo, `by-${at}`, '.git'), `gitdir: ../${at}/deep/git\n`)
+  }
+  const { out, err, result } = await keep(w, 'nowhere', `${READ_KEY}; rm -f file 2>/dev/null; [ -f file ] && echo held`, {}, {}, { cwd: w.repo })
+  assert.equal(out.trim(), 'ran\nheld', err)
+  assert.match(result.sandbox, /^Sandboxed by bubblewrap/)
+  noRefusal(w)
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('a hidden place that changes while a run gets ready stays hidden, with the sandbox on and off', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  for (const on of [true, false]) {
+    const w = world()
+    const secret = path.join(w.repo, 'secret')
+    fs.mkdirSync(secret)
+    // A folder is covered with an empty one, a file with nothing: what was a folder is a file by the time of the trial.
+    const bwrap = changing(w, `rmdir '${secret}'; echo SECRET > '${secret}'`)
+    const { out, result } = await keep(w, `hidden-${on}`, `cat '${secret}'; echo ran`, { on, bwrap }, {}, { cwd: w.repo, hide: [secret] })
+    assert.equal(fs.readFileSync(secret, 'utf8'), 'SECRET\n')
+    assert.equal(out.trim(), 'ran', `sandbox ${on ? 'on' : 'off'}`)
+    assert.match(result.sandbox, on ? /^Sandboxed by/ : /switched off/)
+    fs.rmSync(w.dir, { recursive: true, force: true })
+  }
+})
+
+test('a folder reached through a link in the hidden home cannot be built: the run runs as before, and the refusal is kept', { skip: !can.ok && 'bubblewrap cannot start here' }, async () => {
+  const w = world()
+  const link = path.join(w.home, 'linked')
+  fs.symlinkSync(w.repo, link)
+  const { out, result } = await keep(w, 'linked', 'echo ran', {}, {}, { cwd: link })
+  assert.equal(out.trim(), 'ran')
+  assert.match(result.sandbox, /^Not sandboxed: bubblewrap cannot build the sandbox here \(bwrap: Can't chdir/)
+  assert.equal(refusedLayouts(probeFile(path.join(w.home, '.botyard'))).length, 1)
+  fs.rmSync(w.dir, { recursive: true, force: true })
+})
+
+test('a trial that runs out of time is not a refusal: it is not kept, and is tried again with more time', { skip: process.platform !== 'linux' && 'the stand-in is a shell script' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-slow-'))
+  const slow = path.join(dir, 'bwrap')
+  fs.writeFileSync(slow, '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 })
+  const file = probeFile(dir)
+  const limits = []
+  // The stand-in really runs and is really stopped at its limit, a hundredth of the real one.
+  const run = (command, args, options) => { limits.push(options.timeout); return spawnSync(command, args, { ...options, timeout: options.timeout / 100 }) }
+  const got = canHold(slow, [], { key: 'slow', file, run, now: 1000 })
+  assert.equal(got.ok, false)
+  assert.equal(got.silent, true, got.why)
+  assert.deepEqual(limits, [15_000, 45_000])
+  assert.equal(fs.existsSync(file), false, 'not kept')
+  // An answer of this kind that was kept before is asked again.
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify({ slow: { ok: false, why: 'spawnSync /usr/bin/bwrap ETIMEDOUT', at: 1000 } }))
+  assert.deepEqual(canHold(slow, [], { key: 'slow', file, run: () => ({ status: 0 }), now: 2000 }), { ok: true, why: '', cached: false })
   fs.rmSync(dir, { recursive: true, force: true })
 })
 

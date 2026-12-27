@@ -21,6 +21,7 @@
  * gVisor (`runsc`) is used on top when it is installed and the owner switches it on (`gvisor: true`): the tool then
  * talks to gVisor's own kernel, not this computer's. Without bubblewrap the run starts as before and the health page
  * says so. Neither does one whose bubblewrap cannot build the layout (canHold: a dry start, kept a day per layout).
+ * A busy computer is neither: a trial that does not answer, or a path that keeps going away, stops the run.
  *
  * Settings: `sandbox` in `config/runs.json` ({ on, home, network, read, write, gvisor, sessionBus, bwrap, tools: {
  * <adapter type>: { the same } } }), and `sandbox` in a bot's own settings over that. `on: false` switches it off.
@@ -258,20 +259,46 @@ function newHolds({ exists, isDir, isLink, canon, written, outer }) {
   }
   // A link cannot be mounted on, only what it leads to.
   const there = (p, kind = 'ro') => { const c = canon(p); if (written(c)) { way(path.dirname(c)); at.set(c, kind) } }
+  /** Whether what a run would make at `p` is refused, or stays in memory, already: the nearest place above it is held. */
+  const closed = (p) => {
+    const top = outer(p)
+    if (!top) return true
+    let d = path.dirname(p)
+    while (d !== top && inside(d, top) && !at.has(d)) d = path.dirname(d)
+    return shut(d)
+  }
+  /**
+   * Where a name that is not there would be made, '' where nothing can be. A `.git` file may name a git folder that is
+   * gone (another job's, removed) or never was: a stand-in under a read-only folder, a file or a link that leads out is
+   * one bubblewrap cannot make, and it would refuse the whole layout. A file in the way is held, so the run cannot put a
+   * folder in its place.
+   */
+  const spot = (p) => {
+    let d = path.dirname(p)
+    while (!exists(d) && !isLink(d) && d !== path.dirname(d)) d = path.dirname(d)
+    if (!exists(d)) return ''
+    const c = path.join(canon(d), path.relative(d, p))
+    if (!isDir(d)) { if (!at.has(canon(d)) && !closed(canon(d))) there(d); return '' }
+    return written(c) && !closed(c) ? c : ''
+  }
+  /** The same for one made from outside before the start: also under a read-only folder, when that folder is there. */
+  const outside = (p) => { const d = path.dirname(p); return exists(d) && isDir(d) && canon(d) === d ? p : spot(p) }
+  const unmade = (p, find, hold) => { const c = !isLink(p) && written(p) ? find(p) : ''; if (c) hold(c) }
   return {
     make,
     clear,
     way,
+    spot,
     put: (p, words) => at.set(p, words),
     // Read-only, with what is opened inside it put over it afterwards: it keeps its names as they are.
     lock: (p) => { if (written(p)) { way(path.dirname(p)); at.set(p, 'ro') } },
     open: (p) => { if (exists(p) && !isLink(p) && !shut(p)) at.set(p, 'rw') },
     ro: (p) => { if (exists(p)) there(p) },
-    own: (p) => { if (exists(p)) there(p, 'own'); else if (!isLink(p) && written(p)) at.set(p, 'own') },
-    file: (p, text, mode) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, text, ...(mode ? { mode } : {}) }); at.set(p, 'ro') } },
-    folder: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) at.set(p, 'cover') },
+    own: (p) => { if (exists(p)) there(p, 'own'); else unmade(p, spot, (c) => at.set(c, 'own')) },
+    file: (p, text, mode) => { if (exists(p)) there(p); else unmade(p, outside, (c) => { make.push({ path: c, text, ...(mode ? { mode } : {}) }); at.set(c, 'ro') }) },
+    folder: (p) => { if (exists(p)) there(p); else unmade(p, spot, (c) => at.set(c, 'cover')) },
     // The real folder, made where there is none: what git outside puts in it later is seen, and not written.
-    real: (p) => { if (exists(p)) there(p); else if (!isLink(p) && written(p)) { make.push({ path: p, dir: true }); at.set(p, 'ro') } },
+    real: (p) => { if (exists(p)) there(p); else unmade(p, outside, (c) => { make.push({ path: c, dir: true }); at.set(c, 'ro') }) },
     has: (p) => at.has(p),
     drop: (which) => { for (const p of [...at.keys()]) if (which(p)) at.delete(p) },
     save: () => [new Map(at), make.length, clear.length],
@@ -482,16 +509,20 @@ function gitHolds(holds, { git, own, write, roots = [], job = '', skip = () => f
     return closed
   }
   const room = () => Math.min(MOST_HOLDS - holds.binds(), Math.floor((MOST_WORDS - holds.size()) / 3))
-  const openDirect = (g) => {
-    if (!written(g)) return
+  /** The git folder itself, or where a missing one would be made: '' when the run cannot write or make it. */
+  const place = (g) => (!written(g) ? '' : exists(g) ? g : holds.spot(g))
+  const openDirect = (named) => {
+    const g = place(named)
+    if (!g) return
     holds.way(g)
     if (path.basename(g) === '.git') holds.kept(path.join(path.dirname(g), STOP.name), STOP.file, STOP.text)
     each(g, false)
     worktrees(g)
     if (path.basename(g) === '.git' && !isLink(path.join(g, GIT_WORKTREES))) lend.push(g)
   }
-  const openCommon = (g) => {
-    if (direct.has(g) || !written(g)) return
+  const openCommon = (named) => {
+    const g = place(named)
+    if (!g || direct.has(g)) return
     holds.way(g)
     sharedView(holds, g, { exists, isDir, isLink, canon, list, open: (p) => kept.add(p) })
     shut.add(g)
@@ -1001,32 +1032,111 @@ export function layoutKey(bwrap, words, places = {}) {
 
 const readProbes = (file) => { try { const got = JSON.parse(fs.readFileSync(file, 'utf8')); return got && typeof got === 'object' && !Array.isArray(got) ? got : {} } catch { return {} } }
 
+/** An answer is only kept to save a second: a file that cannot be written is never a reason to stop a run. */
+function keepAnswer(file, key, answer) {
+  if (!file || !key) return
+  try {
+    const next = Object.fromEntries(Object.entries({ ...readProbes(file), [key]: answer }).filter(([, v]) => answer.at - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(next))
+    fs.renameSync(`${file}.${process.pid}.tmp`, file)
+  } catch { /* asked again next time */ }
+}
+
+const TRIAL_TIMES = [1, 3]
+/** No answer in time, or no process or memory to spare for one: a busy computer, not a layout it cannot build. */
+const NO_ANSWER = /ETIMEDOUT|\bE(AGAIN|NOMEM|MFILE|NFILE)\b|Cannot allocate memory|Resource temporarily unavailable/
+
+/** Whether a path the layout needs on this computer is missing: what a bind shows, and the folder the run starts in. */
+const namesMissing = (words) => words.some((w, i) => ['--ro-bind', '--bind', '--dev-bind', '--chdir'].includes(w) && !fs.existsSync(words[i + 1]))
+
 /**
  * Whether bubblewrap can build this layout here: a dry start of the same words with `true`, asked once per layout and
  * kept a day. A machine whose bubblewrap cannot (a mount it refuses, user namespaces switched off) runs as before,
  * and the answer says why, for the run's record and the health checklist.
- * @returns {{ ok: boolean, why: string, cached: boolean }}
+ * Two answers say nothing about the computer and are never kept: a trial that did not answer (`silent`, asked again with
+ * three times the time) and one of a layout that needs a path this computer no longer has (`gone`). Any other refusal may
+ * still come from a change on disk, which one trial cannot tell: a run asks through settleLayout, which says
+ * `keepRefusal: false` here and keeps the refusal itself once it is sure. A refusal kept without `sure` is asked again.
+ * @returns {{ ok: boolean, why: string, cached: boolean, silent?: true, gone?: true }}
  */
-export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, now = Date.now() } = {}) {
-  const kept = file ? readProbes(file) : {}
-  const hit = key && kept[key]
-  if (hit && now - Number(hit.at) < PROBE_KEEP_MS) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
+export function canHold(bwrap, words, { env, key, file = '', run = spawnSync, now = Date.now(), keepRefusal = true } = {}) {
+  const hit = key && file && readProbes(file)[key]
+  if (hit && now - Number(hit.at) < PROBE_KEEP_MS && (hit.ok || hit.sure)) return { ok: Boolean(hit.ok), why: String(hit.why || ''), cached: true }
   let ok = false
   let why = ''
-  try {
-    const got = run(bwrap, [...words, '--', 'true'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 15_000 + 10 * words.length })
-    ok = got.status === 0
-    if (!ok) why = String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim().split('\n')[0].slice(0, 300)
-  } catch (err) { why = String(err?.message || err).slice(0, 300) }
-  if (file && key) {
+  let silent = false
+  for (const times of TRIAL_TIMES) {
     try {
-      const next = Object.fromEntries(Object.entries({ ...kept, [key]: { ok, why, at: now } }).filter(([, v]) => now - Number(v?.at) < PROBE_KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, PROBE_MOST))
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(next))
-      fs.renameSync(`${file}.${process.pid}.tmp`, file)
-    } catch { /* the answer is only kept to save a second; never a reason to stop a run */ }
+      // SIGKILL: a trial that is past its time is over, whatever it does with a softer signal.
+      const got = run(bwrap, [...words, '--', 'true'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: times * (15_000 + 10 * words.length), killSignal: 'SIGKILL' })
+      ok = got.status === 0
+      const said = ok ? '' : String(got.stderr || got.error?.message || `bubblewrap ended with ${got.status ?? got.signal}`).trim()
+      why = said.split('\n')[0].slice(0, 300)
+      silent = !ok && (got.signal === 'SIGKILL' || got.signal === 'SIGTERM' || NO_ANSWER.test(`${got.error?.code} ${said}`))
+    } catch (err) {
+      why = String(err?.message || err).slice(0, 300)
+      silent = NO_ANSWER.test(`${err?.code} ${why}`)
+    }
+    if (!silent) break
   }
+  if (silent) return { ok, why, cached: false, silent }
+  if (!ok && namesMissing(words)) return { ok, why, cached: false, gone: true }
+  if (ok || keepRefusal) keepAnswer(file, key, { ok, why, at: now, ...(ok ? {} : { sure: true }) })
   return { ok, why, cached: false }
+}
+
+/** How many times a layout may turn out to have changed under its trial before the run is given up. */
+const MOST_CHANGES = 3
+
+/**
+ * Tries a run's layout until the answer is about this computer and not about something that changed on it meanwhile.
+ * Every word of a layout is made from what was on disk a moment before (what is shown, the covers inside another job's git
+ * folder, a file or a folder at a hidden place), and what bubblewrap says when that is no longer so depends on where it
+ * stumbles. So its message is not read: after a refusal the layout is made again.
+ *
+ * - It came out different: the disk changed, and the new one is tried. After MOST_CHANGES of those: `gone`.
+ * - It came out the same: it is tried once more, because a folder removed for the trial and put back after it leaves no
+ *   trace in the words. Refused twice, with the same words before, between and after: bubblewrap cannot build it here.
+ *   Only this refusal is kept.
+ *
+ * When something an earlier layout named was removed after it was made, no refusal is believed, also not of a new layout
+ * that is refused every time: what was left behind may be the reason. The answer is `gone`.
+ *
+ * The first trial itself can leave something behind (a stand-in for a missing file), so an honest refusal can come after
+ * one change.
+ * @param make gives `{ words, env, key }`, from the disk as it is now
+ * @param between runs before each new layout: takes back what the last one made, and may throw to end the run
+ * @param over true when the run has nothing left to start for: the last answer is given as it is
+ * @returns canHold's answer about the layout made last
+ */
+export async function settleLayout(bwrap, make, { file = '', between = async () => {}, over = () => false, run, now } = {}) {
+  /** The places a layout names that are there once it is made. */
+  const placed = ({ words }) => words.filter((w) => w.startsWith('/') && fs.existsSync(w))
+  let layout = make()
+  let there = placed(layout)
+  let removed = false
+  let changes = 0
+  let again = false
+  for (;;) {
+    const fit = canHold(bwrap, layout.words, { env: layout.env, key: layout.key, file, run, now, keepRefusal: false })
+    if (fit.ok || fit.silent || over()) return fit
+    // Looked at before `between`, which takes back what the layout itself had made.
+    removed ||= !there.every((p) => fs.existsSync(p))
+    if (fit.cached) return removed ? { ...fit, gone: true } : fit
+    await between()
+    const next = make()
+    const same = !fit.gone && next.words.length === layout.words.length && next.words.every((w, i) => w === layout.words[i])
+    if (same && again) {
+      if (removed) return { ...fit, gone: true }
+      keepAnswer(file, layout.key, { ok: false, why: fit.why, at: now ?? Date.now(), sure: true })
+      return fit
+    }
+    if (!same && ++changes === MOST_CHANGES) return { ...fit, gone: true }
+    again = same
+    layout = next
+    there = placed(layout)
+  }
 }
 
 /** The layouts this machine's bubblewrap refused in the last day, newest first (for the health checklist). */
