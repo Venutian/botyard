@@ -380,6 +380,22 @@ test('only pages on this computer are opened; the relay adds the pointer to HTML
 
 // ── the kept record (engine reads, the page's record sheet) ────────────────────────
 
+test('the screenshot browser gets home folders of its own inside its profile', { skip: process.platform === 'win32' && 'the stand-in browser is a script' }, async (t) => {
+  const { pageShot } = await import('../server/lib/look.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stand-in-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const browser = path.join(dir, 'browser')
+  const seen = path.join(dir, 'seen.json')
+  fs.writeFileSync(browser, `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ env: process.env, args: process.argv }))\n`, { mode: 0o755 })
+
+  await assert.rejects(pageShot('http://localhost:9/', { browser }), /did not start/)
+
+  const { env, args } = JSON.parse(fs.readFileSync(seen, 'utf8'))
+  const profile = args.find((arg) => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length)
+  for (const name of ['HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) assert.ok(env[name]?.startsWith(profile + path.sep), `${name} is inside the profile, not ${env[name]}`)
+  assert.equal(env.PATH, process.env.PATH)
+})
+
 test('every review is kept, newest first, per job and per project, and shown read-only with the words sent and the cut copies', async () => {
   const { store, dataDir, job } = yard()
   const other = createJob(store, 'co', { title: 'Elsewhere', assigneeAgentId: 'b1' }, { now: T0, actor: OWNER })

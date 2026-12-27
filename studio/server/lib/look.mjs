@@ -19,8 +19,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { EngineError } from './engine.mjs'
-// The same browser the picture tool finds (or BOTYARD_BROWSER).
-import { findBrowser } from '../../tools/shots.mjs'
+// The same browser the picture tool finds (or BOTYARD_BROWSER), started the same way.
+import { browserEnv, findBrowser } from '../../tools/shots.mjs'
 
 export { findBrowser }
 
@@ -138,10 +138,10 @@ export async function pageShot(address, { width = 1280, height = 800, scrollX = 
     '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
     '--disable-dev-shm-usage',
     'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
+  ], { env: browserEnv(profile), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
   let err = ''
   child.stderr.on('data', (d) => { err += d })
-  const stop = () => { try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ } setTimeout(() => fs.rmSync(profile, { recursive: true, force: true }), 500) }
+  const stop = () => { try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ } setTimeout(() => fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }), 500) }
   try {
     let ws = ''
     // A cold browser on a busy computer can take more than ten seconds to say where it listens:

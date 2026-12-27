@@ -88,6 +88,26 @@ const BROWSERS = [
 export const findBrowser = (env = process.env, exists = fs.existsSync) => [env.BOTYARD_BROWSER, ...BROWSERS].find((file) => file && exists(file)) || ''
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * The environment a headless browser is started in: home folders of its own inside its throwaway
+ * profile, because it writes into them as it starts and ends itself when it may not (a run whose
+ * home folder is closed). They go when the profile goes. On Linux the fonts a person installed for
+ * themselves are linked in, so a picture shows the letters their own browser shows.
+ */
+export function browserEnv(profile, env = process.env) {
+  const own = { HOME: 'home', XDG_DATA_HOME: 'data', XDG_CONFIG_HOME: 'config', XDG_CACHE_HOME: 'cache' }
+  for (const name of Object.keys(own)) { own[name] = path.join(profile, own[name]); fs.mkdirSync(own[name], { recursive: true }) }
+  if (process.platform === 'linux' && env.HOME) {
+    for (const [from, to] of [
+      [path.join(env.HOME, '.fonts'), path.join(own.HOME, '.fonts')],
+      [path.join(env.XDG_DATA_HOME || path.join(env.HOME, '.local', 'share'), 'fonts'), path.join(own.XDG_DATA_HOME, 'fonts')],
+      [path.join(env.XDG_CONFIG_HOME || path.join(env.HOME, '.config'), 'fontconfig'), path.join(own.XDG_CONFIG_HOME, 'fontconfig')],
+    ]) if (fs.existsSync(from)) fs.symlinkSync(from, to)
+  }
+  return { ...env, ...own }
+}
+
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) }) })
 
 /** Start the demo and wait for its address. */
@@ -115,7 +135,7 @@ export async function startBrowser(file) {
     '--disable-dev-shm-usage',
     'about:blank',
   // Its own process group: the command is often a small launcher, and the browser it starts must go when this does.
-  ], { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
+  ], { env: browserEnv(profile), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
   let err = ''
   let gone = false
   const exited = new Promise((resolve) => child.once('exit', () => { gone = true; resolve() }))
