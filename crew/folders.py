@@ -647,6 +647,10 @@ NOISE = re.compile(r'^/(?:var/lib/dpkg|var/cache|proc|sys|dev|run/user/\d+/dconf
 # What another program keeps to itself straight under the temporary folder (a `find /tmp` walks into each): no job's folder is one,
 # only a run's own scratch folder is.
 OTHERS_TMP = re.compile(r'^/(?:var/)?tmp/(?!botyard-run-)[^/]+$')
+# A line break or a quote written out as two characters: the line is JSON text, a log that a tool read and printed.
+ESCAPED = re.compile(r'\\[n"]')
+# A one-letter file name, with or without a leading dot and a number after it: x, .w, x.843.
+ONE_LETTER = re.compile(r'\.?[A-Za-z](?:\.\d+)?')
 
 
 def tool_texts(event, under=False):
@@ -667,7 +671,8 @@ def tool_texts(event, under=False):
 
 
 def log_texts(path, limit=20_000_000):
-    """Every tool-made line of a run's ndjson log, in order. A stream line that is JSON (a tool's event) is read into its strings."""
+    """Every tool-made line of a run's ndjson log, in order, as (text, from an event). A stream line that is JSON (a tool's event) is read
+    into its strings."""
     try:
         size = os.path.getsize(path)
         with open(path, encoding='utf8', errors='replace') as f:
@@ -683,23 +688,25 @@ def log_texts(path, limit=20_000_000):
                     line = line.strip()
                     if line.startswith('{'):
                         try:
-                            yield from (s for s in tool_texts(json.loads(line)) if s)
+                            yield from ((s, True) for s in tool_texts(json.loads(line)) if s)
                             continue
                         except ValueError:
                             pass
                     if line:
-                        yield line
+                        yield line, False
     except OSError:
         return
 
 
-def refused_in(text):
-    """[(kind, path)] a tool's output says it was refused."""
+def refused_in(text, unquoted=False):
+    """[(kind, path)] a tool's output says it was refused; with `unquoted`, only those that do not stand in quoted log text (`ESCAPED`)."""
     out = []
     for line in str(text).split('\n'):
         # Only the stretch around a word that says "refused" is read: a log line can be a megabyte of minified code.
         spans = [line[max(0, m.start() - 300):m.end() + 300] for m in WORDS.finditer(line)] if len(line) > 600 else [line]
         for blob in spans if WORDS.search(line) else []:
+            if unquoted and ESCAPED.search(blob):
+                continue
             for kind, rx in PATTERNS:
                 for m in rx.finditer(blob):
                     path = re.sub(r'/\*$', '', m.group(1)) if kind == 'external_directory' else m.group(1).rstrip('.,;)*').rstrip('/')
@@ -709,19 +716,21 @@ def refused_in(text):
 
 
 def scan_log(path):
-    """What one run's log holds: ([(kind, path)], whether the last tool output of the run was a refusal)."""
-    found, last = [], False
+    """What one run's log holds: ([(kind, path)], whether the last tool output of the run was a refusal, the set of those seen only in
+    quoted log text). Only an event's strings are judged quoted: a raw stream line may be half of an event, with the run's own refusal."""
+    found, last, own = [], False, set()
     try:   # most logs hold none of the words: they are not parsed
         with open(path, encoding='utf8', errors='replace') as f:
             if not WORDS.search(f.read(40_000_000)):
-                return found, last
+                return found, last, set()
     except OSError:
-        return found, last
-    for text in log_texts(path):
+        return found, last, set()
+    for text, event in log_texts(path):
         hit = refused_in(text)
         found += hit
+        own.update(refused_in(text, unquoted=event) if hit else ())
         last = bool(hit)
-    return found, last
+    return found, last, set(found) - own
 
 
 def job_folders(db):
@@ -777,10 +786,14 @@ def sandbox_tests_own(path, own, identifier):
     return bool(identifier) and bool(re.match(rf'(?:{roots})/botyard-run-{re.escape(identifier.lower())}-[^/-]+/.', path))
 
 
-def write_test(path):
-    """A throwaway file written only to learn whether a place is open (x.probe, .w_probe): "no" is the answer it wanted."""
+def write_test(path, kind):
+    """A throwaway file written only to learn whether a place is open (x.probe, .w_probe): "no" is the answer it wanted. A one-letter name
+    is one only when its folder is here with nothing of that name in it, and the write was denied or met a read-only folder."""
     name = os.path.basename(path)
-    return name.endswith('.probe') or (name.startswith('.') and name.endswith('_probe'))
+    if name.endswith('.probe') or (name.startswith('.') and name.endswith('_probe')):
+        return True
+    return (kind in ('denied', 'read-only') and bool(ONE_LETTER.fullmatch(name))
+            and is_here(os.path.dirname(path)) and not os.path.lexists(path))
 
 
 def refusals(db, env=None, hours=6, now=None, everything=False):
@@ -794,7 +807,7 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
 
     Also left out, unless `everything`, are two refusals this computer never made: a refused write in a place it does not have (a test's
     sandbox had that place), and one below the own job folder's tmp/ or the own scratch folder by a run that went on. So is a refused write
-    test (`write_test`) by a run that went on: it lost no work."""
+    test (`write_test`) by a run that went on: it lost no work. So is a refusal such a run only read in quoted log text (another run's)."""
     now = now or time.time()
     cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now - hours * 3600))
     logs = botyard_home.places(env)['run_logs']
@@ -804,7 +817,7 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
     out = []
     for rid, agent, job, status, started, ref, result, code in db.execute(
             'SELECT id, agent_id, job_id, status, started_at, log_ref, result_json, exit_code FROM runs WHERE started_at >= ? AND log_ref IS NOT NULL ORDER BY started_at', (cutoff,)).fetchall():
-        found, last = scan_log(os.path.join(logs, ref))
+        found, last, quoted = scan_log(os.path.join(logs, ref))
         if not found:
             continue
         said = (_json(result).get('summary') or '').strip()
@@ -826,8 +839,9 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
                     own, identifier = (row[0] or '', row[1] or '') if row else ('', '')
                 others = others_folder(path, own, folders_known)
                 not_this_computers = not is_here(top_folder(path)) or (went_on and sandbox_tests_own(path, own, identifier))
-                only_asked = went_on and write_test(path)
-            if (not_this_computers or only_asked or (others and went_on)) and not everything:
+                only_asked = went_on and write_test(path, kind)
+            only_read = went_on and (kind, path) in quoted
+            if (not_this_computers or only_asked or only_read or (others and went_on)) and not everything:
                 continue
             out.append({'agent': names.get(agent, agent), 'adapter': adapters.get(agent, ''), 'run': rid, 'job': job, 'kind': kind, 'path': path, 'silent': silent,
                         'started': started, 'others': others})

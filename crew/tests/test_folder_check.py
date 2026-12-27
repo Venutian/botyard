@@ -614,6 +614,50 @@ class Refusals(Yard):
                          'cannot mount /srv/lighthouse/.w_probe')
         self.assertEqual(got, {'/srv/lighthouse/a.probe', '/srv/lighthouse/.w_probe'})
 
+    def one_letters(self):
+        os.makedirs(os.path.join(self.d, 'open', '.config'))
+        return {os.path.join(self.d, 'open', name) for name in ('.config/x', '.config/.w', 'x.843')}
+
+    def test_a_refused_one_letter_write_test_counts_only_when_the_run_did_not_go_on(self):
+        self.good_yard()
+        tests = self.one_letters()
+        texts = [f'bash: {p}: Permission denied' for p in sorted(tests)]
+        self.assertEqual(self.found('l1', *texts, 'bash: /srv/lighthouse/web: Permission denied'), {'/srv/lighthouse/web'})
+        self.assertEqual(self.found('l2', *texts, status='failed', code=1), tests)
+
+    def test_a_one_letter_file_that_is_there_and_longer_names_still_count(self):
+        self.good_yard()
+        there = os.path.join(self.d, 'x')
+        with open(there, 'w'):
+            pass
+        real = {there, *(os.path.join(self.d, name) for name in ('xy', 'x.py', 'x843', '..x', 'no-such-folder/x'))}
+        self.assertEqual(self.found('l3', *[f'bash: {p}: Permission denied' for p in sorted(real)]), real)
+        other = os.path.join(self.d, 'y')
+        self.assertEqual(self.found('l4', f"touch: cannot touch '{other}': Operation not permitted"), {other})
+
+    # Another run's log, printed by a tool: its line breaks and quotes are written out, not made.
+    QUOTED = (r"  File x, in makedirs\nPermissionError: [Errno 13] Permission denied: '/srv/lighthouse/old'\n=== next",
+              r'{\"content\":\"bash: /srv/lighthouse/seen: Read-only file system\"}')
+
+    def test_a_refusal_quoted_from_a_log_is_left_out_when_the_run_went_on(self):
+        self.good_yard()
+        self.assertEqual(self.found('q1', *self.QUOTED, 'bash: /srv/lighthouse/web: Permission denied'), {'/srv/lighthouse/web'})
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env, everything=True)},
+                         {'/srv/lighthouse/old', '/srv/lighthouse/seen', '/srv/lighthouse/web'})
+
+    def test_a_quoted_refusal_counts_when_the_run_failed_or_ended_silent(self):
+        self.good_yard()
+        both = {'/srv/lighthouse/old', '/srv/lighthouse/seen'}
+        self.assertEqual(self.found('q2', *self.QUOTED, status='failed', code=1), both)
+        self.add_run('q3', self.log('q3', [('stdout', json.dumps({'type': 'tool_result', 'content': t})) for t in self.QUOTED]))
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env) if r['run'] == 'q3'}, both)
+
+    def test_a_refusal_also_seen_unquoted_or_on_a_raw_stream_line_still_counts(self):
+        self.good_yard()
+        self.assertEqual(self.found('q4', self.QUOTED[0], 'bash: /srv/lighthouse/old: Permission denied'), {'/srv/lighthouse/old'})
+        self.add_run('q5', self.log('q5', [('stdout', self.QUOTED[0]), ('stdout', 'went on')]), summary='done')
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env) if r['run'] == 'q5'}, {'/srv/lighthouse/old'})
+
     def test_a_desktop_librarys_own_dconf_folder_is_noise(self):
         self.good_yard()
         got = self.found('t7', "mkdir: cannot create directory '/run/user/1000/dconf': Read-only file system",
