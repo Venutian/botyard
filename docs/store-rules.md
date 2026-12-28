@@ -57,6 +57,7 @@ rounds it goes to the ruler, never to the owner (see "One card" in [launch.md](l
 | `play.restricted.read_media_video` | Play | fix | Restricted permission: read all videos (a photo picker needs no permission) |
 | `play.restricted.access_local_network` | Play | fix | Restricted permission: reach devices on the local network |
 | `play.restricted.manage_contacts` | Play | fix | Restricted permission: add and edit contacts |
+| `play.restricted.read_contacts` | Play | fix | Restricted permission: read all contacts |
 | `android.overlay` | Play | look | Draws over other apps (SYSTEM_ALERT_WINDOW) |
 | `both.payment-link` | Both | fix | A payment link outside the store |
 | `both.restore-purchases` | Both | fix | In-app purchases without "Restore purchases" |
@@ -108,6 +109,7 @@ launch plan; US, GB, DE and SE when none are named) and what it does (its `featu
 | Trader status is set for the EU | EU | all | 2025-02-17 |
 | Security holes are reported in time (Cyber Resilience Act) | EU | all | 2026-09-11 |
 | People know when they deal with AI (AI Act, Article 50) | EU | ai | 2026-08-02 |
+| The AI makes no non-consensual intimate content (AI Act ban) | EU | ai | 2026-12-02 |
 | Shopping, banking, booking and e-book parts are accessible (European Accessibility Act) | EU | commerce, banking, booking, ebooks | 2025-06-28 |
 | Children's data is handled as COPPA asks | US | kids | 2025-06-23 |
 | The app reads the phone's age signal where California asks (Digital Age Assurance Act) | US | all | 2027-01-01 |
@@ -136,6 +138,19 @@ Published changes the scan cannot read from an app, kept here with the day each 
 - **App Store SDK, from April 2027** (https://developer.apple.com/news/?id=k1mtkt1k): uploads must be built with
   the iOS 27 / iPadOS 27 SDK or later. Apple gives no day, so it is no dated entry; the build service's Xcode
   version covers it.
+- **Play Product Requirements, from 2027-02-15** (https://support.google.com/googleplay/android-developer/answer/18852573,
+  announced 2026-12-09): memory use (anonymous RSS and swap, and bitmaps) stays under Play's 90th percentile limits
+  per RAM size, read in Android vitals; apps with more than 10 MB of DEX code (games: 50 MB) reach at least 25%
+  optimisation, shrinking and obfuscation. Memory cannot be read from the source, so it is a dated entry only;
+  `android.shrink` names the DEX duty.
+- **Play, from 2027-01-27** (https://support.google.com/googleplay/android-developer/table/12921780): the Contacts
+  Permissions policy (`play.restricted.read_contacts`, for apps targeting Android 17 or higher); phone-call account
+  verification stops being a use of READ_CALL_LOG; geofencing stops being an approved foreground service use.
+- **Play policy clarification, 2026-12-09**
+  (https://support.google.com/googleplay/android-developer/announcements/13412212): government seals are named among
+  the prohibited deceptive items in the Deceptive Behavior policy. The scan cannot see that in code.
+- **Alabama, from 2027-01-01** (https://developer.apple.com/support/age-assurance/): HB161 takes effect, rule-making
+  is pending and Apple has paused the rollout of its compliance solution.
 
 ## Running it
 

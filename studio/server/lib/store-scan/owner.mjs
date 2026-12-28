@@ -43,6 +43,12 @@ export const STATEMENTS = [
     source: 'https://eur-lex.europa.eu/eli/reg/2024/1689/oj',
   },
   {
+    id: 'eu-ai-intimate-content', revision: 1, where: 'EU', features: ['ai'], from: '2026-12-02',
+    title: 'The AI makes no non-consensual intimate content (AI Act ban)',
+    says: "The app's AI does not generate non-consensual sexually explicit or intimate content (such as a \"nudification\" tool) or child sexual abuse material; the AI Act bans such systems from the EU.",
+    source: 'https://digital-strategy.ec.europa.eu/en/news/eu-ban-ai-nudification-apps-starts-apply',
+  },
+  {
     id: 'eu-accessibility', revision: 1, where: 'EU', features: ['commerce', 'banking', 'booking', 'ebooks'], from: '2025-06-28',
     title: 'Shopping, banking, booking and e-book parts are accessible (European Accessibility Act)',
     says: 'Those parts of the app work with screen readers and larger text, and an accessibility statement is published.',
@@ -68,7 +74,7 @@ export const CONSOLE = {
     { id: 'play-data-safety', says: 'Play Data safety answers match what the app collects and shares' },
     { id: 'play-content-rating', says: 'Play content rating questionnaire is current' },
     { id: 'play-audience-ads', says: 'Play target audience and "contains ads" answers are current' },
-    { id: 'play-permission-declarations', says: 'Play Console declarations are filed for every restricted permission the app uses (local network, manage contacts, location)' },
+    { id: 'play-permission-declarations', says: 'Play Console declarations are filed for every restricted permission the app uses (local network, contacts, location)' },
     { id: 'play-identity', says: 'Your developer identity is verified in Play Console' },
   ],
   appstore: [
@@ -82,9 +88,15 @@ export const CONSOLE = {
 export const DATES = [
   { id: 'play-target-36', on: '2026-08-31', stores: ['play'], says: 'Play: new apps and updates must target API level 36 (Android 16)', source: 'https://developer.android.com/google/play/requirements/target-sdk' },
   { id: 'apple-sdk-26', on: '2026-04-28', stores: ['appstore'], says: 'App Store: uploads must be built with the iOS 26 SDK (Xcode 26) or later', source: 'https://developer.apple.com/news/upcoming-requirements/' },
+  { id: 'age-alabama', on: '2027-01-01', stores: ['play', 'appstore'], says: "Alabama's age assurance law (HB161) takes effect; rule-making is pending and may change what it asks, and Apple has paused the rollout of its compliance solution", source: 'https://developer.apple.com/support/age-assurance/' },
   { id: 'apple-age-declarations', on: '2027-01-12', stores: ['appstore'], says: 'App Store: every app must declare Shared Location and Dating and Relationships in its age rating questionnaire (asked from 2026-11-16; Dating and Relationships gives a minimum age rating of 18+)', source: 'https://developer.apple.com/news/?id=yxkh08us' },
   { id: 'play-location-declaration', on: '2027-01-27', stores: ['play'], says: 'Play: the location permissions policy is mandatory; apps targeting API 37+ must use the Android location button for one-time location requests and file a declaration for ACCESS_FINE_LOCATION', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-contacts', on: '2027-01-27', stores: ['play'], says: 'Play: the Contacts Permissions policy applies; apps that do not need broad access to contacts must use the Android Contact Picker', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-call-log-verification', on: '2027-01-27', stores: ['play'], says: 'Play: verifying an account by phone call is no longer a permitted use of READ_CALL_LOG', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-geofencing-service', on: '2027-01-27', stores: ['play'], says: 'Play: geofencing is no longer an approved foreground service use; use the Geofence API', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
   { id: 'play-subscription-discounts', on: '2027-01-27', stores: ['play'], says: 'Play: subscriptions with ongoing eligibility-based discounts must disclose their eligibility criteria, the verification process and the post-eligibility pricing and benefit changes', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
+  { id: 'play-memory', on: '2027-02-15', stores: ['play'], says: 'Play: apps and games must keep memory use (anonymous RSS and swap, and bitmaps) under Play\'s 90th percentile limits, or may lose visibility, updates or new installs', source: 'https://support.google.com/googleplay/android-developer/answer/18852573#Memory' },
+  { id: 'play-dex', on: '2027-02-15', stores: ['play'], says: 'Play: apps with more than 10 MB of DEX code (games: 50 MB) must reach at least 25% optimisation, shrinking and obfuscation', source: 'https://support.google.com/googleplay/android-developer/answer/18852573#Dex' },
   { id: 'play-appfunctions', on: '2027-04-14', stores: ['play'], says: 'Play: the AppFunctions API policy covers apps that expose AppFunctions (no deceiving or manipulating AI agents, no bypassing security controls, no interfering with other applications)', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
   { id: 'play-local-network', on: '2027-08-25', stores: ['play'], says: 'Play: the Local Network permission (ACCESS_LOCAL_NETWORK) is restricted to core functionality; apps targeting API 37+ must file a Play Console declaration', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },
   { id: 'play-manage-contacts', on: '2027-08-25', stores: ['play'], says: 'Play: the Manage Contacts permission (MANAGE_CONTACTS) is restricted to core functionality; every app that uses it must file a Play Console declaration', source: 'https://support.google.com/googleplay/android-developer/table/12921780' },

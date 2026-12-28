@@ -75,6 +75,29 @@ test("Play's Manage Contacts permission asks for its declaration; the picker nee
   assert.deepEqual(ids(r), ['play.restricted.manage_contacts'])
 })
 
+test("Play's Contacts policy: reading all contacts is restricted for apps targeting Android 17 or higher only", () => {
+  const withTarget = (target) => scan(app(clean({ 'android/app/src/main/AndroidManifest.xml': MANIFEST('', ['android.permission.READ_CONTACTS']), 'android/app/build.gradle': GRADLE(target) })), { stores: ['play'], today: TODAY })
+  assert.deepEqual(ids(withTarget(36)), [])
+  const found = withTarget(37)
+  assert.deepEqual(ids(found), ['play.restricted.read_contacts'])
+  assert.match(found.blocking[0].fix, /Contact Picker/)
+})
+
+test("an app not shrunk is told what Play asks of its DEX code", () => {
+  const r = scan(app(clean({ 'android/app/build.gradle': 'android {\n  defaultConfig { targetSdkVersion 36 }\n  buildTypes { release { minifyEnabled false } }\n}' })), { stores: ['play'], today: TODAY })
+  const look = RULES.find((x) => x.id === 'android.shrink')
+  assert.ok(scanText(r).includes(look.title), scanText(r))
+  assert.match(look.fix, /15 February 2027.*10 MB.*50 MB.*25%/)
+})
+
+test("the AI Act's ban on non-consensual intimate content is stated for AI apps in the EU from 2 December 2026", () => {
+  const state = (today, features = ['ai'], regions = ['SE']) => ownerPart({ regions, features, stores: ['play'], today }).state.map((s) => s.id)
+  assert.ok(!state('2026-12-01').includes('eu-ai-intimate-content'))
+  assert.ok(state('2026-12-02').includes('eu-ai-intimate-content'))
+  assert.ok(!state('2026-12-02', []).includes('eu-ai-intimate-content'))
+  assert.ok(!state('2026-12-02', ['ai'], ['US']).includes('eu-ai-intimate-content'))
+})
+
 test('iOS: a package that touches the camera needs its purpose string, which a config plugin may write, and it must say why', () => {
   const ios = (expo) => app({ 'package.json': { main: 'index.js', dependencies: { expo: '54.0.0', 'expo-camera': '1' } }, 'index.js': "import './x'\n", 'x.tsx': '<Text>privacy</Text>', 'app.json': { expo: { ios: { bundleIdentifier: 'com.example.a', privacyManifests: {}, ...expo.ios }, plugins: expo.plugins || [] } } })
   assert.ok(ids(scan(ios({}), { stores: ['appstore'], today: TODAY })).includes('apple.purpose.camera'))
@@ -132,7 +155,7 @@ test("the owner's part: statements by country and feature from their day, consol
   const us = ownerPart({ regions: ['US'], features: [], stores: ['appstore'], today: TODAY })
   assert.deepEqual(us.state.map((s) => s.id), ['privacy-policy'])
   assert.ok(us.console.some((c) => c.id === 'apple-age-rating' && /Shared Location and Dating and Relationships/.test(c.says)), 'the age rating form carries the new declarations')
-  assert.deepEqual(us.coming.map((c) => c.on), ['2027-01-01', '2027-01-12'])
+  assert.deepEqual(us.coming.map((c) => c.on), ['2027-01-01', '2027-01-01', '2027-01-12'])
   const kept = { 'privacy-policy': { revision: 1, on: '2026-06-01' } }
   assert.deepEqual(ownerPart({ regions: ['US'], features: [], stores: ['appstore'], today: TODAY, kept }).standing, ['privacy-policy'])
   assert.deepEqual(ownerPart({ regions: ['US'], features: [], stores: ['appstore'], today: '2027-07-01', kept }).standing, [], 'a year later it is asked again')
@@ -140,12 +163,12 @@ test("the owner's part: statements by country and feature from their day, consol
 
 test('the dated store changes each show on the day their page gives, for the store they name', () => {
   const both = ownerPart({ regions: [], features: [], stores: ['play', 'appstore'], today: TODAY, days: 400 })
-  assert.deepEqual(both.coming.map((c) => c.on), ['2027-01-12', '2027-01-27', '2027-01-27', '2027-04-14', '2027-08-25', '2027-08-25'])
+  assert.deepEqual(both.coming.map((c) => c.on), ['2027-01-01', '2027-01-12', '2027-01-27', '2027-01-27', '2027-01-27', '2027-01-27', '2027-01-27', '2027-02-15', '2027-02-15', '2027-04-14', '2027-08-25', '2027-08-25'])
   const said = both.coming.map((c) => c.says).join('\n')
-  for (const words of ['Shared Location and Dating and Relationships', 'Android location button', 'eligibility-based discounts', 'AppFunctions', 'ACCESS_LOCAL_NETWORK', 'MANAGE_CONTACTS']) assert.ok(said.includes(words), words)
+  for (const words of ['Shared Location and Dating and Relationships', 'Android location button', 'eligibility-based discounts', 'AppFunctions', 'ACCESS_LOCAL_NETWORK', 'MANAGE_CONTACTS', 'Contact Picker', 'READ_CALL_LOG', 'Geofence API', '90th percentile', 'DEX code', 'HB161']) assert.ok(said.includes(words), words)
   const play = (today) => ownerPart({ regions: [], features: [], stores: ['play'], today, days: 400 }).coming.map((c) => c.on)
   const apple = (today) => ownerPart({ regions: [], features: [], stores: ['appstore'], today, days: 400 }).coming.map((c) => c.on)
-  assert.deepEqual(apple(TODAY), ['2027-01-12'], 'the age rating declarations are the App Store\'s')
+  assert.deepEqual(apple(TODAY), ['2027-01-01', '2027-01-12'], 'Alabama is both stores\', the age rating declarations the App Store\'s')
   assert.ok(!play(TODAY).includes('2027-01-12'), 'and not Play\'s')
   assert.deepEqual(play('2027-08-24'), ['2027-08-25', '2027-08-25'], 'the day before each shows as coming')
   assert.deepEqual(play('2027-08-26'), [], 'and once it applies it is no longer coming')

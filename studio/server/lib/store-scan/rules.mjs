@@ -49,6 +49,8 @@ export const RESTRICTED = [
   { perm: 'android.permission.READ_MEDIA_VIDEO', what: 'read all videos (a photo picker needs no permission)', source: 'https://support.google.com/googleplay/android-developer/answer/14115180' },
   { perm: 'android.permission.ACCESS_LOCAL_NETWORK', what: 'reach devices on the local network', source: 'https://support.google.com/googleplay/android-developer/answer/16909972#local_network' },
   { perm: 'android.permission.MANAGE_CONTACTS', what: 'add and edit contacts', source: 'https://support.google.com/googleplay/android-developer/answer/16909972#manage_contacts' },
+  { perm: 'android.permission.READ_CONTACTS', what: 'read all contacts', minTarget: 37, source: 'https://support.google.com/googleplay/android-developer/answer/16909972#contacts-permissions',
+    fix: "Use the Android Contact Picker and remove READ_CONTACTS; keep it only if the picker is not enough for a core feature, and then file Play's permission declaration (apps targeting Android 17 or higher; mandatory 27 January 2027)." },
 ]
 
 const TRACKERS = ['react-native-fbsdk-next', 'react-native-google-mobile-ads', 'react-native-appsflyer', '@adjust/react-native-sdk', 'react-native-branch', '@segment/analytics-react-native', '@amplitude/analytics-react-native', 'mixpanel-react-native', '@react-native-firebase/analytics', 'expo-firebase-analytics']
@@ -171,9 +173,9 @@ export const RULES = [
   // ── Permissions ──
   ...RESTRICTED.map((r) => ({
     id: `play.restricted.${r.perm.split('.').pop().toLowerCase()}`, store: 'play', level: 'fix', area: 'permissions', title: `Restricted permission: ${r.what}`,
-    fix: `Remove ${r.perm.split('.').pop()} unless it is the app's core feature; if it is, fill Play's permission declaration with a video of the feature.`,
+    fix: r.fix || `Remove ${r.perm.split('.').pop()} unless it is the app's core feature; if it is, fill Play's permission declaration with a video of the feature.`,
     source: r.source,
-    test: (app) => (app.androidPermissions.includes(r.perm) ? manifestHit(app, new RegExp(r.perm.replace(/\./g, '\\.'))) || at(app.expo?.file || '', 0, r.perm) : null),
+    test: (app) => (app.androidPermissions.includes(r.perm) && (!r.minTarget || app.targetSdk?.value >= r.minTarget) ? manifestHit(app, new RegExp(r.perm.replace(/\./g, '\\.'))) || at(app.expo?.file || '', 0, r.perm) : null),
   })),
   {
     id: 'android.overlay', store: 'play', level: 'look', area: 'permissions', title: 'Draws over other apps (SYSTEM_ALERT_WINDOW)',
@@ -244,8 +246,8 @@ export const RULES = [
   },
   {
     id: 'android.shrink', store: 'play', level: 'look', area: 'build', title: 'Release builds are not shrunk',
-    fix: 'Turn on minifyEnabled and shrinkResources for release (in Expo: android.enableProguardInReleaseBuilds with expo-build-properties); a smaller app installs more often.',
-    source: 'https://developer.android.com/build/shrink-code',
+    fix: 'Turn on minifyEnabled and shrinkResources for release (in Expo: android.enableProguardInReleaseBuilds with expo-build-properties). From 15 February 2027 Play asks apps with more than 10 MB of DEX code (games: 50 MB) for at least 25% optimisation, shrinking and obfuscation.',
+    source: 'https://support.google.com/googleplay/android-developer/answer/18852573#Dex',
     test: (app) => {
       if (!app.gradle.text) return null
       const on = /minifyEnabled\s+true|isMinifyEnabled\s*=\s*true/.test(app.gradle.text) || /android\.enableMinifyInReleaseBuilds\s*=\s*true/.test(app.gradleProps || '')
