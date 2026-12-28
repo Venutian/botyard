@@ -34,6 +34,7 @@ def step(size, session='ses_1'):
             'part': {'type': 'step-finish', 'reason': 'tool-calls',
                      'tokens': {'total': size, 'input': 1000, 'output': 50, 'reasoning': 20,
                                 'cache': {'read': size - 1070, 'write': 0}}}}
+from records_apart import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class FakeWorld:

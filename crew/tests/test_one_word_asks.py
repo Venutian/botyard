@@ -4,6 +4,7 @@ allowance (two requests when it is refused), so every command the crew's own che
 import importlib.util
 import os
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -22,6 +23,7 @@ def load(name, file):
 fb = load('fallback_asks', 'fallback.py')
 scout = load('free_scout_asks', 'free-scout.py')
 BOTS = types.SimpleNamespace(OPENCODE='opencode')
+from records_apart import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class OneWordAsks(unittest.TestCase):
@@ -47,6 +49,21 @@ class OneWordAsks(unittest.TestCase):
             asked = self.commands(fb, lambda: fb.free_works(BOTS, 'x/m'), 'nothing')
         self.assertEqual(len(asked), 1)
         self.assert_titled(asked[0], 'Reply with exactly: pong')
+
+    def test_an_ask_that_timed_out_or_said_something_else_is_written_down(self):
+        def silent(cmd, **_):
+            raise fb.subprocess.TimeoutExpired(cmd, 30)
+
+        def odd(cmd, **_):
+            return types.SimpleNamespace(stdout='the zebra is out', stderr='> build banner', returncode=0)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(fb.free_checks, 'FILE', os.path.join(d, 'free-checks.json')), \
+                mock.patch.object(fb, 'FREE_OK', os.path.join(d, 'free-ok.json')):
+            for run, want in ((silent, ('busy', 'no reply')), (odd, ('check_failed', 'the zebra is out'))):
+                with mock.patch.object(fb.subprocess, 'run', run):
+                    self.assertFalse(fb.free_works(BOTS, 'x/m'))
+                got = fb.free_checks.read()['models']['x/m']
+                self.assertEqual((got['state'], got['error']), want)
 
     def test_the_scouts_first_word_and_its_coding_test(self):
         asked = self.commands(scout, lambda: scout.test(BOTS, 'x/m'), 'pong')
