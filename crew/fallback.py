@@ -32,6 +32,7 @@ import urllib.request
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import free_checks  # noqa: E402
 import limit_ahead  # noqa: E402
 
 HOME = os.path.expanduser('~')
@@ -82,6 +83,17 @@ def limits():
     return module
 
 
+def note_free(model, works, text='', how=None):
+    """Writes what one ask found to free-checks.json; a file that cannot be written never stops the move."""
+    try:
+        if works:
+            free_checks.record(model, 'available', '', None, 'run')
+        else:
+            free_checks.record_failure(model, text, how, 'run')
+    except (OSError, ValueError):
+        pass
+
+
 def free_works(bots, model):
     """Asks a free model for one word. Over its free limit OpenCode does not fail a run, it hangs until
     the run times out: the lead can lose hours to that before anything notices. A good answer
@@ -98,9 +110,16 @@ def free_works(bots, model):
         out = subprocess.run([bots.OPENCODE, 'run', '--title', 'free check', '-m', model, 'Reply with exactly: pong'], capture_output=True,
                              text=True, timeout=30, stdin=subprocess.DEVNULL, cwd='/tmp',
                              env={**os.environ, 'PWD': '/tmp'})
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired as late:
+        said = (x.decode(errors='replace') if isinstance(x, bytes) else x or '' for x in (late.stdout, late.stderr))
+        note_free(model, False, '\n'.join(l for l in '\n'.join(said).splitlines() if 'error' in l.lower() or 'limit' in l.lower()), 'timeout')
+        return False
+    except OSError:
+        note_free(model, False, how='nostart')
         return False
     works = 'pong' in out.stdout.lower()
+    # Its reply and any error lines: the tool's own banner is no reason.
+    note_free(model, works, '\n'.join([out.stdout, *(l for l in out.stderr.splitlines() if 'error' in l.lower() or 'limit' in l.lower())]))
     if works:
         ok[model] = time.time()
         with open(FREE_OK, 'w') as f:

@@ -56,7 +56,7 @@ class NoTools(unittest.TestCase):
 class TheRun(unittest.TestCase):
     """free-runner's main() against a fake OpenCode whose starts make the given number of tool calls."""
 
-    def run_main(self, tools, chat=False, job=None):
+    def run_main(self, tools, chat=False, job=None, silent=False):
         """`job`: the statuses the engine gives the run's own job on each read (None: the run has no job)."""
         reads = list(job or [])
         with tempfile.TemporaryDirectory() as d:
@@ -72,6 +72,7 @@ print(json.dumps({{"type": "step_start", "sessionID": "ses_old", "part": {{"snap
 for i in range({tools!r}[min(n, len({tools!r}) - 1)]):
     print(json.dumps({{"type": "tool_use", "part": {{"tool": "bash", "state": {{"status": "completed", "input": {{"command": "ls " + str(i)}}}}}}}}))
 print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Please grant me read access."}}}}))
+sys.exit({int(silent)})
 ''')
             os.chmod(fake, 0o755)
             task = os.path.join(d, 'task')
@@ -97,6 +98,7 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
                 def set_free_aside(self, bots, model, why, until=None): self.aside.append((model, why, until))
 
             fb = Fallback()
+            keep_file, fred.free_checks.FILE = fred.free_checks.FILE, os.path.join(d, 'free-checks.json')
             saved = (fred.load, fred.pause, fred.probe, fred.BUSY, fred.note, fred.next_working, fred.pick, sys.argv, sys.stdin, fred.read_job)
             self.reads = 0
 
@@ -107,10 +109,24 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
             fred.load = lambda *a: fb
             fred.pause = lambda s: None
             fred.probe = lambda *a: 'ok'
+            if silent:
+                asks = iter(['ok'])  # answers the first word, then never again
+
+                def probe(opencode, model, *a):
+                    got = next(asks, 'out')
+                    fred.SAID[model] = ''
+                    fred.HOW.pop(model, None)
+                    if got == 'out':
+                        fred.HOW[model] = 'timeout'
+                    return got
+                fred.probe = probe
             fred.pick = lambda *a, **k: 'x/m'
             fred.BUSY = os.path.join(d, 'busy.json')
             fred.note = lambda line: None
             fred.next_working = lambda fallback, bots, avoid_family=None, tries=4: ('y/m', bots)
+            if silent:
+                others = iter(['y/m'])  # one other model to go on with, then none
+                fred.next_working = lambda fallback, bots, avoid_family=None, tries=4: (next(others, None), bots)
             sys.argv = ['free-runner.py', 'run', '--session', 'ses_old', '-m', 'x/m']
             sys.stdin = open(task)
             keys = ('BOTYARD_FREE_PACE', 'BOTYARD_FREE_TIER', 'BOTYARD_CHECKER', 'BOTYARD_CHAT', 'BOTYARD_JOB_ID')
@@ -136,6 +152,8 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
                 for k, v in env.items():
                     if v is not None:
                         os.environ[k] = v
+            self.records = fred.free_checks.read()['models']
+            fred.free_checks.FILE = keep_file
             with open(counter + '.args') as f:
                 calls = [json.loads(line) for line in f]
             with open(counter + '.prompts') as f:
@@ -152,6 +170,13 @@ print(json.dumps({{"type": "text", "sessionID": "ses_old", "part": {{"text": "Pl
         self.assertTrue(prompts[1].startswith(TASK))
         self.assertEqual([a[0] for a in aside], ['x/m'])
         self.assertIn('no tool calls', aside[0][1])
+        self.assertIn('no tool calls', self.records['x/m']['error'])
+
+    def test_a_model_silent_in_the_middle_of_a_run_is_recorded_as_no_reply(self):
+        code, calls, prompts, aside = self.run_main([3], silent=True)
+        self.assertEqual(code, 1)
+        self.assertEqual([a[0] for a in aside], ['y/m'])
+        self.assertEqual((self.records['y/m']['state'], self.records['y/m']['error']), ('busy', 'no reply'))
 
     def test_a_chat_answered_in_words_ends_done_with_one_start_and_no_model_set_aside(self):
         code, calls, prompts, aside = self.run_main([0, 3], chat=True)

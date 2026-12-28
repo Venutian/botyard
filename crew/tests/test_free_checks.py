@@ -253,6 +253,63 @@ class AskLoop(Fixture):
         self.assertEqual((len(got), got[0]['bot'], got[-1]['bot']), (20, 'Bot5', 'Bot24'))
 
 
+class SilentSetAside(Fixture):
+    """A model set aside after a real ask with no reply says so in its own record, and keeps saying it."""
+    MODEL = 'provider-a/model-a'
+
+    def ask_next(self, said, how):
+        def probe(opencode, model, *a):
+            fred.SAID[model] = said
+            fred.HOW.pop(model, None)
+            if how:
+                fred.HOW[model] = how
+            return 'out'
+        bots = FakeBots([self.MODEL])
+        fb = FakeFallback(bots)
+        keep = fred.probe, fred.pick, fred.claim
+        fred.probe, fred.pick, fred.claim = probe, (lambda b, avoid_family=None: self.MODEL), (lambda m: None)
+        try:
+            fred.next_working(fb, bots, tries=1)
+        finally:
+            fred.probe, fred.pick, fred.claim = keep
+        self.assertEqual([a[0] for a in fb.aside], [self.MODEL])
+        return fc.read(self.file)['models'][self.MODEL]
+
+    def test_an_ask_that_timed_out_reads_as_no_reply_over_an_old_not_checked_row(self):
+        fc.record(self.MODEL, 'not_checked', 'not asked: its provider is at its daily cap until 12:09')
+        got = self.ask_next('', 'timeout')
+        self.assertEqual((got['state'], got['error']), ('busy', 'no reply'))
+        self.assertTrue(got['checkedAt'])
+
+    def test_an_empty_reply_is_no_reply_and_a_timeout_keeps_any_words_heard(self):
+        self.assertEqual(self.ask_next(' ', None)['error'], 'no reply')
+        self.assertEqual(self.ask_next('waiting on upstream', 'timeout')['error'], 'no reply: waiting on upstream')
+
+    def test_a_timeout_the_provider_explained_as_a_rate_limit_is_not_called_silent(self):
+        got = self.ask_next('HTTP 429 Too Many Requests', 'timeout')
+        self.assertEqual((got['state'], got['error']), ('rate_limited', 'HTTP 429 Too Many Requests'))
+
+    def test_unknown_words_are_kept_as_words(self):
+        got = self.ask_next('the zebra is out', None)
+        self.assertEqual((got['state'], got['error']), ('check_failed', 'the zebra is out'))
+
+    def test_a_later_check_that_skips_the_model_keeps_the_record(self):
+        before = self.ask_next('', 'timeout')
+        aside = {self.MODEL: {'until': time.time() + 7200, 'error': "its provider's daily free cap"}}
+        later = time.time() + 3600
+        got = fc.check_all([self.MODEL], lambda m: self.fail('asked'), aside=aside, now=later)
+        self.assertEqual([m for m, _ in got['skipped']], [self.MODEL])
+        fc.check_all([self.MODEL], lambda m: self.fail('asked'), has_key=lambda m: False, now=later)
+        self.assertEqual(fc.read(self.file)['models'][self.MODEL], before)
+
+    def test_a_check_that_runs_out_of_time_keeps_the_record(self):
+        before = self.ask_next('', 'timeout')
+        clock = iter([time.time() + 3600])
+        got = fc.check_all([self.MODEL], lambda m: self.fail('asked'), clock=lambda: next(clock, time.time() + 90000))
+        self.assertEqual(got['skipped'], [(self.MODEL, 'the check ran out of time')])
+        self.assertEqual(fc.read(self.file)['models'][self.MODEL], before)
+
+
 class TheReportsCase(Fixture):
     """The yard in the report: 12 models, 9 set aside, 3 never asked. Before, the panel said "3 Not checked yet" and a
     run said "(1 asked)"; now Check now gives every model a state and a reason, and a run lists every model it asked."""

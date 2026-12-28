@@ -24,6 +24,7 @@ limits = load('free_limits_p', 'free-limits.py')
 CAP = 'Rate limit exceeded: free-models-per-day-high-balance.'
 ROWS = [('openrouter/a:free', 'a', 'strong'), ('openrouter/b:free', 'b', 'strong'),
         ('nvidia/n1', 'n', 'strong'), ('opencode/o1-free', 'o', 'strong')]
+from records_apart import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class World:
