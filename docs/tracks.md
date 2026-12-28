@@ -175,6 +175,10 @@ leave such a job to its track. A bot leaves its results as documents on its job,
 lines at the end of its last comment (`COMMIT: …`, `VERDICT: PASS`, `OUTCOME: MET`). A build that names
 no commit leaves the head of its own branch when it moved.
 
+A bot step fails when its bot's last run ended well six hours ago and the job is still open. It is left alone
+while the job has a card waiting for you, or its bot is waiting for something it started (for up to three days);
+after such a wait the six hours count from when the engine last saw it.
+
 Script steps may call the tools in `studio/server/engine/track-tools/` through `$BOTYARD_TRACK_TOOLS`:
 `brief.mjs [SECTION …]`, `tests.mjs` (the request's test command on the work; a failure main has by itself is not
 sent back) and `land.mjs` (merge into main only after the repo's release check and the

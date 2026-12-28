@@ -24,6 +24,7 @@ import { sandboxSettings } from './sandbox.mjs'
 import { rootOfJob } from './projects.mjs'
 import { checkRetry, checkTrackRetry, effectOf, effectsOf, journal, journalOf, journalRow, keepEffect, once, retryAfter, takeScriptEffects } from './journal.mjs'
 import { stepWait, waitOf } from './step-wait.mjs'
+import { GIVE_UP_MS, waitList } from './evals.mjs'
 import { askForPiece, holdFor } from './claims.mjs'
 import { runSettings } from './boundary.mjs'
 import { traceStep } from './trace.mjs'
@@ -1140,7 +1141,7 @@ export function botLeft(docs, lastComment = '') {
 }
 
 /** The outcome of a working step, or null while it is still going. */
-async function pollStep(store, step, row, { io, now, trip }) {
+async function pollStep(store, step, row, { io, now, trip, dataDir }) {
   if (step.kind === 'bot') {
     const job = store.object('SELECT raw FROM jobs WHERE id = ?', row.jobId)
     if (!job) return { verdict: 'fail', findings: 'The step\'s job is gone' }
@@ -1158,8 +1159,16 @@ async function pollStep(store, step, row, { io, now, trip }) {
       const live = store.row("SELECT id FROM runs WHERE job_id = ? AND status IN ('running', 'queued') LIMIT 1", job.id)
       const last = live ? null : store.row('SELECT status, finished_at AS at FROM runs WHERE job_id = ? ORDER BY COALESCE(finished_at, started_at) DESC LIMIT 1', job.id)
       // A job sent back for another round is idle from when it was sent back, not from its last round's run.
-      const idle = last?.status === 'succeeded' && last.at ? now - Math.max(Date.parse(last.at), Date.parse(row.startedAt) || 0) : 0
-      if (idle >= LEFT_OPEN_MS) return { verdict: 'fail', leaves: {}, findings: `The bot's last run on ${job.identifier} ended ${Math.round(idle / 3_600_000)} hours ago without closing the job: no OUTCOME was left` }
+      if (last?.status !== 'succeeded' || !last.at) return null
+      // A bot that ended its run to wait for something it started, or to ask the owner, did not leave the job open.
+      // A wait protects for so long only; when it is over, the hours count from when it was last seen.
+      if (waitList(dataDir).some((w) => w.issueId === job.id && now - w.startedAt * 1000 < GIVE_UP_MS)) {
+        if (!(now - Date.parse(row.waitSeenAt) < 10 * 60_000)) putRow(store, { ...row, waitSeenAt: iso(now) }, now)
+        return null
+      }
+      if (store.row("SELECT id FROM cards WHERE job_id = ? AND status = 'pending' LIMIT 1", job.id)) return null
+      const idle = now - Math.max(Date.parse(last.at), Date.parse(row.startedAt) || 0)
+      if (Math.min(idle, now - (Date.parse(row.waitSeenAt) || 0)) >= LEFT_OPEN_MS) return { verdict: 'fail', leaves: {}, findings: `The bot's last run on ${job.identifier} ended ${Math.round(idle / 3_600_000)} hours ago without closing the job: no OUTCOME was left` }
       return null
     }
     // On a job sent back, what the round before left is not this round's answer: only documents written since count.
