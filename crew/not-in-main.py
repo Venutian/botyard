@@ -43,9 +43,10 @@ NOTE_DIRS = ('notes/', 'reports/', 'docs/notes/')
 OUT = 'not-in-main.json'
 CACHE = 'not-in-main-cache.json'
 
-REPO_TIMEOUT = 240  # seconds per repo, the whole scan of one repo (safety net only)
-GIT_TIMEOUT = 30    # seconds per git command
-API_TIMEOUT = 180   # seconds per engine ask: a busy PC serves the done jobs slowly (two tries fit the timer's 10 minutes)
+# A repo past either of these is left out of the list, so both allow for a busy PC (at load 64, 30s and 240s dropped two).
+REPO_TIMEOUT = 900  # seconds per repo, the whole scan of one repo (safety net only; under the timer's limit)
+GIT_TIMEOUT = 180   # seconds per git command
+API_TIMEOUT = 180   # seconds per engine ask: a busy PC serves the done jobs slowly (asked twice at most)
 
 
 class RepoTimeout(Exception):

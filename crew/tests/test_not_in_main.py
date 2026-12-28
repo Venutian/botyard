@@ -358,6 +358,11 @@ class AskingTheEngine(unittest.TestCase):
             self.assertEqual((code, rows), (0, self.EXPECTED))
             self.assertEqual(asked[0], asked[1])
 
+    def test_the_timer_outlasts_the_time_a_slow_repo_and_a_late_engine_are_given(self):
+        with open(os.path.join(HERE, 'timetable.json'), encoding='utf8') as f:
+            limit = next(t['limit'] for t in json.load(f)['jobs'] if t['name'] == 'not-in-main')
+        self.assertGreaterEqual(int(limit.rstrip('m')) * 60, nim.REPO_TIMEOUT + 2 * nim.API_TIMEOUT)
+
     def test_a_second_timeout_fails_the_run(self):
         with self.assertRaises(TimeoutError):
             self.run_main([TimeoutError('timed out'), TimeoutError('timed out')])
