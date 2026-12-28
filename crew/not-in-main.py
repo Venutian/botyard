@@ -43,8 +43,10 @@ NOTE_DIRS = ('notes/', 'reports/', 'docs/notes/')
 OUT = 'not-in-main.json'
 CACHE = 'not-in-main-cache.json'
 
-REPO_TIMEOUT = 240  # seconds per repo, the whole scan of one repo (safety net only)
-GIT_TIMEOUT = 30    # seconds per git command
+# A repo past either of these is left out of the list, so both allow for a busy PC (at load 64, 30s and 240s dropped two).
+REPO_TIMEOUT = 900  # seconds per repo, the whole scan of one repo (safety net only; under the timer's limit)
+GIT_TIMEOUT = 180   # seconds per git command
+API_TIMEOUT = 180   # seconds per engine ask: a busy PC serves the done jobs slowly (asked twice at most)
 
 
 class RepoTimeout(Exception):
@@ -322,8 +324,15 @@ def measure(projects, jobs, hours=6, now=None, scan=left_behind, bots=None, left
 
 
 def call(path):
-    with urllib.request.urlopen(botyard_home.api() + path, timeout=30) as res:
-        return json.load(res)
+    """One engine ask. A slow or dropped answer is asked once more; a second one fails the run."""
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(botyard_home.api() + path, timeout=API_TIMEOUT) as res:
+                return json.load(res)
+        except (TimeoutError, urllib.error.URLError) as e:
+            if attempt == 2 or isinstance(e, urllib.error.HTTPError):
+                raise
+            print(f'the engine did not answer ({e}): asking once more', file=sys.stderr)
 
 
 def main(argv=None):
@@ -341,8 +350,9 @@ def main(argv=None):
         print('Botyard is not running: nothing measured')
         return 0
     bots = {a['id']: a.get('name', '') for a in call(f'/companies/{studio}/agents')}
-    rows = measure(call(f'/companies/{studio}/projects'), call(f'/companies/{studio}/issues?limit=100000'), hours=args.hours, bots=bots,
-                   left_out=dropped())
+    # Only done jobs: measure() lists no other, and only a done job can supersede one. Every one of any age.
+    rows = measure(call(f'/companies/{studio}/projects'), call(botyard_home.jobs_path(studio, status='done')),
+                   hours=args.hours, bots=bots, left_out=dropped())
     out = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'hours': args.hours, 'jobs': rows}
     path = botyard_home.state(OUT)
     with open(path + '.tmp', 'w', encoding='utf8') as f:
@@ -377,7 +387,7 @@ def faults():
             main([])
             with open(path, encoding='utf8') as f:
                 data = json.load(f)
-        except (OSError, ValueError, urllib.error.URLError):
+        except (OSError, ValueError):  # OSError covers a timeout and an engine that is not there
             return []
     return [f"{r['job']} is done but {r['commits']} commit(s) on {r['branch']} are not in main" for r in data.get('jobs', []) if not r.get('superseded') and not r.get('dropped')]
 
