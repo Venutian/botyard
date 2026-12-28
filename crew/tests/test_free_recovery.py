@@ -22,6 +22,7 @@ def load(name, file):
 os.environ['BOTYARD_HEAVY'] = 'heavy-launcher'
 guards = load('guards', 'guards.py')
 fred = load('free_runner', 'free-runner.py')
+from records_apart import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class ContextOverflow(unittest.TestCase):

@@ -29,6 +29,7 @@ def sparse(path, size):
     with open(path, 'wb') as f:
         f.seek(size - 1)
         f.write(b'x')
+from records_apart import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class Payload(unittest.TestCase):

@@ -6,7 +6,8 @@ free runner already uses is sent.
 A state is written only for what was seen: a timeout or an empty reply is Busy (asked again in ten minutes), a
 provider's 429 or limit words are Rate limited (with the time it gave, or its published reset, or none), a missing or
 removed model is Unavailable, a probe that could not run is Check failed, and a model nobody asked is Not checked with
-the reason it was skipped. The words that tell these apart are in free-states.json, which the studio reads too.
+the reason it was skipped. A later skip never replaces what a real ask found going wrong. The words that tell these
+apart are in free-states.json, which the studio reads too.
 
 Run by the timetable as `free_checks.py`: asks every free model once, at most three at once.
 """
@@ -176,7 +177,12 @@ def record(model, state, error='', retry_at=None, source='check', now=None, path
 
 def record_failure(model, text, how=None, source='check', now=None, reset=None, path=None):
     got = classify(text, how, now, reset)
-    return record(model, got['state'], reason_of(text) or ('no reply' if how == 'timeout' else ''), got['retryAt'], source, now, path)
+    words = reason_of(text)
+    if got['state'] == 'busy' and (how == 'timeout' or not words):
+        words = f'no reply: {words}' if words else 'no reply'  # silence is said so, never left blank
+    elif how == 'nostart' and not words:
+        words = 'the tool could not start'
+    return record(model, got['state'], words, got['retryAt'], source, now, path)
 
 
 def record_attempt(bot, asked, skipped, result, now=None, path=None):
@@ -205,6 +211,11 @@ def skip_reason(model, existing, aside, now, has_key=True):
     return ''
 
 
+def kept(entry):
+    """True when an entry says what a real ask found going wrong: a later "not asked" never replaces it."""
+    return entry.get('state') not in (None, 'available', 'not_checked')
+
+
 class Busy(Exception):
     pass
 
@@ -227,7 +238,7 @@ def check_all(models, probe, aside=None, has_key=None, reset_of=None, now=None, 
             why = skip_reason(model, known.get(model, {}), aside, start, has_key(model) if has_key else True)
             if why:
                 skipped.append((model, why))
-                if not (known.get(model, {}).get('state') in ('rate_limited',) or why.startswith('asked less')):
+                if not (kept(known.get(model, {})) or why.startswith('asked less')):
                     record(model, 'not_checked', f'not asked: {why}', None, 'check', start, path)
             else:
                 todo.append(model)
@@ -252,7 +263,8 @@ def check_all(models, probe, aside=None, has_key=None, reset_of=None, now=None, 
                 if left is not None:
                     for m in left:
                         skipped.append((m, 'the check ran out of time'))
-                        record(m, 'not_checked', 'not asked: the check ran out of time', None, 'check', None, path)
+                        if not kept(known.get(m, {})):
+                            record(m, 'not_checked', 'not asked: the check ran out of time', None, 'check', None, path)
                     return
                 pool = next((pools[p] for p in pools if model.startswith(p)), None)
                 with slots:

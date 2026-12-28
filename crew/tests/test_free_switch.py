@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 spec = importlib.util.spec_from_file_location('free_runner', os.path.join(HERE, '..', 'free-runner.py'))
 fred = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fred)
+from records_apart import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class Bots:
