@@ -642,7 +642,9 @@ def next_working(fallback, bots, avoid_family=None, tries=4):
         got = probe(bots.OPENCODE, nxt)
         if got == 'ok':
             fallback.limits().answered(nxt)
+            note_ask(nxt, got)
             return nxt, bots
+        note_ask(nxt, got)
         bots = set_aside(fallback, bots, nxt, said(nxt, got))
     return None, bots
 
@@ -1533,6 +1535,9 @@ def main():
             ran_out = True
         if no_tools(code, ran_tools, first_prompt, chat=bool(botyard_home.run_var('CHAT'))):
             task = botyard_home.run_var('JOB_ID', '?')[:8]
+            SAID[model] = 'made no tool calls on a real task'
+            HOW.pop(model, None)
+            note_ask(model, 'out')
             fallback.set_free_aside(bots, model, 'made no tool calls on a real task', until=int(time.time() + NO_TOOLS_FOR))
             nxt, bots = next_working(fallback, bots, avoid_family=bots.free_family(model))
             if fresh_start or not nxt:
@@ -1557,6 +1562,11 @@ def main():
             continue
         if not ran_out and (code == 0 or answers(bots.OPENCODE, model)):
             return code
+        # The run's own error words are what was seen; with none, the one-word ask just made (silent) stands.
+        if failed:
+            SAID[model] = failed
+            HOW.pop(model, None)
+        note_ask(model, 'out')
         bots = set_aside(fallback, bots, model, failed)
         nxt, bots = next_working(fallback, bots, avoid_family=bots.free_family(model))
         if not nxt:

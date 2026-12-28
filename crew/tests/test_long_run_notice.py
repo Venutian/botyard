@@ -21,6 +21,7 @@ def load(name, file):
 
 
 fred = load('free_runner_n', 'free-runner.py')
+from records_apart import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class Due(unittest.TestCase):
