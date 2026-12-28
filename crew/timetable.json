@@ -141,7 +141,7 @@
       "every": "2h",
       "after": "finish",
       "first": "10m",
-      "limit": "10m",
+      "limit": "30m",
       "on": true
     },
     {
