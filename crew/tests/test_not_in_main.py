@@ -1,13 +1,18 @@
 """Jobs marked done whose code never reached main are listed; notes, open jobs and fresh ones are not.
 Tests cover: multi-commit branch file listing, timeout hang handling, cherry-picked branch detection.
 """
+import contextlib
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import tempfile
 import unittest
+import urllib.error
+import urllib.parse
+from unittest import mock
 from no_yard import setUpModule, tearDownModule  # noqa: E402,F401
 
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -285,6 +290,77 @@ class NotInMain(unittest.TestCase):
         finally:
             nim.git = real
         self.assertNotIn('cherry', calls)
+
+
+class AskingTheEngine(unittest.TestCase):
+    """A busy engine answers late. The run asks only for done jobs, asks again once, and lists what it listed before."""
+
+    JOBS = [{'identifier': 'LH-1', 'id': 'a', 'status': 'done', 'completedAt': '2025-01-02T01:00:00Z', 'title': 'Lamp'},
+            {'identifier': 'LH-2', 'id': 'b', 'status': 'done', 'completedAt': '2026-11-20T01:00:00Z', 'title': 'Door'},
+            {'identifier': 'LH-3', 'id': 'c', 'status': 'done', 'completedAt': '2026-11-21T01:00:00Z', 'title': 'Fix 1 of Door'},
+            {'identifier': 'LH-4', 'id': 'd', 'status': 'in_progress', 'title': 'Open'},
+            {'identifier': 'LH-5', 'id': 'e', 'status': 'cancelled', 'title': 'Gone'}]
+
+    def run_main(self, fails):
+        """main() against a stand-in engine that filters by status as the real one does. `fails` is raised, one
+        entry per ask, before it answers. Returns (exit code, listed rows, paths asked)."""
+        asked, pending = [], list(fails)
+
+        def urlopen(url, timeout=None):
+            asked.append(url)
+            if pending:
+                raise pending.pop(0)
+            split = urllib.parse.urlsplit(url)
+            query = dict(urllib.parse.parse_qsl(split.query))
+            if split.path.endswith('/issues'):
+                body = [j for j in self.JOBS if 'status' not in query or j['status'] in query['status'].split(',')]
+            elif split.path.endswith('/projects'):
+                body = [{'workspaces': [{'cwd': repo}]}]
+            else:
+                body = []
+            return io.BytesIO(json.dumps(body).encode())
+
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, 'repo')
+            os.mkdir(repo)
+            git(repo, 'init', '-q', '-b', 'main')
+            git(repo, 'commit', '-q', '--allow-empty', '-m', 'start')
+            for code in ('LH-1', 'LH-2', 'LH-4', 'LH-5'):  # LH-3 has no branch left: its goal landed
+                git(repo, 'checkout', '-q', '-b', f'{code}-x', 'main')
+                with open(os.path.join(repo, f'{code}.js'), 'w') as f:
+                    f.write(code)
+                git(repo, 'add', '-A')
+                git(repo, 'commit', '-q', '-m', code)
+            git(repo, 'checkout', '-q', 'main')
+            with mock.patch.object(nim.urllib.request, 'urlopen', urlopen), \
+                    mock.patch.object(nim.botyard_home, 'studio_id', lambda: 'studio'), \
+                    mock.patch.object(nim.botyard_home, 'state', lambda name: os.path.join(d, name)), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = nim.main(['--hours', '0'])
+            with open(os.path.join(d, nim.OUT)) as f:
+                rows = json.load(f)['jobs']
+        return code, [(r['job'], r['branch'], r['commits'], r['sample'], r.get('superseded')) for r in rows], asked
+
+    EXPECTED = [('LH-1', 'LH-1-x', 1, ['LH-1.js'], None),  # done long ago: still found
+                ('LH-2', 'LH-2-x', 1, ['LH-2.js'], 'LH-3')]
+
+    def test_the_done_jobs_alone_give_the_same_rows_as_before(self):
+        code, rows, asked = self.run_main([])
+        self.assertEqual((code, rows), (0, self.EXPECTED))
+        issues = [a for a in asked if '/issues' in a]
+        self.assertEqual(len(issues), 1)
+        self.assertIn('status=done&limit=100000', issues[0])
+        self.assertNotIn('settledSince', issues[0])
+
+    def test_a_first_ask_that_times_out_is_asked_again_and_the_run_completes(self):
+        for late in (TimeoutError('timed out'), urllib.error.URLError(TimeoutError('timed out'))):
+            code, rows, asked = self.run_main([late])
+            self.assertEqual((code, rows), (0, self.EXPECTED))
+            self.assertEqual(asked[0], asked[1])
+
+    def test_a_second_timeout_fails_the_run(self):
+        with self.assertRaises(TimeoutError):
+            self.run_main([TimeoutError('timed out'), TimeoutError('timed out')])
 
 
 if __name__ == '__main__':
