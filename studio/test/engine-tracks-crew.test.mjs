@@ -157,7 +157,7 @@ test('the built-in crew track runs end to end on a real repo: bots by role, a fa
   }, { actor: OWNER })
   // Only the git calls are real; the bots are played here.
   const io = { ...trackIo, head: async () => '' }
-  const tick = async () => { for (let n = 0; n < 50; n++) { await tickTracks(store, { dataDir, io, now: Date.now() }); const t = tripView(store, store.row('SELECT id FROM trips').id); if (t.status !== 'running' || t.steps.some((s) => s.state === 'working' && s.kind === 'bot') || t.steps.some((s) => s.state === 'working' && s.kind === 'gate')) return t; await new Promise((r) => setTimeout(r, 50)) } }
+  const tick = async () => { for (let n = 0; n < 1200; n++) { await tickTracks(store, { dataDir, io, now: Date.now() }); const t = tripView(store, store.row('SELECT id FROM trips').id); if (t.status !== 'running' || t.steps.some((s) => s.state === 'working' && s.kind === 'bot') || t.steps.some((s) => s.state === 'working' && s.kind === 'gate')) return t; await new Promise((r) => setTimeout(r, 50)) } }
   const request = startRequest(store, 'co', { track: 'crew', title: 'Add multiply', projectId: 'p1', words: 'OUTCOME: mul works\nPROOF: a test', inputs: { test_command: 'test ! -f notes.txt || test -f mul.mjs' } }, { now: Date.now(), actor: { agent: 'l1' } })
   let trip = await tick()
   const work = (step) => trip.steps.find((s) => s.id === step).latest

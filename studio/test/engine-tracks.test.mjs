@@ -844,6 +844,70 @@ test('a step whose bot left its job open long after its last run fails; one that
   assert.match(row.snapshot.findings, /ended 7 hours ago without closing the job/)
 })
 
+const HOUR = 3_600_000
+
+/** A step whose bot's run ended well seven hours before `later`, its job still open. */
+async function leftOpen() {
+  const { store, dataDir } = yard()
+  saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })
+  startRequest(store, 'co', { track: 'crew', title: 'Add a lamp', projectId: 'p1', inputs: { brief: 'b' } }, { now: T0, actor: OWNER })
+  const io = fakeIo()
+  await tickTracks(store, { dataDir, io, now: T0 })
+  const job = workingJob(store, store.row('SELECT id FROM trips').id, 'build')
+  const later = T0 + 8 * HOUR
+  store.put('runs', { id: 'r-left', companyId: 'co', agentId: 'b1', issueId: job, status: 'succeeded', startedAt: new Date(later - 7 * HOUR - 60_000).toISOString(), finishedAt: new Date(later - 7 * HOUR).toISOString() })
+  const statusAt = async (now) => {
+    await tickTracks(store, { dataDir, io, now })
+    return store.objects('SELECT raw FROM trip_steps WHERE job_id = ?', job)[0].status
+  }
+  const listed = (text, ...under) => {
+    const file = path.join(dataDir, 'crew', ...under, 'waits.json')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, text)
+  }
+  const waiting = (startedAt, ...under) => listed(JSON.stringify([{ issueId: job, agentId: 'b1', doneFiles: ['/tmp/done'], startedAt: startedAt / 1000 }]), ...under)
+  return { store, job, later, statusAt, listed, waiting }
+}
+
+test('a bot waiting for what it started is not failed for leaving its job open', async () => {
+  for (const under of [['bot-writes'], []]) {
+    const { later, statusAt, waiting } = await leftOpen()
+    waiting(later - 7 * HOUR, ...under)
+    assert.equal(await statusAt(later), 'working', `list under crew/${under.join('')}`)
+  }
+})
+
+test('when the wait is over, the six hours count from when it was last seen', async () => {
+  const { later, statusAt, listed, waiting } = await leftOpen()
+  waiting(later - 7 * HOUR, 'bot-writes')
+  assert.equal(await statusAt(later), 'working')
+  listed('[]', 'bot-writes')
+  assert.equal(await statusAt(later + 5 * HOUR), 'working')
+  assert.equal(await statusAt(later + 6 * HOUR), 'failed')
+})
+
+test('a job with a card waiting for the owner is not failed for being left open', async () => {
+  const { store, job, later, statusAt } = await leftOpen()
+  store.put('cards', { id: 'card-1', companyId: 'co', issueId: job, kind: 'ask_user_questions', status: 'pending', payload: {}, createdAt: new Date(T0).toISOString() })
+  assert.equal(await statusAt(later), 'working')
+  assert.equal(await statusAt(later + 4 * 24 * HOUR), 'working')
+})
+
+test('no wait and no card, a wait held too long, or a broken list does not keep a left job open', async () => {
+  const cases = {
+    nothing: () => {},
+    'four days old': ({ later, waiting }) => waiting(later - 4 * 24 * HOUR, 'bot-writes'),
+    'broken list': ({ listed }) => listed('[{', 'bot-writes'),
+    'not a list': ({ listed }) => listed('{"a":1}', 'bot-writes'),
+    'empty entry': ({ listed }) => listed('[null]', 'bot-writes'),
+  }
+  for (const [name, set] of Object.entries(cases)) {
+    const at = await leftOpen()
+    set(at)
+    assert.equal(await at.statusAt(at.later), 'failed', name)
+  }
+})
+
 test('a request whose own job was cancelled stops its trip', async () => {
   const { store, dataDir } = yard()
   saveTrack(store, 'co', CREW, { now: T0, actor: OWNER })

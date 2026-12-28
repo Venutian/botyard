@@ -604,11 +604,12 @@ export function takeRequests(store, dataDir, { now = Date.now(), log = () => {} 
 }
 
 /** The jobs whose bot ended its run to wait for something it started (crew/botyard-wait.py): it is woken when that is done. */
-function waitingJobs(dataDir) {
+export function waitList(dataDir) {
   // Where the crew keeps the list, else where it was before the crew's wake pass moved it.
   const kept = dataDir ? readJson(path.join(dataDir, 'crew', 'bot-writes', 'waits.json'), null) ?? readJson(path.join(dataDir, 'crew', 'waits.json'), []) : []
-  return new Set((Array.isArray(kept) ? kept : []).map((w) => w?.issueId).filter(Boolean))
+  return (Array.isArray(kept) ? kept : []).filter((w) => w?.issueId)
 }
+const waitingJobs = (dataDir) => new Set(waitList(dataDir).map((w) => w.issueId))
 
 /**
  * The replays whose run has ended (or never can start) and that are not graded yet. One whose bot waits for its own test
