@@ -20,11 +20,16 @@ RUN = 'user.slice/user-1000.slice/user@1000.service/app.slice/botyard-run-abc.sc
 BUS = {'XDG_RUNTIME_DIR': '/run/user/1000'}
 
 
-def user_scopes_work():
+def user_scopes_work(run=subprocess.run):
+    """Asked while this file loads: a user manager too busy to answer in ten seconds is one these tests cannot use, as a
+    missing one is. Its TimeoutExpired stopped the whole file from loading and read as a red test."""
     if not shutil.which('systemd-run'):
         return False
-    return subprocess.run(['systemd-run', '--user', '--scope', '--quiet', '--collect', '--', 'true'],
-                          capture_output=True, timeout=10).returncode == 0
+    try:
+        return run(['systemd-run', '--user', '--scope', '--quiet', '--collect', '--', 'true'],
+                   capture_output=True, timeout=10).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def cg(text):
@@ -32,6 +37,16 @@ def cg(text):
     f.write(text)
     f.close()
     return f.name
+
+
+class UserManager(unittest.TestCase):
+    def test_one_that_does_not_answer_in_time_is_none_not_a_failure(self):
+        def hangs(cmd, timeout, **_):
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        with mock.patch.object(shutil, 'which', lambda name: '/usr/bin/' + name):
+            self.assertFalse(user_scopes_work(run=hangs))
+            self.assertFalse(user_scopes_work(run=lambda cmd, **_: subprocess.CompletedProcess(cmd, 1)))
+            self.assertTrue(user_scopes_work(run=lambda cmd, **_: subprocess.CompletedProcess(cmd, 0)))
 
 
 class Command(unittest.TestCase):
