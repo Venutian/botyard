@@ -20,6 +20,8 @@ the guards' own files, and the studio's "never" list in the same file:
 `bots` is a list of bot names (default: every bot whose adapter has a file sandbox); `read: false` means no bot may read it either.
 Nothing here changes a config: it reports, and the fix stays in the bot's file or the adapter's own config.
 """
+import functools
+import glob
 import json
 import os
 import re
@@ -653,6 +655,9 @@ ESCAPED = re.compile(r'\\[n"]')
 ONE_LETTER = re.compile(r'\.?[A-Za-z](?:\.\d+)?')
 # A program's own words, ending right where a refusal starts, that it went on without what was refused. Only these two wordings.
 IGNORED = re.compile(r'(?:Will ignore error and continue\. Error: |Ignored error while writing [^\[\]\'"]{0,300}: )(?:\[Errno \d+\] )?$')
+# Botyard's own tests, beside this file (the crew's copy of it may be a link), and a path of two or more parts as one is written there.
+TESTS = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'tests')
+NAMED = re.compile(r'(?<![\w~.}/])/[\w.-]+(?:/[\w.-]+)+')
 
 
 def tool_texts(event, under=False):
@@ -802,6 +807,27 @@ def write_test(path, kind):
             and is_here(os.path.dirname(path)) and not os.path.lexists(path))
 
 
+@functools.lru_cache(maxsize=None)
+def named_in_tests(folder):
+    """Every path of two or more parts written in the .py files of `folder`, read once per process; none when it is not there."""
+    found = set()
+    for name in glob.glob(os.path.join(glob.escape(folder), '*.py')):
+        try:
+            with open(name, encoding='utf8', errors='replace') as f:
+                found.update(os.path.normpath(p.rstrip('.')) for p in NAMED.findall(f.read()))
+        except OSError:
+            continue
+    return frozenset(p for p in found if p.count('/') > 1)
+
+
+def made_up_places(env=None):
+    """The places Botyard's own tests make up: those they name that this computer does not have. One under the home folder or a temporary
+    folder is never one: a real run could have been refused there."""
+    real = {os.path.expanduser('~'), (env or os.environ).get('HOME'), tempfile.gettempdir(), '/tmp', '/var/tmp'}
+    real = [os.path.normpath(r) for r in real if r and r != '/']
+    return {p for p in named_in_tests(TESTS) if not any(inside(p, r) for r in real) and not is_here(p)}
+
+
 def refusals(db, env=None, hours=6, now=None, everything=False):
     """Every refusal in the runs of the last `hours`: [{agent, adapter, run, job, kind, path, silent, started, others}]. A run that ended with exit 0,
     no report and no comment of its own, whose last tool call was refused, is `silent`: a success that did nothing.
@@ -814,13 +840,14 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
     Also left out, unless `everything`, are two refusals this computer never made: a refused write in a place it does not have (a test's
     sandbox had that place), and one below the own job folder's tmp/ or the own scratch folder by a run that went on. So is a refused write
     test (`write_test`) by a run that went on: it lost no work. So is a refusal such a run only read in quoted log text (another run's),
-    and one the program itself said it ignored, on the same line (`IGNORED`)."""
+    and one the program itself said it ignored, on the same line (`IGNORED`). So is a refusal of any kind, by such a run, at or below a
+    place Botyard's own tests make up (`made_up_places`): the run read, edited or ran a test file."""
     now = now or time.time()
     cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now - hours * 3600))
     logs = botyard_home.places(env)['run_logs']
     names = dict(db.execute('SELECT id, name FROM agents'))
     adapters = dict(db.execute('SELECT id, adapter_type FROM agents'))
-    folders_known = None
+    folders_known, made_up = None, None
     out = []
     for rid, agent, job, status, started, ref, result, code in db.execute(
             'SELECT id, agent_id, job_id, status, started_at, log_ref, result_json, exit_code FROM runs WHERE started_at >= ? AND log_ref IS NOT NULL ORDER BY started_at', (cutoff,)).fetchall():
@@ -850,6 +877,11 @@ def refusals(db, env=None, hours=6, now=None, everything=False):
             cost_nothing = went_on and (kind, path) in unheeded   # only read in another run's log, or ignored by the program
             if (not_this_computers or only_asked or cost_nothing or (others and went_on)) and not everything:
                 continue
+            if went_on and not everything:
+                if made_up is None:
+                    made_up = made_up_places(env)
+                if any(inside(os.path.normpath(path), place) for place in made_up):
+                    continue
             out.append({'agent': names.get(agent, agent), 'adapter': adapters.get(agent, ''), 'run': rid, 'job': job, 'kind': kind, 'path': path, 'silent': silent,
                         'started': started, 'others': others})
     return out

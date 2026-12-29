@@ -77,6 +77,10 @@ class Yard(unittest.TestCase):
         here = getattr(folders, 'is_here', os.path.exists)
         folders.is_here = lambda place: place in MADE_UP or os.path.exists(place)
         self.addCleanup(setattr, folders, 'is_here', here)
+        # The tests here use made-up paths as stand-ins for real places, so Botyard's own tests are not read for made-up ones.
+        tests = getattr(folders, 'TESTS', None)
+        folders.TESTS = os.path.join(self.d, 'no-tests')
+        self.addCleanup(setattr, folders, 'TESTS', tests)
         skill_sets.OUT = os.path.join(self.crew, 'bot-skills')
         os.makedirs(skill_sets.OUT)
 
@@ -731,6 +735,74 @@ class Refusals(Yard):
         t = time.time()
         folders.refusals(self.db, self.env)
         self.assertLess(time.time() - t, 5)
+
+
+class MadeUpPlaces(Yard):
+    """A bot that reads, edits or runs a test file prints its made-up paths: a run that went on was not refused there."""
+    log, add_run, found = Refusals.log, Refusals.add_run, Refusals.found
+
+    # One refusal of each kind, at a path the test file below names.
+    PRINTED = ('bash: /srv/lighthouse/old: Permission denied',
+               'bash: /srv/lighthouse/web: Read-only file system',
+               'permission requested: external_directory (/data/p/*); auto-rejecting',
+               'cannot mount /srv/lighthouse/far')
+    PATHS = {'/srv/lighthouse/old', '/srv/lighthouse/web', '/data/p', '/srv/lighthouse/far'}
+    PRESENT = '/srv/lighthouse/present'   # named in the test file, and on this computer
+
+    def setUp(self):
+        super().setUp()
+        self.good_yard()
+        folders.TESTS = os.path.join(self.d, 'named')
+        os.makedirs(folders.TESTS)
+        with open(os.path.join(folders.TESTS, 'test_lighthouse.py'), 'w') as f:
+            f.write(f"SEEN = {sorted(self.PATHS)!r}\nOTHER = ('{self.PRESENT}', '/srv/lighthouse/person/notes')\n# see /srv/lighthouse/said.\n")
+        here = folders.is_here
+        folders.is_here = lambda place: place == self.PRESENT or here(place)
+        self.addCleanup(setattr, folders, 'is_here', here)
+
+    def test_a_printed_made_up_path_of_each_kind_is_left_out_when_the_run_went_on(self):
+        self.assertEqual(self.found('p1', *self.PRINTED), set())
+        self.assertEqual(self.found('p2', *self.PRINTED, status='running'), set())
+        self.assertEqual(self.faults(logs=True).faults, [])
+
+    def test_a_path_below_a_made_up_place_is_left_out(self):
+        self.assertEqual(self.found('p3', 'bash: /srv/lighthouse/web/x: Permission denied', 'bash: /srv/lighthouse/said: Permission denied'), set())
+
+    def test_guard_a_made_up_path_counts_when_the_run_failed(self):
+        self.assertEqual(self.found('p4', *self.PRINTED, status='failed', code=1), self.PATHS)
+
+    def test_guard_a_made_up_path_counts_when_the_run_ended_silent(self):
+        self.add_run('p5', self.log('p5', [('stdout', json.dumps({'type': 'tool_result', 'content': t})) for t in self.PRINTED]))
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env)}, self.PATHS)
+
+    def test_guard_a_named_path_that_is_here_still_counts(self):
+        both = {self.PRESENT, self.PRESENT + '/x.json'}
+        self.assertEqual(self.found('p6', *[f'bash: {p}: Permission denied' for p in sorted(both)]), both)
+
+    def test_guard_a_path_no_test_names_still_counts(self):
+        paths = {'/srv/lighthouse/unnamed', '/srv/lighthouse/webby', '/srv/lighthouse/web/../real'}
+        self.assertEqual(self.found('p7', *[f'bash: {p}: Permission denied' for p in sorted(paths)]), paths)
+
+    def test_guard_a_named_path_under_the_home_folder_still_counts(self):
+        self.env = {**self.env, 'HOME': '/srv/lighthouse/person'}
+        self.assertEqual(self.found('p8', 'bash: /srv/lighthouse/person/notes: Permission denied'), {'/srv/lighthouse/person/notes'})
+
+    def test_everything_still_lists_a_made_up_path(self):
+        self.assertEqual(self.found('p9', *self.PRINTED), set())
+        self.assertEqual({r['path'] for r in folders.refusals(self.db, self.env, everything=True)}, self.PATHS)
+
+    def test_guard_with_no_tests_folder_nothing_is_made_up(self):
+        folders.TESTS = os.path.join(self.d, 'gone')
+        self.assertEqual(self.found('p10', *self.PRINTED), self.PATHS)
+
+    def test_the_paths_botyards_own_tests_print_are_made_up(self):
+        folders.TESTS = HERE
+        seen = [('denied', '/srv/lighthouse/old'), ('read-only', '/srv/lighthouse/web'), ('denied', '/srv/lighthouse/web/x'),
+                ('denied', '/srv/lighthouse/far'), ('external_directory', '/srv/lighthouse/a.probe'), ('external_directory', '/data/p'),
+                ('mount', '/no-such-top-lighthouse/repo'), ('external_directory', '/no-such-top-lighthouse/data')]
+        words = {'denied': 'bash: {}: Permission denied', 'read-only': 'bash: {}: Read-only file system',
+                 'external_directory': 'permission requested: external_directory ({}/*); auto-rejecting', 'mount': 'cannot mount {}'}
+        self.assertEqual(self.found('p11', *[words[kind].format(path) for kind, path in seen]), set())
 
 
 class Wired(unittest.TestCase):
