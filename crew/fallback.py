@@ -94,6 +94,12 @@ def note_free(model, works, text='', how=None):
         pass
 
 
+def failed_words(printed):
+    """What of a failed ask's output can be its reason: the logged line, else the lines that say error or limit."""
+    return free_checks.logged_line(printed) or '\n'.join(
+        line for line in free_checks.without_chatter(printed).splitlines() if 'error' in line.lower() or 'limit' in line.lower())
+
+
 def free_works(bots, model):
     """Asks a free model for one word. Over its free limit OpenCode does not fail a run, it hangs until
     the run times out: the lead can lose hours to that before anything notices. A good answer
@@ -107,19 +113,19 @@ def free_works(bots, model):
     if not bots.OPENCODE:
         return False
     try:
-        out = subprocess.run([bots.OPENCODE, 'run', '--title', 'free check', '-m', model, 'Reply with exactly: pong'], capture_output=True,
+        out = subprocess.run([bots.OPENCODE, 'run', '--print-logs', '--title', 'free check', '-m', model, 'Reply with exactly: pong'], capture_output=True,
                              text=True, timeout=30, stdin=subprocess.DEVNULL, cwd='/tmp',
                              env={**os.environ, 'PWD': '/tmp'})
     except subprocess.TimeoutExpired as late:
         said = (x.decode(errors='replace') if isinstance(x, bytes) else x or '' for x in (late.stdout, late.stderr))
-        note_free(model, False, '\n'.join(l for l in '\n'.join(said).splitlines() if 'error' in l.lower() or 'limit' in l.lower()), 'timeout')
+        note_free(model, False, failed_words('\n'.join(said)), 'timeout')
         return False
     except OSError:
         note_free(model, False, how='nostart')
         return False
     works = 'pong' in out.stdout.lower()
     # Its reply and any error lines: the tool's own banner is no reason.
-    note_free(model, works, '\n'.join([out.stdout, *(l for l in out.stderr.splitlines() if 'error' in l.lower() or 'limit' in l.lower())]))
+    note_free(model, works, free_checks.logged_line(out.stderr) or '\n'.join([out.stdout, failed_words(out.stderr)]))
     if works:
         ok[model] = time.time()
         with open(FREE_OK, 'w') as f:

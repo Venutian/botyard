@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import botyard_home  # noqa: E402
+import free_checks  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 BENCH = botyard_home.source('bench')
@@ -127,24 +128,30 @@ def at(folder):
 
 
 def why_not(out):
-    """A failed answer in a few plain words: the tool's last error line, without its colours."""
+    """A failed answer in a few plain words: the logged reason, else the tool's last error line, without its colours."""
     text = re.sub(r'\x1b\[[0-9;]*m', '', f"{getattr(out, 'stderr', '') or ''}\n{getattr(out, 'stdout', '') or ''}")
+    logged = free_checks.logged_line(text)
+    if logged:
+        return free_checks.clean(free_checks.logged_words(logged), 160)
+    text = free_checks.without_chatter(text)
     errors = [line.strip() for line in text.splitlines() if re.search(r'error|denied|invalid|unauthori[sz]ed|missing|limit|quota', line, re.I)]
     message = re.search(r'"message":\s*"([^"]+)"', text)
-    line = (message.group(1) if message else errors[-1] if errors else 'it gave no answer').strip()
-    return re.sub(r'^Error:\s*', '', line)[:160]
+    line = (message.group(1) if message else free_checks.telling(errors) if errors else 'it gave no answer').strip()
+    return re.sub(r'^Error:\s*', '', free_checks.words_of(line))[:160]
 
 
 def answers(bots, model):
     """(True, ''), (False, why) or ('paid', why) for one word first: a model out of its daily allowance or stuck in a queue is
     skipped, not judged, and one the key's plan does not include waits a month."""
     try:
-        out = subprocess.run([bots.OPENCODE, 'run', '--title', 'free check', '-m', model, 'Reply with exactly: pong'], capture_output=True,
+        out = subprocess.run([bots.OPENCODE, 'run', '--print-logs', '--title', 'free check', '-m', model, 'Reply with exactly: pong'], capture_output=True,
                              text=True, timeout=90, stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir(),
                              env=at(tempfile.gettempdir()))
-    except subprocess.TimeoutExpired:
-        return False, 'no answer in 90 seconds'
-    if PAID.search(out.stderr or ''):
+    except subprocess.TimeoutExpired as late:
+        printed = late.stderr.decode(errors='replace') if isinstance(late.stderr, bytes) else late.stderr or ''
+        logged = free_checks.logged_line(printed)
+        return False, 'no answer in 90 seconds' + (f': {free_checks.clean(free_checks.logged_words(logged), 160)}' if logged else '')
+    if PAID.search(free_checks.without_chatter(out.stderr)):
         return 'paid', why_not(out)
     if 'pong' in out.stdout.lower():
         return True, ''
