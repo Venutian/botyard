@@ -227,8 +227,8 @@ and the app keeps whichever answers first:
      computer's end at every boot.
 
   Step 4 is for Linux: it does by script what you do by hand elsewhere. On macOS and Windows,
-  install the WireGuard app, import the file step 1 made (`config/away/pc.conf` in your Botyard
-  home), add the phone to it as a peer, and switch the tunnel on:
+  install the WireGuard app, import the file step 1 made (`~/.botyard/config/away/pc.conf`, or the
+  same place under your `BOTYARD_HOME`), add the phone to it as a peer, and switch the tunnel on:
 
   ```
   [Peer]
@@ -257,14 +257,14 @@ ships.
 
 | | |
 |---|---|
-| `studio.db` | The store: projects, bots, jobs, comments, runs |
-| `run-logs/` | What every run printed, and the helpers' logs in `run-logs/timetable/` |
-| `runs/`, `files/` | What runs leave behind, and files attached to jobs |
-| `crew/bots/` | **Your own bots.** `<slug>.json` (settings) and `<slug>.md` (instructions) |
-| `crew/own/` | **Your own helper scripts**, and `timetable.json` saying when each runs |
-| `keys/` | Keys you pasted. Readable by you alone |
-| `config/` | Paired phones, the door's settings, your limits, `faces/` for your bots' pictures |
-| `projects/` | Projects you added by a GitHub address |
+| `~/.botyard/studio.db` | The store: projects, bots, jobs, comments, runs |
+| `~/.botyard/run-logs/` | What every run printed, and the helpers' logs in `~/.botyard/run-logs/timetable/` |
+| `~/.botyard/runs/`, `~/.botyard/files/` | What runs leave behind, and files attached to jobs |
+| `~/.botyard/crew/bots/` | **Your own bots.** `<slug>.json` (settings) and `<slug>.md` (instructions) |
+| `~/.botyard/crew/own/` | **Your own helper scripts**, and `timetable.json` saying when each runs |
+| `~/.botyard/keys/` | Keys you pasted. Readable by you alone |
+| `~/.botyard/config/` | Paired phones, the door's settings, your limits, `faces/` for your bots' pictures |
+| `~/.botyard/projects/` | Projects you added by a GitHub address |
 
 **A bot of your own.** The easy way is the crew editor on the map. By hand: write
 `~/.botyard/crew/bots/<slug>.json` and `<slug>.md` in the shape of the ones in
