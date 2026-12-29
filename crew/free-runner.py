@@ -365,8 +365,9 @@ def shape(model, err_lines, out_text='', how='', code=None, seconds=ASK_SECONDS)
     nothing, 'refused' or '' otherwise). Secrets are hidden before anything is kept."""
     lines = [redact(l.rstrip('\n')) for l in err_lines]
     text = '\n'.join(lines)
-    errors = [l for l in lines if 'level=ERROR' in l or 'error' in l.lower() or any(w in l.lower() for w in REFUSED_NOW)]
-    pool = '\n'.join(errors) or text
+    logged = free_checks.logged_line(text)
+    errors = [l for l in free_checks.without_chatter(text).split('\n') if 'level=ERROR' in l or 'error' in l.lower() or any(w in l.lower() for w in REFUSED_NOW)]
+    pool = logged or '\n'.join(errors) or text
     got = {'model': model, 'provider': provider_name(model, pool), 'how': how, 'status': '', 'said': '', 'retry': None, 'phrase': '', 'seconds': seconds, 'exit': code}
     if how in ('timeout', 'no_start'):
         got['kind'] = classify(pool, how, model)
@@ -381,11 +382,13 @@ def shape(model, err_lines, out_text='', how='', code=None, seconds=ASK_SECONDS)
     got['phrase'] = next((w for w in REFUSED_NOW if w in pool.lower()), '')
     found = next((m.group(1) for r in _CODE for m in [r.search(pool)] if m), '')
     message = _MESSAGE.search(pool)
-    if message:
+    if logged:
+        said = free_checks.logged_words(logged)
+    elif message:
         said = message.group(1).replace('\\"', '"').replace('\\n', ' ')
     else:
-        last = errors[-1] if errors else pool.strip().split('\n')[-1]
-        said = _PREFIX.sub('', last)
+        last = pool.strip().split('\n')[-1] if not errors else errors[-1] if how == 'refused' else free_checks.telling(errors)
+        said = _PREFIX.sub('', free_checks.words_of(last))
     got['said'] = f'{found}: {said}' if found and found.lower() not in said.lower() else said
     got['kind'] = classify(pool, '', model)
     return got
@@ -470,14 +473,21 @@ def probe(opencode, model, timeout=ASK_SECONDS):
         HOW[model] = 'nostart'
         FAILED[model] = shape(model, [], how='no_start')
         return 'out'
-    out, err, every, refused = [], [], [], []
+    out, err, every, refused, why, plain = [], [], [], [], [], []
 
     def read_err():
         for line in child.stderr:
             if len(every) < 200:
                 every.append(line[-600:])
-            if 'level=ERROR' in line or 'error' in line.lower():
+            if ('level=ERROR' in line or 'error' in line.lower()) and free_checks.without_chatter(line):
                 err.append(line[-400:])
+            # What names the reason, kept past the 200 lines above and cut at its end: the reason is near the start.
+            if len(why) < 200 and ('level=ERROR' in line or '"ref"' in line or free_checks.CLOSING in line.lower()):
+                why.append(line[:2000])
+            # The tool's own plain words, the latest kept: with them in view an unrelated log error is not the reason.
+            if free_checks.is_plain(line):
+                plain.append(line[:400])
+                del plain[:-2]
             if any(w in line.lower() for w in REFUSED_NOW) or closed(line):
                 refused.append(line)
                 try:
@@ -505,9 +515,11 @@ def probe(opencode, model, timeout=ASK_SECONDS):
     text = ''.join(out)
     if 'pong' in text.lower() and not refused:
         return 'ok'
-    said_text = redact(text + ' ' + ''.join(refused or err[-2:]))
-    SAID[model] = said_text[-600:]
-    FAILED[model] = shape(model, every, text, how='timeout' if timed_out and not refused else 'refused' if refused else '',
+    logged = '' if refused else free_checks.logged_line(''.join(why + plain))
+    # Only the provider's words from it: the line's own fields (providerID=) would read as a cap on the whole provider.
+    said_text = redact(free_checks.logged_words(logged) if logged else text + ' ' + ''.join(refused or [l for l in err[-2:] if l not in plain] + plain))
+    SAID[model] = said_text[:600] if logged else said_text[-600:]
+    FAILED[model] = shape(model, every + ([logged] if logged else plain), text, how='timeout' if timed_out and not refused else 'refused' if refused else '',
                           code=child.returncode, seconds=timeout)
     return 'gone' if any(w in said_text.lower() for w in GONE) else 'out'
 

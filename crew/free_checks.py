@@ -55,17 +55,76 @@ SECRETS = [
 def clean(text, most=None):
     """The provider's words with keys, tokens and addresses taken out, on one line, cut short."""
     most = most or RULES['errorMost']
-    text = str(text or '')
+    text = re.sub(r'\x1b\[[0-9;]*m', '', str(text or ''))  # the tool's colours are no words
     for pattern in SECRETS:
         text = pattern.sub('[removed]', text)
     return re.sub(r'\s+', ' ', text).strip()[:most]
 
 
+# OpenCode ends a failed ask with a block that says only this. The provider's words are on its log line above, printed
+# with --print-logs: `level=ERROR ... ref=err_1 error="..."`, with the block's ref.
+CLOSING = 'unexpected server error'
+_CHATTER = re.compile(r'\blevel=(?:INFO|DEBUG)\b')
+_LOGGED = re.compile(r'\berror="((?:[^"\\]|\\.)*)')
+
+
+def without_chatter(text):
+    """The text without the tool's ordinary log lines, which are never the reason for anything."""
+    return '\n'.join(line for line in str(text or '').splitlines() if not _CHATTER.search(line))
+
+
+def logged_words(line):
+    """The error a log line carries, or '' when it carries none or only the closing words."""
+    found = _LOGGED.search(line or '')
+    words = found.group(1).replace('\\"', '"').replace('\\n', ' ').strip() if found else ''
+    return '' if CLOSING in words.lower() else words
+
+
+def words_of(line):
+    """A line as words: a log line's error without its time and fields, any other line as it is."""
+    return (logged_words(line) or line) if 'level=ERROR' in line else line
+
+
+def is_plain(line):
+    """True for a line of the tool's own plain words about an error or a limit, not a log line."""
+    return 'level=' not in line and ('error' in line.lower() or 'limit' in line.lower())
+
+
+def telling(lines):
+    """The line that says why, of those about an error: the last, unless it is a log line about something the tool's
+    own plain words do not say."""
+    last = lines[-1]
+    plain = [line for line in lines if is_plain(line)]
+    return plain[-1] if plain and 'level=' in last and words_of(last) not in plain[-1] else last
+
+
+def logged_line(text):
+    """The log line that says why an ask failed, whole (its cause and retry hints too), or ''. The line with the
+    closing block's ref comes first. With no closing block, plain words the tool printed itself are not replaced."""
+    lines = without_chatter(text).splitlines()
+    found = [line for line in lines if 'level=ERROR' in line and logged_words(line)]
+    if not found:
+        return ''
+    refs = re.findall(r'"ref"\s*:\s*"([\w-]+)"', str(text))
+    same = [line for line in found if any(f'ref={ref} ' in line for ref in refs)]
+    if same:
+        return same[-1]
+    closing = any(CLOSING in line.lower() for line in lines)
+    if not closing and any(map(is_plain, lines)):
+        return ''
+    return found[-1]
+
+
 def reason_of(text):
-    """The most telling line of what a probe printed: the last one that says error, else the last one."""
-    lines = [line.strip() for line in str(text or '').splitlines() if line.strip()]
-    pick = next((line for line in reversed(lines) if 'error' in line.lower() or 'limit' in line.lower()), lines[-1] if lines else '')
-    return clean(pick)
+    """The most telling words of what a probe printed: the logged reason, else the last line that says error (never an
+    unrelated log line over the tool's plain words), else the last one."""
+    logged = logged_line(text)
+    if logged:
+        return clean(logged_words(logged))
+    lines = [line.strip() for line in without_chatter(text).splitlines() if line.strip()]
+    errors = [line for line in lines if 'error' in line.lower() or 'limit' in line.lower()]
+    pick = telling(errors) if errors else lines[-1] if lines else ''
+    return clean(words_of(pick))
 
 
 # ── the classifier (one place; the studio reads the same word lists) ──────────────────
@@ -176,8 +235,9 @@ def record(model, state, error='', retry_at=None, source='check', now=None, path
 
 
 def record_failure(model, text, how=None, source='check', now=None, reset=None, path=None):
-    got = classify(text, how, now, reset)
     words = reason_of(text)
+    text = logged_line(text) or without_chatter(text)
+    got = classify(text, how, now, reset)
     if got['state'] == 'busy' and (how == 'timeout' or not words):
         words = f'no reply: {words}' if words else 'no reply'  # silence is said so, never left blank
     elif how == 'nostart' and not words:
