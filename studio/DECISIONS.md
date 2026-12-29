@@ -504,3 +504,17 @@ Open, because neither a mount nor that one place closes all of them:
 - **A `.git` that is a link, and a repository made after the run started** (by you or another run, in a folder it may write): the
   hold is on what was there at the start.
 - **The data:** a run can still write any object and move any branch, `main` too, as before.
+
+## The owner guard counts quoted text as a write
+
+2026-12-28. `crew/owner-guard.py` treats every ">" and "tee" in a shell command as a write, inside quotes and heredocs too, so
+a command that only reads can be refused in a main checkout. That stays. No reader of bash is added to tell text from
+commands.
+
+Why: a reader was built and each check found another real write it let through (heredoc endings, "<<" in arithmetic, a comment
+after ")", a script named by a glob). Of 100 commands the guard had refused over two days in one yard, 82 could be replayed: it let 4
+run, and a version kept to plain reading commands let 1. That is too little for a hole in a guard.
+
+What would change it: a count showing that quoted text alone is a large share of the refusals. In that sample the larger
+groups looked like a `cd` inside `( )` or `bash -c`, and a target held in a shell variable. A bot that is refused writes its
+output to a file in its own worktree, by full path, or searches without the ">".
