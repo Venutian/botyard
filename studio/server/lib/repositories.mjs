@@ -199,6 +199,9 @@ export function whyNoGit(cwd, { outside = false } = {}) {
   return outside ? '' : `Botyard runs no git in ${real(cwd)}: it is in no project folder. Add the folder to a project first.`
 }
 
+/** Why a bot woken to work in `cwd` itself is told that git waits, or ''. A folder with no repository has nothing to wait on. */
+export const whyBotWaits = (cwd) => (findGit(cwd) ? whyNoGit(cwd) : '')
+
 /** Is this folder the top of a whole repository? Then the owner may put it on a project: where git waits, that project's page asks for the yes. */
 export const topOfOne = (cwd) => { const found = findGit(cwd); return Boolean(found?.whole) && found.at === real(cwd) }
 

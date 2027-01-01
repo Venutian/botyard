@@ -17,7 +17,7 @@ import { issueToken, workspaceFor } from '../server/engine/runner.mjs'
 import { stepWait, waitOf } from '../server/engine/step-wait.mjs'
 import { studioSummary } from '../server/lib/engine.mjs'
 import { repositoriesProbe } from '../server/lib/health.mjs'
-import { whyNoGit } from '../server/lib/repositories.mjs'
+import { whyBotWaits, whyNoGit } from '../server/lib/repositories.mjs'
 import { acceptRepository, repositoryPage, waitingRepositories } from '../server/lib/repository-yes.mjs'
 import { gitSpawnSync } from '../server/lib/safe-git.mjs'
 import { projectPage } from '../server/lib/work.mjs'
@@ -373,7 +373,21 @@ test('work goes on meanwhile: a landing waits as long as it takes, and the bot i
   assert.equal(stepWait(row, 0).again.waitSec, 1800)
   assert.ok(stepWait({ ...row, snapshot: { ...row.snapshot, wait: waitOf({ why: 'folder' }) } }, 0).refused, 'another reason still goes to a ruling')
   const y = await waits(t)
-  const prompt = wakePrompt({ agent: { name: 'Builder' }, job: { identifier: 'LH-12', title: 'Fix the lamp', status: 'todo' }, noGit: whyNoGit(y.dir) })
-  assert.match(prompt, /- repository: Botyard runs no git in .*So you work in the project's folder itself, with no branch of your own\./)
-  assert.doesNotMatch(wakePrompt({ agent: { name: 'Builder' }, job: { identifier: 'LH-12', title: 'Fix the lamp', status: 'todo' } }), /- repository:/)
+  const job = { identifier: 'LH-12', title: 'Fix the lamp', status: 'todo' }
+  const noGit = whyBotWaits(y.dir)
+  const told = (agent, more = { noGit }) => wakePrompt({ agent, job, ...more }).split('\n').find((line) => line.startsWith('- repository:')) || ''
+  const builder = told({ name: 'Builder' })
+  assert.match(builder, /^- repository: Botyard runs no git in .*never commit in it or in a copy of it\./)
+  assert.match(builder, /Make a job folder of your own if you can .*close the job as blocked/)
+  assert.doesNotMatch(builder, /Carry on with the job there|So you work in the project's folder/)
+  // A bot that may not commit has no job to block over it: it reads and says so.
+  const reviewer = told({ name: 'Reviewer', adapterConfig: { mayNot: ['commit'] } })
+  assert.match(reviewer, /make no commits\. Say in your report/)
+  assert.doesNotMatch(reviewer, /blocked/)
+  assert.equal(told({ name: 'Builder' }, {}), '')
+  // A project folder that never had git waits for nobody, and its jobs are not to be closed blocked.
+  const plainFolder = scratch(t)
+  await y.add('Harbour', plainFolder)
+  assert.match(whyNoGit(plainFolder), /is not a git repository/)
+  assert.equal(whyBotWaits(plainFolder), '')
 })
