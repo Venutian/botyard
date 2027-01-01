@@ -53,7 +53,8 @@ Git starts the programs a repository's settings name, so Botyard runs git only i
 was there when you added the folder, one you had Botyard start, or one you accepted. A bot can make a repository in a
 project folder that had none. Botyard then runs no git there and says so on the project's page, in Needs you and on the
 Health page ("Whose repositories the projects use"). Meanwhile jobs go on in the folder itself; making job folders,
-landing, fetch and push wait.
+landing, fetch and push wait. A bot woken there is told to change no file in that folder and commit nothing in it
+or in a copy, and to close a job that needs a change as blocked when it cannot make a job folder of its own.
 
 **Look at the repository**, on the project's page on the PC or the phone, shows where it is, where it fetches from, every
 program its settings name, its hooks and its other settings, none cut short. Nothing is started for that, and a sign-in in
@@ -85,7 +86,7 @@ The paths are `GET` and `POST /api/projects/:id/workspaces/:folder/repository` o
   in `staleMonths` months (6).
 - Daily (the `find-projects` timer), the new ones go to you on one card: "Found 2 new projects: add?".
   Yes adds them all as backlog projects with their folders; no keeps them out for good. The answer is
-  acted on at once, from the map or the phone. Each added repository then waits for your yes (above); its jobs work
+  acted on at once, from the map or the phone. Each added repository then waits for your yes (above); its jobs start
   in the folder itself until then.
 - On the Projects page, **Find projects** lists the new ones with **Add** and **Not a project** beside
   each, what was left out and why, and what is already a project.
